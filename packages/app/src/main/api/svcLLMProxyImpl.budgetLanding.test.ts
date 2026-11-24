@@ -10,6 +10,8 @@ const h = vi.hoisted(() => ({
 }))
 vi.mock('electron', () => ({ net: {} }))
 vi.mock('../config/buildEnv', () => ({ getBuildEnv: () => { throw new Error('Unexpected production path') } }))
+// Budget scenarios begin with an admitted member turn; the real gate has its own proxy tests.
+vi.mock(import('./agentTeamAdmission'), async original => ({ ...(await original()), admitAgentTeamMember: vi.fn() }))
 vi.mock('./teamEndStore', () => ({
   getTeamEndStore: () => h,
   assertTeamRequestActive: (req: { teamMember?: unknown }) => { if (Object.hasOwn(req, 'teamMember')) h.assertActive(req.teamMember) }

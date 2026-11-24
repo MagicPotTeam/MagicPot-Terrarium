@@ -233,7 +233,7 @@ afterEach(async () => {
   const { closeAgentTeamStore } = await import('../../../../main/api/agentTeamStore')
   await closeAgentThreadNotesStore()
   closeAssistantTerminalPolicyRuntime()
-  // The team roster (S6-1) is opened in this test's data dir when the lead's team is first shown.
+  // The in-memory post-recovery roster belongs to this case.
   closeAgentTeamStore()
   clearMagicAgentTrustedRouteBindingsForTest()
   if (teamStoreOpened) {
@@ -266,6 +266,8 @@ it.each(['approve', 'end', 'deny'] as const)(
     )
     h.dir.value = mkdtempSync(path.join(tmpdir(), 'magicpot-cross-layer-'))
     expect(process.env.NODE_ENV).toBe('test')
+    const { openLiveTeamFixture } = await import('../../../../main/tests/teamRosterFixture')
+    const storageScope = openLiveTeamFixture(route, ['designer', 'writer'])
     const { LLMProxySvcImpl } = await import('../../../../main/api/svcLLMProxyImpl')
     const { MagicAgentPlatformSvcImpl } =
       await import('../../../../main/api/svcMagicAgentPlatformImpl')
@@ -386,10 +388,7 @@ it.each(['approve', 'end', 'deny'] as const)(
         teamRole: '文案'
       }
     ]
-    localStorage.setItem(
-      scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'isolated-fixture'),
-      'lead'
-    )
+    localStorage.setItem(scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, storageScope), 'lead')
     const store = await getAgentThreadNotesStore(),
       scope = { route, conversationId: 'writer' }
     const placements: any[] = []
@@ -402,7 +401,7 @@ it.each(['approve', 'end', 'deny'] as const)(
     const view = render(
       <MemoryRouter>
         <ThemeProvider theme={createTheme()}>
-          <ChatPage compact storageScope="isolated-fixture" route={route} />
+          <ChatPage compact storageScope={storageScope} route={route} />
           <MagicAgentApprovalCenter />
         </ThemeProvider>
       </MemoryRouter>
@@ -462,14 +461,14 @@ it.each(['approve', 'end', 'deny'] as const)(
         // The lifecycle owner cuts the turn in MAIN and commits its records. The page receives
         // the same notification as when a team is ended in another window.
         await act(async () => {
-          await llm.endTeam({ scope: 'isolated-fixture', thread: route.threadId, lead: 'lead' })
+          await llm.endTeam({ scope: storageScope, thread: route.threadId, lead: 'lead' })
           await endTeamInDB({
-            scope: 'isolated-fixture',
+            scope: storageScope,
             expectedLead: h.sessions.value.find((s) => s.id === 'lead')
           })
           window.dispatchEvent(
             new CustomEvent('chat:team-lifecycle-ended', {
-              detail: { scope: 'isolated-fixture', leadId: 'lead' }
+              detail: { scope: storageScope, leadId: 'lead' }
             })
           )
         })

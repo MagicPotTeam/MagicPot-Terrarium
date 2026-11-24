@@ -17,7 +17,12 @@ import type {
 } from '@shared/api/agentTeam'
 import { agentTeamRosterFromLegacy, validateAgentTeamRoster } from '@shared/api/agentTeam'
 import { MagicAgentEventStore } from '../magicAgentPlatform2/persistence/eventStore'
-import { AgentTeamStore } from './agentTeamStore'
+import { activeInstanceLeasePids } from '../magicAgentPlatform2/persistence/writeLock'
+vi.mock(import('../magicAgentPlatform2/persistence/writeLock'), async (original) => {
+  const actual = await original()
+  return { ...actual, activeInstanceLeasePids: vi.fn(actual.activeInstanceLeasePids) }
+})
+import { AgentTeamStore, getAgentTeamStore, initializeAgentTeamStore } from './agentTeamStore'
 
 // Synthetic data only.
 const team = { scope: 'canvas:synthetic', thread: 'thread-1', lead: 'lead-1' }
@@ -312,6 +317,17 @@ describe('restart and end (S6-1)', () => {
     expect(store.get({ ...team, lead: 'lead-x' })).toBeUndefined()
   })
 
+  it('does not mistake a second process opening the same profile for a restart', () => {
+    const { store, db, path } = open()
+    seed(db, [member('writer', 'live')])
+    vi.mocked(activeInstanceLeasePids).mockReturnValueOnce([process.pid, process.pid + 1])
+    const list = vi.spyOn(db, 'listResources')
+    expect(() => initializeAgentTeamStore(() => store)).toThrow('Another running instance')
+    expect(list).not.toHaveBeenCalled()
+    expect(() => getAgentTeamStore()).toThrow('not ready')
+    expect(open(path).store.get(team)?.roster.members).toEqual([member('writer', 'live')])
+  })
+
   it('refuses a roster row that does not validate, and the restart sweep leaves it as it is', () => {
     const { store, db } = open()
     seed(db, [member('a', 'live')])
@@ -329,5 +345,8 @@ describe('restart and end (S6-1)', () => {
     expect(() => store.get(team)).toThrow('Invalid team roster state.')
     expect(() => store.importLegacy(team, legacy(), 3)).toThrow('Invalid team roster state.')
     expect(store.settleRestart(4)).toBe(0)
+    // Best-effort inspection may skip an invalid row; startup must not publish that store.
+    expect(() => initializeAgentTeamStore(() => store)).toThrow('restart validation failed')
+    expect(() => getAgentTeamStore()).toThrow('not ready')
   })
 })

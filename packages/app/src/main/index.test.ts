@@ -7,6 +7,8 @@ type StartupPolicyLike = {
   windowMode: string | undefined
 }
 
+const recoverTeamRoster = vi.hoisted(() => vi.fn<() => void>())
+vi.mock('./api/agentTeamStore', () => ({ initializeAgentTeamStore: recoverTeamRoster }))
 const ownerShutdown = vi.hoisted(() => vi.fn<() => Promise<void>>(async () => undefined))
 const confirmQuit = vi.hoisted(() => vi.fn(async () => true))
 vi.mock('./winControls', () => ({ winController: { confirmAppQuit: confirmQuit } }))
@@ -220,6 +222,21 @@ describe('main process startup window opening', () => {
   afterEach(() => {
     vi.clearAllMocks()
   })
+
+  it.each([false, true])(
+    'attempts team recovery before opening the window, even if recovery fails (%s)',
+    async (fail) => {
+      if (fail) recoverTeamRoster.mockImplementationOnce(() => {
+        throw new Error('synthetic recovery failure')
+      })
+      await loadModule()
+      expect(recoverTeamRoster).toHaveBeenCalledOnce()
+      const [recovery] = recoverTeamRoster.mock.invocationCallOrder
+      expect(setupReadyAppRuntimeMock.mock.invocationCallOrder[0]).toBeLessThan(recovery)
+      expect(beforeShowMock.mock.invocationCallOrder[0]).toBeGreaterThan(recovery)
+      expect(createMainWindowMock.mock.invocationCallOrder[0]).toBeGreaterThan(recovery)
+    }
+  )
 
   it('uses the same open path when beforeShow falls back to window creation in interactive mode', async () => {
     const fallbackWindow = { id: 'fallback-window' }

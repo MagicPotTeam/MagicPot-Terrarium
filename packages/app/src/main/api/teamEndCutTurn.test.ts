@@ -34,16 +34,19 @@ import { approveAgentNoteMutation } from './agentThreadNotes'
 import { closeAgentThreadNotesStore, getAgentThreadNotesStore } from './agentThreadNotesStore'
 import { agentThreadProcesses } from './agentThreadProcesses'
 import type { ThreadScriptInvocation } from './agentThreadScriptTools'
+import { openLiveTeamFixture } from '../tests/teamRosterFixture'
+import { closeAgentTeamStore } from './agentTeamStore'
 import { LLMProxySvcImpl } from './svcLLMProxyImpl'
 
 // Real local chat loop, canvas tools, background jobs, processes and HTML apps; model, OS host and End store stubbed.
 const route = { channel: 'canvas', scopeType: 'thread', scopeId: 'end-cut-project', threadId: 'pane' } as const
 const scope = { route, conversationId: 'member-chat' }, url = 'file:///D:/owned/app/index.html#/canvas?id=end-cut-project'
 const invoke = (name: string) => ({ methodName: `svcLLMProxy.${name}`, senderId: 93, frameUrl: url, senderUrl: url, isMainFrame: true })
-const teamMember = { scope: 'team-scope', thread: 'pane', lead: 'lead-chat', member: 'member-chat' }
+const teamMember = { scope: 'end-cut-project.pane', thread: 'pane', lead: 'lead-chat', member: 'member-chat' }
 const ended = () => { throw new Error('Team has ended.') }
 let sender: EventEmitter
 beforeEach(() => {
+  openLiveTeamFixture(route, [teamMember.member], teamMember.lead)
   vi.clearAllMocks(); mocks.assertActive.mockReset(); mocks.script.mockReset(); mocks.disposals.length = 0
   sender = Object.assign(new EventEmitter(), { id: 93, isDestroyed: () => false, getURL: () => url })
   registerMagicAgentTrustedRouteBinding(93, route, { trustedUrl: url, trustedWebContents: sender as never })
@@ -58,6 +61,7 @@ beforeEach(() => {
   mocks.launch.mockImplementation(async (_doc, options) => ({ closed: false, update: vi.fn(), close: vi.fn(async () => { options.onClosed(true); return { confirmed: true } }) }))
 })
 afterEach(async () => {
+  closeAgentTeamStore()
   agentThreadJobs.dispose(); await agentThreadProcesses.dispose(); await agentThreadHtmlApps.dispose()
   await closeAgentThreadNotesStore(); closeAssistantTerminalPolicyRuntime(); clearMagicAgentTrustedRouteBindingsForTest(); vi.restoreAllMocks()
 })
