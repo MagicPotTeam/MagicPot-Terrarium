@@ -6,7 +6,7 @@ import path from 'node:path'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ThemeProvider, createTheme } from '@mui/material/styles'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { zhLocaleText } from '../../testUtils/localeTranslator'
 import { DEFAULT_CONFIG } from '@shared/config/config'
 import { DEFAULT_BUILD_ENV } from '@shared/config/buildEnv'
@@ -206,6 +206,23 @@ const originalApi = Object.getOwnPropertyDescriptor(window, 'api')
 const originalLocal = Object.entries(localStorage)
 const originalSession = Object.entries(sessionStorage)
 let teamStoreOpened = false
+
+// The MAIN graph these cases import is transformed on its first import. That one-time cost (about
+// 4 s on a quiet machine, 10-15 s under load) used to fall inside the first case's own 15 s budget,
+// so whichever decision ran first timed out under load. It is paid once here instead; every case
+// still gets fresh module instances (vi.resetModules), and its 15 s covers only the scenario.
+beforeAll(async () => {
+  await Promise.all([
+    import('../../../../main/api/svcLLMProxyImpl'),
+    import('../../../../main/api/svcMagicAgentPlatformImpl'),
+    import('../../../../main/api/agentThreadNotesStore'),
+    import('../../../../main/api/teamEndStore'),
+    import('../../../../main/api/agentTeamStore'),
+    import('../../../../main/magicAgentPlatform2/productionRuntime'),
+    import('../../../../main/magicAgentRuntime/trustedRouteBinding')
+  ])
+  vi.resetModules()
+}, 120_000)
 
 afterEach(async () => {
   const { closeAgentThreadNotesStore } = await import('../../../../main/api/agentThreadNotesStore')
