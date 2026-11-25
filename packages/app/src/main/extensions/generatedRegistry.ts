@@ -31,7 +31,13 @@ export type MainLlmProxyExtensionContextV1 = {
 
 export type MainLlmProxyExtensionV1 = Readonly<{
   id: string
+  /** MAIN-only selected image backend capability; never accepted from renderer credentials. */
   createThreadImageGenerator?: (
+    request: LLMChatReq,
+    options: MainLlmProxyExtensionContextV1
+  ) => AgentThreadImageGenerator | undefined
+  /** Separate from chat tools: the user explicitly selected a local Images service. */
+  createExplicitThreadImageGenerator?: (
     request: LLMChatReq,
     options: MainLlmProxyExtensionContextV1
   ) => AgentThreadImageGenerator | undefined

@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({ ensure: vi.fn(), refresh: vi.fn(), fetch: vi.fn() }))
@@ -5,7 +6,12 @@ vi.mock('./codexOAuth', () => ({
   ensureCodexCliAuthTokens: h.ensure,
   forceRefreshCodexCliAuthTokens: h.refresh
 }))
-import { CodexImageClient, type CodexImageAuth, type CodexImageOptions } from './codexImageClient'
+import {
+  CodexImageClient,
+  ImageGenerationNotStarted,
+  type CodexImageAuth,
+  type CodexImageOptions
+} from './codexImageClient'
 import { __resetCodexRequestGovernorForTests } from './codexRequestGovernor'
 
 type ClientConfig = ConstructorParameters<typeof CodexImageClient>[0]
@@ -33,6 +39,19 @@ const custom = (extra: Partial<ClientConfig> = {}) =>
     ...extra
   })
 const request = (index = 0): RequestInit => h.fetch.mock.calls[index][1]
+const cooldown = () => ({
+  probe: vi.fn(() => ({ cooling: false, revision: 'fixture-revision' })),
+  succeeded: vi.fn(),
+  rejected: vi.fn()
+})
+const gateway = (extra: Partial<ClientConfig> = {}) =>
+  new CodexImageClient({
+    auth: { mode: 'api-key', baseUrl: 'https://images.fixture/v1', apiKey: 'synthetic-key' },
+    multipartEdits: true,
+    cooldown: cooldown(),
+    fetchImpl: h.fetch,
+    ...extra
+  })
 const body = (index = 0) => JSON.parse(String(request(index).body))
 
 beforeEach(() => {
@@ -48,6 +67,425 @@ afterEach(() => {
 })
 
 describe('standalone Codex JSON Images contract (not public multipart or hosted Responses)', () => {
+  it('changes model only on a structured preflight rejection and does not retry ambiguous outcomes', async () => {
+    const attempts: string[] = []
+    h.fetch.mockImplementation(async (_url, init) => {
+      const model = JSON.parse(String(init?.body)).model
+      attempts.push(model)
+      return model === 'gpt-image-2'
+        ? Response.json(
+            {
+              error: {
+                code: 'model_not_found',
+                type: 'invalid_request_error',
+                param: 'model',
+                message: 'Model not found'
+              }
+            },
+            { status: 404 }
+          )
+        : ok()
+    })
+    const result = await gateway().generate('static fixture')
+    expect(result.attachments).toHaveLength(1)
+    expect(attempts).toEqual(['gpt-image-2', 'gpt-image-1.5'])
+
+    for (const [status, payload] of [
+      [429, { error: { code: 'model_not_found', param: 'model' } }],
+      [400, { error: { code: 'model_not_found', param: 'model' }, task_id: 'maybe-submitted' }],
+      [400, { error: { code: 'model_not_found', param: 'size' } }],
+      [400, { error: { code: 'model_not_found', param: 'model', extra: true } }]
+    ] as const) {
+      h.fetch.mockReset().mockResolvedValue(Response.json(payload, { status }))
+      await expect(
+        gateway().generate('no fallback ' + JSON.stringify(payload))
+      ).rejects.toMatchObject({ retryBlocked: true })
+      expect(h.fetch).toHaveBeenCalledOnce()
+    }
+  })
+
+  it.each([
+    [
+      'duplicate field',
+      () =>
+        new Response('{"error":{"code":"job_started","code":"model_not_found"}}', {
+          status: 404,
+          headers: { 'content-type': 'application/json' }
+        })
+    ],
+    [
+      'oversize valid prefix',
+      () =>
+        new Response('{"error":{"code":"model_not_found"}}' + ' '.repeat(65536), {
+          status: 400,
+          headers: { 'content-type': 'application/json' }
+        })
+    ],
+    [
+      'job header',
+      () =>
+        Response.json(
+          { error: { code: 'unsupported_model' } },
+          { status: 400, headers: { 'operation-location': '/jobs/123' } }
+        )
+    ],
+    [
+      'job in message',
+      () =>
+        Response.json(
+          { error: { code: 'model_not_found', message: 'Job submitted' } },
+          { status: 404 }
+        )
+    ],
+    [
+      'mixed output',
+      () =>
+        Response.json(
+          { error: { code: 'model_not_found' }, data: [{ b64_json: 'QUJD' }] },
+          { status: 404 }
+        )
+    ],
+    [
+      'network',
+      () => {
+        throw Error('lost connection')
+      }
+    ],
+    [
+      'broken response',
+      () =>
+        new Response(
+          new ReadableStream({
+            start(c) {
+              c.error(Error('truncated'))
+            }
+          })
+        )
+    ],
+    ['invalid image', () => ok({ data: [] })],
+    ['authentication', () => Response.json({ error: { code: 'model_not_found' } }, { status: 401 })]
+  ] as const)('does not cool or switch after %s', async (_label, response) => {
+    const store = cooldown()
+    h.fetch.mockImplementationOnce(response)
+    await expect(gateway({ cooldown: store }).generate('ambiguous')).rejects.toMatchObject({
+      retryBlocked: true
+    })
+    expect(h.fetch).toHaveBeenCalledOnce()
+    expect(store.rejected).not.toHaveBeenCalled()
+  })
+
+  it.each(['rejected', 'succeeded'] as const)(
+    'does not redispatch when %s write fails',
+    async (state) => {
+      const store = cooldown()
+      store[state].mockImplementation(() => {
+        throw Error('disk full')
+      })
+      if (state === 'rejected')
+        h.fetch.mockResolvedValueOnce(
+          Response.json({ error: { code: 'unsupported_model' } }, { status: 400 })
+        )
+      const client = gateway({ cooldown: store })
+      const result = client.generate('write')
+      if (state === 'rejected')
+        await expect(result).rejects.toMatchObject({ retryBlocked: true, statusCode: 400 })
+      else {
+        const ready = await result
+        expect(ready.attachments).toHaveLength(1)
+        expect(store.succeeded).not.toHaveBeenCalled()
+        expect(() => client.acceptManagedResult(ready)).not.toThrow()
+        expect(store.succeeded).toHaveBeenCalledOnce()
+      }
+      expect(h.fetch).toHaveBeenCalledOnce()
+    }
+  )
+
+  it.each([false, true])(
+    'busy scope never bypasses an in-flight probe (first model cooling=%s)',
+    async (skipNewest) => {
+      const store = cooldown()
+      if (skipNewest)
+        store.probe.mockReturnValueOnce({ cooling: true, revision: 'fixture-revision' })
+      const started = Promise.withResolvers<void>(),
+        reply = Promise.withResolvers<Response>()
+      h.fetch.mockImplementationOnce(async () => {
+        started.resolve()
+        return reply.promise
+      })
+      const first = gateway({ cooldown: store }).generate('first')
+      await started.promise
+      for (const prompt of ['first', 'different']) {
+        const blocked = gateway().generate(prompt)
+        await expect(blocked).rejects.toBeInstanceOf(ImageGenerationNotStarted)
+        await expect(blocked).rejects.toMatchObject({
+          retryBlocked: true,
+          message: expect.stringContaining('busy')
+        })
+      }
+      await expect(
+        gateway({ cooldown: undefined }).generate('different storeless request')
+      ).rejects.toThrow('busy')
+      expect(h.fetch).toHaveBeenCalledOnce()
+      expect(body().model).toBe(skipNewest ? 'gpt-image-1.5' : 'gpt-image-2')
+      await gateway({
+        auth: { mode: 'api-key', baseUrl: 'https://images.fixture/v1', apiKey: 'other-account' }
+      }).generate('parallel')
+      await gateway({
+        auth: { mode: 'api-key', baseUrl: 'https://other.fixture/v1', apiKey: 'synthetic-key' }
+      }).generate('parallel')
+      expect(h.fetch).toHaveBeenCalledTimes(3)
+      reply.resolve(ok())
+      await first
+      await gateway().generate('later')
+      expect(h.fetch).toHaveBeenCalledTimes(4)
+    }
+  )
+
+  it('abort blocks later probes until the underlying fetch drains; no queued resend', async () => {
+    const controller = new AbortController()
+    const started = Promise.withResolvers<void>(),
+      reply = Promise.withResolvers<Response>()
+    h.fetch.mockImplementationOnce(async () => {
+      started.resolve()
+      return reply.promise
+    })
+    const first = gateway().generate('aborted', { signal: controller.signal })
+    await started.promise
+    controller.abort(Error('stop'))
+    await expect(first).rejects.toThrow('stop')
+    await expect(gateway().generate('overlapping')).rejects.toThrow('busy')
+    expect(h.fetch).toHaveBeenCalledOnce()
+    reply.resolve(ok())
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(h.fetch).toHaveBeenCalledOnce()
+    await gateway().generate('manual later')
+    expect(h.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('labels all-cooling as not sent, but never labels an HTTP refusal followed by cooling as not sent', async () => {
+    const store = cooldown()
+    store.probe.mockReturnValue({ cooling: true, revision: 'older' })
+    const client = gateway({ cooldown: store })
+    const blocked = client.generate('none available')
+    await expect(blocked).rejects.toBeInstanceOf(ImageGenerationNotStarted)
+    await expect(blocked).rejects.toMatchObject({ retryBlocked: true })
+    expect(h.fetch).not.toHaveBeenCalled()
+    store.probe.mockReturnValueOnce({ cooling: false, revision: 'older' })
+    h.fetch.mockResolvedValueOnce(
+      Response.json({ error: { code: 'unsupported_model' } }, { status: 400 })
+    )
+    const refused = client.generate('one attempted')
+    await expect(refused).rejects.not.toBeInstanceOf(ImageGenerationNotStarted)
+    await expect(refused).rejects.toMatchObject({ retryBlocked: true, statusCode: 400 })
+    expect(h.fetch).toHaveBeenCalledOnce()
+  })
+
+  it.each(['AB==', 'QUJD'])(
+    'merely receiving %s cannot reset cooldown before managed validation/import',
+    async (b64_json) => {
+      const store = cooldown(),
+        client = gateway({ cooldown: store })
+      h.fetch.mockResolvedValueOnce(ok({ data: [{ b64_json }] }))
+      const result = await client.generate('unvalidated')
+      expect(store.succeeded).not.toHaveBeenCalled()
+      client.acceptManagedResult({ ...result })
+      gateway({ cooldown: store }).acceptManagedResult(result)
+      expect(store.succeeded).not.toHaveBeenCalled()
+      expect(Object.keys(result).sort()).toEqual([
+        'attachments',
+        'content',
+        'finishReason',
+        'imageUrl'
+      ])
+    }
+  )
+
+  it('only the originating MAIN client can consume managed confirmation, once, on the selected model', async () => {
+    const store = cooldown(),
+      client = gateway({ cooldown: store })
+    h.fetch.mockResolvedValueOnce(
+      Response.json({ error: { code: 'unsupported_model' } }, { status: 400 })
+    )
+    const result = await client.generate('imported')
+    expect(store.succeeded).not.toHaveBeenCalled()
+    client.acceptManagedResult(result)
+    client.acceptManagedResult(result)
+    expect(store.succeeded).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      'gpt-image-1.5',
+      'fixture-revision'
+    )
+  })
+
+  it('accepts a bounded, fully decompressed refusal with Vary: Accept-Encoding and encoded Content-Length', async () => {
+    const json = JSON.stringify({ error: { code: 'unsupported_model' } })
+    // Fetch returns decoded bytes; the HTTP header retains the wire size.
+    const length = gzipSync(json).byteLength
+    expect(length).not.toBe(Buffer.byteLength(json))
+    h.fetch.mockResolvedValueOnce(
+      new Response(json, {
+        status: 400,
+        headers: {
+          'content-type': 'application/json',
+          'content-encoding': 'gzip',
+          'content-length': String(length),
+          vary: 'Accept-Encoding'
+        }
+      })
+    )
+    await gateway().generate('compressed refusal')
+    expect(h.fetch.mock.calls.map((_, i) => body(i).model)).toEqual([
+      'gpt-image-2',
+      'gpt-image-1.5'
+    ])
+  })
+
+  it.each<Record<string, string>>([
+    { 'access-control-allow-origin': '*' },
+    {
+      'access-control-allow-origin': 'https://client.invalid',
+      'access-control-allow-credentials': 'true',
+      'access-control-expose-headers': 'X-Request-Id',
+      vary: 'Accept-Encoding, Origin'
+    }
+  ])('still tries the next model with CORS headers %j', async (headers) => {
+    const store = cooldown()
+    h.fetch.mockResolvedValueOnce(
+      Response.json({ error: { code: 'model_not_found', param: 'model' } }, { status: 404, headers })
+    )
+    const result = await gateway({ cooldown: store }).generate('fixture still image')
+    expect(result.attachments).toHaveLength(1)
+    expect(h.fetch).toHaveBeenCalledTimes(2)
+    expect(h.fetch.mock.calls.map(([url]) => url)).toEqual([
+      'https://images.fixture/v1/images/generations',
+      'https://images.fixture/v1/images/generations'
+    ])
+    expect(body(0).model).toBe('gpt-image-2')
+    expect(body(1)).toEqual({ ...body(0), model: 'gpt-image-1.5' })
+    expect(store.rejected).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'gpt-image-2')
+  })
+
+  it.each<Record<string, string>>([
+    { 'access-control-allow-origin': '*', 'operation-location': '/jobs/456' },
+    { vary: '*' },
+    { vary: 'x-job-id' },
+    { 'content-encoding': 'gzip, br' },
+    { 'content-length': '37, 37' },
+    { 'content-length': '32', 'transfer-encoding': 'chunked' },
+    { 'content-encoding': 'unknown' }
+  ])('does not advance on unknown or conflicting representation headers %j', async (headers) => {
+    h.fetch.mockResolvedValueOnce(
+      Response.json({ error: { code: 'unsupported_model' } }, { status: 400, headers })
+    )
+    await expect(gateway().generate('ambiguous headers')).rejects.toMatchObject({
+      retryBlocked: true
+    })
+    expect(h.fetch).toHaveBeenCalledOnce()
+  })
+
+  it('does not switch on conflicting media types', async () => {
+    h.fetch.mockResolvedValueOnce(
+      Response.json(
+        { error: { code: 'model_not_found' } },
+        { status: 404, headers: { 'content-type': 'application/json; charset=utf-8, text/html' } }
+      )
+    )
+    await expect(gateway().generate('ambiguous mime')).rejects.toMatchObject({ retryBlocked: true })
+    expect(h.fetch).toHaveBeenCalledOnce()
+  })
+
+  it.each(['abort', 'deadline'] as const)(
+    'retains a flight while gateway body cancellation drains after %s',
+    async (mode) => {
+      const reading = Promise.withResolvers<void>(),
+        cleanup = Promise.withResolvers<void>()
+      const controller = new AbortController()
+      const cancel = vi.fn(() => cleanup.promise)
+      h.fetch.mockImplementationOnce(
+        () =>
+          new Response(
+            new ReadableStream({
+              pull() {
+                reading.resolve()
+              },
+              cancel
+            })
+          )
+      )
+      const first = gateway({ timeoutMs: mode === 'deadline' ? 30 : 5000 }).generate('read', {
+        signal: controller.signal
+      })
+      await reading.promise
+      if (mode === 'abort') controller.abort(Error('cancelled'))
+      await expect(first).rejects.toThrow()
+      expect(cancel).toHaveBeenCalledOnce()
+      await expect(gateway().generate('overlapping read')).rejects.toThrow('busy')
+      expect(h.fetch).toHaveBeenCalledOnce()
+      cleanup.resolve()
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(h.fetch).toHaveBeenCalledOnce()
+      await gateway().generate('manual later read')
+      expect(h.fetch).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it('pinned edits/GIF/Codex JSON never consult the store', async () => {
+    const store = cooldown()
+    await gateway({ cooldown: store }).edit('multipart', ['data:image/png;base64,QUJD'])
+    await custom({ cooldown: store }).generate('json')
+    h.fetch.mockResolvedValueOnce(ok({ output_format: 'gif' }))
+    await oauth({ cooldown: store, enableGif: true }).generate('animated', { gif: {} })
+    expect(store.probe).not.toHaveBeenCalled()
+    expect(store.succeeded).not.toHaveBeenCalled()
+  })
+
+  it.each([undefined, 'different'])(
+    'never resends a 401 on unverified refresh account %s',
+    async (accountId) => {
+      h.refresh.mockResolvedValueOnce({ ...session('refresh-fixture'), accountId })
+      h.fetch.mockResolvedValueOnce(new Response(null, { status: 401 }))
+      await expect(oauth().generate('refresh')).rejects.toMatchObject({ retryBlocked: true })
+      expect(h.fetch).toHaveBeenCalledOnce()
+    }
+  )
+
+  it('never changes the approved model for edits, or resends after 503', async () => {
+    const client = gateway()
+    h.fetch.mockResolvedValue(
+      Response.json({ error: { code: 'unsupported_model', param: 'model' } }, { status: 400 })
+    )
+    await expect(client.edit('edit', ['data:image/png;base64,QUJD'])).rejects.toMatchObject({
+      retryBlocked: true
+    })
+    expect(h.fetch).toHaveBeenCalledOnce()
+    h.fetch.mockReset().mockResolvedValue(new Response('', { status: 503 }))
+    await expect(gateway().generate('server')).rejects.toMatchObject({ retryBlocked: true })
+    expect(h.fetch).toHaveBeenCalledOnce()
+  })
+
+  it('does not model-fallback after a late MAIN authorization revocation', async () => {
+    let live = true
+    const assertLive = () => {
+      if (!live) throw new Error('revoked')
+    }
+    h.fetch.mockImplementation(async () => {
+      live = false
+      return Response.json({ error: { code: 'model_not_found', param: 'model' } }, { status: 404 })
+    })
+    await expect(gateway().generate('revocation', { assertLive })).rejects.toThrow('revoked')
+    expect(h.fetch).toHaveBeenCalledOnce()
+  })
+
+  it('model-fallback is not part of Codex JSON or OAuth protocol', async () => {
+    h.fetch.mockResolvedValue(
+      Response.json({ error: { code: 'model_not_found', param: 'model' } }, { status: 404 })
+    )
+    await expect(oauth({ cooldown: cooldown() }).generate('codex-json')).rejects.toMatchObject({
+      retryBlocked: true
+    })
+    expect(h.fetch).toHaveBeenCalledOnce()
+  })
+
   it('posts generation to the pinned OAuth backend with fixed model/auto options and normal attachments', async () => {
     const result = await oauth().generate('  a frog  ', { transparentBackground: true })
     expect(h.fetch).toHaveBeenCalledOnce()

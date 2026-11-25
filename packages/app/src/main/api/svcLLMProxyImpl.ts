@@ -11,6 +11,10 @@ import {
 } from './agentThreadGoalDrive'
 import { getBuildEnv } from '../config/buildEnv'
 import { join } from 'node:path'
+import {
+  resolveRemoteChatServer,
+  serializeRemoteChatStreamDestination
+} from '@shared/llm/remoteChatDestination'
 import type {
   AgentThreadTriggerListScope,
   AgentThreadTriggerView
@@ -31,7 +35,7 @@ import type {
 import { assertTeamRequestActive, getTeamEndStore } from './teamEndStore'
 import { runWithApprovalContinuationCheck } from '../magicAgentPlatform2/approvalContinuationGate'
 import type { TeamMessageSource } from './agentTeamMessageTools'
-import type { LLMTeamIdentity } from '@shared/api/svcLLMProxy'
+import type { LLMTeamIdentity, LLMGenerateThreadImageReq } from '@shared/api/svcLLMProxy'
 import {
   registerManagedTextFirstRunService,
   type ManagedTextFirstRunExecution,
@@ -92,6 +96,11 @@ import type {
 import { extractSkillRuntimeAllowedToolNames } from './skillRuntimeToolPolicy'
 import { captureAgentHtmlScope, setAgentHtmlScope } from './agentThreadHtmlScope'
 import { authorizeAgentThreadScope } from './agentThreadScope'
+import {
+  captureExplicitImageRequest,
+  executeExplicitImage,
+  imagePaneKey
+} from './explicitThreadImageAction'
 import type {
   ResolveAgentArchiveQueryReq,
   MutateAgentThreadNoteReq
@@ -2423,10 +2432,40 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     req: AgentThreadInteractionScope,
     invocation?: ServiceInvocationContext
   ) => managedFirstRunPaneRevision(req, invocation)
+  // Mirror only the accepted lifecycle identity, never its managed execution authority.
+  private readonly imagePanes = new Map<
+    number,
+    {
+      token: string
+      key: string
+      lease: NonNullable<ReturnType<typeof agentThreadInteractions.createScoped>>
+    }
+  >()
   setManagedFirstRunPaneScope = async (
     req: ManagedFirstRunPaneScopeReq,
     invocation?: ServiceInvocationContext
-  ) => setManagedFirstRunPaneScope(req, invocation)
+  ) => {
+    const result = setManagedFirstRunPaneScope(req, invocation)
+    const sender = invocation!.senderId!
+    const previous = this.imagePanes.get(sender)
+    if (previous && previous.token === result.documentToken) return result
+    previous?.lease.dispose()
+    if (result.documentToken) {
+      const lease = agentThreadInteractions.createScoped(req, invocation!)
+      if (lease) {
+        const entry = { token: result.documentToken, key: imagePaneKey(req), lease }
+        this.imagePanes.set(sender, entry)
+        lease.signal.addEventListener(
+          'abort',
+          () => {
+            if (this.imagePanes.get(sender) === entry) this.imagePanes.delete(sender)
+          },
+          { once: true }
+        )
+      }
+    }
+    return result
+  }
   agentSkillScopeRevision = async (
     req: AgentThreadInteractionScope,
     invocation?: ServiceInvocationContext
@@ -2546,6 +2585,19 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       blob: new Blob([bytes.buffer], { type: downloaded.contentType }),
       finalUrl: downloaded.finalUrl
     }
+  }
+
+  private createExplicitThreadImageGenerator(req: LLMChatReq) {
+    for (const extension of mainHostExtensionApiV1.llmProxy) {
+      if (!extension.createExplicitThreadImageGenerator) continue
+      const generator = extension.createExplicitThreadImageGenerator(req, {
+        config: getConfig(),
+        fetchImpl: (input, init) => this.getFetchImpl()(input, init),
+        rawProfileId: req.profileId
+      })
+      if (generator) return generator
+    }
+    return undefined
   }
 
   private createThreadImageGenerator(req: LLMChatReq) {
@@ -4768,7 +4820,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     assertTeamRequestActive(req)
     // The turn's End checks, built from the request as it entered; requests without teamMember get none.
     const teamChecks = createMemberTeamChecks(req)
-    const { threadImageReview, threadImageHistory, ...chatRequest } = req
+    const { threadImageReview, threadImageHistory, expectedStreamDestination, ...chatRequest } = req
     req = ensureCorrelationId(chatRequest)
     // A member-message delivery: MAIN records its start (or refuses it) before any other set-up.
     req = this.teamMessageQueue.admitDelivery(req, invocation)
@@ -4975,41 +5027,39 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       })
     }
 
+    const assertStreamDestination = (actual: string): void => {
+      if (expectedStreamDestination !== undefined && expectedStreamDestination !== actual) {
+        throw new Error('Chat settings changed before sending. Please try again.')
+      }
+    }
+
     let cleanupRemoteStream: (() => void) | undefined
-    const remoteStream = async (): Promise<void> => {
-      const remoteConfig = getConfig().remote_llm_server_config
+    const remoteStream = async (
+      remoteConfig: Config['remote_llm_server_config']
+    ): Promise<void> => {
       const origin = remoteConfig?.server_origin?.trim()
       const accessToken = remoteConfig?.access_token?.trim()
       if (!origin || !accessToken) {
         throw new Error('Remote LLM streaming is enabled but the remote server is not configured.')
       }
 
-      let endpointOrigin: string
-      let trustedRemoteOrigin: string
+      let server: ReturnType<typeof resolveRemoteChatServer>
       try {
-        const parsedOrigin = new URL(origin)
-        if (
-          !['http:', 'https:'].includes(parsedOrigin.protocol) ||
-          parsedOrigin.username ||
-          parsedOrigin.password ||
-          parsedOrigin.hash
-        ) {
-          throw new Error('only HTTP(S) origins without credentials or fragments are allowed')
-        }
-        // Access tokens are sent in the request headers below. Keep HTTP for
-        // loopback/private LAN deployments, but require TLS before sending a
-        // token to a public host so a misconfigured remote origin cannot leak
-        // credentials over the network.
-        if (
-          parsedOrigin.protocol === 'http:' &&
-          !isPrivateOrLocalRemoteFetchHost(parsedOrigin.hostname)
-        ) {
+        server = resolveRemoteChatServer(origin)
+        // Keep HTTP for loopback/private LAN deployments; never send tokens to a public host without TLS.
+        if (server.protocol === 'http:' && !isPrivateOrLocalRemoteFetchHost(server.hostname)) {
           throw new Error('non-local remote origins must use HTTPS')
         }
-        endpointOrigin = parsedOrigin.toString()
-        trustedRemoteOrigin = parsedOrigin.origin
       } catch {
         throw new Error('Remote LLM streaming server origin is invalid.')
+      }
+      const { endpointBase, origin: trustedRemoteOrigin } = server
+      if (expectedStreamDestination !== undefined) {
+        assertStreamDestination(
+          createHash('sha256')
+            .update(serializeRemoteChatStreamDestination(endpointBase, accessToken))
+            .digest('hex')
+        )
       }
 
       let activeReader: ReadableStreamDefaultReader<Uint8Array> | undefined
@@ -5114,7 +5164,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       let responseBodyText = ''
       for (const path of REMOTE_STREAM_ENDPOINTS) {
         response = await runWithRemoteAbort(() => {
-          const pendingResponse = this.getFetchImpl()(new URL(path, endpointOrigin).toString(), {
+          const pendingResponse = this.getFetchImpl()(`${endpointBase}${path}`, {
             method: 'POST',
             // Never follow an upstream redirect: it could move the bearer and
             // proxy-secret headers to an origin outside the configured trust
@@ -5539,12 +5589,17 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         req = { ...req, structuredOutput: normalizeLLMStructuredOutput(req.structuredOutput) }
         structuredOutput = req.structuredOutput
       }
-      if (getConfig().use_remote_llm) {
+      // Renderer preflight and persisted continuation ownership use its config snapshot.
+      // Compare it to the snapshot actually used for this dispatch. Neither the IPC
+      // digest nor the account credential belongs in the forwarded request body.
+      const streamConfig = getConfig()
+      if (streamConfig.use_remote_llm) {
         if (threadImageReview !== undefined)
           throw new Error('远程会话不能读取本地历史图片；请把图片作为本轮附件。')
-        await remoteStream()
+        await remoteStream(streamConfig.remote_llm_server_config)
         return
       }
+      assertStreamDestination('local')
 
       // Keep local workspace tools out of the remote transport. The remote
       // server has its own policy and must not receive this renderer-scoped
@@ -5802,6 +5857,54 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     return onConfigCommitted(listener)
   }
 
+  generateThreadImage = async (
+    req: LLMGenerateThreadImageReq,
+    invocation?: ServiceInvocationContext
+  ): Promise<LLMChatResp> => {
+    req = captureExplicitImageRequest(req)
+    const { scope } = req
+    const sender = authorizeAgentThreadScope(scope, invocation, 'generateThreadImage')
+    const pane = this.imagePanes.get(sender)
+    if (!pane || pane.key !== imagePaneKey(scope))
+      throw new ServiceError('Image action is outside the active conversation.', {
+        code: 'FORBIDDEN'
+      })
+    const abort = this.createConversationAbortContext(
+      scope.conversationId,
+      pane.lease.signal,
+      req.cancellationId,
+      { invocation, scope }
+    )
+    const signal = abort.signal!
+    try {
+      const assertPane = () => {
+        signal.throwIfAborted()
+        pane.lease.assertLive()
+        authorizeAgentThreadScope(scope, invocation, 'generateThreadImage')
+        if (this.imagePanes.get(sender) !== pane || getConfig().use_remote_llm)
+          throw Error('Local image action is no longer active.')
+      }
+      assertPane()
+      const generator = this.createExplicitThreadImageGenerator({
+        messages: [],
+        profileId: req.profileId,
+        conversationId: scope.conversationId,
+        route: scope.route
+      })
+      if (!generator)
+        throw new ServiceError('Selected profile has no supported image service.', {
+          code: 'UNSUPPORTED'
+        })
+      const assertLive = () => {
+        assertPane()
+        generator.assertCurrent()
+      }
+      return await executeExplicitImage(req, generator, signal, assertLive)
+    } finally {
+      abort.cleanup()
+    }
+  }
+
   listProfiles = async (req: LLMListProfilesReq): Promise<LLMListProfilesResp> => {
     const config = structuredClone(getConfig())
     if (req.comparisonRouting === 'configured' && config.use_remote_llm) {
@@ -5969,6 +6072,8 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     if (
       !owner ||
       owner.controller.signal.aborted ||
+      (owner.invocation?.methodName === 'svcLLMProxy.generateThreadImage' &&
+        req.cancellationId !== owner.cancellationId) ||
       (req.cancellationId !== undefined && req.cancellationId !== owner.cancellationId)
     ) {
       return { cancelled: jobsCancelled }

@@ -11,6 +11,11 @@ import React, {
 } from 'react'
 import {
   Box,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   TextField,
   Typography,
   IconButton,
@@ -39,7 +44,8 @@ import {
   ViewInAr as Model3DIcon,
   InsertDriveFile as FileIcon,
   LightbulbOutlined as SkillIcon,
-  SlideshowOutlined as PowerPointFileIcon
+  SlideshowOutlined as PowerPointFileIcon,
+  ImageOutlined as ImageActionIcon
 } from '@mui/icons-material'
 import { useTranslation } from 'react-i18next'
 import { ChatAttachment } from '../../QuickAppPage/QAppExecutePanel/qAppExecuteInputs/api/LLM'
@@ -92,6 +98,12 @@ interface ChatComposerProps {
   inputValue: string
   onInputChange: (value: string) => void
   onSend: () => void
+  imageAction?: {
+    key: string
+    services: { id: string; number: number }[]
+    referenceLimit: number
+    run: (profileId: string, prompt: string, referenceCount?: number) => Promise<void>
+  }
   onUploadFile: () => void
   pendingAttachments: ChatAttachment[]
   uploadProgress: { [key: number]: number }
@@ -137,6 +149,54 @@ interface ChatComposerProps {
   layout?: 'page' | 'column'
   /** The Agent thread column: no add menu or attachment button, the owner's own placeholder. */
   workbench?: boolean
+}
+
+function ThreadImageAction({ action, prompt }: {
+  action: NonNullable<ChatComposerProps['imageAction']>
+  prompt: string
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const [service, setService] = useState('')
+  const [count, setCount] = useState(1)
+  const selected = action.services.length === 1 ? action.services[0].id : service
+  const canSubmit = action.services.some((item) => item.id === selected) && !!prompt.trim() && prompt.trim().length <= 16000
+  const submit = (edit: boolean) => {
+    if (!canSubmit || (edit && (!count || count > action.referenceLimit))) return
+    setOpen(false)
+    void action.run(selected, prompt.trim(), edit ? count : undefined)
+  }
+  return <>
+    <IconButton size="small" aria-label={t('chat.thread_image_action')} title={t('chat.thread_image_action')}
+      onClick={() => { setService(''); setCount(1); setOpen(true) }}>
+      <ImageActionIcon fontSize="small" />
+    </IconButton>
+    <Dialog open={open} onClose={() => setOpen(false)} aria-label={t('chat.thread_image_action')}>
+      <DialogTitle>{t('chat.thread_image_action')}</DialogTitle>
+      <DialogContent>
+        <Typography>{prompt.trim() || t('chat.thread_image_prompt')}</Typography>
+        <Typography variant="body2">{t('chat.thread_image_hint')}</Typography>
+        {action.services.length > 1 && <label>{t('chat.thread_image_service')}{' '}
+          <select value={service} onChange={(event) => setService(event.target.value)}>
+            <option value="">—</option>
+            {action.services.map((item) => <option key={item.id} value={item.id}>
+              {t('chat.thread_image_service')} #{item.number}
+            </option>)}
+          </select>
+        </label>}
+        {action.referenceLimit > 0 && <label>{t('chat.thread_image_recent_count')}{' '}
+          <select value={count} onChange={(event) => setCount(Number(event.target.value))}>
+            {Array.from({ length: action.referenceLimit }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
+          </select>
+        </label>}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => setOpen(false)}>{t('chat.cancel')}</Button>
+        <Button disabled={!canSubmit || action.referenceLimit < 1} onClick={() => submit(true)}>{t('chat.thread_image_edit')}</Button>
+        <Button disabled={!canSubmit} onClick={() => submit(false)}>{t('chat.thread_image_generate')}</Button>
+      </DialogActions>
+    </Dialog>
+  </>
 }
 
 const NO_SUGGESTION_COMMANDS: readonly ComposerCommand[] = []
@@ -581,6 +641,7 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
   inputValue,
   onInputChange,
   onSend,
+  imageAction,
   onUploadFile,
   pendingAttachments,
   uploadProgress,
@@ -1388,6 +1449,9 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
       </Box>
     ) : null
 
+  const imageActionButton = imageAction && active && !disabled && !conversationBusy ? (
+    <ThreadImageAction key={imageAction.key} action={imageAction} prompt={localInputValue} />
+  ) : null
   const addMenuOpen = active && Boolean(addMenuAnchorEl)
   const addMenu = (
     <Menu
@@ -1647,6 +1711,7 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
               '&[data-active="true"], &:has(textarea:focus)': { borderColor: columnTokens.accent }
             }}
           >
+            {imageActionButton}
             {workbench ? null : (
               <>
                 <IconButton
@@ -2033,6 +2098,7 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
               data-testid="chat-composer-left-controls"
               sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}
             >
+              {imageActionButton}
               <IconButton
                 data-testid="chat-composer-add-menu-button"
                 onClick={(event) => setAddMenuAnchorEl(event.currentTarget)}

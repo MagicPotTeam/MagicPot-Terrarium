@@ -63,7 +63,10 @@ import { useRuntimeMcpStatus } from '@renderer/hooks/useRuntimeMcpStatus'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { api } from '@renderer/utils/windowUtils'
 import { purgeReportBundlesOfDeletedConversation } from './reportBundlePurge'
-import { resolveAvailableChatProfileId } from '@renderer/utils/llmProfileUtils'
+import {
+  isImageOnlyChatSelection,
+  resolveAvailableChatProfileId
+} from '@renderer/utils/llmProfileUtils'
 import { DccBridgeTarget, isSupportedDccBridgeModelSourceFormat } from '@shared/api/svcDccBridge'
 import {
   cliFromProfile,
@@ -79,12 +82,14 @@ import {
   resolveProfileProvider
 } from '@shared/llm'
 import { DEFAULT_CHAT_IMAGE_COUNT_LIMIT } from '@shared/llm/chatImageCountLimit'
+import { isImageOnlyChatProfile } from '@shared/llm/imageOnlyChatModel'
 import { isThreadImageReviewPrompt } from '@shared/llm/threadImageReviewIntent'
 import {
   collectThreadImageHistory,
   selectMessagesForImageHistoryPolicy
 } from '@shared/llm/imageHistory'
 import { shouldUseOpenAIImageGeneration } from '@shared/llm/openaiResponses'
+import { resolveExplicitCodexImageCapability } from '@shared/extensions/codexImageProfile'
 import type { AgentRouteLike } from '@shared/agent'
 import type { ProjectTraceEventStatus } from '@shared/projectTrace'
 import { startScopedChatPageRun } from '@shared/chatPageRunLifecycle'
@@ -130,7 +135,11 @@ import {
   type InlineAttachmentReplacement,
   type InlineAttachmentsImported
 } from './chatInlineAttachmentGuard'
-import { importQueuedImages, serializeDraftAttachments } from './chatDraftAttachments'
+import {
+  exceedsRefusedDraftAttachmentLimit,
+  importQueuedImages,
+  serializeDraftAttachments
+} from './chatDraftAttachments'
 import {
   isBenignSaveSupersede,
   isPermanentSaveConflict,
@@ -209,7 +218,10 @@ import {
   requestChatCompletionStream,
   isInvalidSessionContinuationError,
   isIncompleteChatStreamError,
-  resolveChatRequestRouteFingerprint,
+  matchesChatContinuationRoute,
+  resolveLocalChatRouteFingerprint,
+  resolveRemoteChatContinuationFingerprint,
+  resolveRemoteChatStreamDestination,
   resolveChatPageRequestExecutionImagePolicy,
   resolveAttachmentBatchCapability,
   supportsStreamingChatCompletion,
@@ -440,6 +452,7 @@ import ChatQueueStrip, { type ChatQueueStripItem } from './components/ChatQueueS
 import {
   adoptStoredQueuedAttachments,
   isUnavailableQueuedAttachment,
+  markQueuedAttachmentUnavailable,
   restoreQueuedSends,
   serializeQueuedSends,
   type QueuedSendStoredAttachments
@@ -571,6 +584,8 @@ type SendMessageOverrides = {
   onComposerSubmissionAccepted?: () => void
   /** Guard for one in-memory queued composer item; never an IPC or delivery token. */
   isQueuedComposerCurrent?: () => boolean
+  /** The initial send of a new conversation was refused before any chat model was called. */
+  onNoChatModel?: () => void
   /** The image or report preflight refused this send before its text was given up. */
   onPreflightRefused?: () => void
   onQueuedComposerAccepted?: () => void
@@ -1326,6 +1341,15 @@ const ChatPage: React.FC<ChatPageProps> = ({
   /** The scope whose sessions are loaded in sessionsRef; null while a load is running. */
   const sessionsLoadedScopeRef = useRef<string | null>(null)
   const [sessionLoadError, setSessionLoadError] = useState<string | null>(null)
+  const imageRequestRef = useRef<{ conversationId: string; cancellationId: string } | null>(null)
+  const [explicitImageBusy, setExplicitImageBusy] = useState(false)
+  const cancelImageRequest = useCallback(() => {
+    const request = imageRequestRef.current
+    if (!request) return
+    imageRequestRef.current = null
+    setExplicitImageBusy(false)
+    void api().svcLLMProxy.cancelConversation(request).catch(() => undefined)
+  }, [])
   const [sessionSaveError, setSessionSaveError] = useState<string | null>(null)
   const storageScopeRef = useRef(storageScope)
   const committedRunScopeRef = useRef(storageScope)
@@ -1977,6 +2001,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     }
   })
   const currentSessionIdRef = useRef<string | null>(currentSessionId)
+  currentSessionIdRef.current = currentSessionId
   // Synchronously invalidates captured cross-conversation UI actions on A→B→A,
   // even if React batches both session selections into a single render.
   const sessionSelectionEpochRef = useRef(0)
@@ -3354,7 +3379,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
   // Retain unconfirmed composer snapshots only in this mounted instance; they are not a durable backup.
   // Keep them separately from sessions so generic autosave never persists transient Blob URLs.
   const transientDraftsRef = useRef(
-    new Map<string, { updatedAt: number; draft?: ChatSessionDraft }>()
+    new Map<string, { updatedAt: number; draft?: ChatSessionDraft; recoveringInitialSend?: true }>()
   )
   const draftScopeOwnerRef = useRef(storageScope)
   if (draftScopeOwnerRef.current !== storageScope) {
@@ -3441,7 +3466,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
   )
 
   const persistDraftSnapshot = useCallback(
-    async (sessionId: string | null, snapshot?: ChatSessionDraft) => {
+    async (sessionId: string | null, snapshot?: ChatSessionDraft, recoverInitialSend = false) => {
       if (!sessionId) {
         return
       }
@@ -3487,14 +3512,35 @@ const ChatPage: React.FC<ChatPageProps> = ({
       // A clear marker fences older in-flight serialization by identity, not wall-clock order.
       if (currentTransientDraft?.draft && currentTransientDraft.updatedAt > transientUpdatedAt)
         return
+      // A blur, switch or edit can supersede the first recovery save while a blob is being
+      // read. Keep this policy only until the affected draft is stored or explicitly cleared.
+      const recoveringInitialSend =
+        containsTransientAttachment &&
+        (recoverInitialSend || currentTransientDraft?.recoveringInitialSend === true)
+      const draftEditCount = composerDraftEditCountRef.current.get(sessionId)
       transientDraftsRef.current.set(transientKey, {
         updatedAt: transientUpdatedAt,
-        draft: cloneChatSessionDraft(normalizedSnapshot)
+        draft: cloneChatSessionDraft(normalizedSnapshot),
+        ...(recoveringInitialSend ? { recoveringInitialSend: true } : {})
       })
       const expectedTransientDraft = transientDraftsRef.current.get(transientKey)
-      // Keep the last recoverable backup until every transient attachment has been serialized.
-      // A blob URL is only useful inside this renderer and must not replace durable draft data.
-      if (!containsTransientAttachment) {
+      if (recoveringInitialSend && normalizedSnapshot) {
+        // The merged refusal is newer than any earlier composer-only backup. Preserve its text
+        // and its durable attachments before awaiting reads; a blob itself cannot survive close.
+        writeSessionDraftBackup(
+          sessionId,
+          draftUpdatedAt,
+          {
+            ...normalizedSnapshot,
+            pendingAttachments: normalizedSnapshot.pendingAttachments.map((attachment) =>
+              attachment.url.startsWith('blob:')
+                ? markQueuedAttachmentUnavailable(attachment)
+                : attachment
+            )
+          },
+          storageScope
+        )
+      } else if (!containsTransientAttachment) {
         writeSessionDraftBackup(
           sessionId,
           normalizedSnapshot?.updatedAt ?? Date.now(),
@@ -3502,8 +3548,17 @@ const ChatPage: React.FC<ChatPageProps> = ({
           storageScope
         )
       }
+      let attachmentUnavailable = false
       const serializedAttachments = normalizedSnapshot
-        ? await serializeDraftAttachments(normalizedSnapshot.pendingAttachments)
+        ? await serializeDraftAttachments(
+            normalizedSnapshot.pendingAttachments,
+            recoveringInitialSend
+              ? (attachment) => {
+                  attachmentUnavailable = true
+                  return markQueuedAttachmentUnavailable(attachment)
+                }
+              : undefined
+          )
         : []
       if (
         normalizedSnapshot &&
@@ -3531,7 +3586,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
         (isMountedRef.current && sessionLoadEpochRef.current !== draftScopeEpoch) ||
         transientDraftsRef.current.get(transientKey) !== expectedTransientDraft ||
         hasSessionDeleteTombstone(sessionId, storageScope) ||
-        deletedSessionKeysRef.current.has(getSessionStorageKey(storageScope, sessionId)) ||
+        deletedSessionKeysRef.current.has(transientKey) ||
+        (recoveringInitialSend && composerDraftEditCountRef.current.get(sessionId) !== draftEditCount) ||
         isStaleCurrentComposerSnapshot(draftUpdatedAt)
       ) {
         return
@@ -3543,6 +3599,24 @@ const ChatPage: React.FC<ChatPageProps> = ({
         persistedDraft,
         storageScope
       )
+      if (
+        containsTransientAttachment &&
+        isMountedRef.current &&
+        currentSessionIdRef.current === sessionId &&
+        composerDraftSessionIdRef.current === sessionId &&
+        composerDraftEditCountRef.current.get(sessionId) === draftEditCount &&
+        (recoveringInitialSend ||
+          (serializedAttachments.every((attachment) => !attachment.url.startsWith('blob:')) &&
+            areChatComposerDraftsEqual(normalizedSnapshot, buildCurrentDraftSnapshot(draftUpdatedAt))))
+      ) {
+        // Adopt the exact saved projection before a refusal or blur reads the live refs.
+        // An already serialized blob must not replace its usable backup with a placeholder
+        // while React is still waiting to hydrate the saved draft.
+        applyDraftToComposerState(persistedDraft, sessionId)
+      }
+      if (attachmentUnavailable && isMountedRef.current && currentSessionIdRef.current === sessionId) {
+        notifyWarningRef.current(t('chat.draft_attachment_save_failed'))
+      }
 
       let completedTransientDraft = expectedTransientDraft
       if (completedTransientDraft) {
@@ -3624,6 +3698,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
       }
     },
     [
+      applyDraftToComposerState,
+      buildCurrentDraftSnapshot,
       clearDirtySessionSnapshotIfCurrent,
       getSessionStorageKey,
       persistSessionWithBaseline,
@@ -4097,7 +4173,43 @@ const ChatPage: React.FC<ChatPageProps> = ({
     }
   }, [reasoningEffortByProfileId, reasoningEffortStorageKey])
   // ==================== Hooks ====================
-  const { availableProfiles } = useChatProfiles(config, isReady, active)
+  const { availableProfiles, remoteProfiles, imageOnlyBaseProfileIds } = useChatProfiles(
+    config,
+    isReady,
+    active
+  )
+  // Match the order in which the local request builder resolves explicitly named models.
+  // In remote mode the destination's catalog is the only authority for that ID.
+  const knownChatProfiles = useMemo(
+    () =>
+      config.use_remote_llm
+        ? remoteProfiles
+        : [...config.llm_config.api_profiles, ...(config.plugin_config?.api_profiles ?? [])],
+    [
+      config.use_remote_llm,
+      config.llm_config.api_profiles,
+      config.plugin_config?.api_profiles,
+      remoteProfiles
+    ]
+  )
+  const chatProfilesUnavailableForRestore =
+    !isReady || (config.use_remote_llm && remoteProfiles.length === 0 && availableProfiles.length === 0)
+  const isImageOnlySelection = useCallback(
+    (profileId: string | null | undefined) =>
+      isImageOnlyChatSelection(
+        profileId,
+        availableProfiles,
+        knownChatProfiles,
+        config.use_remote_llm,
+        imageOnlyBaseProfileIds
+      ),
+    [availableProfiles, config.use_remote_llm, imageOnlyBaseProfileIds, knownChatProfiles]
+  )
+  // An image-only configuration can still have conversations and unsent drafts. Keep
+  // the composer available without admitting an image backend to ordinary chat.
+  const hasLocalImageOnlyProfiles =
+    !config.use_remote_llm &&
+    (Boolean(imageOnlyBaseProfileIds?.size) || knownChatProfiles.some(isImageOnlyChatProfile))
   const persistedCustomSkills = useMemo(() => config?.llm_config?.customSkills || [], [config])
   const customSkills = useMemo(
     () =>
@@ -4151,35 +4263,57 @@ const ChatPage: React.FC<ChatPageProps> = ({
       resolveAvailableChatProfileId(
         availableProfiles,
         profileId,
-        config?.use_remote_llm ? [] : config?.llm_config?.api_profiles
+        knownChatProfiles,
+        config.use_remote_llm,
+        imageOnlyBaseProfileIds
       ),
-    [availableProfiles, config?.use_remote_llm, config?.llm_config?.api_profiles]
+    [availableProfiles, config.use_remote_llm, imageOnlyBaseProfileIds, knownChatProfiles]
   )
   const qappPromptSettings = useMemo(() => getQAppPromptSettings(config), [config])
-  const resolveConfiguredProfileIdForSkill = useCallback(
-    (skillId: string | null | undefined): string | null => {
+  const resolveLegacyTeamProfileId = useCallback(
+    (profileId: string | null) =>
+      isImageOnlySelection(profileId) ? resolveAvailableProfileId(profileId) : profileId,
+    [isImageOnlySelection, resolveAvailableProfileId]
+  )
+  const getConfiguredProfileIdForSkill = useCallback(
+    (skillId: string | null | undefined): string | null | undefined => {
       switch (skillId) {
         case BUILT_IN_IMAGE_INTERROGATION_SKILL_ID:
-          return resolveAvailableProfileId(qappPromptSettings.imageInterrogationProfileId)
+          return qappPromptSettings.imageInterrogationProfileId
         case BUILT_IN_PROMPT_TRANSLATION_SKILL_ID:
-          return resolveAvailableProfileId(qappPromptSettings.promptTranslationProfileId)
+          return qappPromptSettings.promptTranslationProfileId
         default:
           return null
       }
     },
-    [
-      qappPromptSettings.imageInterrogationProfileId,
-      qappPromptSettings.promptTranslationProfileId,
-      resolveAvailableProfileId
-    ]
+    [qappPromptSettings.imageInterrogationProfileId, qappPromptSettings.promptTranslationProfileId]
+  )
+  const getImageOnlySkillDefault = useCallback(
+    (skillId: string | null | undefined): string | null => {
+      const configuredId = getConfiguredProfileIdForSkill(skillId)
+      return configuredId && isImageOnlySelection(configuredId) ? configuredId : null
+    },
+    [getConfiguredProfileIdForSkill, isImageOnlySelection]
+  )
+  const resolveConfiguredProfileIdForSkill = useCallback(
+    (skillId: string | null | undefined): string | null => {
+      const configuredId = getConfiguredProfileIdForSkill(skillId)
+      return configuredId === null ? null : resolveAvailableProfileId(configuredId)
+    },
+    [getConfiguredProfileIdForSkill, resolveAvailableProfileId]
   )
   const resolveProfileIdForSkill = useCallback(
     (
       skillId: string | null | undefined,
       profileId: string | null | undefined,
       options?: { preferConfiguredProfile?: boolean }
-    ): string | null =>
-      resolveTaggingSkillProfileId({
+    ): string | null => {
+      const imageOnlyDefault = getImageOnlySkillDefault(skillId)
+      if (imageOnlyDefault && (!profileId || options?.preferConfiguredProfile)) {
+        // Null after this lookup means no qualified chat fallback, not an unset preference.
+        return resolveAvailableProfileId(imageOnlyDefault)
+      }
+      return resolveTaggingSkillProfileId({
         skillId,
         currentProfileId: normalizeProfileIdForSkill(
           customSkills,
@@ -4188,8 +4322,52 @@ const ChatPage: React.FC<ChatPageProps> = ({
         ),
         configuredProfileId: resolveConfiguredProfileIdForSkill(skillId),
         preferConfiguredProfile: options?.preferConfiguredProfile
-      }),
-    [customSkills, resolveAvailableProfileId, resolveConfiguredProfileIdForSkill]
+      })
+    },
+    [
+      customSkills,
+      getImageOnlySkillDefault,
+      resolveAvailableProfileId,
+      resolveConfiguredProfileIdForSkill
+    ]
+  )
+  const resolveRestoredSessionProfile = useCallback(
+    (sessionProfileId: string | undefined, skillId: string | null) => {
+      if (chatProfilesUnavailableForRestore) {
+        // An opaque ID cannot be classified before this destination's catalog arrives.
+        // Keep the pane preference, but don't copy an unverified default into the conversation.
+        return {
+          profileId: sessionProfileId || selectedProfileId,
+          storedProfileId: sessionProfileId || null,
+          previousImageSelection: false,
+          resetContinuation: false
+        }
+      }
+      const savedProfileId =
+        sessionProfileId || (isImageOnlySelection(selectedProfileId) ? selectedProfileId : null)
+      const oldImageProfileId = savedProfileId
+        ? isImageOnlySelection(savedProfileId)
+          ? savedProfileId
+          : null
+        : getImageOnlySkillDefault(skillId)
+      const profileId = oldImageProfileId
+        ? resolveAvailableProfileId(oldImageProfileId)
+        : resolveProfileIdForSkill(skillId, savedProfileId)
+      return {
+        profileId,
+        storedProfileId: oldImageProfileId ? (profileId ?? savedProfileId) : profileId,
+        previousImageSelection: Boolean(oldImageProfileId),
+        resetContinuation: Boolean(oldImageProfileId && profileId)
+      }
+    },
+    [
+      chatProfilesUnavailableForRestore,
+      getImageOnlySkillDefault,
+      isImageOnlySelection,
+      resolveAvailableProfileId,
+      resolveProfileIdForSkill,
+      selectedProfileId
+    ]
   )
   const resolveAvailableSkillId = useCallback(
     (skillId: string | null | undefined): string | null =>
@@ -5196,17 +5374,27 @@ const ChatPage: React.FC<ChatPageProps> = ({
   const imagePreview = useImagePreview(aiImageList, active)
   const speechRecognition = useSpeechRecognition(setInputValue, t, active)
 
-  // A team member's selection is derived by the selection sync effect from its own choice or the lead's
-  // model, and null means "unavailable" (its sends fail closed). Never replace it with another profile:
-  // that would show a model the member will not use and ping-pong with the sync effect forever.
+  // Session sync owns member selections and legacy image-only selections (including skill
+  // defaults). In those cases null means "unavailable", not "pick the first item".
   const currentIsTeamMember = Boolean(currentSession?.teamLeadId)
+  const hasLegacyImageSelection =
+    isImageOnlySelection(currentSession?.profileId ?? selectedProfileId) ||
+    (!currentSession?.profileId &&
+      Boolean(getImageOnlySkillDefault(currentSession ? currentSession.skillId : selectedSkillId)))
+  const keepComposerForImageSetup = hasLocalImageOnlyProfiles || hasLegacyImageSelection
   useEffect(() => {
-    if (currentIsTeamMember) return
+    if (currentIsTeamMember || hasLegacyImageSelection || chatProfilesUnavailableForRestore) return
     const normalizedProfileId = resolveAvailableProfileId(selectedProfileId)
     if (normalizedProfileId !== selectedProfileId) {
       setSelectedProfileId(normalizedProfileId)
     }
-  }, [currentIsTeamMember, resolveAvailableProfileId, selectedProfileId])
+  }, [
+    currentIsTeamMember,
+    hasLegacyImageSelection,
+    chatProfilesUnavailableForRestore,
+    resolveAvailableProfileId,
+    selectedProfileId
+  ])
 
   useEffect(() => {
     const normalizedSkillId = resolveAvailableSkillId(selectedSkillId)
@@ -5648,7 +5836,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
         try {
           const effective = resolveTeamRequestSettings(session, lead)
           const skillSelection = normalizeRestoredSkillSelection(customSkills, effective.skillId)
-          if (selectedProfileId !== effective.profileId) setSelectedProfileId(effective.profileId)
+          const effectiveProfileId = resolveLegacyTeamProfileId(effective.profileId)
+          if (selectedProfileId !== effectiveProfileId) setSelectedProfileId(effectiveProfileId)
           if (selectedSkillId !== skillSelection.skillId) setSelectedSkillId(skillSelection.skillId)
           if (selectedSkillCategory !== skillSelection.skillCategory)
             setSelectedSkillCategory(skillSelection.skillCategory)
@@ -5660,7 +5849,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
         return
       }
       const skillSelection = normalizeRestoredSkillSelection(customSkills, session.skillId)
-      const profileId = resolveProfileIdForSkill(skillSelection.skillId, session.profileId)
+      const { profileId, storedProfileId, previousImageSelection, resetContinuation } =
+        resolveRestoredSessionProfile(session.profileId, skillSelection.skillId)
       const isPendingSkillCategorySelection =
         !session.skillId && !selectedSkillId && selectedSkillCategory !== NO_SKILL_VALUE
 
@@ -5677,18 +5867,28 @@ const ChatPage: React.FC<ChatPageProps> = ({
         }
       }
 
-      if (
-        !isPendingSkillCategorySelection &&
-        ((session.profileId || null) !== profileId ||
-          (session.skillId || null) !== skillSelection.skillId)
-      ) {
+      // A pending skill selection doesn't own the legacy model migration. Keep the
+      // old opaque ID on the session if there was no usable fallback.
+      const updateProfile =
+        (previousImageSelection || !isPendingSkillCategorySelection) &&
+        (session.profileId || null) !== storedProfileId
+      const updateSkill =
+        !isPendingSkillCategorySelection && (session.skillId || null) !== skillSelection.skillId
+      if (updateProfile || updateSkill) {
         setSessions((prev) =>
           prev.map((s) =>
             s.id === sessionId
               ? {
                   ...s,
-                  profileId: profileId ?? undefined,
-                  skillId: skillSelection.skillId ?? undefined
+                  ...(updateProfile ? { profileId: storedProfileId ?? undefined } : {}),
+                  ...(updateSkill ? { skillId: skillSelection.skillId ?? undefined } : {}),
+                  ...(updateProfile && resetContinuation
+                    ? {
+                        sessionUrl: undefined,
+                        sessionProfileId: undefined,
+                        sessionRouteFingerprint: undefined
+                      }
+                    : {})
                 }
               : s
           )
@@ -5726,8 +5926,11 @@ const ChatPage: React.FC<ChatPageProps> = ({
       }
     }
 
+    const current = sessions.find((session) => session.id === currentSessionId)
     if (
-      !sessions.find((session) => session.id === currentSessionId)?.teamLeadId &&
+      !current?.teamLeadId &&
+      !hasLegacyImageSelection &&
+      !chatProfilesUnavailableForRestore &&
       availableProfiles.length > 0 &&
       !selectedProfileId &&
       !isAgentSkillSelected
@@ -5753,8 +5956,11 @@ const ChatPage: React.FC<ChatPageProps> = ({
     isExistingConversationProtected,
     existingConversationProtection,
     isAgentSkillSelected,
-    resolveAvailableProfileId,
+    chatProfilesUnavailableForRestore,
+    hasLegacyImageSelection,
+    resolveLegacyTeamProfileId,
     resolveProfileIdForSkill,
+    resolveRestoredSessionProfile,
     resolveConfiguredProfileIdForSkill,
     resolveAvailableSkillId,
     selectedProfileId,
@@ -5769,13 +5975,17 @@ const ChatPage: React.FC<ChatPageProps> = ({
   useEffect(() => {
     if (!sessionsLoaded || sessionLoadError || isExistingConversationProtected()) return
     const canCreateSession =
-      availableProfiles.length > 0 || config?.use_remote_llm || hasExternalAgentSkills
+      availableProfiles.length > 0 || config?.use_remote_llm || hasExternalAgentSkills || keepComposerForImageSetup
     if (sessions.length === 0 && canCreateSession) {
       try {
         setSessions((prev) => {
           if (prev.length > 0 || isExistingConversationProtected()) return prev
-          const initialProfileId =
-            resolveAvailableProfileId(selectedProfileId) || availableProfiles[0]?.id || null
+          const resolvedProfileId = resolveAvailableProfileId(selectedProfileId)
+          const initialProfileId = chatProfilesUnavailableForRestore
+            ? null
+            : isImageOnlySelection(selectedProfileId)
+              ? (resolvedProfileId ?? selectedProfileId)
+              : (resolvedProfileId ?? availableProfiles[0]?.id ?? null)
           const restoredSessionId = currentSessionIdRef.current
           const restoredDraft = resolvePreferredSessionDraft(
             restoredSessionId,
@@ -5792,7 +6002,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 })
               : createChatSession(t('chat.new_conversation'), initialProfileId)
           setActiveSessionId(newSession.id)
-          setSelectedProfileId(newSession.profileId || null)
+          if (!chatProfilesUnavailableForRestore) setSelectedProfileId(newSession.profileId || null)
           setSelectedSkillId(newSession.skillId || null)
           setSelectedSkillCategory(NO_SKILL_VALUE)
           return [newSession]
@@ -5805,8 +6015,11 @@ const ChatPage: React.FC<ChatPageProps> = ({
     availableProfiles,
     config?.use_remote_llm,
     hasExternalAgentSkills,
+    keepComposerForImageSetup,
     isExistingConversationProtected,
     existingConversationProtection,
+    isImageOnlySelection,
+    chatProfilesUnavailableForRestore,
     resolveAvailableProfileId,
     selectedProfileId,
     setSessions,
@@ -6438,7 +6651,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
 
   // ==================== Session 操作 ====================
   const activateNewSession = useCallback(
-    async (newSession: ChatSession) => {
+    async (newSession: ChatSession, hasExplicitInitialSend = false) => {
+      const creationEpoch = committedRunScopeEpochRef.current
       void flushSessionDraft(currentSessionIdRef.current)
       const skillSelection = normalizeRestoredSkillSelection(customSkills, newSession.skillId)
 
@@ -6469,7 +6683,29 @@ const ChatPage: React.FC<ChatPageProps> = ({
         }
       }
       setActiveSessionId(newSession.id)
-      await persistSessionWithBaseline(newSession, storageScope)
+      try {
+        await persistSessionWithBaseline(newSession, storageScope)
+      } catch (error) {
+        // A draft flush can replace a just-created session while its first guarded write
+        // is pending. Finish creating it from the current draft before handling the explicit
+        // send, but never retry a storage conflict, a deletion or a change of scope.
+        const latest = sessionsRef.current.find(({ id }) => id === newSession.id)
+        if (
+          !hasExplicitInitialSend ||
+          !isBenignSaveSupersede(error) ||
+          !isMountedRef.current ||
+          storageScopeRef.current !== storageScope ||
+          committedRunScopeEpochRef.current !== creationEpoch ||
+          hasSessionDeleteTombstone(newSession.id, storageScope) ||
+          !latest ||
+          latest.archived ||
+          latest.messages !== newSession.messages ||
+          !sameTeamLifecycle(newSession, latest)
+        ) {
+          throw error
+        }
+        await persistSessionWithBaseline(latest, storageScope)
+      }
       emitPreviewRefresh()
     },
     [
@@ -6492,6 +6728,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       profileId?: string | null
       skillId?: string | null
       initialMessages?: ExternalInitialChatMessage[]
+      hasExplicitInitialSend?: boolean
     }) => {
       const skillIdToUse = resolveAvailableSkillId(options?.skillId ?? selectedSkillId)
       const profileIdToUse = resolveProfileIdForSkill(
@@ -6533,7 +6770,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
               }
         )
       }
-      await activateNewSession(newSession)
+      await activateNewSession(newSession, options?.hasExplicitInitialSend)
       return newSession
     },
     [
@@ -6643,12 +6880,17 @@ const ChatPage: React.FC<ChatPageProps> = ({
       } else if (!active) {
         return
       }
+      const creationScopeEpoch = committedRunScopeEpochRef.current
+      const initialMessage = customEvent.detail?.initialMessage ?? ''
+      const initialAttachments = customEvent.detail?.initialAttachments
+      const hasExplicitInitialSend = Boolean(initialMessage.trim() || initialAttachments?.length)
       void createNewSession({
         title: customEvent.detail?.title,
         profileId: customEvent.detail?.profileId,
         skillId: customEvent.detail?.skillId,
-        initialMessages: customEvent.detail?.initialMessages
-      }).then((session) => {
+        initialMessages: customEvent.detail?.initialMessages,
+        hasExplicitInitialSend
+      }).then(async (session) => {
         window.dispatchEvent(
           new CustomEvent('chat:session-created', {
             detail: {
@@ -6659,19 +6901,90 @@ const ChatPage: React.FC<ChatPageProps> = ({
           })
         )
 
-        const initialMessage = customEvent.detail?.initialMessage?.trim()
-        const initialAttachments = customEvent.detail?.initialAttachments
-        if (!initialMessage && (!initialAttachments || initialAttachments.length === 0)) {
-          return
-        }
+        if (
+          !hasExplicitInitialSend ||
+          !isMountedRef.current ||
+          storageScopeRef.current !== storageScope ||
+          committedRunScopeEpochRef.current !== creationScopeEpoch ||
+          hasSessionDeleteTombstone(session.id, storageScope)
+        ) return
 
-        void sendMessageRef.current?.({
-          content: initialMessage || '',
+        await sendMessageRef.current?.({
+          content: initialMessage.trim(),
           attachments: initialAttachments,
           targetSessionId: session.id,
           forcedSkillId: customEvent.detail?.skillId ?? session.skillId ?? null,
-          forcedProfileId: customEvent.detail?.profileId ?? null
+          forcedProfileId: customEvent.detail?.profileId ?? null,
+          onNoChatModel: () => {
+            if (
+              !isMountedRef.current ||
+              storageScopeRef.current !== storageScope ||
+              committedRunScopeEpochRef.current !== creationScopeEpoch ||
+              hasSessionDeleteTombstone(session.id, storageScope)
+            )
+              return
+            const target = sessionsRef.current.find(({ id }) => id === session.id)
+            if (!target || target.archived) return
+
+            // These overrides were never in the composer. Keep them in this session, ahead
+            // of anything already typed while the new session was being saved.
+            const transient = transientDraftsRef.current.get(
+              getSessionStorageKey(storageScope, session.id)
+            )
+            const isLiveDraft =
+              currentSessionIdRef.current === session.id &&
+              composerDraftSessionIdRef.current === session.id
+            const liveUpdatedAt = isLiveDraft ? composerDraftMutationRef.current.updatedAt : 0
+            const previousDraft = isLiveDraft
+              ? buildCurrentDraftSnapshot(liveUpdatedAt)
+              : transient
+                ? transient.draft
+                : resolvePreferredSessionDraft(session.id, target.draft, storageScope)
+            const previousAttachments = previousDraft?.pendingAttachments ?? []
+            let recoveredAttachments: ChatAttachment[] = []
+            try {
+              const incoming = initialAttachments ?? []
+              assertNoUnverifiedPrimaryReports([{ attachments: incoming }])
+              assertExplicitUserImageCount([...previousAttachments, ...incoming])
+              recoveredAttachments = incoming.map((attachment) =>
+                !attachment.url || attachment.binary || exceedsRefusedDraftAttachmentLimit(attachment)
+                  ? markQueuedAttachmentUnavailable(attachment)
+                  : attachment
+              )
+            } catch (error) {
+              // Refuse the new attachment batch without discarding text or the existing draft.
+              notifyErrorRef.current(error instanceof Error ? error.message : String(error))
+            }
+            if (recoveredAttachments.some(isUnavailableQueuedAttachment)) {
+              notifyWarningRef.current(t('chat.draft_attachment_save_failed'))
+            }
+            const draft: ChatSessionDraft = {
+              inputValue: [initialMessage, previousDraft?.inputValue].filter(Boolean).join('\n'),
+              pendingAttachments: [...recoveredAttachments, ...previousAttachments],
+              pendingHiddenContext: previousDraft?.pendingHiddenContext ?? '',
+              updatedAt: Math.max(
+                Date.now(),
+                1 + Math.max(
+                  liveUpdatedAt,
+                  transient?.updatedAt ?? 0,
+                  target.draft?.updatedAt ?? 0,
+                  readSessionDraftBackup(session.id, storageScope)?.updatedAt ?? 0,
+                  previousDraft?.updatedAt ?? 0
+                )
+              )
+            }
+            applyDraftToComposerState(draft, session.id)
+            void persistDraftSnapshot(session.id, draft, true)
+          }
         })
+      }).catch((error: unknown) => {
+        if (
+          !isMountedRef.current ||
+          storageScopeRef.current !== storageScope ||
+          committedRunScopeEpochRef.current !== creationScopeEpoch ||
+          isBenignSaveSupersede(error)
+        ) return
+        notifyErrorRef.current(error instanceof Error ? error.message : String(error))
       })
     }
     const handleToggleHistory = (event: Event): void => {
@@ -6713,7 +7026,17 @@ const ChatPage: React.FC<ChatPageProps> = ({
       window.removeEventListener('chat:switchSession', handleSwitchSession)
       window.removeEventListener('chat:deleteSession', handleDeleteSession)
     }
-  }, [active, compact, createNewSession, storageScope])
+  }, [
+    active,
+    applyDraftToComposerState,
+    buildCurrentDraftSnapshot,
+    compact,
+    createNewSession,
+    getSessionStorageKey,
+    persistDraftSnapshot,
+    storageScope,
+    t
+  ])
 
   // A session removed for good: its events expire in MAIN. Only removes work; a failure leaves the
   // events to their TTL (they never re-create a session). A stopped session is not removed.
@@ -7090,7 +7413,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       try {
         const effective = resolveTeamRequestSettings(member, lead)
         const skillSelection = normalizeRestoredSkillSelection(customSkills, effective.skillId)
-        setSelectedProfileId(effective.profileId)
+        setSelectedProfileId(resolveLegacyTeamProfileId(effective.profileId))
         setSelectedSkillId(skillSelection.skillId)
         setSelectedSkillCategory(skillSelection.skillCategory)
       } catch {
@@ -7102,13 +7425,16 @@ const ChatPage: React.FC<ChatPageProps> = ({
     }
     const session = member
     const skillSelection = normalizeRestoredSkillSelection(customSkills, session?.skillId)
-    const profileId = resolveProfileIdForSkill(skillSelection.skillId, session?.profileId)
+    const { profileId, storedProfileId, resetContinuation } = resolveRestoredSessionProfile(
+      session?.profileId,
+      skillSelection.skillId
+    )
     setSelectedProfileId(profileId)
     setSelectedSkillId(skillSelection.skillId)
     setSelectedSkillCategory(skillSelection.skillCategory)
     if (
       session &&
-      ((session.profileId || null) !== profileId ||
+      ((session.profileId || null) !== storedProfileId ||
         (session.skillId || null) !== skillSelection.skillId)
     ) {
       setSessions((previous) =>
@@ -7116,8 +7442,15 @@ const ChatPage: React.FC<ChatPageProps> = ({
           s.id === sessionId
             ? {
                 ...s,
-                profileId: profileId ?? undefined,
-                skillId: skillSelection.skillId ?? undefined
+                profileId: storedProfileId ?? undefined,
+                skillId: skillSelection.skillId ?? undefined,
+                ...(resetContinuation
+                  ? {
+                      sessionUrl: undefined,
+                      sessionProfileId: undefined,
+                      sessionRouteFingerprint: undefined
+                    }
+                  : {})
               }
             : s
         )
@@ -7167,7 +7500,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
           if (session.id !== targetId) return session
           const previousBaseProfileId = normalizeChatProfileIdForStorage(session.profileId)
           const nextBaseProfileId = normalizeChatProfileIdForStorage(nextProfileId)
-          const profileChanged = previousBaseProfileId !== nextBaseProfileId
+          const profileChanged =
+            previousBaseProfileId !== nextBaseProfileId || isImageOnlySelection(session.profileId)
           return {
             ...session,
             profileId: nextProfileId ?? undefined,
@@ -7182,7 +7516,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
         })
       )
     },
-    [resolveAvailableProfileId, setSessions]
+    [isImageOnlySelection, resolveAvailableProfileId, setSessions]
   )
   const selectReasoningEffort = useCallback(
     (effort: LLMReasoningEffort | undefined) => {
@@ -7334,7 +7668,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
     let profileId: string | null
     let choice: string | null
     try {
-      profileId = resolveTeamRequestSettings(currentSession, lead).profileId
+      profileId = resolveLegacyTeamProfileId(
+        resolveTeamRequestSettings(currentSession, lead).profileId
+      )
       choice = readMemberModelChoice(currentSession)
     } catch {
       // A changed team, a legacy team selection or a marker this build cannot read stays
@@ -7393,6 +7729,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     isLoading,
     isSelectableMemberProfile,
     memberModelChoiceRevision,
+    resolveLegacyTeamProfileId,
     selectMemberProfile,
     sessionLoadError,
     sessions,
@@ -7403,13 +7740,12 @@ const ChatPage: React.FC<ChatPageProps> = ({
   const selectedMemberProfile = useMemo(() => {
     if (!currentSession?.teamLeadId || selectedMemberModel?.state === 'unavailable') return null
     try {
-      const lead = sessions.find((session) => session.id === currentSession.teamLeadId)
-      const { profileId } = resolveTeamRequestSettings(currentSession, lead)
+      const { profileId } = selectedMemberModel ?? {}
       return availableProfiles.find((profile) => profile.id === profileId) ?? null
     } catch {
       return null
     }
-  }, [availableProfiles, currentSession, selectedMemberModel, sessions])
+  }, [availableProfiles, currentSession, selectedMemberModel])
   const memberProfileCapabilities = useMemo(
     () => resolveChatProfileCapabilities(selectedMemberProfile),
     [selectedMemberProfile]
@@ -7445,7 +7781,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
       )
         return
       try {
-        const { profileId } = resolveTeamRequestSettings(member, lead)
+        const { profileId: savedProfileId } = resolveTeamRequestSettings(member, lead)
+        const profileId = resolveLegacyTeamProfileId(savedProfileId)
         const profile = availableProfiles.find((item) => item.id === profileId)
         if (!profile) return
         const capabilities = resolveChatProfileCapabilities(profile)
@@ -7499,6 +7836,65 @@ const ChatPage: React.FC<ChatPageProps> = ({
     },
     [availableProfiles]
   )
+
+  // Service choices are configured identities, not models. Keep the source of an
+  // explicit chat binding when dispatching so MAIN can revalidate the binding.
+  const imageServices = useMemo(() => {
+    if (!isReady || !config || config.use_remote_llm) return []
+    const profiles = config.llm_config.api_profiles
+    const bound = resolveExplicitCodexImageCapability(config, selectedProfileId)
+    return profiles.flatMap((profile, index) => {
+      if (bound?.imageProfileId === profile.id) return [{ id: selectedProfileId!, number: index + 1 }]
+      const direct = resolveExplicitCodexImageCapability(config, profile.id)
+      return direct?.imageProfileId === profile.id ? [{ id: profile.id, number: index + 1 }] : []
+    })
+  }, [config, isReady, selectedProfileId])
+  const imageHistory = useMemo(() => collectThreadImageHistory(currentSession?.messages ?? []), [currentSession?.messages])
+  const firstUnavailable = imageHistory.indexOf(null)
+  const imageReferenceLimit = firstUnavailable < 0 ? imageHistory.length : firstUnavailable
+  const imageSurface = active && currentSession && !currentSession.archived && !currentSession.teamEnded &&
+    !currentSession.teamLeadId && currentSession.teamGeneration === undefined && !selectedSkillId && !currentSession.skillId &&
+    !sessions.some((item) => item.teamLeadId === currentSessionId) &&
+    currentSessionId && route?.channel === 'canvas' && route.scopeType === 'thread' &&
+    route.scopeId && route.threadId && imageServices.length
+    ? JSON.stringify([storageScope, route.scopeId, route.threadId, currentSessionId, sessionSelectionEpoch, selectedProfileId, imageServices]) : null
+  useLayoutEffect(() => cancelImageRequest, [imageSurface, cancelImageRequest])
+
+  const generateThreadImage = async (profileId: string, rawPrompt: string, referenceCount?: number) => {
+    const prompt = rawPrompt.trim()
+    const session = sessionsRef.current.find((candidate) => candidate.id === currentSessionId)
+    if (!managedImagePane || !imageSurface || !route || !session || !prompt || prompt.length > 16000 || isLoading ||
+        session.id !== currentSessionIdRef.current || imageRequestRef.current ||
+        !imageServices.some((service) => service.id === profileId)) return
+    const references = referenceCount === undefined ? undefined : imageHistory.slice(0, referenceCount)
+    if (referenceCount !== undefined && (!Number.isInteger(referenceCount) || referenceCount < 1 ||
+        referenceCount > imageReferenceLimit || session.messages !== currentSession?.messages)) return
+    const request = { conversationId: session.id, cancellationId: crypto.randomUUID() }
+    const epoch = sessionSelectionEpochRef.current
+    imageRequestRef.current = request
+    setExplicitImageBusy(true)
+    try {
+      const response = await api().svcLLMProxy.generateThreadImage({
+        scope: { route: managedImagePane.route, conversationId: session.id }, profileId, prompt, cancellationId: request.cancellationId,
+        ...(references ? { referenceCount, threadImageHistory: references } : {})
+      })
+      if (imageRequestRef.current !== request || session.id !== currentSessionIdRef.current ||
+          epoch !== sessionSelectionEpochRef.current || storageScopeRef.current !== storageScope ||
+          response.finishReason === 'cancelled') return
+      const reply = buildAssistantMessageFromResult(response)
+      setSessions((previous) => previous.map((item) => item.id !== session.id ? item : {
+        ...item, updatedAt: Date.now(), messages: [...item.messages, { role: 'user', content: prompt }, reply]
+      }))
+      await persistCurrentSessionSnapshot(session.id, 'explicit-image')
+    } catch (error) {
+      if (imageRequestRef.current === request) notifyError(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (imageRequestRef.current === request) {
+        imageRequestRef.current = null
+        setExplicitImageBusy(false)
+      }
+    }
+  }
 
   const chatComposerControlSlot = useMemo(
     () => (
@@ -7835,6 +8231,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       }
 
       let inheritedTeamSettings: ReturnType<typeof resolveTeamRequestSettings> | undefined
+      let effectiveTeamProfileId: string | null = null
       if (cs.teamLeadId) {
         try {
           if (
@@ -7843,14 +8240,24 @@ const ChatPage: React.FC<ChatPageProps> = ({
           )
             throw new Error('Deleted team session')
           inheritedTeamSettings = resolveTeamRequestSettings(cs, liveTeamLead)
+          effectiveTeamProfileId = resolveLegacyTeamProfileId(inheritedTeamSettings.profileId)
           if (
-            !inheritedTeamSettings.profileId ||
-            getBaseProfileId(inheritedTeamSettings.profileId) === HUNYUAN_3D_PROFILE_ID ||
-            !availableProfiles.some((profile) => profile.id === inheritedTeamSettings!.profileId) ||
-            resolveAvailableProfileId(inheritedTeamSettings.profileId) !==
-              inheritedTeamSettings.profileId
-          )
+            !effectiveTeamProfileId ||
+            getBaseProfileId(effectiveTeamProfileId) === HUNYUAN_3D_PROFILE_ID ||
+            !availableProfiles.some((profile) => profile.id === effectiveTeamProfileId) ||
+            resolveAvailableProfileId(effectiveTeamProfileId) !== effectiveTeamProfileId
+          ) {
+            if (isImageOnlySelection(inheritedTeamSettings.profileId)) {
+              notifyWarning(
+                t('chat.no_model_status', {
+                  settings: t('menu.settings'),
+                  tab: t('settings.tabs.llm')
+                })
+              )
+              return
+            }
             throw new Error('Team model unavailable')
+          }
           const [storedLead, storedMember] = await Promise.all([
             loadSessionFromDB(cs.teamLeadId, storageScope),
             loadSessionFromDB(cs.id, storageScope)
@@ -7965,26 +8372,54 @@ const ChatPage: React.FC<ChatPageProps> = ({
         overrideBaseMessages: overrides?.baseMessages,
         sessionUrl: cs?.sessionUrl
       })
-      let profileId = inheritedTeamSettings
+      const forcedProfileId = overrides?.forcedProfileId
+      const inheritedSkillDefault =
+        !inheritedTeamSettings && !forcedProfileId && (!cs.profileId || overrides?.forcedSkillId)
+          ? getImageOnlySkillDefault(activeSkillId)
+          : null
+      const originalProfileId = inheritedTeamSettings
         ? inheritedTeamSettings.profileId
-        : (overrides?.forcedProfileId ??
-          (activeExternalAgentSkill
+        : (forcedProfileId ?? inheritedSkillDefault ?? cs.profileId ?? selectedProfileId)
+      const previousImageSelection = isImageOnlySelection(originalProfileId)
+      let profileId = inheritedTeamSettings
+        ? effectiveTeamProfileId
+        : forcedProfileId && !previousImageSelection
+          ? forcedProfileId
+          : activeExternalAgentSkill
             ? null
-            : resolveProfileIdForSkill(activeSkillId, cs.profileId || selectedProfileId, {
-                preferConfiguredProfile: Boolean(overrides?.forcedSkillId)
-              })))
-      let baseProfileId = getBaseProfileId(profileId)
-      if (goalProgressToken && profileId !== overrides?.goalProgressProfileId) {
-        notifyWarning(t('chat.agent_goal.share_unavailable'))
-        return
-      }
+            : previousImageSelection
+              ? resolveAvailableProfileId(originalProfileId)
+              : resolveProfileIdForSkill(activeSkillId, originalProfileId, {
+                  preferConfiguredProfile: Boolean(overrides?.forcedSkillId)
+                })
       let remoteRequestProfile = config.use_remote_llm
         ? availableProfiles.find((profile) => profile.id === profileId)
         : undefined
-      if (config.use_remote_llm && !activeExternalAgentSkill && !remoteRequestProfile) {
-        notifyError(
-          'Remote profile metadata is unavailable. Refresh the remote profiles before sending.'
+      const refuseNoChatModel = () => {
+        // A failed queued send already keeps its payload in the queue; don't copy it twice.
+        if (!overrides?.isQueuedComposerCurrent && isPreflightCurrent()) overrides?.onNoChatModel?.()
+        notifyWarning(
+          t('chat.no_model_status', { settings: t('menu.settings'), tab: t('settings.tabs.llm') })
         )
+      }
+      const hasExplicit3DRequest =
+        Boolean(overrides?.hy3dParams) && getBaseProfileId(profileId) === HUNYUAN_3D_PROFILE_ID
+      if (
+        !activeExternalAgentSkill &&
+        (!profileId ||
+          isImageOnlySelection(profileId) ||
+          (config.use_remote_llm
+            ? !remoteRequestProfile
+            : availableProfiles.length === 0 && !hasExplicit3DRequest))
+      ) {
+        // The composer can be visible without a chat model. Do not pass a blank
+        // ID to MAIN, or an opaque ID before this remote catalog qualifies it.
+        refuseNoChatModel()
+        return
+      }
+      let baseProfileId = getBaseProfileId(profileId)
+      if (goalProgressToken && profileId !== overrides?.goalProgressProfileId) {
+        notifyWarning(t('chat.agent_goal.share_unavailable'))
         return
       }
 
@@ -8090,20 +8525,28 @@ const ChatPage: React.FC<ChatPageProps> = ({
           }))
       const historyMessages = executionContext.historyMessages
       const currentSessionUrl = executionContext.sessionUrl
-      const provisionalContinuationProfileId = normalizeChatProfileIdForStorage(baseProfileId)
-      const provisionalRouteFingerprint = resolveChatRequestRouteFingerprint(
-        config,
-        profileId,
-        remoteRequestProfile
-      )
-      const provisionalContinuationMatches =
+      const provisionalRemoteProfile = remoteRequestProfile
+      const provisionalRemoteFingerprint = config.use_remote_llm
+        ? await resolveRemoteChatContinuationFingerprint(config, provisionalRemoteProfile)
+        : undefined
+      if (config.use_remote_llm && !isPreflightCurrent()) return
+      const matchesStoredContinuation = (
+        continuationProfileId: string | undefined,
+        routeFingerprint?: string
+      ): boolean =>
         !currentSessionUrl ||
-        (Boolean(cs.sessionProfileId) &&
-          normalizeChatProfileIdForStorage(cs.sessionProfileId) ===
-            provisionalContinuationProfileId &&
-          (!config.use_remote_llm ||
-            (Boolean(cs.sessionRouteFingerprint) &&
-              cs.sessionRouteFingerprint === provisionalRouteFingerprint)))
+        (!previousImageSelection &&
+          Boolean(cs.sessionProfileId) &&
+          normalizeChatProfileIdForStorage(cs.sessionProfileId) === continuationProfileId &&
+          matchesChatContinuationRoute(
+            config.use_remote_llm,
+            cs.sessionRouteFingerprint,
+            routeFingerprint
+          ))
+      const provisionalContinuationMatches = matchesStoredContinuation(
+        normalizeChatProfileIdForStorage(baseProfileId),
+        provisionalRemoteFingerprint
+      )
       const provisionalImageHistoryPolicy = resolveChatPageRequestExecutionImagePolicy({
         supportsSessionContinuation: provisionalCapabilities.supportsSessionContinuation,
         hasUsableSessionContinuation: Boolean(
@@ -8253,9 +8696,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
         ? availableProfiles.find((profile) => profile.id === profileId)
         : undefined
       if (config.use_remote_llm && !activeExternalAgentSkill && !remoteRequestProfile) {
-        notifyError(
-          'Remote profile metadata is unavailable. Refresh the remote profiles before sending.'
-        )
+        refuseNoChatModel()
         return
       }
 
@@ -8297,18 +8738,18 @@ const ChatPage: React.FC<ChatPageProps> = ({
             modelUse: activeProfileModelUse
           }))
       const activeContinuationProfileId = normalizeChatProfileIdForStorage(baseProfileId)
-      const routeFingerprint = resolveChatRequestRouteFingerprint(
-        config,
-        profileId,
-        remoteRequestProfile
+      let remoteRouteFingerprint = provisionalRemoteFingerprint
+      if (config.use_remote_llm && remoteRequestProfile !== provisionalRemoteProfile) {
+        remoteRouteFingerprint = await resolveRemoteChatContinuationFingerprint(config, remoteRequestProfile)
+        if (!isPreflightCurrent()) return
+      }
+      const routeFingerprint = config.use_remote_llm
+        ? remoteRouteFingerprint
+        : resolveLocalChatRouteFingerprint(profileId)
+      const continuationProfileMatches = matchesStoredContinuation(
+        activeContinuationProfileId,
+        remoteRouteFingerprint
       )
-      const continuationProfileMatches =
-        !currentSessionUrl ||
-        (Boolean(cs.sessionProfileId) &&
-          normalizeChatProfileIdForStorage(cs.sessionProfileId) === activeContinuationProfileId &&
-          (!config.use_remote_llm ||
-            (Boolean(cs.sessionRouteFingerprint) &&
-              cs.sessionRouteFingerprint === routeFingerprint)))
       const reviewLastOutput = localReviewIntent && !rawAttachments.length
       const currentTurnImagesOnly = ordinaryCanvasChat && (useThreadImageTool || reviewLastOutput)
       const preflightImageHistoryPolicy = resolveChatPageRequestExecutionImagePolicy({
@@ -8465,9 +8906,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
         activeProfileCapabilities.supportsSessionContinuation && continuationProfileMatches
           ? currentSessionUrl?.trim() || undefined
           : undefined
-      if (currentSessionUrl && !continuationProfileMatches) {
-        shouldDiscardSessionUrlForContextCompact = true
-      }
+      let discardPreviousContinuation = Boolean(currentSessionUrl && !continuationProfileMatches)
       if (overrides?.isQueuedComposerCurrent && !overrides.isQueuedComposerCurrent()) return
       let requestHistoryMessages = historyMessages
       const runId = ++runIdRef.current
@@ -8899,9 +9338,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
       const resolvePersistedSessionUrl = (sessionUrl?: string): string | null | undefined =>
         shouldDiscardSessionUrlForContextCompact ||
         !executionContext.shouldPersistSessionUrl ||
-        !activeProfileCapabilities.supportsSessionContinuation
+        !activeProfileCapabilities.supportsSessionContinuation ||
+        (config.use_remote_llm && !remoteRouteFingerprint)
           ? null
-          : sessionUrl?.trim() || undefined
+          : sessionUrl?.trim() || (discardPreviousContinuation ? null : undefined)
 
       const maybeStartContextCompactFromUsage = (usage?: RequestChatTokenUsage): void => {
         const observedInputTokens = usage?.promptTokens ?? usage?.totalTokens
@@ -8955,7 +9395,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       let streamedResponse = ''
       let streamedToolHistory: ChatMessage['toolHistory']
       let streamedAttachments: ChatAttachment[] = []
-      let streamedSessionUrl = currentSessionUrl
+      let streamedSessionUrl = requestContinuationUrl
       let streamedOcrResult: ChatMessage['ocrResult']
       const seenStreamAttachmentKeys = new Set<string>()
 
@@ -9054,7 +9494,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
             throw error
           }
           requestContinuationUrl = undefined
-          shouldDiscardSessionUrlForContextCompact = true
+          discardPreviousContinuation = true
           completedRequestState = buildRequestExecutionState(requestMessage, undefined)
           result = await dispatchCompletion(completedRequestState)
         }
@@ -9110,11 +9550,11 @@ const ChatPage: React.FC<ChatPageProps> = ({
       ) => {
         streamedResponse = ''
         streamedAttachments = []
-        streamedSessionUrl = sessionUrl
         streamedOcrResult = undefined
         seenStreamAttachmentKeys.clear()
 
         const requestState = buildRequestExecutionState(requestMessage, sessionUrl)
+        streamedSessionUrl = requestState.sessionUrl
         updateLoadingStatus(
           t('chat.loading_wait_response', {
             defaultValue: '等待模型响应'
@@ -9125,12 +9565,18 @@ const ChatPage: React.FC<ChatPageProps> = ({
           3
         )
         let hasMarkedStreamingOutput = false
+        const expectedStreamDestination = activeExternalAgentSkill
+          ? undefined
+          : config.use_remote_llm
+            ? await resolveRemoteChatStreamDestination(config)
+            : 'local'
         await assertPersistedTeamAuthority()
         assertCurrentRun()
         if (overrides?.isTeamMessageCurrent && !overrides.isTeamMessageCurrent())
           throw new Error('Team message is no longer available.')
         const streamedResultPromise = requestChatCompletionStream({
           config,
+          expectedStreamDestination,
           messages: requestState.requestMessages,
           storageScope,
           route,
@@ -9353,7 +9799,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
             throw error
           }
           requestContinuationUrl = undefined
-          shouldDiscardSessionUrlForContextCompact = true
+          discardPreviousContinuation = true
           if (liveToolStarted) liveToolActivity.retry(liveToolRun)
           return requestStreamedCompletionForUserMessage(requestMessage, undefined)
         }
@@ -9574,7 +10020,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
             attachmentBatchEntries,
             maxAttachmentsPerRequest
           )
-          let returnedSessionUrl: string | undefined = requestContinuationUrl
           const executeSingleAttachmentEntry = async (
             entry: (typeof attachmentBatchEntries)[number]
           ) => {
@@ -9593,7 +10038,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
             if (activeProfileCapabilities.supportsSessionContinuation) {
               requestContinuationUrl = singleResult.result.sessionUrl || requestContinuationUrl
             }
-            returnedSessionUrl = requestContinuationUrl || returnedSessionUrl
             completedAssistantMessages.push({
               ...buildAssistantMessageFromResult(
                 {
@@ -9643,8 +10087,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
             if (parsedBatchResponses) {
               requestHistoryMessages = [...requestHistoryMessages, chunkUserMessage]
               requestContinuationUrl = candidateContinuationUrl
-              returnedSessionUrl = requestContinuationUrl || returnedSessionUrl
-              completedAssistantMessages.push(
+                completedAssistantMessages.push(
                 ...parsedBatchResponses.map((responseContent, index) => ({
                   ...buildAssistantMessageFromResult(
                     {
@@ -9688,9 +10131,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
             replaceLastMessageWithMessagesInSession(prev, {
               sessionId: targetSessionId,
               messages: completedAssistantMessages,
-              sessionUrl: resolvePersistedSessionUrl(returnedSessionUrl),
-              sessionProfileId: returnedSessionUrl ? activeContinuationProfileId : null,
-              sessionRouteFingerprint: returnedSessionUrl ? routeFingerprint : null
+              sessionUrl: resolvePersistedSessionUrl(requestContinuationUrl),
+              sessionProfileId: requestContinuationUrl ? activeContinuationProfileId : null,
+              sessionRouteFingerprint: requestContinuationUrl ? routeFingerprint : null
             })
           )
 
@@ -9873,7 +10316,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
             runId,
             payload: archivePayload
           })
-          const errorSessionUrl = shouldDiscardSessionUrlForContextCompact ? null : undefined
+          const errorSessionUrl =
+            shouldDiscardSessionUrlForContextCompact || discardPreviousContinuation
+              ? null
+              : undefined
           const errorSessionProfileId = errorSessionUrl ? activeContinuationProfileId : null
           const errorSessionRouteFingerprint = errorSessionUrl ? routeFingerprint : null
           assertCurrentRun()
@@ -9982,7 +10428,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
       customSkills,
       emitChatActivity,
       emitPreviewRefresh,
+      getImageOnlySkillDefault,
       loadingIdsStorageKey,
+      isImageOnlySelection,
       markTransientDraftCleared,
       mergeHiddenContext,
       prepareOutgoingUserMessage,
@@ -9991,6 +10439,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       replacePersistedSessions,
       resolveAvailableSkillId,
       resolveAvailableProfileId,
+      resolveLegacyTeamProfileId,
       resolveProfileIdForSkill,
       refreshHy3dModelUrlIfNeeded,
       runtimeMcpStatus,
@@ -10535,9 +10984,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
     useRemoteLlm: Boolean(config?.use_remote_llm),
     hasExternalAgentSkills
   })
+  const showOnlyNoApiWarning = showNoApiWarning && !keepComposerForImageSetup
   // Identity DATA for this visible original pane only. No execution entry is
   // connected to the returned token; ordinary chat/skills/sides keep their owners.
-  useManagedFirstRunPane({
+  const managedImagePane = useManagedFirstRunPane({
     route,
     conversationId: currentSessionId || undefined,
     boundaryKey: storageScope,
@@ -10545,7 +10995,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       active &&
       isReady &&
       config?.use_remote_llm === false &&
-      !showNoApiWarning &&
+      (!showNoApiWarning || Boolean(imageSurface)) &&
       sessionsLoaded &&
       !!currentSession &&
       !sessionLoadError &&
@@ -10556,6 +11006,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       !deletedSessionKeysRef.current.has(getSessionStorageKey(storageScope, currentSessionId)) &&
       !hasSessionDeleteTombstone(currentSessionId, storageScope)
   })
+  useLayoutEffect(() => cancelImageRequest, [managedImagePane, cancelImageRequest])
   // The side owner reports visibility in its layout lifecycle, including scoped restores.
   useEffect(() => {
     setSkillDetailsOpen(false)
@@ -11578,6 +12029,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     [compact, composerCommandsReady, customSkills]
   )
   const handleSendCurrentMessage = useCallback(() => {
+    if (imageRequestRef.current) return
     if (
       currentSessionIdRef.current &&
       cappedComposerSessionsRef.current.has(currentSessionIdRef.current)
@@ -13325,6 +13777,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
     currentSessionPreparing ||
     activeTeamMemberIds(loadingSessionIds, sendingSessionIds, queuedSessionSends).length > 0
   const handleStopGenerating = () => {
+    if (imageRequestRef.current) {
+      cancelImageRequest()
+      return
+    }
     const stopState = {
       loading: loadingSessionIdsRef.current,
       sending: sendingSessionIdsRef.current,
@@ -13412,7 +13868,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
 
   // In the Agent column without a model: the status line says where to configure one; the pane
   // keeps the empty transcript and, instead of a composer, its one muted line.
-  if (showNoApiWarning && statusInColumn && columnTokens) {
+  if (showOnlyNoApiWarning && statusInColumn && columnTokens) {
     return (
       <Box
         data-chat-page-root={storageScope}
@@ -13467,7 +13923,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     )
   }
 
-  if (showNoApiWarning) {
+  if (showOnlyNoApiWarning) {
     return (
       <>
         <Box
@@ -13612,6 +14068,19 @@ const ChatPage: React.FC<ChatPageProps> = ({
             minWidth: 0
           }}
         >
+          {!statusInColumn && showNoApiWarning && (
+            <Alert
+              severity="warning"
+              action={
+                <Button color="inherit" size="small" onClick={handleGoToApiThreadSettings}>
+                  {t('quickapp.snackbar.go')}
+                </Button>
+              }
+              sx={{ m: 1, flexShrink: 0 }}
+            >
+              {statusErrorText}
+            </Alert>
+          )}
           {!statusInColumn && (sessionSaveError || sessionLoadError) ? (
             <Alert
               severity="error"
@@ -14231,13 +14700,17 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 inputValue={inputValue}
                 onInputChange={handleComposerInputChange}
                 onSend={handleSendCurrentMessage}
+                imageAction={managedImagePane && imageSurface && !composerRunning && !explicitImageBusy ? {
+                  key: JSON.stringify([imageSurface, imageHistory]),
+                  services: imageServices, referenceLimit: imageReferenceLimit, run: generateThreadImage
+                } : undefined}
                 onUploadFile={handleUploadFile}
                 pendingAttachments={composerPendingAttachments}
                 uploadProgress={uploadProgress}
                 onRemoveAttachment={removeAttachment}
                 isChatAttachmentUrlInUse={isChatAttachmentUrlInUse}
-                isLoading={composerRunning}
-                conversationBusy={isLoading}
+                isLoading={composerRunning || explicitImageBusy}
+                conversationBusy={isLoading || explicitImageBusy}
                 sideCommandEnabled={
                   active &&
                   route?.channel === 'canvas' &&

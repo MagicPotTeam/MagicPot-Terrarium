@@ -2,8 +2,12 @@ import { createHash } from 'node:crypto'
 import type { Config, LLMAPIProfile } from '@shared/config/config'
 import type { LLMChatReq } from '@shared/api/svcLLMProxy'
 import type { FetchImpl } from '@shared/llm'
-import { resolveCodexThreadImageCapability } from '@shared/extensions/codexImageProfile'
+import {
+  resolveExplicitCodexImageCapability,
+  resolveCodexThreadImageCapability
+} from '@shared/extensions/codexImageProfile'
 import { parseCodexModelProfileId } from '@shared/extensions/codexModelCatalog'
+import type { ImageModelCooldown } from './codexImageModelCooldownStore'
 import { CodexImageClient, type CodexImageAuth, type CodexImageOptions } from './codexImageClient'
 
 /** Pure MAIN factory: selected profile only, never an arbitrary credential scan.
@@ -14,12 +18,14 @@ export function createCodexThreadImageGenerator(
   options: {
     config: Config
     currentConfig(): Config
+    cooldown?: ImageModelCooldown
     fetchImpl?: FetchImpl
+    explicit?: boolean
   }
 ) {
   const sourceId = parseCodexModelProfileId(request.profileId)?.profileId ?? request.profileId
+  if (!sourceId) return undefined
   if (
-    !sourceId ||
     options.config.use_remote_llm ||
     request.profileScope === 'qapp' ||
     request.comparisonRouting ||
@@ -31,12 +37,17 @@ export function createCodexThreadImageGenerator(
         Object.keys(request.imageGenerationOptions).some((key) => key !== 'enabled')))
   )
     return undefined
-  const capability = resolveCodexThreadImageCapability(options.config, sourceId)
+  const capability = options.explicit
+    ? resolveExplicitCodexImageCapability(options.config, sourceId)
+    : resolveCodexThreadImageCapability(options.config, sourceId)
   if (!capability) return undefined
   const { sourceProfileId, imageProfileId: id, backend, endpoint } = capability
-  const sourceMatches = options.config.llm_config.api_profiles.filter((profile) => profile.id === sourceProfileId)
+  const sourceMatches = options.config.llm_config.api_profiles.filter(
+    (profile) => profile.id === sourceProfileId
+  )
   const matches = options.config.llm_config.api_profiles.filter((profile) => profile.id === id)
-  const source = structuredClone(sourceMatches[0])
+  if (sourceMatches.length !== 1 || matches.length !== 1) return undefined
+  const sourceSnapshot = structuredClone(sourceMatches[0])
   const profile = structuredClone(matches[0])
   const auth: CodexImageAuth =
     backend !== 'codex-json-oauth'
@@ -45,10 +56,12 @@ export function createCodexThreadImageGenerator(
   const digest = (value: LLMAPIProfile) =>
     createHash('sha256').update(JSON.stringify(value)).digest('hex')
   const expected = digest(profile)
-  const expectedSource = digest(source)
+  const expectedSource = digest(sourceSnapshot)
   const assertCurrent = () => {
     const config = options.currentConfig()
-    const sources = config.llm_config.api_profiles.filter((candidate) => candidate.id === sourceProfileId)
+    const sources = config.llm_config.api_profiles.filter(
+      (candidate) => candidate.id === sourceProfileId
+    )
     const targets = config.llm_config.api_profiles.filter((candidate) => candidate.id === id)
     if (
       config.use_remote_llm ||
@@ -59,34 +72,39 @@ export function createCodexThreadImageGenerator(
     )
       throw new Error('Selected image backend changed; start a new Agent thread request.')
   }
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis)
   // GIF output follows the backend: the Codex JSON image routes take output_format gif, the
   // OpenAI images API has no GIF output. Every GIF request still waits for formal approval.
   const gifEnabled = backend !== 'openai-images-api-key'
   const client = new CodexImageClient({
+    cooldown: options.cooldown,
     auth,
     enableGif: gifEnabled,
     multipartEdits: backend === 'openai-images-api-key',
-    fetchImpl: (input, init) => {
-      init?.signal?.throwIfAborted()
-      assertCurrent()
-      return fetchImpl(input, init)
-    }
+    fetchImpl: options.fetchImpl ?? globalThis.fetch.bind(globalThis)
   })
+  function guarded(params: CodexImageOptions & { signal: AbortSignal }) {
+    const { signal, assertLive } = params
+    const check = () => {
+      signal.throwIfAborted()
+      assertLive?.()
+      assertCurrent()
+    }
+    check()
+    return { ...params, signal, assertLive: check }
+  }
   return {
     directStillGeneration: true,
     gifEnabled,
     approval: { backend, endpoint, profileId: id },
     assertCurrent,
+    acceptManagedResult: client.acceptManagedResult.bind(client),
     async generate(
       prompt: string,
       params: CodexImageOptions & { transparentBackground: boolean; signal: AbortSignal }
     ) {
-      params.signal.throwIfAborted()
-      assertCurrent()
-      const result = await client.generate(prompt, params)
-      params.signal.throwIfAborted()
-      assertCurrent()
+      const options = guarded(params)
+      const result = await client.generate(prompt, options)
+      options.assertLive()
       return result
     },
     async edit(
@@ -94,11 +112,9 @@ export function createCodexThreadImageGenerator(
       images: readonly string[],
       params: CodexImageOptions & { transparentBackground: boolean; signal: AbortSignal }
     ) {
-      params.signal.throwIfAborted()
-      assertCurrent()
-      const result = await client.edit(prompt, images, params)
-      params.signal.throwIfAborted()
-      assertCurrent()
+      const options = guarded(params)
+      const result = await client.edit(prompt, images, options)
+      options.assertLive()
       return result
     }
   }

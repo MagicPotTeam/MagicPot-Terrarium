@@ -36,6 +36,37 @@ afterEach(() => {
 
 const unavailable = 'Session endpoint is unavailable; use the legacy API'
 
+describe('remote chat redirect boundaries', () => {
+  it.each([false, true])('does not follow a redirect with a continuation (stream=%s)', async (stream) => {
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.redirect === 'error') throw new TypeError('Fixture redirect refused by fetch')
+      return new Response('{"content":"Unexpected redirect result"}')
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(run(stream, undefined, 'fixture-saved-continuation')).rejects.toThrow(
+      'Fixture redirect refused by fetch'
+    )
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      'https://fixture-proxy.example/api/chat',
+      expect.objectContaining({ method: 'POST', redirect: 'error' })
+    )
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1].body)).sessionUrl).toBe('fixture-saved-continuation')
+  })
+
+  it.each([false, true])('does not retain a continuation issued after a fresh request redirects (stream=%s)', async (stream) => {
+    const response = new Response('{"content":"Fixture legacy reply","sessionUrl":"other-destination"}')
+    Object.defineProperty(response, 'redirected', { value: true })
+    const fetchMock = vi.fn().mockResolvedValueOnce(response)
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await run(stream)
+    const completion = 'result' in result ? result.result : result
+    expect(completion.content).toBe('Fixture legacy reply')
+    expect(completion.sessionUrl).toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(fetchMock.mock.calls[0][1].redirect).toBeUndefined()
+  })
+})
+
 describe('statusText and server-detail separation', () => {
   it.each([
     [false, 2],

@@ -11,12 +11,14 @@ import {
 import { normalizeMediaReference, type MediaReference } from '@shared/mediaReference'
 import type { ChatAttachment, ChatMessage, LLMChatResult } from '@shared/llm'
 import {
+  inspectThreadImageInput,
   captureThreadRecentImages,
   prepareThreadInlineImage,
   prepareThreadImageBytes,
   type PreparedThreadImage
 } from './agentThreadImageInputs'
 import { ASSISTANT_TOOL_OUTCOME_UNKNOWN } from '../assistantRuntime/toolRecovery'
+import { ImageGenerationNotStarted } from './codexImageClient'
 import {
   inspectThreadImageGif,
   THREAD_IMAGE_GIF_LIMITS,
@@ -36,11 +38,14 @@ export type AgentThreadImageGenerator = {
     profileId: string
   }
   assertCurrent(): void
+  /** Called only for a fresh direct still whose receipt is stored and managed files verified. */
+  acceptManagedResult?(result: LLMChatResult): void
   generate(
     prompt: string,
     options: {
       transparentBackground: boolean
       signal: AbortSignal
+      assertLive?: () => void
       gif?: { frameCount?: number; frameDurationMs?: number }
     }
   ): Promise<LLMChatResult>
@@ -50,10 +55,14 @@ export type AgentThreadImageGenerator = {
     options: {
       transparentBackground: boolean
       signal: AbortSignal
+      assertLive?: () => void
       gif?: { frameCount?: number; frameDurationMs?: number }
     }
   ): Promise<LLMChatResult>
 }
+const unknownImageOutcome = (message: string) =>
+  Object.assign(new Error(message), { code: ASSISTANT_TOOL_OUTCOME_UNKNOWN, retryBlocked: true })
+
 const stillDefinition = {
   name: 'image_gen',
   description:
@@ -110,6 +119,8 @@ export function createAgentThreadImageTools(options: {
   conversationId: string
   signal: AbortSignal
   generator: AgentThreadImageGenerator
+  /** MAIN-only explicit click: no animation, one invocation and one result including replay. */
+  singleStill?: true
   messages?: readonly ChatMessage[]
   threadImageHistory?: readonly (ThreadImageHistoryEntry | null)[]
   assertInvocation(name: string): void
@@ -118,7 +129,8 @@ export function createAgentThreadImageTools(options: {
   completedAttachments(): ChatAttachment[]
   acceptCompletedResult(result: unknown, signal?: AbortSignal): Promise<void>
 } {
-  const gifEnabled = options.generator.gifEnabled === true
+  const gifEnabled = !options.singleStill && options.generator.gifEnabled === true
+  const maxImages = options.singleStill ? 1 : 16
   const definition = gifEnabled ? gifDefinition : stillDefinition
   const validate = gifEnabled ? validateAnimated : validateStill
   const route = Object.freeze(normalizeAgentRoute(options.route))
@@ -137,12 +149,16 @@ export function createAgentThreadImageTools(options: {
   // attachment.media, receipt URLs and model messages never grant file access.
   const ownedRecent: ChatAttachment[] = []
   const acceptedPublications = new Set<string>()
+  // Only the exact fresh MAIN result returned through the tool adapter can clear a
+  // rejection. A rebuilt receipt (including journal replay) has no acknowledgement.
+  const pendingCooldownAcknowledgements = new WeakMap<object, LLMChatResult>()
   const prepareOutput = async (reference: MediaReference, live: () => void) => {
     const bytes = await readThreadImageOutput(scope, reference, live)
     return prepareThreadImageBytes(bytes, reference.mimeType, live)
   }
-  let attempts = 0,
-    running = false
+  let attempts = 0
+  let running = false
+  let stopImageCalls: Error | undefined
   return {
     listTools: () => [structuredClone(definition)],
     completedAttachments: () => structuredClone(completed),
@@ -198,7 +214,7 @@ export function createAgentThreadImageTools(options: {
           receipt.edited_images > 5 ||
           !Array.isArray(receipt.images) ||
           !receipt.images.length ||
-          receipt.images.length > 16 ||
+          receipt.images.length > maxImages ||
           receipt.image_count !== receipt.images.length
         )
           return fail()
@@ -298,6 +314,15 @@ export function createAgentThreadImageTools(options: {
           ownedRecent.push(...attachments)
           ownedRecent.splice(0, Math.max(0, ownedRecent.length - 5))
           acceptedPublications.add(publicationKey)
+          const freshImage = pendingCooldownAcknowledgements.get(value)
+          pendingCooldownAcknowledgements.delete(value)
+          if (freshImage) {
+            try {
+              options.generator.acceptManagedResult?.(freshImage)
+            } catch {
+              console.warn('[image_gen] Could not acknowledge saved image for model cooldown.')
+            }
+          }
         }
       } catch (error) {
         if (signal.aborted) throw signal.reason
@@ -327,7 +352,9 @@ export function createAgentThreadImageTools(options: {
         throw new Error(
           'Invalid image_gen arguments; use bounded prompt, transparent_background, num_last_images_to_include (1–5), and gif controls only when the image backend supports GIF.'
         )
-      if (running || ++attempts > 2)
+      // A new tool-call ID or revised prompt is not a new user request.
+      if (stopImageCalls) throw stopImageCalls
+      if (running || ++attempts > (options.singleStill ? 1 : 2))
         throw new Error(
           'Image generation request budget exhausted or an invocation is still running.'
         )
@@ -402,6 +429,7 @@ export function createAgentThreadImageTools(options: {
         const gif = input.gif as { frame_count?: number; frame_duration_ms?: number } | undefined
         const params = {
           transparentBackground: input.transparent_background === true,
+          ...(options.singleStill ? { assertLive: live } : {}),
           signal,
           ...(gif !== undefined
             ? {
@@ -420,13 +448,16 @@ export function createAgentThreadImageTools(options: {
               inputs.map((image) => image.dataUrl),
               params
             )
-          : await options.generator.generate(input.prompt, params)
+          : await options.generator.generate(
+              input.prompt,
+              needsApproval ? params : { ...params, assertLive: live }
+            )
         stage = 'validate'
         live()
         const images = result.attachments
         if (
           !images?.length ||
-          images.length > 16 ||
+          images.length > maxImages ||
           (result.finishReason !== undefined && result.finishReason !== 'stop')
         )
           throw new Error('No completed images were returned.')
@@ -460,6 +491,7 @@ export function createAgentThreadImageTools(options: {
           const bytes = Buffer.from(encoded, 'base64')
           if (!bytes.length || bytes.toString('base64') !== encoded)
             throw new Error('Invalid base64 image output.')
+          if (options.singleStill) inspectThreadImageInput(bytes, image.mimeType)
           if (gif !== undefined) {
             const info = inspectThreadImageGif(bytes)
             totalGifPixels += info.totalFramePixels
@@ -520,7 +552,7 @@ export function createAgentThreadImageTools(options: {
         // after durable success, including receipt replay, with current integrity
         // and ownership checks. A failed import may still leave saved files;
         // neither local nor remote side effects are claimed rolled back.
-        return {
+        const receipt = {
           content: JSON.stringify({
             completed: true,
             image_count: attachments.length,
@@ -537,7 +569,20 @@ export function createAgentThreadImageTools(options: {
             edited_images: inputs.length
           }
         }
+        if (!needsApproval && options.generator.acceptManagedResult) {
+          pendingCooldownAcknowledgements.set(receipt, result)
+        }
+        return receipt
       } catch (error) {
+        if (error instanceof ImageGenerationNotStarted) {
+          stopImageCalls = error
+          signal.throwIfAborted()
+          throw error
+        }
+        if (dispatched)
+          stopImageCalls = unknownImageOutcome(
+            '上一次出图结果无法确认。本轮不会再次出图，请先核对用量。'
+          )
         if (signal.aborted) throw signal.reason
         if (!dispatched) throw error
         // A failed/missing output or import does not prove the request was uncharged.
@@ -582,10 +627,7 @@ export function createAgentThreadImageTools(options: {
             : ''
         const message = `${label}${status}${localCode}。未自动重试，请先核对用量。${id ? ` 图片请求 ID：${id}` : ''}`
         console.warn('[image_gen]', message)
-        throw Object.assign(new Error(message), {
-          code: ASSISTANT_TOOL_OUTCOME_UNKNOWN,
-          retryBlocked: true
-        })
+        throw unknownImageOutcome(message)
       } finally {
         running = false
       }

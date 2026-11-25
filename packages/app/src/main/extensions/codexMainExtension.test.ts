@@ -1,9 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import os from 'node:os'
+import path from 'node:path'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Config, LLMAPIProfile } from '@shared/config/config'
 import { buildCodexModelProfileId } from '@shared/extensions/codexModelCatalog'
 
+const appGetPath = vi.hoisted(() => vi.fn())
 vi.mock('electron', () => ({
-  app: { getVersion: () => 'test' },
+  app: { getVersion: () => 'test', getPath: appGetPath },
   clipboard: { writeText: vi.fn() },
   dialog: { showMessageBox: vi.fn() },
   shell: { openExternal: vi.fn() }
@@ -540,18 +543,45 @@ describe('codexMainLlmProxyExtension CLIProxy model selection', () => {
 })
 
 describe('existing private registry supplies an explicitly selected ordinary-thread image backend', () => {
-  it('connects factory to client without auth/model discovery during tool discovery', async () => {
+  it('connects factory to client without auth, model discovery or storage during tool discovery', async () => {
+    // The production image cooldown uses real SQLite. Isolate its only real write
+    // without replacing the store or falling back to an installed profile.
+    const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    const data = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-image-extension-'))
+    onTestFinished(async () => {
+      appGetPath.mockReset()
+      await fs.rm(data, { recursive: true, force: true })
+    })
+    appGetPath.mockImplementation((name: string) => {
+      expect(name).toBe('userData')
+      return data
+    })
     const config = structuredClone(DEFAULT_CONFIG)
     config.use_remote_llm = false
     config.llm_config.api_profiles = [{ ...profile, model_name: 'selected-model' }]
     vi.mocked(getConfig).mockReturnValue(config)
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: [{ b64_json: 'QUJD' }], output_format: 'png' }))
-    const generator = codexMainLlmProxyExtension.createThreadImageGenerator?.({ profileId: profile.id, messages: [] }, { config, fetchImpl })
-    expect(generator?.approval).toMatchObject({ backend: 'openai-images-api-key', endpoint: profile.base_url, profileId: profile.id })
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({ data: [{ b64_json: 'QUJD' }], output_format: 'png' })
+    )
+    const generator = codexMainLlmProxyExtension.createThreadImageGenerator?.(
+      { profileId: profile.id, messages: [] },
+      { config, fetchImpl }
+    )
+    expect(generator?.approval).toMatchObject({
+      backend: 'openai-images-api-key', endpoint: profile.base_url, profileId: profile.id
+    })
     expect(fetchImpl).not.toHaveBeenCalled()
-    await expect(generator?.generate('one fixture', { transparentBackground: false, signal: new AbortController().signal })).resolves.toMatchObject({ attachments: [{ type: 'image', url: 'data:image/png;base64,QUJD' }] })
-    expect(fetchImpl).toHaveBeenCalledOnce()
-    expect(fetchImpl.mock.calls[0][0]).toBe(`${profile.base_url}/images/generations`)
+    expect(appGetPath).not.toHaveBeenCalled()
+    await expect(generator?.generate('one fixture', {
+      transparentBackground: false,
+      signal: new AbortController().signal
+    })).resolves.toMatchObject({ attachments: [{ type: 'image', url: 'data:image/png;base64,QUJD' }] })
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+      `${profile.base_url}/images/generations`,
+      expect.objectContaining({ method: 'POST' })
+    )
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body)).model).toBe('gpt-image-2')
+    expect(await fs.readdir(data)).toContain('codex-image-cooldown-v1.sqlite')
   })
 })
 
