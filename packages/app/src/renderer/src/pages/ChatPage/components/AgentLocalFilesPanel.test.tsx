@@ -24,10 +24,11 @@ let fileErrorLocale: 'zh-CN' | 'en-US' | undefined
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options: Record<string, unknown> = {}) =>
-      fileErrorLocale ? localeTranslator(fileErrorLocale)(key, options) :
-      String(options.defaultValue ?? key).replace(/\{\{(\w+)\}\}/g, (_, name) =>
-        String(options[name])
-      )
+      fileErrorLocale
+        ? localeTranslator(fileErrorLocale)(key, options)
+        : String(options.defaultValue ?? key).replace(/\{\{(\w+)\}\}/g, (_, name) =>
+            String(options[name])
+          )
   })
 }))
 
@@ -707,21 +708,36 @@ describe('AgentLocalFilesPanel', () => {
     expect(onAttach).not.toHaveBeenCalled()
   })
 
-  it.each(['en-US', 'zh-CN'] as const)('FILE_CHANGED uses the localized recovery instructions, not the exception (%s)', async (language) => {
-    fileErrorLocale = language
-    const service = makeService()
-    service.read.mockRejectedValue({ code: 'FILE_CHANGED', message: 'SYNTHETIC_DETAIL at Z:/only-in-memory/private.xlsx' })
-    const { onAttach } = setup(service)
-    const t = localeTranslator(language)
-    click(t('chat.local_files.choose_file'))
-    const message = (await screen.findByRole('alert')).textContent
-    for (const text of language === 'en-US' ? ['read result was not used', 'Save the file', 'wait for syncing to finish', 'select it again', 'not be resent automatically'] : ['读取结果未被使用', '保存文件', '同步完成', '重新选择文件', '不会自动重发']) expect(message).toContain(text)
-    expect(document.body.textContent).not.toMatch(/private\.xlsx|SYNTHETIC_DETAIL/)
-    expect(screen.queryByRole('region', { name: t('chat.local_files.preview') })).toBeNull()
-    expect(onAttach).not.toHaveBeenCalled()
-    expect(service.choose).toHaveBeenCalledTimes(1)
-    expect(service.read).toHaveBeenCalledTimes(1)
-  })
+  it.each(['en-US', 'zh-CN'] as const)(
+    'FILE_CHANGED uses the localized recovery instructions, not the exception (%s)',
+    async (language) => {
+      fileErrorLocale = language
+      const service = makeService()
+      service.read.mockRejectedValue({
+        code: 'FILE_CHANGED',
+        message: 'SYNTHETIC_DETAIL at Z:/only-in-memory/sample-workbook.xlsx'
+      })
+      const { onAttach } = setup(service)
+      const t = localeTranslator(language)
+      click(t('chat.local_files.choose_file'))
+      const message = (await screen.findByRole('alert')).textContent
+      for (const text of language === 'en-US'
+        ? [
+            'read result was not used',
+            'Save the file',
+            'wait for syncing to finish',
+            'select it again',
+            'not be resent automatically'
+          ]
+        : ['读取结果未被使用', '保存文件', '同步完成', '重新选择文件', '不会自动重发'])
+        expect(message).toContain(text)
+      expect(document.body.textContent).not.toMatch(/sample-workbook\.xlsx|SYNTHETIC_DETAIL/)
+      expect(screen.queryByRole('region', { name: t('chat.local_files.preview') })).toBeNull()
+      expect(onAttach).not.toHaveBeenCalled()
+      expect(service.choose).toHaveBeenCalledTimes(1)
+      expect(service.read).toHaveBeenCalledTimes(1)
+    }
+  )
 
   it.each(Object.entries(AGENT_LOCAL_FILE_ERRORS))(
     'displays only the fixed public message for %s',
