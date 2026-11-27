@@ -21,6 +21,7 @@ import {
   isHunyuan3DCompatibleProfile,
   isTripo3DCompatibleProfile
 } from '@shared/config/apiProfileSelectors'
+import { isImageOnlyChatProfile } from '@shared/llm/imageOnlyChatModel'
 import {
   retiredProfileKind,
   isOllamaUrl,
@@ -565,6 +566,7 @@ const BackupKeysEditor: React.FC<BackupKeysEditorProps> = ({ profile, onChange, 
 )
 
 type ApiProfileCardProps = {
+  agentSettings?: boolean
   onClone: (profile: LLMAPIProfile) => void
   onDelete: (profileId: string) => void
   onReplaceProfiles: (nextProfiles: LLMAPIProfile[]) => void
@@ -576,6 +578,7 @@ type ApiProfileCardProps = {
 }
 
 const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
+  agentSettings,
   onClone,
   onDelete,
   onReplaceProfiles,
@@ -616,14 +619,19 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
   const effectiveDeployment = resolveProfileDeployment(profile)
   const effectiveProvider =
     resolveProfileProvider(profile) || getDefaultProviderForDeployment(effectiveDeployment)
-  const effectiveModelUse = resolveProfileModelUse(profile)
+  const hasImageOnlyRoute =
+    agentSettings && isImageOnlyChatProfile({ ...profile, model_use: undefined })
+  const isImageOnlyProfile = agentSettings && isImageOnlyChatProfile(profile)
+  const effectiveModelUse = isImageOnlyProfile ? 'image' : resolveProfileModelUse(profile)
   const usesVisualCapabilities =
     effectiveModelUse === 'agent' ||
     effectiveModelUse === 'multimodal' ||
     effectiveModelUse === 'vision' ||
     effectiveModelUse === 'ocr'
   const modelUseSelectValue =
-    profile.model_use === DEFAULT_MODEL_USE_OPTION ? DEFAULT_MODEL_USE_OPTION : effectiveModelUse
+    !isImageOnlyProfile && profile.model_use === DEFAULT_MODEL_USE_OPTION
+      ? DEFAULT_MODEL_USE_OPTION
+      : effectiveModelUse
   const isLocalCallType = profileCallType === 'local'
   const isVideoProvider = effectiveProvider === 'kling' || effectiveProvider === 'volcengine'
   const baseUi = {
@@ -685,11 +693,12 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
               : usesVisualCapabilities
                 ? copy('例如：qwen2.5-vl-7b-instruct', 'e.g. qwen2.5-vl-7b-instruct')
                 : effectiveModelUse === 'image'
-                  ? copy('例如：gpt-5.4', 'e.g. gpt-5.4')
+                  ? t('llm.image_model_name_placeholder')
                   : t('llm.model_name_placeholder')
   }
   const profileUi = resolveRendererAgentApiProfileUi({ baseUi, isChineseUi, profile }, () => baseUi)
-  const showModelNameInput = profileUi.showModelNameInput ?? baseUi.showModelNameInput
+  const showModelNameInput =
+    !isImageOnlyProfile && (profileUi.showModelNameInput ?? baseUi.showModelNameInput)
   const showApiKeyInput = profileUi.showApiKeyInput ?? baseUi.showApiKeyInput
   const showKlingSecretInput = profileUi.showKlingSecretInput ?? baseUi.showKlingSecretInput
   const showBackupKeys = profileUi.showBackupKeys ?? baseUi.showBackupKeys
@@ -709,7 +718,7 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
     { label: 'OCR', value: 'ocr' },
     { label: copy('图像生成', 'Image Generation'), value: 'image' },
     { label: quickAppText('model_use_video', 'Video Generation'), value: 'video' }
-  ]
+  ].filter((option) => !hasImageOnlyRoute || option.value === 'image')
   const builtInCallTypeOptions = [
     { label: copy('API模型', 'API Model'), value: 'api' },
     { label: 'Tripo API', value: 'tripo' },
@@ -867,18 +876,25 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
     )
   }
 
+  const [modelNameRevision, resetModelNameInput] = React.useReducer(
+    (revision: number) => revision + 1,
+    0
+  )
   const commitModelName = React.useCallback(
     (nextModelName: string) => {
       if (nextModelName === profile.model_name) {
         return
       }
 
-      updateProfile({
-        ...profile,
-        model_name: nextModelName
-      })
+      const nextProfile = { ...profile, model_name: nextModelName }
+      if (agentSettings && isImageOnlyChatProfile(nextProfile)) {
+        notifyWarning(t('llm.image_model_selected_automatically'))
+        resetModelNameInput()
+        return
+      }
+      updateProfile(nextProfile)
     },
-    [profile, updateProfile]
+    [agentSettings, notifyWarning, profile, t, updateProfile]
   )
 
   const handleClearHy3dCosPrefix = React.useCallback(async () => {
@@ -968,7 +984,9 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
       <Stack spacing={2}>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <Typography variant="subtitle1" fontWeight={600}>
-            {profile.model_name || copy('Agent线程配置', t('llm.profile_title'))}
+            {isImageOnlyProfile
+              ? t('llm.image_service_profile_title')
+              : profile.model_name || copy('Agent线程配置', t('llm.profile_title'))}
           </Typography>
           <Box sx={{ display: 'flex', alignItems: 'center' }}>
             <Button size="small" variant="text" onClick={() => onClone(profile)}>
@@ -980,7 +998,9 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
           </Box>
         </Box>
 
-        {retiredProfileKind(profile) ? <Alert severity="warning">{t('llm.retired_provider_notice')}</Alert> : null}
+        {retiredProfileKind(profile) ? (
+          <Alert severity="warning">{t('llm.retired_provider_notice')}</Alert>
+        ) : null}
         <InputSelect
           label={copy('调用类型', 'Call Type')}
           value={profileCallType}
@@ -1022,8 +1042,15 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
             />
           )}
 
+        {isImageOnlyProfile && (
+          <Typography variant="body2" color="text.secondary">
+            {t('llm.image_service_not_chat_model')}
+          </Typography>
+        )}
+
         {showModelNameInput && (
           <InputText
+            key={modelNameRevision}
             label={modelNameLabel}
             value={profile.model_name}
             onChange={commitModelName}
@@ -1271,6 +1298,7 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
 type ApiProfilesSectionProps = {
   action?: React.ReactNode
   onAdd: () => void
+  agentSettings?: boolean
   onClone: (profile: LLMAPIProfile) => void
   onDelete: (profileId: string) => void
   onReplaceProfiles: (nextProfiles: LLMAPIProfile[]) => void
@@ -1282,6 +1310,7 @@ type ApiProfilesSectionProps = {
 }
 
 export const ApiProfilesSection: React.FC<ApiProfilesSectionProps> = ({
+  agentSettings,
   action,
   onAdd,
   onClone,
@@ -1307,6 +1336,7 @@ export const ApiProfilesSection: React.FC<ApiProfilesSectionProps> = ({
       >
         {profiles.map((profile) => (
           <ApiProfileCard
+            agentSettings={agentSettings}
             key={profile.id}
             onClone={onClone}
             onDelete={onDelete}
@@ -1609,6 +1639,7 @@ const PanelLLM: React.FC<PanelProps> = ({ settingsValue, saveSettings }) => {
     <Box sx={{ p: 3 }}>
       {!settingsValue.use_remote_llm && (
         <ApiProfilesSection
+          agentSettings
           onAdd={handleAddApiProfile}
           onClone={handleCloneApiProfile}
           onDelete={handleDeleteApiProfile}

@@ -330,7 +330,10 @@ export type LLMChatOptions = {
 /**
  * 流式聊天请求（用于实时显示生成内容）
  */
-export type LLMChatStreamReq = LLMChatReq
+export type LLMChatStreamReq = LLMChatReq & {
+  /** Renderer IPC only: route consistency, not authorization. MAIN strips it before dispatch. */
+  expectedStreamDestination?: string
+}
 
 export type LLMChatStreamResp = {
   type: 'text-delta' | 'attachment' | 'session' | 'tool-status' | 'retry' | 'done' | 'error'
@@ -366,9 +369,17 @@ export type LLMChatStreamResp = {
   }
 }
 
-/**
- * 获取可用的模型配置列表
- */
+/** Deliberate local canvas action, separate from chat. References are hints, not read authority. */
+export type LLMGenerateThreadImageReq = {
+  scope: AgentThreadInteractionScope
+  profileId: string
+  prompt: string
+  cancellationId: string
+  referenceCount?: number
+  threadImageHistory?: (ThreadImageHistoryEntry | null)[]
+}
+
+/** 获取可用的模型配置列表 */
 export type LLMListProfilesReq = {
   includeConfigurationRevision?: boolean
   comparisonRouting?: 'configured' | 'local'
@@ -530,6 +541,9 @@ export type LLMProxySvc = {
    */
   chatStream(req: LLMChatStreamReq, resp: ServerStreaming<LLMChatStreamResp>): Promise<void>
 
+  /** Explicit user-click image action; MAIN selects the saved image backend and never starts chat. */
+  generateThreadImage(req: LLMGenerateThreadImageReq): Promise<LLMChatResp>
+
   /**
    * 获取可用的模型配置列表
    */
@@ -655,6 +669,7 @@ export const llmProxySvcDef: ServiceDefSheet<LLMProxySvc> = {
   chatStream: {
     type: 'serverStreaming'
   },
+  generateThreadImage: { type: 'unary', ipcResult: 'service-error' },
   listProfiles: {
     type: 'unary'
   },

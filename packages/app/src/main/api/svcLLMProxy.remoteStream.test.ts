@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({
@@ -108,6 +109,11 @@ const useRemoteOrigin = (serverOrigin: string): void => {
   })
 }
 
+const streamTarget = (origin: string, token: string): string =>
+  createHash('sha256')
+    .update(JSON.stringify(['remote-chat-stream-v1', origin, token]))
+    .digest('hex')
+
 beforeEach(() => {
   vi.mocked(configModule.getConfig).mockReturnValue(remoteConfig)
   vi.stubGlobal('fetch', vi.fn())
@@ -119,6 +125,84 @@ afterEach(() => {
 })
 
 describe('LLMProxySvcImpl remote stream branch', () => {
+  it.each(['server', 'path', 'path-whitespace', 'account', 'to-local', 'to-remote'] as const)(
+    'refuses to dispatch a renderer continuation after the destination changes (%s)',
+    async (change) => {
+      const earlier = remoteConfig.remote_llm_server_config
+      const previousOrigin =
+        change === 'path-whitespace' ? `${earlier.server_origin}/tenant` : earlier.server_origin
+      vi.mocked(configModule.getConfig).mockReturnValue({
+        ...remoteConfig,
+        use_remote_llm: change !== 'to-local',
+        remote_llm_server_config: {
+          server_origin:
+            change === 'server'
+              ? 'https://other.example'
+              : change === 'path'
+                ? `${earlier.server_origin}/other-tenant`
+                : change === 'path-whitespace'
+                  ? `${previousOrigin}\u00a0/`
+                  : earlier.server_origin,
+          access_token: change === 'account' ? 'other-fixture-token' : earlier.access_token
+        }
+      })
+      const fetchMock = vi.mocked(globalThis.fetch)
+      fetchMock.mockResolvedValueOnce(
+        streamResponse([{ type: 'done', done: true, fullContent: 'unexpected' }])
+      )
+      const onData = vi.fn<(event: LLMChatStreamResp) => void>()
+      const pendingRequest = {
+        ...request,
+        sessionUrl: change === 'to-remote' ? undefined : 'fixture-continuation-from-renderer',
+        expectedStreamDestination:
+          change === 'to-remote' ? 'local' : streamTarget(previousOrigin, earlier.access_token)
+      }
+      await new LLMProxySvcImpl().chatStream(pendingRequest, { onData })
+
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(onData.mock.calls.map(([event]) => event.type)).toEqual(['error', 'done'])
+      expect(onData).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          error: 'Chat settings changed before sending. Please try again.'
+        })
+      )
+    }
+  )
+
+  it('sends a matching continuation to the configured server path without forwarding the binding', async () => {
+    const origin = 'https://remote.example/fixture-prefix'
+    useRemoteOrigin('  https://REMOTE.example:443/fixture-prefix/  ')
+    const fetchMock = vi.mocked(globalThis.fetch)
+    fetchMock.mockResolvedValueOnce(
+      streamResponse([{ type: 'done', done: true, fullContent: 'fixture reply' }])
+    )
+    const onData = vi.fn<(event: LLMChatStreamResp) => void>()
+    const pendingRequest = {
+      ...request,
+      sessionUrl: 'fixture-issued-continuation',
+      expectedStreamDestination: streamTarget(
+        origin,
+        remoteConfig.remote_llm_server_config.access_token
+      )
+    }
+    await new LLMProxySvcImpl().chatStream(pendingRequest, { onData })
+
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      `${origin}/api/chat`,
+      expect.objectContaining({
+        redirect: 'error',
+        headers: expect.objectContaining({ Authorization: 'Bearer remote-token' })
+      })
+    )
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
+    expect(body.sessionUrl).toBe(pendingRequest.sessionUrl)
+    expect(body).not.toHaveProperty('expectedStreamDestination')
+    expect(JSON.stringify(body)).not.toContain('remote-token')
+    expect(onData).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'done', fullContent: 'fixture reply' })
+    )
+  })
+
   it('rejects public HTTP origins before sending access tokens', async () => {
     useRemoteOrigin('http://remote.example:8123')
     const fetchMock = vi.mocked(globalThis.fetch)

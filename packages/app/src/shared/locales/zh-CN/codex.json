@@ -43,5 +43,5 @@
   "image_backend_own": "使用当前文本配置自己的 Codex 后端",
   "image_backend_none": "未配置（不提供 image_gen）",
   "image_backend_unavailable": "后端不可用",
-  "image_backend_hint": "仅在此文本配置的 Agent 线程中使用显式选定的图片后端；不复制密钥、不自动选择登录或逐级跳转。只凭文字生成静态图会直接执行（可能消耗额度）；上传图片做编辑或输出 GIF 时，每次都须正式审批；修改任一配置或关联会使当前请求失效。"
+  "image_backend_hint": "只用选定的图片服务，型号自动选择。纯文字出静图直接执行（可能消耗额度）；上传图片做编辑或输出 GIF，每次都须正式审批。"
 }

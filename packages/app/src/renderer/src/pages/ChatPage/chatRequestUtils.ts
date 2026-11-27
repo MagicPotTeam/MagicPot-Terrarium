@@ -43,6 +43,7 @@ import { generateUUID, getBaseProfileId, HUNYUAN_3D_PROFILE_ID } from './chatPag
 import {
   buildRemoteLlmServerErrorMessage,
   buildRemoteLlmServerHeaders,
+  getRemoteLlmServerAccessToken,
   getRemoteLlmServerOrigin
 } from '@renderer/utils/llmProfileUtils'
 import { normalizeLocalMediaUrl } from './chatPageShared'
@@ -94,6 +95,10 @@ import {
   summarizeCompletedImageToolReceipt
 } from '@shared/llm/imageToolReceipt'
 import type { ThreadImageHistoryEntry } from '@shared/llm/imageHistory'
+import {
+  resolveRemoteChatServer,
+  serializeRemoteChatStreamDestination
+} from '@shared/llm/remoteChatDestination'
 export { resolveChatPageRequestExecutionImagePolicy } from './imageRequestPolicy'
 
 type ChatRequestPayload = {
@@ -220,6 +225,8 @@ export type RequestChatCompletionStreamEvent =
   | { type: 'error'; error: string }
 
 type RequestChatCompletionStreamInput = RequestChatCompletionInput & {
+  /** Only sent over the chat stream IPC, not a wire or provider parameter. */
+  expectedStreamDestination?: string
   onEvent: (event: RequestChatCompletionStreamEvent) => void
 }
 
@@ -1423,52 +1430,93 @@ const hashFingerprint = (value: string): string => {
 const sanitizeFingerprintPart = (value: string): string =>
   value.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 96)
 
+// The advertised route is not proof of the server or account that advertised it.
+const describeRemoteRequestRoute = (remoteProfile: RemoteRequestProfile) => ({
+  id: remoteProfile.id,
+  model_name: remoteProfile.model_name,
+  base_url: remoteProfile.base_url,
+  provider: remoteProfile.provider,
+  model_use: remoteProfile.model_use,
+  api_mode: remoteProfile.api_mode,
+  call_type: remoteProfile.call_type,
+  auth_mode: remoteProfile.auth_mode,
+  deployment: remoteProfile.deployment,
+  attachment_transports: remoteProfile.attachment_transports,
+  preferred_attachment_transport: remoteProfile.preferred_attachment_transport,
+  max_input_images: remoteProfile.max_input_images,
+  maxInputImages: remoteProfile.maxInputImages,
+  max_images: remoteProfile.max_images,
+  maxImages: remoteProfile.maxImages,
+  supports_session_continuation: remoteProfile.supports_session_continuation,
+  supportsSessionContinuation: remoteProfile.supportsSessionContinuation,
+  is_ocr_model: remoteProfile.is_ocr_model,
+  is_vision_model: remoteProfile.is_vision_model,
+  openai_api_modes: remoteProfile.openai_api_modes
+})
+
+export const resolveLocalChatRouteFingerprint = (profileId?: string | null): string =>
+  sanitizeFingerprintPart(getBaseProfileId(profileId) || 'default')
+
 const buildRemoteRouteFingerprint = (
   profileId?: string | null,
   remoteProfile?: RemoteRequestProfile | null
 ): string => {
-  if (!remoteProfile) return sanitizeFingerprintPart(getBaseProfileId(profileId) || 'default')
+  if (!remoteProfile) return resolveLocalChatRouteFingerprint(profileId)
 
-  // Include every non-secret field in the renderer's remote-route contract. The
-  // stable serialization keeps the cache key unchanged when discovery changes
-  // object insertion order, while the hash prevents truncation collisions.
-  const route = {
-    id: remoteProfile.id,
-    model_name: remoteProfile.model_name,
-    base_url: remoteProfile.base_url,
-    provider: remoteProfile.provider,
-    model_use: remoteProfile.model_use,
-    api_mode: remoteProfile.api_mode,
-    call_type: remoteProfile.call_type,
-    auth_mode: remoteProfile.auth_mode,
-    deployment: remoteProfile.deployment,
-    attachment_transports: remoteProfile.attachment_transports,
-    preferred_attachment_transport: remoteProfile.preferred_attachment_transport,
-    max_input_images: remoteProfile.max_input_images,
-    maxInputImages: remoteProfile.maxInputImages,
-    max_images: remoteProfile.max_images,
-    maxImages: remoteProfile.maxImages,
-    supports_session_continuation: remoteProfile.supports_session_continuation,
-    supportsSessionContinuation: remoteProfile.supportsSessionContinuation,
-    is_ocr_model: remoteProfile.is_ocr_model,
-    is_vision_model: remoteProfile.is_vision_model,
-    openai_api_modes: remoteProfile.openai_api_modes
-  }
-  const serialized = stableSerialize(route)
+  // Keep the existing capability cache keys stable across metadata ordering changes.
+  const serialized = stableSerialize(describeRemoteRequestRoute(remoteProfile))
   const readableRoute = sanitizeFingerprintPart(
     `${remoteProfile.id || 'remote'}-${remoteProfile.model_name || 'route'}`
   )
   return `remote-${readableRoute}-${hashFingerprint(serialized)}`
 }
 
-export const resolveChatRequestRouteFingerprint = (
+const getRemoteChatServerBase = (config: Config): string =>
+  resolveRemoteChatServer(getRemoteLlmServerOrigin(config)).endpointBase
+
+const digestRemoteIdentity = async (identity: string): Promise<string> => {
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle) throw new Error('Cannot verify the chat server for streaming. No request was sent.')
+  const digest = await subtle.digest('SHA-256', new TextEncoder().encode(identity))
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+export const resolveRemoteChatStreamDestination = (config: Config): Promise<string> =>
+  digestRemoteIdentity(
+    serializeRemoteChatStreamDestination(
+      getRemoteChatServerBase(config),
+      getRemoteLlmServerAccessToken(config)
+    )
+  )
+
+export const resolveRemoteChatContinuationFingerprint = async (
   config: Config,
-  profileId?: string | null,
-  remoteProfile?: RemoteRequestProfile | null
-): string =>
-  config.use_remote_llm
-    ? buildRemoteRouteFingerprint(profileId, remoteProfile)
-    : sanitizeFingerprintPart(getBaseProfileId(profileId) || 'default')
+  remoteProfile?: RemoteRequestProfile
+): Promise<string | undefined> => {
+  if (!remoteProfile) return undefined
+  try {
+    // The version invalidates older metadata-only keys. Persist only the digest,
+    // not the server address, authorization header or raw credential.
+    const identity = stableSerialize({
+      destination: getRemoteChatServerBase(config),
+      credential: getRemoteLlmServerAccessToken(config),
+      profile: describeRemoteRequestRoute(remoteProfile)
+    })
+    return `remote-v2-${await digestRemoteIdentity(identity)}`
+  } catch {
+    // No reliable identity: start from history rather than send an unbound continuation.
+    return undefined
+  }
+}
+
+export const matchesChatContinuationRoute = (
+  remote: boolean,
+  stored: string | undefined,
+  current: string | undefined
+): boolean =>
+  remote
+    ? current !== undefined && stored === current
+    : !stored || !/^remote-(?:v2-[a-f0-9]{64}|.+-[a-f0-9]{8})$/.test(stored)
 
 const getReportInlineCapabilityStorageKey = (
   profileId?: string | null,
@@ -2252,6 +2300,8 @@ const requestRemoteChatEndpoint = async (
       throwIfAborted(input.signal)
       const request = fetch(`${serverOrigin}${endpoint}`, {
         method: 'POST',
+        // A saved continuation belongs to this destination, even if the server redirects.
+        ...(input.sessionUrl?.trim() ? { redirect: 'error' as const } : {}),
         headers: buildRemoteLlmServerHeaders(input.config, { 'Content-Type': 'application/json' }),
         signal: controller.signal,
         body: requestBody
@@ -2297,7 +2347,7 @@ const requestRemoteChatEndpoint = async (
 const requestRemoteChatCompletion = async (
   input: RequestChatCompletionInput
 ): Promise<RequestChatCompletionResult> => {
-  const serverOrigin = getRemoteLlmServerOrigin(input.config).replace(/\/+$/, '')
+  const serverOrigin = getRemoteChatServerBase(input.config)
   const requestBody = JSON.stringify(buildChatRequestPayload(input))
   const deadlineAt = Date.now() + REMOTE_REQUEST_TIMEOUT_MS
   for (let index = 0; index < REMOTE_CHAT_ENDPOINTS.length; index += 1) {
@@ -2309,8 +2359,16 @@ const requestRemoteChatCompletion = async (
       requestBody,
       deadlineAt
     )
+    if (response.redirected && input.sessionUrl?.trim()) {
+      releaseRemoteResponse(response)
+      throw new Error('Remote chat continuation was redirected.')
+    }
     if (response.ok) {
-      return normalizeResponse(await readRemoteResponse(response, () => response.json()))
+      const result = normalizeResponse(await readRemoteResponse(response, () => response.json()))
+      // Older proxies may redirect a fresh request. Its response may still be shown,
+      // but it cannot mint a continuation for the configured, original destination.
+      if (response.redirected) delete result.sessionUrl
+      return result
     }
 
     // Read once under the existing deadline and release its body/listener/timer.
@@ -2475,6 +2533,9 @@ const requestLocalChatCompletionStream = async (
       invoke || (window.api.svcLLMProxy.chatStream as unknown as RendererStreamInvoker)
     const streamRequest = {
       ...((request ?? buildLocalChatRequestPayload(input)) as object),
+      ...(!invoke && input.expectedStreamDestination !== undefined
+        ? { expectedStreamDestination: input.expectedStreamDestination }
+        : {}),
       cancellationId
     }
     if (input.beforeLocalDispatch)

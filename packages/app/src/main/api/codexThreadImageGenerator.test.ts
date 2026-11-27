@@ -6,8 +6,13 @@ vi.mock('./codexOAuth', () => ({
   ensureCodexCliAuthTokens: h.ensure,
   forceRefreshCodexCliAuthTokens: h.refresh
 }))
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+vi.unmock('node:fs')
 import { createCodexThreadImageGenerator } from './codexThreadImageGenerator'
 import { __resetCodexRequestGovernorForTests } from './codexRequestGovernor'
+import { CodexImageModelCooldownStore } from './codexImageModelCooldownStore'
 const profile: LLMAPIProfile = {
   id: 'chosen',
   model_name: 'text-fixture',
@@ -48,6 +53,93 @@ beforeEach(() => {
   __resetCodexRequestGovernorForTests()
 })
 afterEach(() => __resetCodexRequestGovernorForTests())
+
+describe('explicit action on a saved Images service', () => {
+  const images: LLMAPIProfile = {
+    id: 'pictures',
+    model_name: 'gpt-image-1',
+    provider: 'openai',
+    api_mode: 'images',
+    model_use: 'image',
+    call_type: 'api',
+    base_url: 'https://pictures.fixture/v1',
+    api_key: 'picture-fixture'
+  }
+  const explicit = (id = images.id) =>
+    createCodexThreadImageGenerator(
+      { messages: [], profileId: id },
+      {
+        config,
+        currentConfig: () => config,
+        fetchImpl: h.fetch,
+        explicit: true
+      }
+    )
+
+  it.each([
+    ['https://pictures.fixture/v1', 'https://pictures.fixture/v1'],
+    ['https://pictures.fixture/v1/images/edits/', 'https://pictures.fixture/v1'],
+    ['https://api.openai.com/v1/images/generations', 'https://api.openai.com/v1']
+  ])(
+    'uses native Images for the explicit service %s, not chat or a stale link',
+    async (url, base) => {
+      config.llm_config.api_profiles = [
+        { ...images, base_url: url, codex_image_profile_id: profile.id },
+        profile
+      ]
+      const generator = explicit()!
+      expect(generator.approval).toEqual({
+        backend: 'openai-images-api-key',
+        endpoint: base,
+        profileId: images.id
+      })
+      expect(factory({ messages: [], profileId: images.id })).toBeUndefined()
+      expect(h.fetch).not.toHaveBeenCalled()
+      await generate(generator)
+      await edit(generator)
+      expect(h.fetch.mock.calls.map(([target]) => target)).toEqual([
+        `${base}/images/generations`,
+        `${base}/images/edits`
+      ])
+      expect(h.fetch.mock.calls[0][1].headers.Authorization).toBe('Bearer picture-fixture')
+      expect(JSON.parse(h.fetch.mock.calls[0][1].body).model).toBe('gpt-image-2')
+      expect(h.fetch.mock.calls[1][1].body).toBeInstanceOf(FormData)
+      expect(h.ensure).not.toHaveBeenCalled()
+      expect(h.refresh).not.toHaveBeenCalled()
+    }
+  )
+
+  it('pins an explicit chat binding and fails closed when its service or destination changes', async () => {
+    config.llm_config.api_profiles = [images, { ...profile, codex_image_profile_id: images.id }]
+    const generator = explicit(profile.id)!
+    expect(generator.approval.profileId).toBe(images.id)
+    config.llm_config.api_profiles[0].api_key = 'another-fixture'
+    await expect(generate(generator)).rejects.toThrow('changed')
+    config.use_remote_llm = true
+    expect(explicit()).toBeUndefined()
+    expect(h.fetch).not.toHaveBeenCalled()
+    expect(h.ensure).not.toHaveBeenCalled()
+  })
+
+  it.each<Partial<LLMAPIProfile>>([
+    { call_type: 'local' },
+    { provider: 'gemini' },
+    { model_use: 'video' },
+    { model_use: 'ocr' },
+    { api_mode: 'responses' },
+    { auth_mode: 'codex_oauth' },
+    { api_key: '' },
+    { api_key: 'one\r\ntwo' },
+    { base_url: 'http://unsafe.fixture/v1' },
+    { base_url: 'https://pictures.fixture/v1?key=x' },
+    { base_url: 'https://api.openai.com/other' }
+  ])('never picks another account when the selected image service is ineligible (%j)', (patch) => {
+    config.llm_config.api_profiles = [{ ...images, ...patch }, profile]
+    expect(explicit()).toBeUndefined()
+    expect(h.fetch).not.toHaveBeenCalled()
+    expect(h.ensure).not.toHaveBeenCalled()
+  })
+})
 
 describe('MAIN-only selected Codex image backend capability, no provider work in discovery', () => {
   it.each([
@@ -344,6 +436,100 @@ describe('MAIN-only selected Codex image backend capability, no provider work in
     await expect(generate(generator)).rejects.toMatchObject({ retryBlocked: true })
     expect(h.fetch).toHaveBeenCalledTimes(3)
   })
+
+  it('persists only proven refusals across generators; re-probes newest after expiry', async () => {
+    config.llm_config.api_profiles[0].base_url = 'https://gateway.fixture/v1'
+    let now = 1000
+    const root = mkdtempSync(join(tmpdir(), 'image-gen-gateway-'))
+    const call = (prompt: string) =>
+      createCodexThreadImageGenerator(request, {
+        config,
+        currentConfig: () => config,
+        fetchImpl: h.fetch,
+        cooldown: new CodexImageModelCooldownStore(
+          () => join(root, 'model.sqlite'),
+          () => now
+        )
+      })!.generate(prompt, { transparentBackground: true, signal: new AbortController().signal })
+    const reject = () => Response.json({ error: { code: 'unsupported_model' } }, { status: 400 })
+    try {
+      h.fetch.mockResolvedValueOnce(reject()).mockResolvedValueOnce(reject())
+      await call('first')
+      await call('second')
+      now += 60_000
+      h.fetch
+        .mockResolvedValueOnce(reject())
+        .mockResolvedValueOnce(reject())
+        .mockResolvedValueOnce(reject())
+      await expect(call('third')).rejects.toMatchObject({ retryBlocked: true, statusCode: 400 })
+      await expect(call('fourth')).rejects.toMatchObject({
+        retryBlocked: true,
+        message: expect.stringContaining('no request sent')
+      })
+      const calls = h.fetch.mock.calls
+      expect(calls.map(([, init]) => JSON.parse(init.body).model)).toEqual([
+        'gpt-image-2',
+        'gpt-image-1.5',
+        'gpt-image-1',
+        'gpt-image-1',
+        'gpt-image-2',
+        'gpt-image-1.5',
+        'gpt-image-1'
+      ])
+      expect(calls.map(([url]) => url)).toEqual(
+        Array(7).fill('https://gateway.fixture/v1/images/generations')
+      )
+      expect(new Set(calls.map(([, init]) => init.headers.Authorization))).toEqual(
+        new Set(['Bearer configured-fixture-key'])
+      )
+      expect(new Set(calls.map(([, init]) => init.headers['Idempotency-Key'])).size).toBe(7)
+      expect(JSON.parse(calls[1][1].body)).toEqual({
+        ...JSON.parse(calls[0][1].body),
+        model: 'gpt-image-1.5'
+      })
+      expect(h.ensure).not.toHaveBeenCalled()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['config', 'abort', 'invocation'] as const)(
+    'rechecks %s at fallback wire dispatch',
+    async (reason) => {
+      config.llm_config.api_profiles[0].base_url = 'https://gateway.fixture/v1'
+      const controller = new AbortController()
+      let live = true
+      // Revoke just after the first refusal was fully read and recorded, before dispatch of model 2.
+      const cooldown = {
+        probe: () => ({ cooling: false, revision: null }),
+        succeeded: vi.fn(),
+        rejected: () => {
+          if (reason === 'config') config.use_remote_llm = true
+          if (reason === 'abort') controller.abort(Error('cancelled'))
+          if (reason === 'invocation') live = false
+        }
+      }
+      const generator = createCodexThreadImageGenerator(request, {
+        config,
+        currentConfig: () => config,
+        fetchImpl: h.fetch,
+        cooldown
+      })!
+      h.fetch.mockResolvedValueOnce(
+        Response.json({ error: { code: 'unsupported_model' } }, { status: 400 })
+      )
+      await expect(
+        generator.generate('revoked', {
+          transparentBackground: false,
+          signal: controller.signal,
+          assertLive() {
+            if (!live) throw Error('ended')
+          }
+        })
+      ).rejects.toThrow(/changed|cancelled|ended/)
+      expect(h.fetch).toHaveBeenCalledOnce()
+    }
+  )
 
   it('uses only explicit CLIProxy endpoint/key, not another profile, key rotation, model discovery or OAuth', async () => {
     config.llm_config.api_profiles.push({ ...profile, id: 'unselected', api_key: 'different-key' })

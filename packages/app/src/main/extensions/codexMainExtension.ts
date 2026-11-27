@@ -9,6 +9,8 @@ import {
   type LLMChatParams,
   type LLMChatResult
 } from '@shared/llm'
+import { join } from 'node:path'
+import { CodexImageModelCooldownStore } from '../api/codexImageModelCooldownStore'
 import { createCodexThreadImageGenerator } from '../api/codexThreadImageGenerator'
 import { createCodexBackendModelDiscoveryProvider } from '../api/codexModelDiscovery'
 import { createCodexBetterAuthAdapter } from '../api/codexOAuth'
@@ -16,6 +18,7 @@ import { CodexChatGPTCli } from '../api/codexChatClient'
 import { CodexAuthSvcImpl } from '../api/svcCodexAuthImpl'
 import { CodexModelsSvcImpl, discoverCLIProxyModels } from '../api/svcCodexModelsImpl'
 import { parseCodexModelProfileId } from '@shared/extensions/codexModelCatalog'
+import { isImageOnlyModelName } from '@shared/llm/imageOnlyChatModel'
 import type { MainLlmProxyExtensionV1 } from '../extensions/generatedRegistry'
 import { getConfig } from '../config/config'
 import {
@@ -34,10 +37,10 @@ const resolveCLIProxyCodexModel = async (
     signal
   })
   // Preserve the channel's order; model IDs are opaque, not a capability ranking.
-  const selected = models[0]
+  const selected = models.find((model) => !isImageOnlyModelName(model))
 
   if (!selected) {
-    throw new Error('CLIProxyAPI/Codex did not return any models.')
+    throw new Error('CLIProxyAPI/Codex did not return any chat models.')
   }
   return selected
 }
@@ -118,14 +121,37 @@ export const createCodexApiExtensionServices = (_context: { baseApi: BaseApi }) 
 
 export const codexMainLlmProxyExtension: MainLlmProxyExtensionV1 = {
   id: 'codex',
+  createExplicitThreadImageGenerator(request, context) {
+    return createCodexThreadImageGenerator(request, {
+      config: context.config,
+      currentConfig: getConfig,
+      cooldown: new CodexImageModelCooldownStore(() =>
+        join(app.getPath('userData'), 'codex-image-cooldown-v1.sqlite')
+      ),
+      fetchImpl: context.fetchImpl,
+      explicit: true
+    })
+  },
   createThreadImageGenerator(request, context) {
     return createCodexThreadImageGenerator(request, {
       config: context.config,
       currentConfig: getConfig,
+      cooldown: new CodexImageModelCooldownStore(() =>
+        join(app.getPath('userData'), 'codex-image-cooldown-v1.sqlite')
+      ),
       fetchImpl: context.fetchImpl
     })
   },
   createCli(profile, context) {
+    const modelSelection = parseCodexModelProfileId(context.rawProfileId)
+    if (
+      (profile.call_type === 'cliproxyapi' || profile.auth_mode === 'codex_oauth') &&
+      isImageOnlyModelName(
+        modelSelection?.profileId === profile.id ? modelSelection.modelName : profile.model_name
+      )
+    ) {
+      throw new Error('An image generation model cannot be used as a chat model.')
+    }
     if (profile.call_type === 'cliproxyapi') {
       // Extension routes run before the shared built-in profile factory, so
       // enforce the provider transport policy at this private boundary too.
@@ -133,7 +159,6 @@ export const codexMainLlmProxyExtension: MainLlmProxyExtensionV1 = {
       // are rejected before discovery or model requests can carry the key.
       validateProviderBaseUrl(profile.base_url)
       const fetchImpl = context.fetchImpl ?? globalThis.fetch.bind(globalThis)
-      const modelSelection = parseCodexModelProfileId(context.rawProfileId)
       const selectedModelName =
         (modelSelection?.profileId === profile.id ? modelSelection.modelName : undefined) ||
         profile.model_name?.trim()
@@ -171,7 +196,6 @@ export const codexMainLlmProxyExtension: MainLlmProxyExtensionV1 = {
       return undefined
     }
 
-    const modelSelection = parseCodexModelProfileId(context.rawProfileId)
     const selectedModelName =
       (modelSelection?.profileId === profile.id ? modelSelection.modelName : undefined) ||
       profile.model_name?.trim()
@@ -194,17 +218,18 @@ export const codexMainLlmProxyExtension: MainLlmProxyExtensionV1 = {
       supportsNativeTools: true,
       supportsToolFreeImageReview: modelUse !== 'image' && modelUse !== 'video',
       async chat(params) {
-        if (params.readOnlyImageReview) throw new Error('Select a model before starting image review.')
+        if (params.readOnlyImageReview)
+          throw new Error('Select a model before starting image review.')
         if (params.disableProviderTools && modelUse === 'image') {
           throw new Error('Provider image tools are disabled.')
         }
         params.signal?.throwIfAborted()
         const catalog = await modelService.list({})
         params.signal?.throwIfAborted()
-        const modelName = catalog.models[0]?.value
+        const modelName = catalog.models.find((model) => !isImageOnlyModelName(model.value))?.value
         if (!modelName)
           throw new Error(
-            'Codex did not return any models. Refresh the model list and select a model.'
+            'Codex did not return any chat models. Refresh the model list and select a model.'
           )
         return createSelectedCli(modelName).chat(params)
       }

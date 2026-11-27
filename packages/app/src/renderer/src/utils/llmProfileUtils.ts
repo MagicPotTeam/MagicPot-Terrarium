@@ -1,8 +1,19 @@
 import type { Config, LLMAPIProfile } from '@shared/config/config'
 import { getBaseProfileId, HUNYUAN_3D_PROFILE_ID } from '@renderer/pages/ChatPage/chatPageShared'
-import { isLocalBaseUrl, isRunnableProfile, retiredProfileKind } from '@shared/llm'
+import {
+  isLocalBaseUrl,
+  isRunnableProfile,
+  resolveProfileModelUse,
+  retiredProfileKind,
+  validateProviderBaseUrl
+} from '@shared/llm'
 import { rendererHostExtensionApiV1 } from '@renderer/extensions/generatedRegistry'
 import { sharedHostExtensionApiV1 } from '@shared/extensions/generatedRegistry'
+import { isImageOnlyChatProfile } from '@shared/llm/imageOnlyChatModel'
+import {
+  isHunyuan3DCompatibleProfile,
+  isTripo3DCompatibleProfile
+} from '@shared/config/apiProfileSelectors'
 export function resolveCompositeLlmProfile<
   TListed extends { id: string; base_profile_id?: string; model_name?: string },
   TConfigured extends { id: string }
@@ -237,15 +248,19 @@ const normalizeRemoteProfile = (profile: unknown): LLMAPIProfile | null => {
     return null
   }
 
+  // Legacy proxies advertise the actual model in `model` and a separate label.
+  // A label must not conceal the model type from the picker or legacy restoration.
   const modelName =
-    cleanRemoteProfileString(
-      profile.model_name ??
-        profile.modelName ??
-        profile.displayName ??
-        profile.label ??
-        profile.name ??
-        profile.model
-    ) || id
+    [
+      profile.model_name,
+      profile.modelName,
+      profile.model,
+      profile.displayName,
+      profile.label,
+      profile.name
+    ]
+      .map(cleanRemoteProfileString)
+      .find(Boolean) || id
 
   const passthroughProfile = { ...profile }
   for (const key of [
@@ -352,16 +367,22 @@ export const buildRemoteLlmServerErrorMessage = (
   return `Remote ${requestLabel} failed (${statusLabel || response.status}). Check that the remote LLM service is running and the server address is correct.${detailSuffix}`
 }
 
-export const buildChatAvailableProfiles = (
+export const buildChatProfileCatalog = (
   config: Config | undefined,
   remoteProfiles: LLMAPIProfile[],
   cliProxyModelsByProfileId: Readonly<Record<string, readonly string[]>> = {}
-): LLMAPIProfile[] => {
+): { availableProfiles: LLMAPIProfile[]; imageOnlyBaseProfileIds: ReadonlySet<string> } => {
+  const imageOnlyBaseProfileIds = new Set<string>()
   if (config?.use_remote_llm) {
-    return remoteProfiles.filter((profile) => !retiredProfileKind(profile))
+    return {
+      availableProfiles: remoteProfiles.filter(
+        (profile) => !retiredProfileKind(profile) && !isImageOnlyChatProfile(profile)
+      ),
+      imageOnlyBaseProfileIds
+    }
   }
 
-  return (config?.llm_config?.api_profiles || [])
+  const availableProfiles = (config?.llm_config?.api_profiles || [])
     .filter((profile) => {
       if (retiredProfileKind(profile)) return false
       const isOrdinaryProfile =
@@ -377,20 +398,107 @@ export const buildChatAvailableProfiles = (
         isConfiguredLocalProfile(profile)
       )
     })
-    .flatMap((profile) =>
-      expandDiscoveredModelProfile(profile, cliProxyModelsByProfileId[profile.id])
-    )
+    .flatMap((profile) => {
+      const expanded = expandDiscoveredModelProfile(profile, cliProxyModelsByProfileId[profile.id])
+      const chatProfiles = expanded.filter((entry) => !isImageOnlyChatProfile(entry))
+      // Keep evidence about an old base ID even after all its image models have
+      // been removed from the chat picker. An empty or failed discovery is not evidence.
+      if (expanded.length > 0 && chatProfiles.length === 0) {
+        imageOnlyBaseProfileIds.add(profile.id)
+      }
+      return chatProfiles
+    })
     .map(withProfileDisplayName)
+
+  return { availableProfiles, imageOnlyBaseProfileIds }
+}
+
+export const buildChatAvailableProfiles = (
+  ...args: Parameters<typeof buildChatProfileCatalog>
+): LLMAPIProfile[] => buildChatProfileCatalog(...args).availableProfiles
+
+// The list is filtered for display; use the unfiltered metadata to recognize an
+// old opaque selection, including remote selections. Never consult local records
+// to explain a remote ID or fall back to a local account in remote mode.
+type ChatProfileMetadata = Pick<LLMAPIProfile, 'id'> &
+  Partial<LLMAPIProfile> & {
+    openai_api_modes?: unknown
+  }
+
+export const isImageOnlyChatSelection = (
+  profileId: string | null | undefined,
+  availableProfiles: readonly ChatProfileMetadata[],
+  knownProfiles: readonly ChatProfileMetadata[],
+  remote = false,
+  imageOnlyBaseProfileIds?: ReadonlySet<string>
+): boolean => {
+  if (!profileId) return false
+  const baseProfileId = getBaseProfileId(profileId)
+  if (baseProfileId && !remote && imageOnlyBaseProfileIds?.has(baseProfileId)) return true
+  // knownProfiles is the unfiltered list for this destination, not the local
+  // config when the request is remote. In particular an opaque ID can be absent
+  // from the picker precisely because its destination declares it image-only.
+  const configured =
+    knownProfiles.find((profile) => profile.id === profileId) ??
+    (remote ? undefined : knownProfiles.find((profile) => profile.id === baseProfileId))
+  const available = availableProfiles.find((profile) => profile.id === profileId)
+  const target = remote ? (configured ?? available) : (available ?? configured)
+  return isImageOnlyChatProfile(
+    target ? { ...target, id: profileId } : { id: profileId, model_name: profileId }
+  )
+}
+
+const isUsableChatFallback = (profile: ChatProfileMetadata, remote: boolean): boolean => {
+  if (retiredProfileKind(profile) || isImageOnlyChatProfile(profile)) return false
+  if (!profile.model_name?.trim() || profile.id === HUNYUAN_3D_PROFILE_ID) return false
+  const route = {
+    ...profile,
+    model_name: profile.model_name,
+    base_url: profile.base_url ?? '',
+    api_key: profile.api_key ?? ''
+  }
+  if (isHunyuan3DCompatibleProfile(route) || isTripo3DCompatibleProfile(route)) return false
+  if (!['chat', 'agent', 'vision', 'multimodal'].includes(resolveProfileModelUse(profile)))
+    return false
+  if (remote) return true // credentials are held and qualified by the destination
+  if (!isRunnableProfile(profile)) return false
+  if (profile.auth_mode === 'codex_oauth' && !profile.base_url?.trim()) return true
+  try {
+    validateProviderBaseUrl(route.base_url)
+    return true
+  } catch {
+    return false
+  }
 }
 
 export const resolveAvailableChatProfileId = (
-  availableProfiles: Array<Pick<LLMAPIProfile, 'id'>>,
+  availableProfiles: readonly ChatProfileMetadata[],
   profileId: string | null | undefined,
-  configuredProfiles: Array<Pick<LLMAPIProfile, 'id' | 'call_type' | 'auth_mode'> & Partial<Pick<LLMAPIProfile, 'provider' | 'model_name'>>> = []
+  configuredProfiles: readonly ChatProfileMetadata[] = [],
+  remote = false,
+  imageOnlyBaseProfileIds?: ReadonlySet<string>
 ): string | null => {
   const baseProfileId = getBaseProfileId(profileId)
   const configured = configuredProfiles.find((profile) => profile.id === baseProfileId)
   if (configured && retiredProfileKind(configured)) return null
+  if (
+    isImageOnlyChatSelection(
+      profileId,
+      availableProfiles,
+      configuredProfiles,
+      remote,
+      imageOnlyBaseProfileIds
+    )
+  ) {
+    return (
+      availableProfiles.find((profile) => {
+        if (profile.id === profileId) return false
+        // An unexpanded endpoint may have a label in the picker but no model to send.
+        const actualProfile = configuredProfiles.find((candidate) => candidate.id === profile.id)
+        return isUsableChatFallback(actualProfile ?? profile, remote)
+      })?.id ?? null
+    )
+  }
   if (!baseProfileId) {
     return availableProfiles[0]?.id || null
   }

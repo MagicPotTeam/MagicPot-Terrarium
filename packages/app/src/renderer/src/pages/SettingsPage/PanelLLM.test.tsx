@@ -90,6 +90,8 @@ beforeEach(() => {
     'llm.quickapp_api_hint':
       'Quick Apps, prompt assistance, image interrogation, and Hunyuan3D now use the separate Quick App API settings.',
     'llm.profile_title': 'Agent Thread Settings',
+    'llm.image_model_selected_automatically':
+      'Image models are selected automatically. Enter a chat model here.',
     'llm.model_name': 'Model Name',
     'llm.model_name_placeholder': 'Renderer Agent',
     'llm.base_url': 'Base URL',
@@ -140,7 +142,8 @@ describe('PanelLLM Agent API settings', () => {
     expect(saveSettings).not.toHaveBeenCalled()
     expect(JSON.stringify(settings)).toBe(before)
     fireEvent.mouseDown(screen.getByLabelText('Call Type'))
-    for (const option of screen.getAllByRole('option')) expect(option.getAttribute('data-value')).not.toBe(kind)
+    for (const option of screen.getAllByRole('option'))
+      expect(option.getAttribute('data-value')).not.toBe(kind)
   })
   it('hides custom skills and removes the Quick App API prompt', () => {
     render(<PanelLLM settingsValue={DEFAULT_CONFIG} saveSettings={vi.fn()} />)
@@ -385,6 +388,95 @@ describe('PanelLLM Agent API settings', () => {
         ]
       }
     })
+  })
+
+  it('keeps image-only API profiles out of the chat capability option and preserves their backend configuration', () => {
+    const settings = buildSettingsWithProfile({
+      id: 'image-profile',
+      model_name: 'legacy-endpoint',
+      model_use: 'chat',
+      api_mode: 'images',
+      base_url: 'https://images.example.com/v1',
+      api_key: 'image-backend-key'
+    })
+    const saveSettings = vi.fn()
+
+    render(<PanelLLM settingsValue={settings} saveSettings={saveSettings} />)
+
+    expect(screen.queryByLabelText('Model Name')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Base URL')).toHaveValue('https://images.example.com/v1')
+    fireEvent.mouseDown(screen.getByLabelText('Capability'))
+    expect(screen.queryByRole('option', { name: 'Chat' })).toBeNull()
+    expect(screen.getByRole('option', { name: 'Image Generation' })).toBeInTheDocument()
+    expect(saveSettings).not.toHaveBeenCalled()
+    expect(settings.llm_config.api_profiles[0]).toMatchObject({
+      model_name: 'legacy-endpoint',
+      model_use: 'chat',
+      api_mode: 'images',
+      base_url: 'https://images.example.com/v1',
+      api_key: 'image-backend-key'
+    })
+  })
+
+  it.each(['default', 'chat', 'vision'])(
+    'does not save an image-only model name with %s capability',
+    (model_use) => {
+      const saveSettings = vi.fn()
+      render(
+        <PanelLLM
+          settingsValue={buildSettingsWithProfile({
+            model_use,
+            codex_image_profile_id: 'existing-backend'
+          })}
+          saveSettings={saveSettings}
+        />
+      )
+
+      const modelName = screen.getByLabelText('Model Name')
+      fireEvent.change(modelName, { target: { value: 'gpt-image-2.5-sunburst' } })
+      fireEvent.blur(modelName)
+
+      expect(notifyWarningMock).toHaveBeenCalledWith(
+        expect.stringMatching(/Image models are selected automatically/)
+      )
+      expect(screen.getByLabelText('Model Name')).toHaveValue('Demo Model')
+      expect(saveSettings).not.toHaveBeenCalled()
+    }
+  )
+
+  it('does not expose the chat capability for a legacy profile named after an image-only model', () => {
+    const saveSettings = vi.fn()
+    render(
+      <PanelLLM
+        settingsValue={buildSettingsWithProfile({
+          model_name: 'gpt-image-2.5-sunburst',
+          model_use: 'chat'
+        })}
+        saveSettings={saveSettings}
+      />
+    )
+
+    expect(screen.queryByLabelText('Model Name')).not.toBeInTheDocument()
+    expect(screen.queryByText('gpt-image-2.5-sunburst')).not.toBeInTheDocument()
+    fireEvent.mouseDown(screen.getByLabelText('Capability'))
+    expect(screen.queryByRole('option', { name: 'Chat' })).toBeNull()
+    expect(screen.queryByRole('option', { name: 'Vision' })).toBeNull()
+    expect(saveSettings).not.toHaveBeenCalled()
+  })
+
+  it('keeps an image-input chat model available for vision and chat', () => {
+    render(
+      <PanelLLM
+        settingsValue={buildSettingsWithProfile({
+          model_name: 'qwen2.5-vl-7b-instruct',
+          model_use: 'vision'
+        })}
+        saveSettings={vi.fn()}
+      />
+    )
+    fireEvent.mouseDown(screen.getByLabelText('Capability'))
+    expect(screen.getByRole('option', { name: 'Chat' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Vision' })).toBeInTheDocument()
   })
 
   it('creates new profiles with the explicit default provider and capability options', () => {

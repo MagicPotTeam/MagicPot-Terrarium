@@ -41,9 +41,10 @@ const fixture = () => {
   const add = vi.spyOn(controller.signal, 'addEventListener')
   const remove = vi.spyOn(controller.signal, 'removeEventListener')
   const onEvent = vi.fn()
-  const run = () =>
+  const run = (destination?: string) =>
     requestChatCompletionStream({
       config: { ...DEFAULT_CONFIG, use_remote_llm: true },
+      expectedStreamDestination: destination,
       remoteProfile: {
         id: 'fixture-profile',
         model_name: 'gpt-4.1-mini',
@@ -86,6 +87,24 @@ const expectReleased = (f: ReturnType<typeof fixture>) => {
 }
 
 describe('remote Responses IPC stream watchdog', () => {
+  it('passes the route binding to MAIN with the same streaming request', async () => {
+    const f = fixture()
+    const destination = 'a'.repeat(64)
+    const result = f.run(destination)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.chatStream).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        profileId: 'fixture-profile',
+        expectedStreamDestination: destination
+      }),
+      expect.objectContaining({ onData: expect.any(Function) })
+    )
+    f.stream().onData(done)
+    f.resolve()
+    await expect(result).resolves.toMatchObject({ result: { content: 'Fixture completion' } })
+    expectReleased(f)
+  })
+
   it('times out a stalled IPC, cancels it and ignores late events and rejection', async () => {
     const f = fixture()
     let settled = false

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Config, LLMAPIProfile } from '@shared/config/config'
 import { rendererHostExtensionApiV1 } from '@renderer/extensions/generatedRegistry'
+import { resolveRemoteChatServer } from '@shared/llm/remoteChatDestination'
 import {
-  buildChatAvailableProfiles,
+  buildChatProfileCatalog,
   buildRemoteLlmServerErrorMessage,
   buildRemoteLlmServerHeaders,
   getRemoteLlmServerAccessToken,
@@ -11,26 +12,39 @@ import {
   normalizeRemoteLlmProfiles
 } from '@renderer/utils/llmProfileUtils'
 
-/**
- * LLM profile management hook.
- * Loads remote and local profiles, then exposes the merged available profile list.
- */
+const EMPTY_REMOTE_PROFILES: LLMAPIProfile[] = []
+
+/** LLM profiles belong to the current request destination, not to the pane. */
 export function useChatProfiles(config: Config, isReady: boolean, enabled: boolean = true) {
-  const [remoteProfiles, setRemoteProfiles] = useState<LLMAPIProfile[]>([])
+  const [remoteSnapshot, setRemoteSnapshot] = useState<{
+    origin: string
+    token: string
+    profiles: LLMAPIProfile[]
+  } | null>(null)
   const [discoveredModelsByProfileId, setDiscoveredModelsByProfileId] = useState<
     Record<string, string[]>
   >({})
   const discoveryGenerationRef = useRef(0)
-  const remoteLlmServerOrigin = useMemo(
-    () => getRemoteLlmServerOrigin(config).replace(/\/+$/, ''),
-    [config]
-  )
+  const remoteLlmServerOrigin = useMemo(() => {
+    try {
+      return resolveRemoteChatServer(getRemoteLlmServerOrigin(config)).endpointBase
+    } catch {
+      // An address being edited can be temporarily invalid. Do not discover profiles for it.
+      return ''
+    }
+  }, [config])
   const remoteLlmServerAccessToken = useMemo(() => getRemoteLlmServerAccessToken(config), [config])
   const remoteLlmServerHeaders = useMemo(() => buildRemoteLlmServerHeaders(config), [config])
   const useRemoteLlm = Boolean(config?.use_remote_llm)
+  const remoteProfiles =
+    useRemoteLlm &&
+    remoteSnapshot?.origin === remoteLlmServerOrigin &&
+    remoteSnapshot.token === remoteLlmServerAccessToken
+      ? remoteSnapshot.profiles
+      : EMPTY_REMOTE_PROFILES
 
   useEffect(() => {
-    if (!enabled || !useRemoteLlm) return
+    if (!enabled || !useRemoteLlm || !remoteLlmServerOrigin) return
 
     let cancelled = false
     const ac = new AbortController()
@@ -47,12 +61,16 @@ export function useChatProfiles(config: Config, isReady: boolean, enabled: boole
       })
       .then((data) => {
         if (cancelled) return
-        setRemoteProfiles(normalizeRemoteLlmProfiles(data))
+        setRemoteSnapshot({
+          origin: remoteLlmServerOrigin,
+          token: remoteLlmServerAccessToken,
+          profiles: normalizeRemoteLlmProfiles(data)
+        })
       })
       .catch((err) => {
         if (cancelled) return
         console.warn('[ChatPage] Failed to load remote LLM profiles:', err)
-        setRemoteProfiles([])
+        setRemoteSnapshot(null)
       })
       .finally(() => clearTimeout(tid))
 
@@ -134,10 +152,10 @@ export function useChatProfiles(config: Config, isReady: boolean, enabled: boole
     }
   }, [config?.llm_config?.api_profiles, enabled, isReady, useRemoteLlm])
 
-  const availableProfiles = useMemo(
-    () => buildChatAvailableProfiles(config, remoteProfiles, discoveredModelsByProfileId),
+  const catalog = useMemo(
+    () => buildChatProfileCatalog(config, remoteProfiles, discoveredModelsByProfileId),
     [config, discoveredModelsByProfileId, remoteProfiles]
   )
 
-  return { availableProfiles, remoteProfiles }
+  return { ...catalog, remoteProfiles }
 }

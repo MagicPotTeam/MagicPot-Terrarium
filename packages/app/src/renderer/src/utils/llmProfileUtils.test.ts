@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_CONFIG, type Config, type LLMAPIProfile } from '@shared/config/config'
 import { buildCodexModelProfileId } from '@shared/llm/modelCatalog'
+import { isImageOnlyChatProfile } from '@shared/llm/imageOnlyChatModel'
 import {
   buildRemoteLlmServerErrorMessage,
   buildRemoteLlmServerHeaders,
@@ -37,8 +38,15 @@ const createConfig = (): Config => ({
 describe('buildChatAvailableProfiles', () => {
   it('does not list or restore retired browser records and leaves saved data unchanged', () => {
     const kind = ['chat', 'gpt', '-web-playwright'].join('')
-    const profile: LLMAPIProfile = { id: 'retired', model_name: kind, call_type: kind, api_key: 'old-key', base_url: 'https://example.com/v1' }
-    const config = createConfig(); config.llm_config.api_profiles = [profile]
+    const profile: LLMAPIProfile = {
+      id: 'retired',
+      model_name: kind,
+      call_type: kind,
+      api_key: 'old-key',
+      base_url: 'https://example.com/v1'
+    }
+    const config = createConfig()
+    config.llm_config.api_profiles = [profile]
     const before = JSON.stringify(config)
     expect(buildChatAvailableProfiles(config, [])).toEqual([])
     expect(isChatProfileDiscoveryCandidate(profile)).toBe(false)
@@ -373,6 +381,28 @@ describe('llmProfileUtils helpers', () => {
       { id: 'remoteOne', model_name: 'Remote One', base_url: '', api_key: '' },
       { id: 'remoteTwo', model_name: 'Remote Two', base_url: '', api_key: '' }
     ])
+  })
+
+  it('uses the actual model from a legacy remote row even when the label is different', () => {
+    const config = { ...createConfig(), use_remote_llm: true }
+    const profiles = normalizeRemoteLlmProfiles({
+      profiles: [
+        { id: 'image-service', model: 'gpt-image-2', label: 'Production Image' },
+        { id: 'vision-chat', model: 'fixture-vision', label: 'Photo chat', model_use: 'vision' },
+        { id: 'text-chat', label: 'Legacy chat' }
+      ]
+    })
+    expect(profiles.map(({ model_name }) => model_name)).toEqual([
+      'gpt-image-2',
+      'fixture-vision',
+      'Legacy chat'
+    ])
+    const chatModels = buildChatAvailableProfiles(config, profiles)
+    expect(chatModels.map(({ id }) => id)).toEqual(['vision-chat', 'text-chat'])
+    expect(resolveAvailableChatProfileId(chatModels, 'image-service', profiles, true)).toBe(
+      'vision-chat'
+    )
+    expect(resolveAvailableChatProfileId([], 'image-service', profiles, true)).toBeNull()
   })
 
   it('returns a readable profile name fallback', () => {
