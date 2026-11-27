@@ -39,6 +39,7 @@ import {
   assertRequestImageBytesWithinBudget,
   type ChatRequestImageByteBudgetRoute
 } from './chatRequestImageBudget'
+import { isGeneralMediaSelector, supportsGeneralChat } from '@shared/llm/generalChatProfile'
 import { generateUUID, getBaseProfileId, HUNYUAN_3D_PROFILE_ID } from './chatPageShared'
 import {
   buildRemoteLlmServerErrorMessage,
@@ -118,6 +119,7 @@ type ChatRequestPayload = {
   threadImageReview?: 'last-output'
   apiMode?: LLMOpenAIApiMode
   skillRuntime?: LLMChatSkillRuntime
+  assistantPreset?: 'general'
   teamMember?: LLMTeamMember
   teamMessageHop?: 1 | 2
   teamMessageDelivery?: { id: string; lease: string }
@@ -155,6 +157,7 @@ type RemoteRequestProfile = Pick<
 > & { openai_api_modes?: RemoteOpenAIModeMap }
 
 type RequestChatCompletionInput = {
+  assistantPreset?: 'general'
   teamMember?: LLMTeamMember
   teamMessageHop?: 1 | 2
   /** The claim of the member message this request delivers; sent to the local MAIN only, beside teamMessageHop. */
@@ -1359,9 +1362,23 @@ const buildChatRequestPayload = (
   }
 }
 
-// Keep the edit sidecar out of external-agent/remote requests (including probes).
+const shouldSendLocalGeneralPreset = (input: RequestChatCompletionInput): boolean => {
+  if (input.assistantPreset !== 'general' || input.config.use_remote_llm ||
+    input.externalAgentSkill || input.skillRuntime || input.teamMember || input.threadEvent ||
+    input.teamMessageHop || input.teamMessageDelivery || input.goalProgressToken ||
+    input.imageRequest || input.apiMode === 'images' ||
+    (input.imageGenerationOptions && input.imageGenerationOptions.enabled !== false) ||
+    isGeneralMediaSelector(input.profileId)) return false
+  const profile = resolveSelectedRequestProfile(input)
+  // If a previously ordinary selection disappeared, retain the ceiling: MAIN must reject it,
+  // not serve /tool with the legacy canvas binding. Known media paths keep their own routing.
+  return !profile || supportsGeneralChat(profile, input.profileId)
+}
+
+// Keep local admission hints out of external-agent/remote requests (including probes).
 const buildLocalChatRequestPayload = (input: RequestChatCompletionInput): ChatRequestPayload => ({
   ...buildChatRequestPayload(input, { localMainBoundary: true }),
+  ...(shouldSendLocalGeneralPreset(input) ? { assistantPreset: 'general' as const } : {}),
   ...(!input.config.use_remote_llm &&
   !input.externalAgentSkill &&
   !input.skillRuntime &&
@@ -2747,6 +2764,7 @@ const ensureReportInlineCapability = async (
   try {
     const probeResult = await dispatchChatCompletionRequest({
       ...input,
+      assistantPreset: undefined,
       messages: [{ role: 'user', content: REPORT_INLINE_CAPABILITY_PROBE }],
       threadImageHistory: undefined,
       threadImageReview: undefined,

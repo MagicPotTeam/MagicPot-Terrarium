@@ -36,6 +36,20 @@ const request = (streaming: boolean, input: Parameters<typeof requestChatComplet
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe.each([false, true])('local team dispatch callbacks, stream=%s', streaming => {
+  it('forwards the default general preference to ordinary local IPC, not a team or explicit skill', async () => {
+    const service = installService()
+    const ipc = streaming ? service.chatStream : service.chat
+    const general = { ...base(), assistantPreset: 'general' as const }
+    await request(streaming, general)
+    await request(streaming, { ...general, ...team })
+    await request(streaming, { ...general, skillRuntime: { skillId: 'chosen' } })
+    await request(streaming, { ...general, apiMode: 'images' })
+    await request(streaming, { ...general, profileId: 'tripo3d-pro' })
+    expect(ipc.mock.calls[0][0]).toMatchObject({ assistantPreset: 'general' })
+    for (const [sent] of ipc.mock.calls.slice(1)) expect(sent).not.toHaveProperty('assistantPreset')
+    expect(ipc).toHaveBeenCalledTimes(5)
+  })
+
   it('forwards an opaque profile revision only to the local IPC', async () => {
     const service = installService()
     const revision = 'a'.repeat(64)
@@ -185,7 +199,7 @@ describe.each([false, true])('local team dispatch callbacks, stream=%s', streami
     expect(result).toBeDefined()
   })
 
-  it.each([true, false])('report history: team hop=%s preserves probe semantics and does not start before preparation', async teamHop => {
+  it.each([true, false])('default general stays out of report probes: team hop=%s preserves probe semantics and does not start before preparation', async teamHop => {
     localStorage.clear()
     const service = installService()
     service.chat.mockResolvedValue({ content: '15000' })
@@ -202,7 +216,7 @@ describe.each([false, true])('local team dispatch callbacks, stream=%s', streami
       throw new Error(`unexpected fixture URL ${url}`)
     }))
     const started = vi.fn(), before = vi.fn()
-    const pending = request(streaming, { ...base(), imageHistoryPolicy: 'all', ...(teamHop ? team : {}), beforeLocalDispatch: before, onLocalDispatch: started, messages: [
+    const pending = request(streaming, { ...base(), assistantPreset: 'general', imageHistoryPolicy: 'all', ...(teamHop ? team : {}), beforeLocalDispatch: before, onLocalDispatch: started, messages: [
       { role: 'user', content: 'history', attachments: [service.reports.register({ type: 'file', url: 'local-media:///fixture/report.md', fileName: 'report.md', mimeType: 'text/markdown', reportBundleId: 'fixture-report', reportBundleRole: 'primary-report', reportBundleRefName: 'report.md', reportBundleManifestUrl: 'local-media:///fixture/manifest.json' }, 'fixture')] },
       { role: 'user', content: 'next request' }
     ] })
@@ -210,12 +224,19 @@ describe.each([false, true])('local team dispatch callbacks, stream=%s', streami
     expect(started).not.toHaveBeenCalled()
     expect(before).not.toHaveBeenCalled()
     expect(service.chat).toHaveBeenCalledTimes(teamHop ? 0 : 1)
+    if (!teamHop) {
+      expect(service.chat.mock.calls[0][0]).toMatchObject({ conversationId: expect.stringMatching(/^capability-probe:/) })
+      expect(service.chat.mock.calls[0][0]).not.toHaveProperty('assistantPreset')
+    }
     release()
     await pending
     expect(before).toHaveBeenCalledOnce()
     expect(started).toHaveBeenCalledOnce()
     expect(service.chat).toHaveBeenCalledTimes(teamHop ? (streaming ? 0 : 1) : (streaming ? 1 : 2))
     expect(service.chatStream).toHaveBeenCalledTimes(streaming ? 1 : 0)
+    const sent = (streaming ? service.chatStream : service.chat).mock.calls.at(-1)![0]
+    if (teamHop) expect(sent).not.toHaveProperty('assistantPreset')
+    else expect(sent).toMatchObject({ assistantPreset: 'general' })
   })
 
   it.each(['remote', 'external-agent'])('rejects team hops over %s with zero requests', async transport => {

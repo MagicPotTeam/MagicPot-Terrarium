@@ -7,6 +7,8 @@ import { Config } from '@shared/config/config'
 import { isManagedRealChatService, LLMProxySvcImpl } from '../api/svcLLMProxyImpl'
 import { getConfig } from '../config/config'
 import { syncMcpClientManager } from '../mcp/runtime'
+import { generalAllowsTool } from '../api/generalAssistant'
+import type { GeneralWorkspaceLease } from './generalWorkspaceLease'
 import { withCooperativeOperation } from './cooperativeOperation'
 import { captureManagedData, managedDigest } from '../magicAgentPlatform2/agents/managedRuntimeSnapshot'
 import { prepareManagedTextFirstRun as prepareModelTextFirstRun } from '../llmProxy/managedTextFirstRun'
@@ -3150,6 +3152,9 @@ export class AssistantRuntime {
       runId?: string
       toolCallId?: string
       readExternalFile?: AssistantToolCallRequest['readExternalFile']
+      /** Restrict a MAIN-admitted general turn to its local hosts, without MCP auto-connect. */
+      generalTools?: true
+      generalWorkspace?: GeneralWorkspaceLease
       toolProvider?: AssistantInboundMessage['toolProvider']
     }
   ) {
@@ -3159,8 +3164,25 @@ export class AssistantRuntime {
       throw options.signal.reason || new Error('Tool invocation cancelled.')
     const normalizedRoute = normalizeAssistantRoute(route)
     const normalizedToolName = normalizeMagicPotToolName(name)
-    const workspace = await this.resolveWorkspaceState(normalizedRoute)
-    if (normalizedToolName.startsWith('files.') || normalizedToolName.startsWith('notebook.') || ['python.execute', 'python.background', 'shell.execute', 'shell.background'].includes(normalizedToolName) || normalizedToolName === 'agent.terminal.run') {
+    let workspace: AssistantRuntimeWorkspace
+    if (options?.generalTools) {
+      const lease = options.generalWorkspace
+      if (!lease || !options.signal || !generalAllowsTool(name) || name !== normalizedToolName ||
+        !options.allowedToolNames?.includes(name)) throw new Error('Tool is not available to general.')
+      await lease.assertCurrent(options.signal)
+      // Never re-resolve via the legacy default or create a missing directory during a read.
+      workspace = getAssistantWorkspaceState(normalizedRoute, lease.workspaceId)
+    } else {
+      workspace = await this.resolveWorkspaceState(normalizedRoute)
+    }
+    if (
+      normalizedToolName.startsWith('files.') ||
+      normalizedToolName.startsWith('notebook.') ||
+      ['python.execute', 'python.background', 'shell.execute', 'shell.background'].includes(
+        normalizedToolName
+      ) ||
+      normalizedToolName === 'agent.terminal.run'
+    ) {
       await ensureAssistantWorkspaceState(normalizedRoute, workspace.workspaceId)
       if (options?.signal?.aborted)
         throw options.signal.reason || new Error('Tool invocation cancelled.')
@@ -3168,13 +3190,15 @@ export class AssistantRuntime {
     // No implicit global sync before a request-owned meta-tool. Connection
     // management performs its own exact-service approved operation instead.
     const passiveThreadTool = ['mcp_list', 'mcp_call', 'mcp_connect', 'mcp_disconnect', 'info', 'skill', 'search_memory', 'scratchpad', 'memory_read', 'memory_write', 'memory.files.write', 'shell.execute', 'python.background', 'shell.background', 'process.list', 'process.status', 'process.read', 'process.wait', 'process.stop'].includes(normalizedToolName) && options?.toolProvider?.listTools().some((tool) => tool.name === normalizedToolName)
-    if (!passiveThreadTool) await syncMcpClientManager(this.configProvider())
+    if (!passiveThreadTool && !options?.generalTools) await syncMcpClientManager(this.configProvider())
     return this.executionAdapter.callTool(
       name,
       args,
       this.buildToolContext(normalizedRoute, workspace, this.getTaskState(normalizedRoute), {
         signal: options?.signal,
         readExternalFile: options?.readExternalFile,
+        exactFileWriteApproval: options?.generalTools,
+        autoApproveWorkspaceFileWrites: options?.generalTools,
         toolProvider: options?.toolProvider,
         startTaskGroup: this.startTaskGroup.bind(this),
         progressTaskGroup: this.progressTaskGroup.bind(this),

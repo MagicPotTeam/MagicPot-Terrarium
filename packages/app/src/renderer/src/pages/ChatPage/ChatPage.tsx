@@ -189,6 +189,7 @@ import {
   appendAssistantPlaceholderToSession,
   applyUserMessageToSession,
   createChatSession,
+  ordinarySessionPreset,
   collectAssistantImageUrls,
   filterVisibleSessions,
   mergeLoadedSessionsWithLocal,
@@ -770,8 +771,7 @@ const createDraftRecoverySession = (options: {
   skillId?: string | null
   draft?: ChatSessionDraft
 }): ChatSession => ({
-  ...createChatSession(options.title, options.profileId, options.skillId),
-  id: options.sessionId,
+  ...createChatSession(options.title, options.profileId, options.skillId, { recoveredId: options.sessionId }),
   ...(options.draft ? { draft: cloneChatSessionDraft(options.draft) } : {})
 })
 
@@ -5790,7 +5790,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
                   profileId: initialProfileId,
                   draft: restoredDraft
                 })
-              : createChatSession(t('chat.new_conversation'), initialProfileId)
+              : createChatSession(t('chat.new_conversation'), initialProfileId, null, {
+                  localOrdinary: config?.use_remote_llm === false
+                })
           setActiveSessionId(newSession.id)
           setSelectedProfileId(newSession.profileId || null)
           setSelectedSkillId(newSession.skillId || null)
@@ -6492,6 +6494,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       profileId?: string | null
       skillId?: string | null
       initialMessages?: ExternalInitialChatMessage[]
+      hasInitialSend?: boolean
     }) => {
       const skillIdToUse = resolveAvailableSkillId(options?.skillId ?? selectedSkillId)
       const profileIdToUse = resolveProfileIdForSkill(
@@ -6502,7 +6505,11 @@ const ChatPage: React.FC<ChatPageProps> = ({
       const newSession = createChatSession(
         options?.title?.trim() || t('chat.new_conversation'),
         profileIdToUse,
-        skillIdToUse
+        skillIdToUse,
+        {
+          localOrdinary: config?.use_remote_llm === false && !options?.hasInitialSend &&
+            !options?.initialMessages?.length && !(options?.skillId ?? selectedSkillId)
+        }
       )
       const initialMessages = (options?.initialMessages ?? []).filter(
         (message) =>
@@ -6538,6 +6545,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     },
     [
       activateNewSession,
+      config?.use_remote_llm,
       resolveAvailableSkillId,
       resolveProfileIdForSkill,
       selectedProfileId,
@@ -6643,7 +6651,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
       } else if (!active) {
         return
       }
+      const initialMessage = customEvent.detail?.initialMessage?.trim()
+      const initialAttachments = customEvent.detail?.initialAttachments
       void createNewSession({
+        hasInitialSend: Boolean(initialMessage || initialAttachments?.length),
         title: customEvent.detail?.title,
         profileId: customEvent.detail?.profileId,
         skillId: customEvent.detail?.skillId,
@@ -6659,8 +6670,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
           })
         )
 
-        const initialMessage = customEvent.detail?.initialMessage?.trim()
-        const initialAttachments = customEvent.detail?.initialAttachments
         if (!initialMessage && (!initialAttachments || initialAttachments.length === 0)) {
           return
         }
@@ -7051,7 +7060,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
           const newSession = createChatSession(
             t('chat.new_conversation'),
             profileIdToUse,
-            skillIdToUse
+            skillIdToUse,
+            { localOrdinary: config?.use_remote_llm === false && !selectedSkillId }
           )
           setSelectedProfileId(newSession.profileId || null)
           const skillSelection = normalizeRestoredSkillSelection(customSkills, newSession.skillId)
@@ -7879,6 +7889,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
       const requestedSkillId = inheritedTeamSettings
         ? inheritedTeamSettings.skillId
         : (overrides?.forcedSkillId ?? cs.skillId ?? selectedSkillId)
+      const assistantPreset = !config.use_remote_llm
+        ? ordinarySessionPreset(cs, requestedSkillId, sessionsRef.current)
+        : undefined
       const activeSkillId = resolveAvailableSkillId(requestedSkillId)
       const activeSkill = findCustomSkillById(customSkills, activeSkillId)
       let rawAttachments =
@@ -8997,6 +9010,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
             route,
             profileId,
             remoteProfile: remoteRequestProfile,
+            assistantPreset,
             systemPrompt: activeSystemPrompt,
             reasoningEffort: requestReasoningEffort,
             imageHistoryPolicy: state.imageHistoryPolicy,
@@ -9136,6 +9150,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
           route,
           profileId,
           remoteProfile: remoteRequestProfile,
+          assistantPreset,
           systemPrompt: activeSystemPrompt,
           reasoningEffort: requestReasoningEffort,
           imageHistoryPolicy: requestState.imageHistoryPolicy,

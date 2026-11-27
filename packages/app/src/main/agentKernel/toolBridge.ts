@@ -35,6 +35,8 @@ type KernelBackedToolContext = {
   workspaceMetaFile?: string
   workspaceRootDir?: string
   readExternalFile?: AssistantToolCallContext['readExternalFile']
+  exactFileWriteApproval?: true
+  autoApproveWorkspaceFileWrites?: true
   toolPolicyOrigin?: 'assistant' | 'graph'
   resumeRun?: (
     route: AssistantRoute,

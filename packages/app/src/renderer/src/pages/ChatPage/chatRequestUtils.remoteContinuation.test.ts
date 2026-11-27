@@ -37,6 +37,26 @@ afterEach(() => {
 const unavailable = 'Session endpoint is unavailable; use the legacy API'
 
 describe('statusText and server-detail separation', () => {
+  it.each([false, true])(
+    'keeps the default general preset out of an existing remote continuation (stream=%s)',
+    async stream => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response('{"content":"Remote fixture"}'))
+      vi.stubGlobal('fetch', fetchMock)
+      const input = {
+        config, profileId: 'remote-only', assistantPreset: 'general' as const,
+        systemPrompt: 'Remote instructions', sessionUrl: 'remote-owned-url',
+        messages: [{ role: 'user' as const, content: 'Continue' }]
+      }
+      if (stream) await requestChatCompletionStream({ ...input, onEvent: vi.fn() })
+      else await requestChatCompletion(input)
+      expect(fetchMock).toHaveBeenCalledOnce()
+      const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+      expect(body).toMatchObject({ sessionUrl: 'remote-owned-url', systemPrompt: 'Remote instructions' })
+      expect(body).not.toHaveProperty('assistantPreset')
+      expect(body).not.toHaveProperty('skillRuntime')
+    }
+  )
+
   it.each([
     [false, 2],
     [true, 2],

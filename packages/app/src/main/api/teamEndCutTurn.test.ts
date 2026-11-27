@@ -97,6 +97,26 @@ async function runWithCompletedJob(method: 'chat' | 'chatStream', cut: (params: 
 }
 
 describe('a member turn cut by End keeps what it already started or finished', () => {
+  it.each(['chat', 'chatStream'] as const)('default general hint never replaces a team member or bypasses End (%s)', async method => {
+    const service = new LLMProxySvcImpl()
+    const { parent } = model([async params => {
+      expect(params.systemPrompt).not.toContain('You are general')
+      mocks.assertActive.mockImplementation(ended) // The step is in flight; its requested tool has not started.
+      return toolCall(params, 'info', {}, 'after-end')
+    }])
+    const req = request({ assistantPreset: 'general' })
+    if (method === 'chat') await expect(service.chat(req, invoke(method))).rejects.toThrow('Team has ended.')
+    else {
+      const onData = vi.fn()
+      await service.chatStream(req, { onData }, invoke(method))
+      expect(onData).toHaveBeenCalledWith(expect.objectContaining({ type: 'done', finishReason: 'error', error: 'Team has ended.' }))
+    }
+    expect(parent).toHaveBeenCalledOnce()
+    expect(mocks.callTool).not.toHaveBeenCalled()
+    await expect(service.chat(req, invoke('chat'))).rejects.toThrow('Team has ended.')
+    expect(parent).toHaveBeenCalledOnce()
+  })
+
   it.each(['chat', 'chatStream'] as const)('keeps a completed background report when End cuts the turn before its next tool call (%s)', async method => {
     const { outcome, chat, jobId } = await runWithCompletedJob(method, async params => {
       mocks.assertActive.mockImplementation(ended) // End is recorded while step 2 is in flight

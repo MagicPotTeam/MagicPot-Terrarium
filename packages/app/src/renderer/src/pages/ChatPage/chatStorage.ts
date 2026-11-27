@@ -91,6 +91,8 @@ export interface ChatSession {
   draft?: ChatSessionDraft
   contextCompression?: ChatContextCompressionSummary
   profileId?: string
+  /** Set at creation only; absence on stored/recovered conversations is intentional. */
+  assistantPreset?: 'general'
   skillId?: string
   pinned?: boolean
   archived?: boolean

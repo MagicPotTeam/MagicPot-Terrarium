@@ -102,6 +102,8 @@ export type AssistantExecutionRequest = {
   workspaceMetaFile?: string
   workspaceRootDir?: string
   readExternalFile?: AssistantToolCallContext['readExternalFile']
+  exactFileWriteApproval?: true
+  autoApproveWorkspaceFileWrites?: true
   toolProvider?: AssistantInboundMessage['toolProvider']
   resumeRun?: (
     route: AssistantRoute,
@@ -787,6 +789,8 @@ export class AssistantExecutionAdapter {
                       workspaceMetaFile: request.workspaceMetaFile,
                       workspaceRootDir: request.workspaceRootDir,
                       readExternalFile: request.readExternalFile,
+                      exactFileWriteApproval: request.exactFileWriteApproval,
+                      autoApproveWorkspaceFileWrites: request.autoApproveWorkspaceFileWrites,
                       resumeRun: request.resumeRun,
                       resumeWorkflow: request.resumeWorkflow,
                       startTaskGroup: request.startTaskGroup,

@@ -14,9 +14,13 @@ const updateSessionById = (
 export const createChatSession = (
   title: string,
   profileId?: string | null,
-  skillId?: string | null
+  skillId?: string | null,
+  options: { recoveredId?: string; localOrdinary?: boolean } = {}
 ): ChatSession => ({
-  id: generateUUID(),
+  id: options.recoveredId ?? generateUUID(),
+  ...(!skillId && options.recoveredId === undefined && options.localOrdinary
+    ? { assistantPreset: 'general' as const }
+    : {}),
   title,
   messages: [],
   profileId: normalizeChatProfileIdForStorage(profileId),
@@ -25,6 +29,25 @@ export const createChatSession = (
   archived: false,
   createdAt: Date.now()
 })
+
+// Team leads created from ordinary conversations can have members but no settings of their own.
+export function ordinarySessionPreset(
+  session: ChatSession,
+  requestedSkill: string | null | undefined,
+  sessions: readonly ChatSession[]
+): 'general' | undefined {
+  if (
+    session.assistantPreset !== 'general' || requestedSkill || session.skillId ||
+    session.teamLeadId !== undefined || session.teamMemberName !== undefined ||
+    session.teamRole !== undefined || session.teamSettings !== undefined ||
+    session.teamGeneration !== undefined || session.teamMemberGeneration !== undefined ||
+    session.teamLifecycleRevision !== undefined || session.teamEnded !== undefined ||
+    session.teamChannel !== undefined || session.teamTasks !== undefined ||
+    session.teamMessageReceipts !== undefined || session.memberModelChoice !== undefined ||
+    sessions.some(other => other.teamLeadId === session.id)
+  ) return undefined
+  return 'general'
+}
 
 const getSessionCreatedAt = (session: ChatSession, fallbackIndex: number): number =>
   typeof session.createdAt === 'number' ? session.createdAt : -fallbackIndex

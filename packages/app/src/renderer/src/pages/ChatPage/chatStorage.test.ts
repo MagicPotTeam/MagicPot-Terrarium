@@ -348,6 +348,25 @@ describe('chatStorage', () => {
     localStorage.clear()
   })
 
+  it('round-trips the default general marker without backfilling a legacy empty conversation on read', async () => {
+    const fake = createFakeIndexedDb()
+    fake.state.failGetAllOnce = false
+    vi.stubGlobal('indexedDB', fake.api)
+    const storage = await import('./chatStorage')
+    const { createChatSession } = await import('./chatSessionUtils')
+    const fresh = createChatSession('New', 'my-model', null, { localOrdinary: true })
+    const legacy = { id: 'already-here', title: 'Unchanged', messages: [] }
+    const scope = 'general-roundtrip'
+    await storage.saveSessionToDB(fresh, scope)
+    await storage.saveSessionToDB(legacy, scope)
+    const writes = fake.state.putCount
+    expect(await storage.loadSessionFromDB(fresh.id, scope)).toMatchObject({ assistantPreset: 'general', profileId: 'my-model' })
+    const previous = await storage.loadSessionFromDB(legacy.id, scope)
+    expect(previous).toMatchObject(legacy)
+    expect(previous).not.toHaveProperty('assistantPreset')
+    expect(fake.state.putCount).toBe(writes)
+  })
+
   it('round-trips versioned team model settings and unknown nested fields while preserving CAS conflicts', async () => {
     const fakeIndexedDb = createFakeIndexedDb()
     fakeIndexedDb.state.failGetAllOnce = false

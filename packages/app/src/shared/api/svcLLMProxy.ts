@@ -264,6 +264,8 @@ export type LLMChatReq = {
   threadEventOrigin?: AgentThreadEventType
   /** Request-scoped cancellation ownership; never forwarded as provider authority. */
   cancellationId?: string
+  /** Local ordinary chat preference, consumed at MAIN ingress; not a tool or permission grant. */
+  assistantPreset?: 'general'
   /** Main-issued identifier used to correlate Desktop, Bridge and Provider stages. */
   correlationId?: string
   messages: ChatMessage[]

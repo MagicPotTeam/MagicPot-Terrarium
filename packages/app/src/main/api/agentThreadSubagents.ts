@@ -20,6 +20,7 @@ const inputSchema = {
     run_in_background: { type: 'boolean', description: 'Return a job ID immediately; query with jobs.read/wait and stop with stop_task. Does not automatically send the result to the model.' }
   }
 }
+const foregroundSchema = { ...inputSchema, properties: { task: inputSchema.properties.task, timeout_seconds: inputSchema.properties.timeout_seconds } }
 const ajv = new Ajv({ strict: false, allErrors: false, ownProperties: true })
 const validateInput = ajv.compile(inputSchema)
 const definitions = Object.entries(descriptions).map(([name, description]) => ({ name, description, inputSchema }))
@@ -56,6 +57,8 @@ export function createAgentThreadSubagents(options: {
   assertInvocation(name: string): void
   createClient: SubagentClientFactory
   listReadTools(): Tool[]
+  foregroundOnly?: boolean
+  assertBeforeModelStep?: (signal: AbortSignal) => Promise<void>
   startBackground?: (name: string, args: Record<string, unknown>, context: Context) => { content: string; metadata?: Record<string, unknown> }
   callReadTool(name: string, args: Record<string, unknown>, context: Context): Promise<{ content: string }>
   /** Team member requests only: throws once the team has ended. Runs only before a new step or read starts. */
@@ -68,7 +71,7 @@ export function createAgentThreadSubagents(options: {
   let running = false
   const backgroundReplays = new Map<string, { input: string; result: { content: string; metadata?: Record<string, unknown> } }>()
   return {
-    listTools: () => structuredClone(definitions),
+    listTools: () => structuredClone(options.foregroundOnly ? definitions.map(tool => ({ ...tool, inputSchema: foregroundSchema })) : definitions),
     dispose: () => lifetime.abort(new Error('Parent Agent request ended.')),
     async callTool(name, args, context) {
       if (!Object.hasOwn(descriptions, name) || getAgentSessionKey(context.route) !== key)
@@ -77,6 +80,7 @@ export function createAgentThreadSubagents(options: {
       context.signal?.throwIfAborted()
       options.signal.throwIfAborted()
       lifetime.signal.throwIfAborted()
+      if (options.foregroundOnly && Object.hasOwn(args, 'run_in_background')) throw new Error('Only foreground helpers are available in this request.')
       if (!validateInput(args) || !(args.task as string).trim()) throw new Error('Invalid sub-agent task or timeout.')
       const backgroundInput = JSON.stringify([name, args])
       const replay = context.toolCallId && backgroundReplays.get(context.toolCallId)
@@ -141,6 +145,10 @@ export function createAgentThreadSubagents(options: {
           check()
           // No new helper model step (also the native fallback) after the member's team has ended.
           options.assertTeamActive?.()
+          if (options.assertBeforeModelStep) {
+            await options.assertBeforeModelStep(signal)
+            check()
+          }
           steps++
           let streamedCharacters = 0
           const params: LLMChatParams = {
@@ -153,6 +161,7 @@ export function createAgentThreadSubagents(options: {
             conversationId: runId,
             retryCapacity: false,
             disableProviderTools: true,
+            ...(options.foregroundOnly ? { disableAutomaticImageGeneration: true } : {}),
             imageGenerationOptions: { enabled: false },
             maxOutputTokens: SUBAGENT_LIMITS.modelOutputTokens,
             signal,
