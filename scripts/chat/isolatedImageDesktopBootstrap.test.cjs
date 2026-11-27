@@ -7,6 +7,7 @@ const test = require('node:test')
 const {
   __test: {
     validateMockOrigin,
+    validateSyntheticConfig,
     createPolicy,
     httpRequestUrl,
     installNodeNetworkGuards,
@@ -63,6 +64,38 @@ test('mock origin requires explicit literal IPv4 HTTP loopback and an unprivileg
     MOCK + '#fragment'
   ])
     assert.throws(() => validateMockOrigin(value))
+})
+
+test('the explicit image fixture admits only its single image-only loopback profile', async () => {
+  const fs = require('node:fs/promises')
+  const path = require('node:path')
+  const os = require('node:os')
+  const { fixtureConfig } = await import('./isolatedImageDesktopAcceptance.mjs')
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mp-bootstrap-images-'))
+  try {
+    const dir = path.join(root, 'storage', 'Data')
+    await fs.mkdir(dir, { recursive: true })
+    const config = fixtureConfig(MOCK + '/v1')
+    const write = () => fs.writeFile(path.join(dir, 'config.json'), JSON.stringify(config))
+    const check = () => validateSyntheticConfig(root, MOCK, true)
+    await write()
+    validateSyntheticConfig(root, MOCK)
+    assert.throws(check)
+    const profile = { ...config.llm_config.api_profiles[0], api_mode: 'images', model_use: 'image', model_name: 'gpt-image-1' }
+    config.llm_config.api_profiles = [profile]
+    await write()
+    check()
+    assert.throws(() => validateSyntheticConfig(root, MOCK))
+    for (const changed of [{ base_url: 'https://example.invalid/v1' }, { base_url: MOCK + '/unexpected' },
+      { api_key: 'other' }, { auth_mode: 'codex_oauth' }, { model_use: 'chat' }]) {
+      config.llm_config.api_profiles = [{ ...profile, ...changed }]
+      await write()
+      assert.throws(check)
+    }
+    config.llm_config.api_profiles = [profile, profile]
+    await write()
+    assert.throws(check)
+  } finally { await fs.rm(root, { recursive: true, force: true }) }
 })
 
 test('URL policy permits only the mock origin and explicitly allowed local schemes', () => {

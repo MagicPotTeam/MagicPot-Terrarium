@@ -359,7 +359,7 @@ function validateEnvironment(runRoot) {
     invariant(!env[name] || env[name] === '0', 'Unexpected inherited startup environment.')
   }
 }
-function validateSyntheticConfig(runRoot, mockOrigin) {
+function validateSyntheticConfig(runRoot, mockOrigin, explicitImageFixture = false) {
   const filename = path.join(runRoot, 'storage', 'Data', 'config.json')
   invariant(
     inside(runRoot, fs.realpathSync(filename)),
@@ -404,9 +404,14 @@ function validateSyntheticConfig(runRoot, mockOrigin) {
     Array.isArray(profiles) &&
       profiles.length === 1 &&
       profiles[0].provider === 'openai' &&
-      profiles[0].api_mode === 'responses' &&
+      (explicitImageFixture === true
+        ? profiles[0].call_type === 'api' && profiles[0].model_use === 'image' &&
+          profiles[0].api_mode === 'images' && profiles[0].model_name === 'gpt-image-1' &&
+          profiles[0].api_key === 'synthetic-placeholder' &&
+          profiles[0].base_url === mockOrigin + '/v1' && !profiles[0].auth_mode
+        : profiles[0].api_mode === 'responses') &&
       new URL(profiles[0].base_url).origin === mockOrigin,
-    'Only one synthetic Responses profile is permitted.'
+    'Only the selected single synthetic provider is permitted.'
   )
 }
 function startIsolatedImageDesktop(options) {
@@ -415,7 +420,7 @@ function startIsolatedImageDesktop(options) {
   const mockOrigin = validateMockOrigin(options.mockOrigin)
   validateRunFiles(options)
   validateEnvironment(runRoot)
-  validateSyntheticConfig(runRoot, mockOrigin)
+  validateSyntheticConfig(runRoot, mockOrigin, options.explicitImageFixture)
   const electron = require('electron')
   invariant(
     electron.app && !electron.app.isReady() && !electron.app.isPackaged,
@@ -493,6 +498,7 @@ function startIsolatedImageDesktop(options) {
 module.exports = {
   startIsolatedImageDesktop,
   __test: {
+    validateSyntheticConfig,
     validateMockOrigin,
     createPolicy,
     httpRequestUrl,
