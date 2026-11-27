@@ -224,7 +224,10 @@ export function createScopedCanvasPathReadHandler(
       // Local canvas Agent tools can view ordinary local paths, including hidden
       // project/config directories, without a filename allowlist or a prompt.
       grants = new LocalFileReadGrants(documents, { allLocalPaths: true })
-      const grant = await grants.authorize(senderId, scope, filePath, tree ? 'directory' : 'file')
+      const grant = await grants.authorize(senderId, scope, filePath, tree ? 'directory' : 'file', {
+        maxBytes,
+        checkCurrent: check
+      })
       check()
       if (tree) {
         const entries: Array<{ path: string; type: 'file' | 'directory' }> = []
@@ -410,6 +413,11 @@ export function createScopedCanvasPathReadHandler(
         content: JSON.stringify(result),
         metadata: { source: 'local-file', readOnly: true }
       }
+    } catch (error) {
+      // The inner grant is revoked for all three events. Preserve the actual outer cause
+      // (stop, deadline or navigation), rather than presenting every interruption as a scope change.
+      if (controller.signal.aborted) throw controller.signal.reason
+      throw error
     } finally {
       clearTimeout(timer)
       signal?.removeEventListener('abort', abort)

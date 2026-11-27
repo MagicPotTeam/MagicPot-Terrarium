@@ -199,6 +199,7 @@ import {
   normalizeRestoredSkillSelection,
   sortSessionsByRecencyDesc
 } from './chatSessionUtils'
+import { localFileErrorCode, redactChangedReadHistory } from './localFileError'
 import { getLocalizedConversationTitle } from './chatLocaleUtils'
 import {
   preflightChatRequestImages,
@@ -8953,6 +8954,13 @@ const ChatPage: React.FC<ChatPageProps> = ({
         externalAgentSkill: activeExternalAgentSkill
       })
       let streamedResponse = ''
+      const changedFileHint = !config.use_remote_llm && !activeExternalAgentSkill
+        ? t('chat.local_files.errors.FILE_CHANGED')
+        : undefined
+      const isChangedLocalFile = (error: unknown) =>
+        changedFileHint !== undefined && localFileErrorCode(error) === 'FILE_CHANGED'
+      const canRestartExpiredContinuation = (error: unknown) =>
+        !isChangedLocalFile(error) && isInvalidSessionContinuationError(error, true)
       let streamedToolHistory: ChatMessage['toolHistory']
       let streamedAttachments: ChatAttachment[] = []
       let streamedSessionUrl = currentSessionUrl
@@ -9049,7 +9057,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
             // The event's lease is used once: a re-dispatch could never present it again.
             overrides?.threadEvent ||
             !requestState.sessionUrl ||
-            !isInvalidSessionContinuationError(error, true)
+            !canRestartExpiredContinuation(error)
           ) {
             throw error
           }
@@ -9224,6 +9232,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
               )
               if (checkpoint) {
                 streamedToolHistory = checkpoint
+                const visibleHistory = redactChangedReadHistory(checkpoint, changedFileHint)
                 // Save actual call arguments while running and checkpoint terminal
                 // results before waiting for the model's next response. An unfinished
                 // receipt is displayed as unknown after the request stops.
@@ -9236,7 +9245,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
                       ...session,
                       messages: [
                         ...session.messages.slice(0, -1),
-                        { ...last, toolHistory: checkpoint }
+                        { ...last, toolHistory: visibleHistory }
                       ]
                     }
                   })
@@ -9345,7 +9354,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
             // The event's lease is used once: a re-dispatch could never present it again.
             overrides?.threadEvent ||
             !requestState.sessionUrl ||
-            !isInvalidSessionContinuationError(error, true) ||
+            !canRestartExpiredContinuation(error) ||
             streamedResponse ||
             streamedAttachments.length > 0 ||
             Boolean(streamedToolHistory?.length)
@@ -9764,10 +9773,15 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 partialResult?: { content?: string; metadata?: Record<string, unknown> }
               })
             : undefined
-        const failedToolHistory = normalizeChatToolHistory(
-          failedResult?.metadata?.toolHistory ??
-            failedResult?.partialResult?.metadata?.toolHistory ??
-            streamedToolHistory
+        const fileChanged = isChangedLocalFile(error)
+        const failedToolHistory = redactChangedReadHistory(
+          normalizeChatToolHistory(
+            failedResult?.metadata?.toolHistory ??
+              failedResult?.partialResult?.metadata?.toolHistory ??
+              streamedToolHistory
+          ),
+          changedFileHint,
+          fileChanged
         )
         const wasCancelled = Boolean(
           targetSessionId && cancelledSessionsRef.current.has(targetSessionId)
@@ -9828,18 +9842,18 @@ const ChatPage: React.FC<ChatPageProps> = ({
         } else {
           lifecycleEvent('failed')
           if (error === staleRunError || !isCurrentRun()) return
-          console.error('[ChatPage] Send message error:', error)
-          const interrupted = isIncompleteChatStreamError(error)
-          if (!interrupted) notifyError(error instanceof Error ? error.message : String(error))
+          const publicErrorMessage = fileChanged ? changedFileHint! : error instanceof Error ? error.message : String(error)
+          console.error('[ChatPage] Send message error:', fileChanged ? 'FILE_CHANGED' : error)
+          const interrupted = !fileChanged && isIncompleteChatStreamError(error)
+          if (!interrupted) notifyError(publicErrorMessage)
           const runId = targetSessionId || null
-          const rawErrorMessage = error instanceof Error ? error.message : String(error)
-          const decoratedErrorMessage = formatChatFailureMessage(rawErrorMessage, runId)
+          const decoratedErrorMessage = fileChanged ? publicErrorMessage : formatChatFailureMessage(publicErrorMessage, runId)
           const errorMessage: ChatMessage = {
             role: 'assistant',
             content: interrupted
               ? failedResult?.partialResult?.content || streamedResponse || ''
               : [
-                  failedResult?.partialResult?.content || streamedResponse,
+                  !fileChanged && (failedResult?.partialResult?.content || streamedResponse),
                   t('chat.error_message', {
                     error: decoratedErrorMessage
                   })
@@ -9861,8 +9875,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
             sessionId: runId,
             profileId,
             skillId: activeSkillRuntime.skill?.id ?? null,
-            error: rawErrorMessage,
-            userMessage,
+            error: publicErrorMessage,
+            userMessage: fileChanged ? undefined : userMessage,
             timestamp: Date.now()
           })
           void persistChatFailureArchive({

@@ -22,6 +22,7 @@ import {
   type ListLocalFilesResponse,
   type ReadLocalFileResponse
 } from '@shared/api/svcAgentLocalFiles'
+import { localFileErrorCode } from '../localFileError'
 import { formatLocalFilePreview, formatLocalDocumentPreview } from '../localFilePreview'
 
 export type AgentLocalFilesPanelProps = {
@@ -71,28 +72,7 @@ const emptyView = (owner: Owner): View => ({
   attachFeedback: null
 })
 
-function publicError(error: unknown): AgentLocalFileErrorCode {
-  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
-  return typeof code === 'string' &&
-    Object.prototype.hasOwnProperty.call(AGENT_LOCAL_FILE_ERRORS, code)
-    ? (code as AgentLocalFileErrorCode)
-    : publicErrorFromMessage(error)
-}
-
-function publicErrorFromMessage(error: unknown): AgentLocalFileErrorCode {
-  // Electron invoke preserves the message, but custom Error properties may be lost.
-  // Match only fixed public messages; never show arbitrary main-process error text.
-  const message = (error instanceof Error ? error.message : '')
-    .replace(
-      /^Error invoking remote method 'svcAgentLocalFiles\.(?:setScope|choose|read|list|revoke|cancel)':\s*/,
-      ''
-    )
-    .replace(/^(?:AgentLocalFileError|Error):\s*/, '')
-  return (
-    (Object.entries(AGENT_LOCAL_FILE_ERRORS).find(([, value]) => value === message)?.[0] as
-      AgentLocalFileErrorCode | undefined) ?? 'IO_ERROR'
-  )
-}
+const publicError = (error: unknown): AgentLocalFileErrorCode => localFileErrorCode(error) ?? 'IO_ERROR'
 
 // Cleanup must not surface service errors (which may contain local paths) or update an old scope.
 function quietly(action: () => Promise<void>) {

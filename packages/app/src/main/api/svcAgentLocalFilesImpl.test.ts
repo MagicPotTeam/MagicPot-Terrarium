@@ -378,7 +378,9 @@ describe('AgentLocalFilesSvcImpl native chooser', () => {
       })
       native.resolve(selection)
       await expect(pending).resolves.toEqual({ ...grant, kind })
-      expect(f.authorize).toHaveBeenCalledExactlyOnceWith(senderId, scope, selectedPath, kind)
+      expect(f.authorize).toHaveBeenCalledExactlyOnceWith(senderId, scope, selectedPath, kind, {
+        checkCurrent: expect.any(Function)
+      })
     }
   )
 
@@ -533,10 +535,11 @@ describe('AgentLocalFilesSvcImpl native chooser', () => {
       if (change === 'cancel' || change === 'revoke') await f.invoke(change, f.context(change))
       if (change === 'route') f.webContents.getURL.mockReturnValue(`${baseUrl}#/canvas?id=foreign`)
       if (change === 'unregistered') unregisterMagicAgentTrustedRouteBinding(senderId)
+      const check = f.authorize.mock.calls[0][4]!.checkCurrent!
+      const code = change === 'cancel' || change === 'revoke' ? 'CANCELLED' : 'GRANT_DENIED'
+      expect(check).toThrow(AGENT_LOCAL_FILE_ERRORS[code])
       late.resolve(grant)
-      await expect(pending).rejects.toMatchObject({
-        code: change === 'cancel' || change === 'revoke' ? 'CANCELLED' : 'GRANT_DENIED'
-      })
+      await expect(pending).rejects.toMatchObject({ code })
       expect(f.revoke).toHaveBeenLastCalledWith(senderId, scope, { grantId: grant.id })
     }
   )

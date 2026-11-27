@@ -1564,7 +1564,7 @@
         "BINARY_FILE": "Only text files can be read.",
         "UNSUPPORTED_FORMAT": "This file format is not supported.",
         "INVALID_ENCODING": "Only valid UTF-8 text is supported.",
-        "FILE_CHANGED": "The local item changed during access.",
+        "FILE_CHANGED": "The file changed while it was being read. The read result was not used. Save the file, wait for syncing to finish, then select it again. The message will not be resent automatically.",
         "GRANT_LIMIT": "The local file grant limit has been reached.",
         "BUSY": "Too many local file requests are active.",
         "CANCELLED": "The local file request was cancelled.",

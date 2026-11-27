@@ -9,6 +9,8 @@ import { zhLocaleText } from '../../testUtils/localeTranslator'
 import { DEFAULT_CONFIG, type Config, type SkillReferenceAttachment } from '@shared/config/config'
 import { createBinaryChunkTransport } from '@shared/binaryChunkProtocol'
 import { DEFAULT_BUILD_ENV } from '@shared/config/buildEnv'
+import { AGENT_LOCAL_FILE_ERRORS } from '@shared/api/svcAgentLocalFiles'
+import type { LLMChatStreamResp } from '@shared/api/svcLLMProxy'
 import type {
   ChatAttachment,
   ChatMessage
@@ -171,6 +173,8 @@ const hoisted = vi.hoisted(() => ({
   materializeImageForSave: { value: undefined as undefined | ReturnType<typeof vi.fn> },
   importManagedUrlMock: vi.fn(),
   readTextFileMock: vi.fn(),
+  fileErrorLocale: null as 'zh-CN' | 'en-US' | null,
+  writeFailureArchiveMock: vi.fn(),
   saveImageToDirMock: vi.fn(),
   chatMessageListMock: vi.fn(),
   notifySuccessMock: vi.fn(),
@@ -227,7 +231,7 @@ const createConfig = (): Config => ({
 
 // The approval center's copy comes from the zh-CN locale; every other key stays raw.
 vi.mock('react-i18next', async () => {
-  const { scopedLocaleTranslator } = await import('../../testUtils/localeTranslator')
+  const { localeTranslator, scopedLocaleTranslator } = await import('../../testUtils/localeTranslator')
   const translate = scopedLocaleTranslator(
     'zh-CN',
     ['agent_workspace.approval.'],
@@ -238,9 +242,11 @@ vi.mock('react-i18next', async () => {
   )
   return {
     useTranslation: () => ({
-      i18n: { language: 'zh-CN', resolvedLanguage: 'zh-CN' },
+      i18n: { language: hoisted.fileErrorLocale ?? 'zh-CN', resolvedLanguage: hoisted.fileErrorLocale ?? 'zh-CN' },
       t: (key: string, options?: { defaultValue?: string; error?: string }) =>
-        translate(key, options)
+        hoisted.fileErrorLocale && (key === 'chat.error_message' || key.startsWith('chat.local_files.errors.'))
+          ? localeTranslator(hoisted.fileErrorLocale)(key, options)
+          : translate(key, options)
     })
   }
 })
@@ -293,7 +299,8 @@ vi.mock('@renderer/utils/windowUtils', () => ({
     svcShell: { fileExistsBatch: hoisted.fileExistsBatchMock },
     svcAgentLocalFiles: hoisted.agentLocalFilesService,
     svcFs: {
-      readTextFile: hoisted.readTextFileMock
+      readTextFile: hoisted.readTextFileMock,
+      ...(hoisted.fileErrorLocale ? { writeTextFile: hoisted.writeFailureArchiveMock } : {})
     },
     svcLLMProxy: {
       signHy3DModel: vi.fn(),
@@ -4110,6 +4117,63 @@ describe('ChatPage runtime workflow integration', () => {
     await waitFor(() =>
       expect(readCurrentSessionState()?.sessionUrl).toBe('session-after-second-chunk')
     )
+  })
+
+  describe.each(['zh-CN', 'en-US'] as const)('local files.read FILE_CHANGED (%s)', (language) => {
+    it.each([false, true])('shows a safe final failure without replay (stream=%s)', async (stream) => {
+      // Only the local IPC endpoint is replaced: the composer, request/stream adapter, final
+      // message, notifications and persistence use the same paths as an actual chat send.
+      const transport = await vi.importActual<typeof import('./chatRequestUtils')>('./chatRequestUtils')
+      hoisted.fileErrorLocale = language
+      hoisted.requestChatCompletionMock.mockImplementation(transport.requestChatCompletion)
+      hoisted.requestChatCompletionStreamMock.mockImplementation(transport.requestChatCompletionStream)
+      hoisted.supportsStreamingChatCompletionMock.mockReturnValue(stream)
+      hoisted.writeFailureArchiveMock.mockReset().mockResolvedValue(undefined)
+      const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const privatePath = 'Z:/synthetic-only/private-changed-marker.xlsx'
+      const rawException = 'SYNTHETIC_EXCEPTION_DETAIL'
+      const chat = vi.fn().mockRejectedValue({ code: 'FILE_CHANGED', message: `${rawException}: ${privatePath}` })
+      const chatStream = vi.fn(async (_req: unknown, response: { onData: (chunk: LLMChatStreamResp) => void }) => {
+        const call = { runId: 'test-run', toolCallId: 'test-call', toolName: 'files.read' }
+        for (const status of ['running', 'failed'] as const) {
+          response.onData({ type: 'tool-status', delta: '', done: false, toolStatus: { ...call, status }, metadata: {
+            toolHistory: [{ ...call, status, args: { path: privatePath }, ...(status === 'failed' ? { error: AGENT_LOCAL_FILE_ERRORS.FILE_CHANGED } : {}) }]
+          } })
+        }
+        // MAIN's error + done frames carry only the fixed public message, not the custom Error code.
+        for (const type of ['error', 'done'] as const)
+          response.onData({ type, delta: '', done: type === 'done', finishReason: 'error', error: AGENT_LOCAL_FILE_ERRORS.FILE_CHANGED })
+      })
+      const fetchBlocked = vi.fn().mockRejectedValue(new Error('Unexpected network request'))
+      vi.stubGlobal('api', { svcLLMProxy: { chat, chatStream } })
+      vi.stubGlobal('fetch', fetchBlocked)
+      onTestFinished(() => { hoisted.fileErrorLocale = null; errorLog.mockRestore(); vi.unstubAllGlobals() })
+      const view = renderChatPage({ team: true }) // canvas route, ordinary (not member) session
+      try {
+        await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+        fireEvent.change(screen.getByTestId('chat-composer-input-mock'), { target: { value: 'Read the selected workbook.' } })
+        fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
+        await waitFor(() => expect(stream ? chatStream : chat).toHaveBeenCalledOnce())
+        await waitFor(() => expect(hoisted.notifyErrorMock).toHaveBeenCalled())
+        const hint = language === 'zh-CN'
+          ? '文件在读取时发生了变化，本次读取结果未被使用。请保存文件，等同步完成后重新选择文件。消息不会自动重发。'
+          : 'The file changed while it was being read. The read result was not used. Save the file, wait for syncing to finish, then select it again. The message will not be resent automatically.'
+        const prefix = language === 'zh-CN' ? '发送消息时出错：' : 'Error sending message: '
+        const last = readCurrentSessionState()?.messages.at(-1)
+        expect(last?.content).toBe(prefix + hint)
+        expect(hoisted.notifyErrorMock).toHaveBeenCalledExactlyOnceWith(hint)
+        expect(chat).toHaveBeenCalledTimes(stream ? 0 : 1)
+        expect(chatStream).toHaveBeenCalledTimes(stream ? 1 : 0)
+        expect(fetchBlocked).not.toHaveBeenCalled()
+        if (stream) expect(last?.toolHistory).toEqual([expect.objectContaining({ toolName: 'files.read', status: 'failed' })])
+        for (const text of [JSON.stringify(last), JSON.stringify(hoisted.writeFailureArchiveMock.mock.calls), errorLog.mock.calls.flat().map(String).join('\n')]) {
+          expect(text).not.toContain(privatePath)
+          expect(text).not.toContain(rawException)
+        }
+      } finally {
+        view.unmount()
+      }
+    })
   })
 
   it('retries a definitive expired continuation once with all historical images', async () => {
