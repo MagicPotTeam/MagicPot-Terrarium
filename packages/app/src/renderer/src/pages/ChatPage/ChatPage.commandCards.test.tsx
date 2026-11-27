@@ -428,6 +428,47 @@ describe('slash-command results in the Agent column', () => {
     expect(cards()[0]).not.toHaveTextContent(/writer|editor/)
   })
 
+  it('renders the interactive team topology card for /team and /graph and switches sessions without calling getAgentTeam from a member', async () => {
+    const read = vi.fn().mockResolvedValue(savedTeam)
+    useServices({ 'svcLLMProxy.getAgentTeam': read })
+    h.sessions.value[0].teamTasks = [
+      {
+        id: 't1',
+        title: 'Draft scene outline',
+        ownerId: 'other',
+        status: 'done',
+        dependsOn: []
+      },
+      {
+        id: 't2',
+        title: 'Review final cut',
+        ownerId: 'lead',
+        status: 'running',
+        dependsOn: ['t1']
+      }
+    ]
+    await openTeamStatus()
+    run('/team')
+    await waitFor(() => expect(commands()).toEqual(['/team']))
+    expect(read).toHaveBeenCalledOnce()
+    const card = screen.getByTestId('agent-team-topology-card')
+    expect(card).toHaveTextContent('Lead')
+    expect(card).toHaveTextContent('writer')
+    expect(card).toHaveTextContent('Draft scene outline')
+    expect(card).toHaveTextContent('Review final cut')
+    fireEvent.click(
+      within(card).getByRole('button', {
+        name: zh.chat.team_graph.open_member.replace('{{name}}', 'writer')
+      })
+    )
+    await waitFor(() => expect(screen.getByTestId('session')).toHaveTextContent('other'))
+    read.mockClear()
+    run('/graph')
+    await waitFor(() => expect(commands()).toEqual(['/team']))
+    expect(read).not.toHaveBeenCalled()
+    expect(screen.getAllByTestId('agent-team-topology-card').length).toBeGreaterThanOrEqual(1)
+  })
+
   it('lists the helper jobs and processes as rows without a refresh button; running /jobs again adds a fresh card', async () => {
     // The thread's job pollers read the same services, so the answers are values, not queues.
     let answer: () => Promise<unknown> = async () => ({

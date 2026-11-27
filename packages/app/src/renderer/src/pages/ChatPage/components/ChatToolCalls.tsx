@@ -22,6 +22,7 @@ import {
 import {
   formatToolCallValue,
   formatToolCardField,
+  formatToolDurationMs,
   getToolCardAccent,
   getToolCardIcon,
   groupToolCalls,
@@ -142,6 +143,8 @@ const columnHeaderSx = (tokens: AgentColumnTokens) =>
     font: 'inherit',
     fontSize: tokens.fontSize.small,
     lineHeight: '16px',
+    transition: 'filter 120ms ease',
+    '&:hover': { filter: 'brightness(1.08)' },
     '&:focus-visible': tokens.focusRing
   }) as const
 
@@ -196,6 +199,8 @@ export const DelegatedAgentRow: React.FC<{
   status: DelegatedRowStatus
   /** The state in words, for the accessible name of the header. */
   statusLabel: string
+  /** Optional elapsed duration badge shown on the right of the header. */
+  duration?: string
   /** False while there is nothing to show: no chevron, the header does not open. */
   expandable: boolean
   open: boolean
@@ -203,7 +208,18 @@ export const DelegatedAgentRow: React.FC<{
   testId?: string
   /** The body, drawn only while the line is open. */
   children?: React.ReactNode
-}> = ({ label, summary, status, statusLabel, expandable, open, onToggle, testId, children }) => {
+}> = ({
+  label,
+  summary,
+  status,
+  statusLabel,
+  duration,
+  expandable,
+  open,
+  onToggle,
+  testId,
+  children
+}) => {
   const theme = useTheme()
   const tokens = React.useMemo(() => getAgentColumnTokens(theme), [theme])
   const content = (
@@ -215,6 +231,21 @@ export const DelegatedAgentRow: React.FC<{
       <Box component="span" sx={columnSummarySx(tokens)}>
         {summary}
       </Box>
+      {duration ? (
+        <Box
+          component="span"
+          data-testid="chat-delegated-duration"
+          sx={{
+            fontFamily: tokens.monoFont,
+            fontSize: tokens.fontSize.micro,
+            lineHeight: '14px',
+            color: tokens.muted,
+            flexShrink: 0
+          }}
+        >
+          {duration}
+        </Box>
+      ) : null}
       {expandable ? <ColumnChevron open={open} tokens={tokens} /> : null}
     </>
   )
@@ -359,12 +390,14 @@ const HelperCallRow: React.FC<{
   )
   const error = entry.error !== undefined && entry.error !== '' ? entry.error : undefined
   const hasResult = entry.content !== undefined && entry.content !== ''
+  const duration = formatToolDurationMs(entry.metadata?.durationMs)
   return (
     <DelegatedAgentRow
       label={t('chat.delegated.helper_label', { name })}
       summary={summary}
       status={status}
       statusLabel={t(`chat.tool_call.status_${status}`)}
+      duration={duration}
       // The result or the error, or a placeholder while it runs and after it was stopped.
       expandable={
         hasResult || error !== undefined || status === 'running' || status === 'cancelled'

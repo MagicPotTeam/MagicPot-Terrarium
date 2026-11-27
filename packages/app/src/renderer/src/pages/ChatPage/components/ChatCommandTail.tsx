@@ -11,6 +11,10 @@ import {
   type CommandCardListItem
 } from './ChatCommandCard'
 import { ChatPromptCard, type ChatPromptCardResolution } from './ChatPromptCard'
+import AgentTeamTopologyCard, {
+  type TeamTopologyMemberNode,
+  type TeamTopologyTaskNode
+} from './AgentTeamTopologyCard'
 
 type TailCardBase = {
   id: number
@@ -63,7 +67,6 @@ export type ChatTailCard<Target = unknown> =
       /** Set once the person has answered; the card then stays, dimmed, with the reply. */
       resolution?: ChatPromptCardResolution
     })
-
   | (TailCardBase & {
       /**
        * A live view of the conversation (goal records, thread skills) inside a card. The page
@@ -79,6 +82,19 @@ export type ChatTailCard<Target = unknown> =
       /** A background job or process of the conversation finished: a divider with the text. */
       kind: 'background'
       text: string
+    })
+  | (TailCardBase & {
+      /** Interactive team relationship topology and task dependency DAG card (`/team` / `/graph`). */
+      kind: 'team-graph'
+      title?: string
+      leadId: string
+      leadTitle: string
+      currentSessionId: string | null
+      ended: boolean
+      members: readonly TeamTopologyMemberNode[]
+      tasks: readonly TeamTopologyTaskNode[]
+      channelCount: number
+      sessionTargets?: Readonly<Record<string, Target>>
     })
 
 export type ChatTailConfirmCard = Extract<ChatTailCard, { kind: 'confirm' }>
@@ -143,6 +159,29 @@ export function ChatCommandTail<Target>({
         }
         if (card.kind === 'background') {
           return <BackgroundResultDivider key={card.id} text={card.text} />
+        }
+        if (card.kind === 'team-graph') {
+          return (
+            <ChatCommandResultCard key={card.id} command={card.command} title={card.title} fill>
+              <AgentTeamTopologyCard
+                leadId={card.leadId}
+                leadTitle={card.leadTitle}
+                currentSessionId={card.currentSessionId}
+                ended={card.ended}
+                members={card.members}
+                tasks={card.tasks}
+                channelCount={card.channelCount}
+                onSelectSession={
+                  card.sessionTargets
+                    ? (sessionId) => {
+                        const target = card.sessionTargets?.[sessionId]
+                        if (target) onLink(target)
+                      }
+                    : undefined
+                }
+              />
+            </ChatCommandResultCard>
+          )
         }
         if (card.kind === 'confirm') {
           return (

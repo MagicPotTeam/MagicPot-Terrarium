@@ -187,6 +187,7 @@ export function createAgentThreadSubagents(options: {
         () => controller.abort(new DOMException('Sub-agent time limit exceeded.', 'TimeoutError')),
         ((args.timeout_seconds as number | undefined) ?? SUBAGENT_LIMITS.timeoutSeconds) * 1000
       )
+      const startedAt = Date.now()
       const runId = `subagent-${randomUUID()}`
       const check = () => {
         signal.throwIfAborted()
@@ -264,7 +265,11 @@ export function createAgentThreadSubagents(options: {
             ...(usage ? { usage } : {}),
             advisoryOnly: !isWorker
           }),
-          metadata: { source: 'agent-thread-subagent', subagentRunId: runId }
+          metadata: {
+            source: 'agent-thread-subagent',
+            subagentRunId: runId,
+            durationMs: Math.max(0, Date.now() - startedAt)
+          }
         })
         while (steps < SUBAGENT_LIMITS.modelSteps) {
           check()

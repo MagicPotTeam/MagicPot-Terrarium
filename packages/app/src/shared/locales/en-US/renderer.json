@@ -1147,6 +1147,7 @@
       "list_label": "Available commands and skills",
       "command_goal": "Set, show or clear the current goal",
       "command_status": "Show conversation status",
+      "command_team": "View team topology and task dependency graph",
       "command_jobs": "List thread helper jobs",
       "command_triggers": "List this conversation's timers and schedules",
       "command_compact": "Compress the context",
@@ -1755,7 +1756,23 @@
     },
     "team_live_unknown_tool": "Unknown tool",
     "team_member_default_name": "Member",
-    "thread_event_goal_step": "Triggered by goal {{title}} · step {{step}} / {{maxTurns}}"
+    "thread_event_goal_step": "Triggered by goal {{title}} · step {{step}} / {{maxTurns}}",
+    "thread_event_job_done": "Background result delivered: {{source}}",
+    "regenerate_reply": "Regenerate reply",
+    "team_graph": {
+      "lead": "Lead",
+      "active": "Active",
+      "ended": "Ended",
+      "members_count": "{{count}} members",
+      "channel_count": "{{count}} channel messages",
+      "tasks_heading": "Shared task dependencies",
+      "empty_hint": "This conversation has no team yet.",
+      "open_member": "Switch to {{name}}",
+      "depends_on": "Requires {{deps}}",
+      "task_done": "Done",
+      "task_running": "Running",
+      "task_pending": "Pending"
+    }
   },
   "agent_workspace": {
     "refresh_threads": "Refresh sessions",

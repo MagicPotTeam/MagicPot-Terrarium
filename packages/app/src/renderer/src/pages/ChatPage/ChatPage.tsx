@@ -384,7 +384,11 @@ import ChatMessageList, {
   type ChatPendingConfirmation
 } from './components/ChatMessageList'
 import ChatTranscriptEmptyState from './components/ChatTranscriptEmptyState'
-import { getAgentColumnTokens } from '../../components/agentColumnTokens'
+import { AGENT_COLUMN_MONO_FONT, getAgentColumnTokens } from '../../components/agentColumnTokens'
+import type {
+  TeamTopologyMemberNode,
+  TeamTopologyTaskNode
+} from './components/AgentTeamTopologyCard'
 import AgentThreadHtmlPanel from './components/AgentThreadHtmlPanel'
 import { isAgentBasicCommand, parseAgentBasicCommand } from './agentBasicCommand'
 import { formatAgentTriggers } from './agentTriggersList'
@@ -537,7 +541,11 @@ type CommandTailTarget =
   | { path: string; state: unknown }
   | { job: 'read' | 'stop'; id: string }
   | { process: 'stdout' | 'stderr' | 'stop'; id: string }
-type CommandTailJobTarget = Exclude<CommandTailTarget, { path: string }>
+  | { switchSessionId: string }
+type CommandTailJobTarget = Exclude<
+  CommandTailTarget,
+  { path: string } | { switchSessionId: string }
+>
 
 /** Helper jobs that ended with a result to read (not stopped, not failed). */
 const JOB_RESULT_STATUSES: ReadonlySet<string> = new Set([
@@ -5339,11 +5347,13 @@ const ChatPage: React.FC<ChatPageProps> = ({
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
-            width: 24,
+            width: compact ? 'auto' : 24,
+            minWidth: compact ? 22 : 24,
             height: 24,
-            p: 0,
+            px: compact ? '4px' : 0,
+            gap: compact ? '4px' : 0,
             border: 'none',
-            borderRadius: '50%',
+            borderRadius: compact ? '4px' : '50%',
             bgcolor: 'transparent',
             cursor: 'default',
             transition: 'background-color 0.2s ease',
@@ -5352,28 +5362,58 @@ const ChatPage: React.FC<ChatPageProps> = ({
             }
           }}
         >
-          <CircularProgress
-            variant="determinate"
-            value={Math.max(4, usagePercent)}
-            size={18}
-            thickness={5}
-            sx={{
-              color: indicatorColor
-            }}
-          />
           <Box
             sx={{
-              position: 'absolute',
-              width: 5,
-              height: 5,
-              borderRadius: '50%',
-              bgcolor: indicatorColor
+              position: 'relative',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: compact ? 14 : 18,
+              height: compact ? 14 : 18,
+              flexShrink: 0
             }}
-          />
+          >
+            <CircularProgress
+              variant="determinate"
+              value={Math.max(4, usagePercent)}
+              size={compact ? 14 : 18}
+              thickness={5}
+              sx={{
+                color: indicatorColor
+              }}
+            />
+            <Box
+              sx={{
+                position: 'absolute',
+                width: compact ? 4 : 5,
+                height: compact ? 4 : 5,
+                borderRadius: '50%',
+                bgcolor: indicatorColor
+              }}
+            />
+          </Box>
+          {compact ? (
+            <Box
+              component="span"
+              data-testid="chat-context-token-readout"
+              sx={{
+                fontFamily: AGENT_COLUMN_MONO_FONT,
+                fontSize: '0.68rem',
+                fontWeight: 500,
+                lineHeight: 1,
+                letterSpacing: '-0.02em',
+                color: indicatorColor === 'text.secondary' ? 'text.secondary' : indicatorColor,
+                whiteSpace: 'nowrap'
+              }}
+            >
+              {`${formatCompactTokenCount(displayTokens)}/${formatCompactTokenCount(contextWindowTokens)}`}
+            </Box>
+          ) : null}
         </Box>
       </Tooltip>
     )
   }, [
+    compact,
     contextCompressionPreview.contextBudgetTokens,
     contextCompressionPreview.contextWindowTokens,
     contextCompressionPreview.estimatedCompressedInputTokens,
@@ -12040,6 +12080,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
   const openCommandTailTarget = useCallback(
     (target: CommandTailTarget) => {
       if ('path' in target) navigate(target.path, { state: target.state })
+      else if ('switchSessionId' in target) selectSessionRef.current(target.switchSessionId)
       else void jobTailActionRef.current(target)
     },
     [navigate]
@@ -12453,6 +12494,145 @@ const ChatPage: React.FC<ChatPageProps> = ({
               })
               .catch(() => {
                 if (current()) show(t('chat.team_status_unknown'))
+              })
+          }
+        } else if (command === 'team') {
+          const leadSession = session.teamLeadId
+            ? sessionsRef.current.find((item) => item.id === session.teamLeadId) || session
+            : session
+          const generation = leadSession.teamGeneration ?? 0
+          const storedMembers = sessionsRef.current.filter(
+            (item) =>
+              item.teamLeadId === leadSession.id &&
+              item.id !== leadSession.id &&
+              !item.archived &&
+              (item.teamMemberGeneration ?? 0) === generation
+          )
+          const roleByMemberId = new Map(storedMembers.map((m) => [m.id, m.teamRole]))
+          const roleByMemberName = new Map(
+            storedMembers.map((m) => [m.teamMemberName || m.title || m.id, m.teamRole])
+          )
+          const memberIdByName = new Map(
+            storedMembers.map((m) => [m.teamMemberName || m.title || m.id, m.id])
+          )
+          const memberNameById = new Map(
+            storedMembers.map((m) => [m.id, m.teamMemberName || m.title || m.id])
+          )
+          const titleByTaskId = new Map(
+            (leadSession.teamTasks ?? []).map((task) => [task.id, task.title])
+          )
+          const leadLabel = leadSession.title || t('chat.team_graph.lead', { defaultValue: 'Lead' })
+          const topologyTasks: TeamTopologyTaskNode[] = (leadSession.teamTasks ?? []).map(
+            (task) => ({
+              id: task.id,
+              title: task.title,
+              ownerName:
+                task.ownerId === leadSession.id
+                  ? leadLabel
+                  : memberNameById.get(task.ownerId) || task.ownerId,
+              status: task.status,
+              dependsOnTitles: task.dependsOn.map((depId) => titleByTaskId.get(depId) || depId),
+              ...(task.lastOutcome ? { lastOutcome: task.lastOutcome } : {})
+            })
+          )
+          const fallbackMembers: TeamTopologyMemberNode[] = storedMembers.map((member) => ({
+            id: member.id,
+            name: member.teamMemberName || member.title || member.id,
+            role: member.teamRole,
+            state: leadSession.teamEnded ? 'stopped' : 'live'
+          }))
+          const sessionIdsSet = new Set([leadSession.id, ...storedMembers.map((m) => m.id)])
+          const renderTopology = (
+            ended: boolean,
+            topologyMembers: readonly TeamTopologyMemberNode[]
+          ) => {
+            const channelCount = leadSession.teamChannel?.length ?? 0
+            if (compact) {
+              const sessionTargets: Record<string, CommandTailTarget> = {
+                [leadSession.id]: { switchSessionId: leadSession.id }
+              }
+              for (const node of topologyMembers) {
+                if (sessionIdsSet.has(node.id)) {
+                  sessionTargets[node.id] = { switchSessionId: node.id }
+                }
+              }
+              appendTailCard(inspectionScope, {
+                kind: 'team-graph',
+                command: '/team',
+                title: '/team',
+                leadId: leadSession.id,
+                leadTitle: leadLabel,
+                currentSessionId: id,
+                ended,
+                members: topologyMembers,
+                tasks: topologyTasks,
+                channelCount,
+                sessionTargets
+              })
+            } else {
+              const lines = [
+                `${t('chat.team_graph.lead')}: ${leadLabel}${ended ? ` (${t('chat.team_graph.ended')})` : ''}`,
+                ...topologyMembers.map(
+                  (m) =>
+                    `  - ${m.name} [${t(`chat.team_status_${m.state}`)}]${m.role ? ` · ${m.role}` : ''}`
+                ),
+                ...(topologyTasks.length
+                  ? [
+                      '',
+                      t('chat.team_graph.tasks_heading'),
+                      ...topologyTasks.map((task) => `  - [${task.status}] ${task.title}`)
+                    ]
+                  : [])
+              ]
+              setInspectionView({
+                scope: inspectionScope,
+                title: '/team',
+                text: lines.join('\n')
+              })
+            }
+          }
+
+          if (!teamStatusOwner || !route?.threadId) {
+            renderTopology(Boolean(leadSession.teamEnded), fallbackMembers)
+          } else {
+            const team = { scope: storageScope, thread: route.threadId, lead: leadSession.id }
+            const epoch = sessionSelectionEpochRef.current
+            const visibleEpoch = teamVisibilityRef.current.epoch
+            const current = () =>
+              teamStatusOwnerRef.current === teamStatusOwner &&
+              currentSessionIdRef.current === id &&
+              sessionSelectionEpochRef.current === epoch &&
+              teamVisibilityRef.current.epoch === visibleEpoch
+            void Promise.resolve()
+              .then(async () => {
+                if (!current()) return
+                const { team: view } = await api().svcLLMProxy.getAgentTeam({
+                  route,
+                  conversationId: id,
+                  team
+                })
+                if (!current()) return
+                const roster = teamStatusForDisplay(view, team, generation)
+                const rawByName = new Map(
+                  (view?.roster?.members ?? [])
+                    .filter((m) => m.state !== 'removed')
+                    .map((m) => [m.name, m])
+                )
+                const nodes: TeamTopologyMemberNode[] = roster.members.map(({ name, state }) => {
+                  const raw = rawByName.get(name)
+                  const nodeId = raw?.id || memberIdByName.get(name) || name
+                  return {
+                    id: nodeId,
+                    name,
+                    role: roleByMemberId.get(nodeId) || roleByMemberName.get(name),
+                    state,
+                    ...(raw?.heldBy ? { heldBy: raw.heldBy } : {})
+                  }
+                })
+                renderTopology(roster.ended, nodes)
+              })
+              .catch(() => {
+                if (current()) renderTopology(Boolean(leadSession.teamEnded), fallbackMembers)
               })
           }
         } else if (command === 'video_gen') {
@@ -14674,6 +14854,20 @@ const ChatPage: React.FC<ChatPageProps> = ({
                   severity="warning"
                   role="status"
                   data-testid="team-member-unconfirmed"
+                  sx={
+                    compact && columnTokens
+                      ? {
+                          mx: 1.5,
+                          mt: 1,
+                          py: 0.5,
+                          px: 1.25,
+                          borderRadius: `${columnTokens.radius.content}px`,
+                          border: `1px solid ${columnTokens.border}`,
+                          fontSize: '0.8rem',
+                          alignItems: 'center'
+                        }
+                      : undefined
+                  }
                   action={
                     <Button
                       type="button"
@@ -14749,6 +14943,56 @@ const ChatPage: React.FC<ChatPageProps> = ({
                   onDownloadAttachment={downloadAttachment}
                   onSendModelToDcc={sendModelToDcc}
                   onResolvePendingConfirmation={handleResolvePendingConfirmation}
+                  onRegenerateLatestReply={
+                    config.use_remote_llm || currentSession?.teamLeadId || isLoading
+                      ? undefined
+                      : () => {
+                          const id = currentSessionIdRef.current
+                          const session = sessionsRef.current.find((item) => item.id === id)
+                          if (
+                            !id ||
+                            !session ||
+                            config.use_remote_llm ||
+                            session.teamLeadId ||
+                            loadingSessionIdsRef.current.has(id)
+                          ) {
+                            return
+                          }
+                          try {
+                            const command = { kind: 'regen' as const }
+                            planReplay(session.messages, command)
+                            const view = {
+                              scope: inspectionScope,
+                              session,
+                              command,
+                              modelConfig: config.llm_config,
+                              profileId: selectedProfileId,
+                              skillId: selectedSkillId
+                            }
+                            if (compact) {
+                              const cardId = appendTailCard(inspectionScope, {
+                                kind: 'confirm',
+                                command: '/regen',
+                                title: t('chat.command_card.confirm_title'),
+                                prompt: t('chat.command_card.regen_prompt'),
+                                confirmLabel: t('chat.command_card.new_conversation'),
+                                cancelLabel: t('chat.command_card.cancel')
+                              })
+                              if (cardId !== null)
+                                tailConfirmActionsRef.current.set(cardId, { type: 'replay', view })
+                            } else {
+                              setReplayView(view)
+                            }
+                          } catch {
+                            notifyWarning(
+                              t('chat.use_replay_commands', {
+                                defaultValue:
+                                  'Use /branch, /regen or /edit <message number> <text>. Tool/attachment replay requires the existing editor and review.'
+                              })
+                            )
+                          }
+                        }
+                  }
                   chatContainerRef={chatContainerRef}
                   messagesEndRef={messagesEndRef}
                 />
@@ -15020,9 +15264,29 @@ const ChatPage: React.FC<ChatPageProps> = ({
               />
             </Box>
             {showingSide && isLoading && (
-              <Button size="small" onClick={handleStopGenerating}>
-                {t('chat.stop_generating')}
-              </Button>
+              <Box
+                sx={
+                  compact && columnTokens
+                    ? {
+                        px: 1.5,
+                        py: 0.75,
+                        borderTop: `1px solid ${columnTokens.border}`,
+                        bgcolor: columnTokens.surface,
+                        display: 'flex',
+                        justifyContent: 'flex-end'
+                      }
+                    : { px: 2, py: 0.75, display: 'flex', justifyContent: 'flex-end' }
+                }
+              >
+                <Button
+                  size="small"
+                  variant={compact ? 'outlined' : 'text'}
+                  color="warning"
+                  onClick={handleStopGenerating}
+                >
+                  {t('chat.stop_generating')}
+                </Button>
+              </Box>
             )}
           </Box>
         </Box>

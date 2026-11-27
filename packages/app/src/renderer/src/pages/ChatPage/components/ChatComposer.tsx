@@ -30,6 +30,7 @@ import {
   MenuItem
 } from '@mui/material'
 import type { InputBaseComponentProps } from '@mui/material/InputBase'
+import { alpha } from '@mui/material/styles'
 import {
   Send as SendIcon,
   Add as AddIcon,
@@ -153,12 +154,16 @@ interface ChatComposerProps {
 
 function ThreadImageAction({
   action,
-  prompt
+  prompt,
+  isColumn = false
 }: {
   action: NonNullable<ChatComposerProps['imageAction']>
   prompt: string
+  isColumn?: boolean
 }) {
   const { t } = useTranslation()
+  const theme = useTheme()
+  const columnTokens = useMemo(() => getAgentColumnTokens(theme), [theme])
   const [open, setOpen] = useState(false)
   const [service, setService] = useState('')
   const [count, setCount] = useState(1)
@@ -172,6 +177,24 @@ function ThreadImageAction({
     setOpen(false)
     void action.run(selected, prompt.trim(), edit ? count : undefined)
   }
+  const columnFieldSx = isColumn
+    ? {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 0.5,
+        mt: 1,
+        fontSize: '0.78rem',
+        color: columnTokens.muted,
+        '& select': {
+          padding: '6px 8px',
+          borderRadius: `${columnTokens.radius.control}px`,
+          border: `1px solid ${columnTokens.border}`,
+          backgroundColor: columnTokens.surface,
+          color: theme.palette.text.primary,
+          fontSize: '0.82rem'
+        }
+      }
+    : { display: 'block', mt: 1 }
   return (
     <>
       <IconButton
@@ -183,16 +206,86 @@ function ThreadImageAction({
           setCount(1)
           setOpen(true)
         }}
+        sx={
+          isColumn
+            ? {
+                width: COLUMN_CONTROL_SIZE,
+                height: COLUMN_CONTROL_SIZE,
+                borderRadius: `${columnTokens.radius.control}px`,
+                color: columnTokens.muted,
+                '&:hover': {
+                  bgcolor: alpha(
+                    theme.palette.text.primary,
+                    theme.palette.mode === 'dark' ? 0.08 : 0.05
+                  ),
+                  color: theme.palette.text.primary
+                }
+              }
+            : undefined
+        }
       >
-        <ImageActionIcon fontSize="small" />
+        <ImageActionIcon
+          sx={{ fontSize: isColumn ? 16 : undefined }}
+          fontSize={isColumn ? undefined : 'small'}
+        />
       </IconButton>
-      <Dialog open={open} onClose={() => setOpen(false)} aria-label={t('chat.thread_image_action')}>
-        <DialogTitle>{t('chat.thread_image_action')}</DialogTitle>
-        <DialogContent>
-          <Typography>{prompt.trim() || t('chat.thread_image_prompt')}</Typography>
-          <Typography variant="body2">{t('chat.thread_image_hint')}</Typography>
+      <Dialog
+        open={open}
+        onClose={() => setOpen(false)}
+        aria-label={t('chat.thread_image_action')}
+        PaperProps={
+          isColumn
+            ? {
+                sx: {
+                  bgcolor: getAgentColumnRaisedSurface(theme),
+                  border: `1px solid ${columnTokens.border}`,
+                  borderRadius: `${columnTokens.radius.content}px`,
+                  minWidth: 320,
+                  maxWidth: 420
+                }
+              }
+            : undefined
+        }
+      >
+        <DialogTitle sx={isColumn ? { fontSize: '0.95rem', fontWeight: 600, pb: 1 } : undefined}>
+          {t('chat.thread_image_action')}
+        </DialogTitle>
+        <DialogContent
+          sx={
+            isColumn
+              ? {
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 0.75,
+                  pt: '4px !important'
+                }
+              : undefined
+          }
+        >
+          <Typography
+            sx={
+              isColumn
+                ? {
+                    p: 1,
+                    borderRadius: `${columnTokens.radius.control}px`,
+                    bgcolor: columnTokens.surface,
+                    border: `1px solid ${columnTokens.border}`,
+                    fontSize: '0.84rem',
+                    lineHeight: 1.5
+                  }
+                : undefined
+            }
+          >
+            {prompt.trim() || t('chat.thread_image_prompt')}
+          </Typography>
+          <Typography
+            variant="body2"
+            sx={isColumn ? { color: columnTokens.muted, fontSize: '0.78rem' } : undefined}
+          >
+            {t('chat.thread_image_hint')}
+          </Typography>
           {action.services.length > 1 && (
-            <label>
+            <Box component="label" sx={columnFieldSx}>
               {t('chat.thread_image_service')}{' '}
               <select value={service} onChange={(event) => setService(event.target.value)}>
                 <option value="">—</option>
@@ -202,10 +295,10 @@ function ThreadImageAction({
                   </option>
                 ))}
               </select>
-            </label>
+            </Box>
           )}
           {action.referenceLimit > 0 && (
-            <label>
+            <Box component="label" sx={columnFieldSx}>
               {t('chat.thread_image_recent_count')}{' '}
               <select value={count} onChange={(event) => setCount(Number(event.target.value))}>
                 {Array.from({ length: action.referenceLimit }, (_, index) => (
@@ -214,15 +307,27 @@ function ThreadImageAction({
                   </option>
                 ))}
               </select>
-            </label>
+            </Box>
           )}
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setOpen(false)}>{t('chat.cancel')}</Button>
-          <Button disabled={!canSubmit || action.referenceLimit < 1} onClick={() => submit(true)}>
+        <DialogActions sx={isColumn ? { px: 2.5, pb: 2, pt: 1 } : undefined}>
+          <Button size={isColumn ? 'small' : undefined} onClick={() => setOpen(false)}>
+            {t('chat.cancel')}
+          </Button>
+          <Button
+            size={isColumn ? 'small' : undefined}
+            variant={isColumn ? 'outlined' : undefined}
+            disabled={!canSubmit || action.referenceLimit < 1}
+            onClick={() => submit(true)}
+          >
             {t('chat.thread_image_edit')}
           </Button>
-          <Button disabled={!canSubmit} onClick={() => submit(false)}>
+          <Button
+            size={isColumn ? 'small' : undefined}
+            variant={isColumn ? 'contained' : undefined}
+            disabled={!canSubmit}
+            onClick={() => submit(false)}
+          >
             {t('chat.thread_image_generate')}
           </Button>
         </DialogActions>
@@ -1483,7 +1588,12 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
 
   const imageActionButton =
     imageAction && active && !disabled && !conversationBusy ? (
-      <ThreadImageAction key={imageAction.key} action={imageAction} prompt={localInputValue} />
+      <ThreadImageAction
+        key={imageAction.key}
+        action={imageAction}
+        prompt={localInputValue}
+        isColumn={isColumn}
+      />
     ) : null
   const addMenuOpen = active && Boolean(addMenuAnchorEl)
   const addMenu = (
@@ -1550,7 +1660,9 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
-            width: isColumn ? COLUMN_CONTROL_SIZE : 30,
+            width: isColumn ? 'auto' : 30,
+            minWidth: isColumn ? COLUMN_CONTROL_SIZE : 30,
+            px: isColumn ? '4px' : 0,
             height: isColumn ? COLUMN_CONTROL_SIZE : 30,
             borderRadius: isColumn ? `${columnTokens.radius.control}px` : '50%',
             color: 'text.secondary',

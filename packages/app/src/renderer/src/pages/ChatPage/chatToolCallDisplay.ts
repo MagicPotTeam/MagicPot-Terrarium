@@ -231,6 +231,18 @@ export const toolCallDisplayStatus = (
 export const toolCallDisplayName = (entry: ToolHistoryEntry): string =>
   entry.toolName.replace(/[^a-zA-Z0-9_.:-]/g, '').slice(0, 128) || 'tool'
 
+/** Formats a sub-agent or tool duration in ms as compact human text ("450ms", "37.1s", "2m 5s"). */
+export function formatToolDurationMs(durationMs: unknown): string | undefined {
+  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs < 0) {
+    return undefined
+  }
+  if (durationMs < 1000) return `${Math.round(durationMs)}ms`
+  if (durationMs < 60_000) return `${(durationMs / 1000).toFixed(1)}s`
+  const minutes = Math.floor(durationMs / 60_000)
+  const seconds = Math.round((durationMs % 60_000) / 1000)
+  return seconds === 60 ? `${minutes + 1}m 0s` : `${minutes}m ${seconds}s`
+}
+
 export const toolCallKey = (entry: ToolHistoryEntry): string =>
   JSON.stringify([entry.runId, entry.toolCallId])
 

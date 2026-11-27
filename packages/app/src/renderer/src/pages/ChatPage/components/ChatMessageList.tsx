@@ -19,6 +19,7 @@ import {
   useTheme
 } from '@mui/material'
 import {
+  Autorenew as AutorenewIcon,
   Edit as EditIcon,
   Download as DownloadIcon,
   PlayArrow as PlayArrowIcon,
@@ -175,6 +176,7 @@ interface ChatMessageListProps {
   onDownloadAttachment: (attachment: ChatAttachment) => void
   onSendModelToDcc: (attachment: ChatAttachment, target: DccBridgeTarget) => void
   onResolvePendingConfirmation?: (requestId: string, confirmed: boolean) => void
+  onRegenerateLatestReply?: () => void
   chatContainerRef: React.RefObject<HTMLDivElement | null>
   messagesEndRef: React.RefObject<HTMLDivElement | null>
 }
@@ -867,6 +869,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
   onDownloadAttachment,
   onSendModelToDcc,
   onResolvePendingConfirmation,
+  onRegenerateLatestReply,
   chatContainerRef,
   messagesEndRef
 }) => {
@@ -1306,6 +1309,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
                   content={message.content || ''}
                   isLight={isLight}
                   t={t}
+                  columnTokens={columnTokens}
                 />
               ) : message.role === 'user' ? (
                 editingMessageIndex === index ? (
@@ -1388,6 +1392,11 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
                   onImageContextMenu={onImageContextMenu}
                   onDownloadAttachment={onDownloadAttachment}
                   onSendModelToDcc={onSendModelToDcc}
+                  onRegenerate={
+                    onRegenerateLatestReply && !isLoading && index === messages.length - 1
+                      ? onRegenerateLatestReply
+                      : undefined
+                  }
                   notifySuccess={notifySuccess}
                   t={t}
                   theme={theme}
@@ -2925,6 +2934,7 @@ const AssistantMessageBubble: React.FC<{
   onImageContextMenu: (event: React.MouseEvent, imageUrl: string) => void
   onDownloadAttachment: (attachment: ChatAttachment) => void
   onSendModelToDcc: (attachment: ChatAttachment, target: DccBridgeTarget) => void
+  onRegenerate?: () => void
   notifySuccess: (msg: string) => void
   t: TFunction<'translation'>
   theme: any
@@ -2948,6 +2958,7 @@ const AssistantMessageBubble: React.FC<{
   onImageContextMenu,
   onDownloadAttachment,
   onSendModelToDcc,
+  onRegenerate,
   notifySuccess,
   t,
   theme,
@@ -3084,6 +3095,7 @@ const AssistantMessageBubble: React.FC<{
               onPreviewImage={onPreviewImage}
               onImageContextMenu={onImageContextMenu}
               onDownloadAttachment={onDownloadAttachment}
+              onRegenerate={onRegenerate}
               notifySuccess={notifySuccess}
               t={t}
               columnTokens={columnTokens}
@@ -3106,6 +3118,7 @@ const AssistantMessageBubble: React.FC<{
               onPreviewImage={onPreviewImage}
               onImageContextMenu={onImageContextMenu}
               onDownloadAttachment={onDownloadAttachment}
+              onRegenerate={onRegenerate}
               notifySuccess={notifySuccess}
               t={t}
               columnTokens={columnTokens}
@@ -3666,6 +3679,7 @@ const AssistantMarkdownContent: React.FC<{
   onPreviewImage: (url: string) => void
   onImageContextMenu: (event: React.MouseEvent, imageUrl: string) => void
   onDownloadAttachment: (attachment: ChatAttachment) => void
+  onRegenerate?: () => void
   notifySuccess: (msg: string) => void
   t: TFunction<'translation'>
   columnTokens?: AgentColumnTokens
@@ -3681,6 +3695,7 @@ const AssistantMarkdownContent: React.FC<{
   onPreviewImage,
   onImageContextMenu,
   onDownloadAttachment,
+  onRegenerate,
   notifySuccess,
   t,
   columnTokens
@@ -4000,6 +4015,29 @@ const AssistantMarkdownContent: React.FC<{
                 }
               }
             />
+          ) : null}
+          {onRegenerate ? (
+            <Tooltip
+              title={t('chat.regenerate_reply', { defaultValue: 'Regenerate reply' })}
+              placement="top"
+            >
+              <IconButton
+                size="small"
+                aria-label={t('chat.regenerate_reply', { defaultValue: 'Regenerate reply' })}
+                data-testid="assistant-regenerate-btn"
+                onClick={onRegenerate}
+                sx={
+                  columnActionSx ?? {
+                    color: 'text.disabled',
+                    width: 28,
+                    height: 28,
+                    '&:hover': { color: 'text.secondary' }
+                  }
+                }
+              >
+                <AutorenewIcon sx={{ fontSize: columnTokens ? COLUMN_ACTION_ICON_SIZE : 17 }} />
+              </IconButton>
+            </Tooltip>
           ) : null}
           <Tooltip title={downloadButtonLabel} placement="top">
             <IconButton

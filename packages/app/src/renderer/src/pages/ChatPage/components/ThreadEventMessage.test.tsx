@@ -7,6 +7,8 @@ import {
 } from '@shared/api/agentThreadInbox'
 import { formatAgentGoalEventSource } from '@shared/api/agentThreadGoal'
 import zhRenderer from '@shared/locales/zh-CN/renderer.json'
+import { createTheme } from '@mui/material/styles'
+import { getAgentColumnTokens } from '@renderer/components/agentColumnTokens'
 import ThreadEventMessage from './ThreadEventMessage'
 
 const t = ((key: string, options: { defaultValue: string; source?: string }) =>
@@ -83,5 +85,28 @@ describe('ThreadEventMessage', () => {
   it('strips only the prefix line', () => {
     expect(threadEventDisplayText('[prefix]\nline 1\nline 2')).toBe('line 1\nline 2')
     expect(threadEventDisplayText('plain')).toBe('plain')
+  })
+
+  it('renders a centered dashed background-delivery divider in Agent column mode for job_done', () => {
+    const tokens = getAgentColumnTokens(createTheme({ palette: { mode: 'dark' } }))
+    const event = {
+      type: 'job_done' as const,
+      source: 'bash[job-42]',
+      text: 'build succeeded'
+    }
+    render(
+      <ThreadEventMessage
+        origin={{ kind: 'thread-event', type: event.type, source: event.source }}
+        content={formatAgentThreadEventForModel(event)}
+        isLight={false}
+        t={t}
+        columnTokens={tokens}
+      />
+    )
+    const row = screen.getByTestId('chat-thread-event-message')
+    expect(row.querySelector('button')).toBeNull()
+    expect(screen.getByTestId('chat-thread-event-title').textContent).toBe(
+      'Background result delivered: bash[job-42]'
+    )
   })
 })

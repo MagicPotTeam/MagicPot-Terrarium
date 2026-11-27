@@ -974,6 +974,7 @@
       "list_label": "可用的命令和技能",
       "command_goal": "设置、查看或清除当前目标",
       "command_status": "查看当前对话状态",
+      "command_team": "查看团队关系拓扑与任务依赖图",
       "command_jobs": "查看本线程的辅助任务",
       "command_triggers": "查看本对话的定时器和日程",
       "command_compact": "压缩对话上下文",
@@ -1582,7 +1583,23 @@
     },
     "team_live_unknown_tool": "未知工具",
     "team_member_default_name": "成员",
-    "thread_event_goal_step": "由目标 {{title}} 触发 · 第 {{step}} / {{maxTurns}} 步"
+    "thread_event_goal_step": "由目标 {{title}} 触发 · 第 {{step}} / {{maxTurns}} 步",
+    "thread_event_job_done": "后台结果已送达: {{source}}",
+    "regenerate_reply": "重新生成回复",
+    "team_graph": {
+      "lead": "组长",
+      "active": "协作中",
+      "ended": "已结束",
+      "members_count": "{{count}} 位成员",
+      "channel_count": "{{count}} 条频道记录",
+      "tasks_heading": "共享任务依赖",
+      "empty_hint": "当前对话还没有组建团队。可从「/」或团队管理中添加成员。",
+      "open_member": "切换到 {{name}}",
+      "depends_on": "依赖 {{deps}}",
+      "task_done": "已完成",
+      "task_running": "进行中",
+      "task_pending": "待开始"
+    }
   },
   "agent_workspace": {
     "refresh_threads": "刷新会话",
