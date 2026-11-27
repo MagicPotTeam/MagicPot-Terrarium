@@ -37,7 +37,7 @@ const route = {
   scopeId: 'project-1',
   threadId: 'thread-1'
 }
-const team = { scope: 'canvas:synthetic', thread: 'thread-1', lead: 'lead-1' }
+const team = { scope: 'project-1.thread-1', thread: 'thread-1', lead: 'lead-1' }
 const invocation = { senderId: 1, methodName: 'svcLLMProxy.getAgentTeam' } as never
 
 describe('team roster service (S6-1, data only)', () => {

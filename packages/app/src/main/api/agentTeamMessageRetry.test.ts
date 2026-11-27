@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const h = vi.hoisted(() => ({ listTools: vi.fn() }))
 vi.mock('electron', () => ({ net: {} }))
 vi.mock('../config/buildEnv', () => ({ getBuildEnv: () => { throw Error('Unexpected data path') } }))
+// Synthetic already-admitted member; this suite exercises provider retries, not pane admission.
+vi.mock(import('./agentTeamAdmission'), async original => ({ ...(await original()), admitAgentTeamMember: vi.fn() }))
 vi.mock('./teamEndStore', () => ({ assertTeamRequestActive: vi.fn(), getTeamEndStore: () => { throw Error('Unexpected End store') } }))
 vi.mock('../config/config', () => ({ getConfig: vi.fn(), saveConfig: vi.fn(), onConfigCommitted: vi.fn() }))
 vi.mock('../assistantRuntime/runtime', () => ({ getAssistantRuntime: () => ({ listTools: h.listTools }) }))

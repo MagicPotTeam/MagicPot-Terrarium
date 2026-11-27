@@ -1,5 +1,6 @@
 import { AgentTeamMessageQueue } from './agentTeamMessageQueue'
-import { authorizeAgentTeamScope, getAgentTeamStore } from './agentTeamStore'
+import { admitAgentTeamMember, authorizeAgentTeamScope } from './agentTeamAdmission'
+import { getAgentTeamStore } from './agentTeamStore'
 import { createJobReportSink } from './agentThreadJobReportSink'
 import { AgentThreadTriggers, lazyThreadTriggerStoreOpener } from './agentThreadTriggers'
 import {
@@ -2278,7 +2279,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     req: AgentTeamMessageClaim,
     invocation?: ServiceInvocationContext
   ) => ({ intent: this.teamMessageQueue.claim(req, invocation) })
-  /** S6 roster: data only. Nothing reads it for routing or permissions yet (S6-2 does). */
+  /** Read or import the lead's own team; neither operation can make a member live. */
   getAgentTeam = async (req: AgentTeamScope, invocation?: ServiceInvocationContext) => {
     const team = authorizeAgentTeamScope(req, invocation, 'getAgentTeam')
     const view = getAgentTeamStore().get(team)
@@ -3203,13 +3204,9 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     req: LLMChatReq,
     options?: ChatExecutionOptions & Partial<ServiceInvocationContext>
   ): Promise<LLMChatResp> => {
-    // A thread event turn: MAIN records its start (or refuses it) before any other set-up, and
-    // marks it threadEventOrigin (no user authority).
-    req = this.threadInbox.admitEvent(
-      req,
-      options?.methodName ? (options as ServiceInvocationContext) : undefined,
-      this.isConversationBusy
-    )
+    const invocation = options?.methodName ? (options as ServiceInvocationContext) : undefined
+    admitAgentTeamMember(req, invocation, 'chat')
+    req = this.threadInbox.admitEvent(req, invocation, this.isConversationBusy)
     const admittedRequest = req
     assertTeamRequestActive(req)
     // The turn's End checks, built from the request as it entered; requests without teamMember get none.
@@ -3217,16 +3214,13 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     const { threadImageReview, threadImageHistory, ...chatRequest } = req
     req = ensureCorrelationId(chatRequest)
     // A member-message delivery: MAIN records its start (or refuses it) before any other set-up.
-    req = this.teamMessageQueue.admitDelivery(
-      req,
-      options?.methodName ? (options as ServiceInvocationContext) : undefined
-    )
+    req = this.teamMessageQueue.admitDelivery(req, invocation)
     const abortContext = this.createConversationAbortContext(
       req.conversationId,
       options?.signal,
       req.cancellationId,
       {
-        invocation: options?.methodName ? ({ ...options } as ServiceInvocationContext) : undefined,
+        invocation: invocation && { ...invocation },
         scope:
           req.route && req.conversationId
             ? { route: structuredClone(req.route), conversationId: req.conversationId }
@@ -3248,11 +3242,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       goalProgress =
         req.goalProgressToken === undefined
           ? undefined
-          : agentThreadGoalProgress.claim(
-              req,
-              options?.methodName ? (options as ServiceInvocationContext) : undefined,
-              abortContext.signal
-            )
+          : agentThreadGoalProgress.claim(req, invocation, abortContext.signal)
       if (goalProgress)
         req = {
           ...req,
@@ -3261,10 +3251,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         }
       const readExternalFile = getConfig().use_remote_llm
         ? undefined
-        : createCanvasPathReadHandler(
-            req,
-            options?.methodName ? (options as ServiceInvocationContext) : undefined
-          )
+        : createCanvasPathReadHandler(req, invocation)
       const parentRoute = buildSkillRuntimeRoute(req)
       // Sub-agent and memory-helper children run tools outside the step's charged admission: a goal
       // step (like goal progress) gets neither, so its tool-call budget has no way around it.
@@ -3273,7 +3260,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       const createMemoryClient =
         goalProgress || goalStep ? undefined : this.memoryHelperClientFactory(req)
       const requestRoute = req.route ? Object.freeze({ ...req.route }) : undefined
-      const invocation = options?.methodName ? (options as ServiceInvocationContext) : undefined
       canvas = prepareCanvasAgentTools(req, invocation, {
         threadImageReview,
         threadImageHistory,
@@ -4813,8 +4799,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     resp: ServerStreaming<LLMChatStreamResp>,
     invocation?: ServiceInvocationContext
   ): Promise<void> => {
-    // A thread event turn: MAIN records its start (or refuses it) before any other set-up, and
-    // marks it threadEventOrigin (no user authority).
+    admitAgentTeamMember(req, invocation, 'chatStream')
     req = this.threadInbox.admitEvent(req, invocation, this.isConversationBusy)
     const admittedRequest = req
     assertTeamRequestActive(req)

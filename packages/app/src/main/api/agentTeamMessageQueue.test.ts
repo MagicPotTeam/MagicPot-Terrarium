@@ -13,7 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.unmock('node:fs')
 const h = vi.hoisted(() => ({ senders: new Map<number, unknown>() }))
 vi.mock('electron', () => ({ webContents: { fromId: (id: number) => h.senders.get(id) } }))
@@ -41,6 +41,7 @@ vi.mock(import('../magicAgentPlatform2/persistence/writeLock'), async (original)
   const actual = await original()
   return { ...actual, activeInstanceLeasePids: vi.fn(actual.activeInstanceLeasePids) }
 })
+import { AgentTeamStore, closeAgentTeamStore, initializeAgentTeamStore } from './agentTeamStore'
 import { MagicAgentEventStore } from '../magicAgentPlatform2/persistence/eventStore'
 import {
   activeInstanceLeasePids,
@@ -60,7 +61,7 @@ const route = {
   scopeId: 'project',
   threadId: 'pane'
 } as const
-const source = { scope: 'scope', thread: 'pane', lead: 'lead', member: 'member' }
+const source = { scope: 'project.pane', thread: 'pane', lead: 'lead', member: 'member' }
 const intent = {
   source,
   kind: 'message' as const,
@@ -75,7 +76,7 @@ const invoke = (id: number, method: string) => ({
   frameUrl: 'file:///fixture',
   isMainFrame: true
 })
-const scope = { route, conversationId: 'lead', storageScope: 'scope' }
+const scope = { route, conversationId: 'lead', storageScope: 'project.pane' }
 const sender = (id: number) => {
   const s = Object.assign(new EventEmitter(), {
     id,
@@ -121,7 +122,11 @@ function stored(file: string, id: string): Record<string, unknown> | undefined {
     db.close()
   }
 }
+beforeEach(() =>
+  initializeAgentTeamStore(() => new AgentTeamStore(new MagicAgentEventStore(':memory:')))
+)
 afterEach(() => {
+  closeAgentTeamStore()
   vi.restoreAllMocks()
   // Back to the real check, with no one-time answer left over from a test that stopped early.
   vi.mocked(activeInstanceLeasePids).mockReset()
@@ -144,10 +149,15 @@ describe('durable team message queue', () => {
     expect(list(q, 1)).toEqual([{ id: requestId, ...intent }])
     expect(list(q, 2)).toEqual([])
     expect(list(q, 1, { conversationId: 'other' })).toEqual([])
-    expect(list(q, 1, { storageScope: 'other' })).toEqual([])
+    expect(() => list(q, 1, { storageScope: 'other' })).toThrow('access denied')
     expect(
       q.claim(
-        { ...scope, id: requestId, route: { ...route, threadId: 'other' } },
+        {
+          ...scope,
+          storageScope: 'project.other',
+          id: requestId,
+          route: { ...route, threadId: 'other' }
+        },
         invoke(1, 'claimAgentTeamMessage')
       )
     ).toBeUndefined()
@@ -290,7 +300,7 @@ describe('durable team message queue', () => {
     expect(() =>
       q.enqueue({ ...intent, source: { ...source, lead: 'lead-8' } }, options())
     ).toThrow('Team queue capacity reached.')
-    q.endTeam({ scope: 'scope', thread: 'pane', lead: 'lead-1' })
+    q.endTeam({ scope: 'project.pane', thread: 'pane', lead: 'lead-1' })
     expect(() =>
       q.enqueue({ ...intent, source: { ...source, lead: 'lead-8' } }, options())
     ).not.toThrow()
@@ -315,7 +325,7 @@ describe('durable team message queue', () => {
     const { q, file } = queue()
     const mine = q.enqueue(intent, options()).requestId,
       other = q.enqueue({ ...intent, source: { ...source, lead: 'lead-2' } }, options()).requestId
-    q.endTeam({ scope: 'scope', thread: 'pane', lead: 'lead' })
+    q.endTeam({ scope: 'project.pane', thread: 'pane', lead: 'lead' })
     expect(list(q, 1, {}).map((item) => item.id)).toEqual([])
     expect(list(q, 1, { conversationId: 'lead-2' }).map((item) => item.id)).toEqual([other])
     q.dispose()
@@ -327,7 +337,7 @@ describe('durable team message queue', () => {
     const { q, file } = queue()
     expect(list(q, 1)).toEqual([])
     expect(claim(q, 1, randomUUID())).toBeUndefined()
-    q.endTeam({ scope: 'scope', thread: 'pane', lead: 'lead' })
+    q.endTeam({ scope: 'project.pane', thread: 'pane', lead: 'lead' })
     expect(existsSync(join(file, '..'))).toBe(false)
   })
 

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 const h = vi.hoisted(() => ({ assertActive: vi.fn(), end: vi.fn(() => ({ ended: true as const })), listTools: vi.fn(), callTool: vi.fn() }))
 vi.mock('electron', () => ({ net: {} }))
 vi.mock('../config/buildEnv', () => ({ getBuildEnv: () => { throw new Error('Unexpected production path') } }))
+// This suite exercises End after pane/roster admission; the real entry gate is covered by agentTeamAdmission.test.
+vi.mock(import('./agentTeamAdmission'), async original => ({ ...(await original()), admitAgentTeamMember: vi.fn() }))
 vi.mock('./teamEndStore', () => ({ getTeamEndStore: () => h, assertTeamRequestActive: (req: { teamMember?: unknown }) => { if (Object.hasOwn(req, 'teamMember')) h.assertActive(req.teamMember) } }))
 vi.mock('../config/config', () => ({ getConfig: vi.fn(), saveConfig: vi.fn(), onConfigCommitted: vi.fn() }))
 vi.mock(import('@shared/llm'), async original => ({ ...(await original()), cliFromProfile: vi.fn() }))

@@ -11,6 +11,7 @@ import {
 } from './appRuntime'
 import { resolveStartupUserDataDirectory } from './config/userDataDirectory'
 import { startupStorageSnapshot } from './config/startupStorageSnapshot'
+import { initializeAgentTeamStore } from './api/agentTeamStore'
 import { beforeQuit, beforeShow } from './lifeCycle'
 import { runMagicAgentApprovalSmoke } from './magicAgentPlatform2/productionRuntime'
 import { createMainWindow } from './mainWindow'
@@ -154,6 +155,13 @@ function openMainWindow(): void {
 if (!launcherSmokeTest)
   app.whenReady().then(async () => {
     await setupReadyAppRuntime()
+    // Publish the recovered roster before opening a window. A broken file disables team runs,
+    // not the user's other conversations; no IPC handler can open an unswept store.
+    try {
+      initializeAgentTeamStore()
+    } catch (error) {
+      console.warn('[TeamRoster] Team execution disabled: startup recovery failed.', error)
+    }
     try {
       startProcessDiagnostics({ getMainWindow: () => mainWindow })
     } catch (error) {

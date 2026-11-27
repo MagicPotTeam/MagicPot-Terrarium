@@ -11,7 +11,8 @@ import { getBuildEnv } from '../config/buildEnv'
 import { MagicAgentEventStore } from '../magicAgentPlatform2/persistence/eventStore'
 import { activeInstanceLeasePids } from '../magicAgentPlatform2/persistence/writeLock'
 import type { TeamMessageIntent } from './agentTeamMessageTools'
-import { authorizeAgentThreadScope } from './agentThreadScope'
+import { authorizeAgentTeamPane, TEAM_MESSAGE_UNAVAILABLE } from './agentTeamAdmission'
+import { getAgentTeamStore } from './agentTeamStore'
 import { getTeamEndStore } from './teamEndStore'
 import { TEAM_QUEUE_UNAVAILABLE, TeamMessageStore, type TeamMessageEntry } from './teamMessageStore'
 
@@ -120,7 +121,6 @@ function productionOpener(): TeamMessageStoreOpener {
     ))
   return { open: (create) => resolve().open(create), close: () => opener?.close() }
 }
-export const TEAM_MESSAGE_UNAVAILABLE = 'Team message is no longer available.'
 
 /**
  * MAIN-owned member message queue over the durable TeamMessageStore. A record is fresh while the
@@ -234,12 +234,13 @@ export class AgentTeamMessageQueue {
     entry: TeamMessageEntry,
     senderId: number,
     routeKey: string,
-    scope: { storageScope: string; conversationId: string }
+    scope: AgentThreadInteractionScope & { storageScope: string }
   ): boolean {
     const owner = this.fresh.get(entry.intent.id)
     return (
       entry.state.status === 'queued' &&
       entry.intent.routeKey === routeKey &&
+      entry.intent.source.thread === scope.route.threadId &&
       entry.intent.source.scope === scope.storageScope &&
       entry.intent.source.lead === scope.conversationId &&
       (owner === undefined || owner === senderId)
@@ -278,11 +279,13 @@ export class AgentTeamMessageQueue {
     if (source.thread !== route.threadId) throw Error('Team queue route mismatch.')
     if (!['svcLLMProxy.chat', 'svcLLMProxy.chatStream'].includes(options.invocation.methodName))
       throw Error('Invalid team queue source invocation.')
-    const senderId = authorizeAgentThreadScope(
+    const senderId = authorizeAgentTeamPane(
       { route, conversationId: source.member },
+      source.scope,
       options.invocation,
       options.invocation.methodName.split('.').at(-1)!
     )
+    getAgentTeamStore() // No producer may open or mutate the message file during recovery.
     const store = this.opener.open(true)!
     // Only queued records count: claimed and settled ones never fill the queue.
     if (store.queuedCount(source) >= TEAM_CAPACITY || store.queuedCount() >= TOTAL_CAPACITY)
@@ -309,13 +312,19 @@ export class AgentTeamMessageQueue {
     invocation?: ServiceInvocationContext
   ): AgentTeamMessageIntent[] {
     if (!valid(scope.storageScope)) throw Error('Invalid team queue scope.')
-    const senderId = authorizeAgentThreadScope(scope, invocation, 'listAgentTeamMessages')
+    const senderId = authorizeAgentTeamPane(
+      scope,
+      scope.storageScope,
+      invocation,
+      'listAgentTeamMessages'
+    )
     let store: TeamMessageStore | undefined
     try {
+      getAgentTeamStore()
       store = this.opener.open(false)
     } catch {
-      // Fail closed: nothing is listed while the file cannot be opened or another process holds it.
-      // The opener logs each distinct failure once; a poll every 500 ms must not log each time.
+      // Recovery failed or the queue is unavailable. The opener/startup already logged why;
+      // don't reject every 500 ms poll (IPC logs each rejection).
       return []
     }
     if (!store) return []
@@ -333,7 +342,13 @@ export class AgentTeamMessageQueue {
     invocation?: ServiceInvocationContext
   ): AgentTeamMessageIntent | undefined {
     if (!valid(req.storageScope)) throw Error('Invalid team queue scope.')
-    const senderId = authorizeAgentThreadScope(req, invocation, 'claimAgentTeamMessage')
+    const senderId = authorizeAgentTeamPane(
+      req,
+      req.storageScope,
+      invocation,
+      'claimAgentTeamMessage'
+    )
+    getAgentTeamStore()
     const store = this.opener.open(false)
     const entry = store?.peek(req.id)
     if (
@@ -366,12 +381,10 @@ export class AgentTeamMessageQueue {
   }
 
   /**
-   * Admission of a member-message delivery request (after the End check, before any provider, tool
-   * or goal set-up). A request without teamMessageDelivery passes unchanged and never touches the
-   * store. With it, the claim must be this process's, held by this webContents with this token, for
-   * this team, route, hop and a valid recipient; MAIN then records the start of the request, and
-   * only then does the request go on, without the field. A repeat of a recipient already started
-   * by the same lease holder is admitted without a second record. Anything else is refused.
+   * A member delivery needs this boot's lease for this sender, team, route, hop and recipient.
+   * Only a newly recorded start admits the turn, without the lease. An existing start is not proof
+   * of a result, and never authorizes another turn. On a channel each recipient has its own start.
+   * Ordinary requests do not touch the message store.
    */
   admitDelivery<T extends LLMChatReq>(req: T, invocation?: ServiceInvocationContext): T {
     if (!Object.hasOwn(req, 'teamMessageDelivery')) return req
@@ -412,7 +425,7 @@ export class AgentTeamMessageQueue {
         throw Error()
       // Durable before the request goes on. The store refuses a claim that is not this boot's and a
       // recipient other than the message's own (or, for a channel, the source member itself).
-      store.start(delivery.id, member.member)
+      if (store.start(delivery.id, member.member) !== 'started') throw Error()
     } catch {
       throw new Error(TEAM_MESSAGE_UNAVAILABLE)
     }
