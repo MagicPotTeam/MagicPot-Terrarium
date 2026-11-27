@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -59,12 +60,21 @@ import { getConfig } from '../config/config'
 import * as runtimeModule from '../assistantRuntime/runtime'
 import { AssistantRuntime } from '../assistantRuntime/runtime'
 import { AssistantSessionStore } from '../assistantRuntime/sessionStore'
-import { ensureAssistantWorkspaceState } from '../assistantRuntime/workspace'
+import {
+  buildAssistantContextSnapshot,
+  ensureAssistantWorkspaceBinding,
+  ensureAssistantWorkspaceState,
+  getAssistantWorkspaceState,
+  persistAssistantContextSnapshot
+} from '../assistantRuntime/workspace'
+import * as workspaceLease from '../assistantRuntime/generalWorkspaceLease'
 import { LLMProxySvcImpl } from './svcLLMProxyImpl'
+import { mainHostExtensionApiV1 } from '../extensions/generatedRegistry'
 import {
   getAssistantTerminalPolicyRuntime,
   closeAssistantTerminalPolicyRuntime
 } from '../magicAgentPlatform2/productionRuntime'
+import * as mcpRuntime from '../mcp/runtime'
 import { stopMcpClientManager } from '../mcp/runtime'
 import { stopMagicPotMcpPlatformRuntime } from '../mcp/platform/runtime'
 import { TOOL_AUDIT_STREAM_ID } from '../magicAgentPlatform2/toolHost/auditSink'
@@ -90,6 +100,7 @@ const invoke = (name: string) => ({
   isMainFrame: true
 })
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
+const loopbackFetch = globalThis.fetch.bind(globalThis)
 let sender: EventEmitter, root: string, store: AssistantSessionStore, service: LLMProxySvcImpl
 
 beforeEach(async () => {
@@ -157,6 +168,979 @@ afterEach(async () => {
 // Under CI load, approvals in this file can take seconds to appear: wait up to 10 s each
 // (explicit waitFor timeouts) within a test timeout that leaves room for them.
 vi.setConfig({ testTimeout: 30_000 })
+describe('default general, real MAIN tool hosts with an in-process model', () => {
+  beforeEach(async () => {
+    // Use the same MAIN mapping and attachment writers as prepareSession; a directory alone is not a binding.
+    const ws = getAssistantWorkspaceState(route)
+    await ensureAssistantWorkspaceBinding(ws, route)
+    await persistAssistantContextSnapshot(
+      ws,
+      buildAssistantContextSnapshot(route, getConfig(), ws.workspaceId)
+    )
+  })
+  const request = (): LLMChatReq => ({
+    ...scope,
+    profileId: 'agent-profile',
+    assistantPreset: 'general',
+    messages: [{ role: 'user', content: 'Read the note and replace old with new.' }]
+  })
+  it.each([
+    ['chat', true],
+    ['chat', false],
+    ['chatStream', true],
+    ['chatStream', false]
+  ] as const)(
+    '%s native=%s: reads, edits, creates, and multi-edits workspace files directly without approval',
+    async (method, native) => {
+      const file = path.join(root, 'note.txt'),
+        original = 'old\n'
+      const createdFile = path.join(root, 'created.txt')
+      await fs.writeFile(file, original)
+      const syncMcp = vi.spyOn(mcpRuntime, 'syncMcpClientManager').mockResolvedValue()
+      const script = [
+        { name: 'info', args: {} },
+        { name: 'files.read', args: { path: 'note.txt' } },
+        {
+          name: 'files.edit',
+          args: {
+            path: 'note.txt',
+            expectedSha256: hash(original),
+            replacements: [{ old: 'old', new: 'new', expectedOccurrences: 1 }]
+          }
+        },
+        { name: 'files.write', args: { path: 'created.txt', content: 'created\n', create: true } },
+        {
+          name: 'files.multi-edit',
+          args: {
+            edits: [
+              {
+                path: 'note.txt',
+                expectedSha256: hash('new\n'),
+                replacements: [{ old: 'new', new: 'final', expectedOccurrences: 1 }]
+              },
+              {
+                path: 'created.txt',
+                expectedSha256: hash('created\n'),
+                replacements: [{ old: 'created', new: 'updated', expectedOccurrences: 1 }]
+              }
+            ]
+          }
+        }
+      ]
+      const runtime = vi.spyOn(h.runtime!, 'callTool'),
+        policy = getAssistantTerminalPolicyRuntime()
+      const approval = vi.spyOn(policy, 'requestTerminalApproval')
+      const chat = vi.fn(async (input: LLMChatParams): Promise<LLMChatResult | string> => {
+        const i = chat.mock.calls.length - 1
+        expect(input).not.toHaveProperty('assistantPreset')
+        expect(input.systemPrompt).toContain('You are general')
+        expect(input.systemPrompt).toContain(
+          'Workspace file writes and edits run directly without per-edit approval prompts'
+        )
+        expect(input.systemPrompt).not.toContain('shell.execute')
+        expect(input.disableProviderTools).toBe(true)
+        expect(input.retryCapacity).toBe(false)
+        if (i === 1) {
+          const info = native
+            ? input.toolTurns!.at(-1)!.results[0].output
+            : input.messages.at(-1)!.content
+          const names: string[] = JSON.parse(
+            native ? info : info.slice(info.indexOf('\n\n') + 2)
+          ).tools.map((t: { name: string }) => t.name)
+          expect(names).toContain('files.read')
+          expect(names).toContain('files.write')
+          expect(names).toContain('files.edit')
+          expect(names).toContain('files.multi-edit')
+          for (const forbidden of [
+            'files.snapshot.restore',
+            'shell.execute',
+            'trigger.install',
+            'mcp_connect',
+            'show_app'
+          ])
+            expect(names).not.toContain(forbidden)
+        }
+        if (i === 2) {
+          expect(
+            native ? input.toolTurns!.at(-1)!.results[0].output : input.messages.at(-1)!.content
+          ).toContain(hash(original))
+        }
+        if (i === script.length) {
+          return { content: 'Updated note.txt and created.txt directly.', finishReason: 'stop' }
+        }
+        expect(i).toBeLessThan(script.length)
+        const { name, args } = script[i]
+        if (!native) return JSON.stringify({ toolName: name, args })
+        const index = input.tools!.findIndex((t) => t.name === name)
+        expect(index).toBeGreaterThanOrEqual(0)
+        return {
+          content: '',
+          toolCalls: [
+            {
+              id: `general-${i}`,
+              name,
+              wireName: `mp_tool_${index}`,
+              arguments: JSON.stringify(args)
+            }
+          ]
+        }
+      })
+      vi.mocked(cliFromProfile).mockReturnValue({ chat, supportsNativeTools: native } as never)
+      const events: LLMChatStreamResp[] = []
+      if (method === 'chat') {
+        await expect(service.chat(request(), invoke(method))).resolves.toMatchObject({
+          content: expect.stringContaining('directly')
+        })
+      } else {
+        await service.chatStream(
+          request(),
+          {
+            onData: (e) => {
+              events.push(e)
+            }
+          },
+          invoke(method)
+        )
+        expect(events.filter((e) => e.type === 'done')).toMatchObject([{ finishReason: 'stop' }])
+      }
+      expect(await fs.readFile(file, 'utf8')).toBe('final\n')
+      expect(await fs.readFile(createdFile, 'utf8')).toBe('updated\n')
+      expect(chat).toHaveBeenCalledTimes(script.length + 1)
+      expect(runtime.mock.calls.map((call) => call[1])).toEqual(script.map((call) => call.name))
+      expect(syncMcp).not.toHaveBeenCalled()
+      expect(approval).not.toHaveBeenCalled()
+      expect(policy.listPendingTerminalApprovals()).toEqual([])
+      expect(h.fetch).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(
+    (['chat', 'chatStream'] as const).flatMap((method) =>
+      (['slash', 'native', 'text'] as const).map((protocol) => ({ method, protocol }))
+    )
+  )(
+    'refuses unoffered tools before host dispatch ($method/$protocol)',
+    async ({ method, protocol }) => {
+      const original = 'original\n'
+      const file = path.join(root, 'note.txt')
+      await fs.writeFile(file, original)
+      const forbiddenCalls: [string, Record<string, unknown>][] = [
+        [
+          'files.snapshot.restore',
+          {
+            path: 'note.txt',
+            expectedSha256: hash(original),
+            restoreToken: `files-restore:${hash('synthetic snapshot id')}`
+          }
+        ],
+        ['shell.execute', { command: 'echo hi' }],
+        ['python.run', { code: 'print(1)' }],
+        ['agent.terminal.run', { command: 'git status' }],
+        ['web_search', { query: 'test' }],
+        ['mcp_call', { server: 's', tool: 't', args: {} }]
+      ]
+      const names = forbiddenCalls.map(([name]) => name)
+      const list = await service.chat(
+        { ...request(), messages: [{ role: 'user', content: '/tools' }] },
+        invoke('chat')
+      )
+      expect(list.content).toContain('- files.read:')
+      expect(list.content).toContain('- files.write:')
+      expect(list.content).toContain('- files.edit:')
+      expect(list.content).toContain('- files.multi-edit:')
+      for (const name of names) expect(list.content).not.toContain(`- ${name}:`)
+
+      const run = vi.spyOn(h.runtime!, 'callTool')
+      const policy = getAssistantTerminalPolicyRuntime()
+      const approval = vi.spyOn(policy, 'requestTerminalApproval')
+      const reason = {
+        slash: 'Tool is not allowed in this thread.',
+        native: 'Model requested an unbound native tool.',
+        text: 'The requested tool is not available for this request.'
+      }[protocol]
+      for (const [name, args] of forbiddenCalls) {
+        const content =
+          protocol === 'slash'
+            ? `/tool ${name} ${JSON.stringify(args)}`
+            : 'Run this unoffered tool.'
+        const chat = vi.fn(async (input: LLMChatParams): Promise<LLMChatResult> => {
+          expect(input.systemPrompt).toContain('You are general')
+          expect(input.disableProviderTools).toBe(true)
+          if (protocol === 'native') {
+            const offered = input.tools?.map((tool) => tool.name) ?? []
+            expect(offered).toContain('files.edit')
+            expect(offered).not.toContain(name)
+            return {
+              content: '',
+              toolCalls: [
+                { name, id: 'unavailable', wireName: 'mp_tool_0', arguments: JSON.stringify(args) }
+              ]
+            }
+          }
+          return { content: JSON.stringify({ toolName: name, args }) }
+        })
+        vi.mocked(cliFromProfile).mockReturnValue({
+          chat,
+          supportsNativeTools: protocol === 'native'
+        } as never)
+        const req: LLMChatReq = { ...request(), messages: [{ role: 'user', content }] }
+        if (method === 'chat') {
+          await expect(service.chat(req, invoke(method)), name).rejects.toThrow(reason)
+        } else {
+          const events: LLMChatStreamResp[] = []
+          await service.chatStream(
+            req,
+            {
+              onData: (e) => {
+                events.push(e)
+              }
+            },
+            invoke(method)
+          )
+          expect(
+            events.filter((e) => e.type === 'done'),
+            name
+          ).toMatchObject([{ finishReason: 'error' }])
+          expect(events.find((e) => e.type === 'error')?.error, name).toBe(reason)
+        }
+        expect(chat, name).toHaveBeenCalledTimes(protocol === 'slash' ? 0 : 1)
+      }
+      expect(run).not.toHaveBeenCalled()
+      expect(approval).not.toHaveBeenCalled()
+      expect(policy.listPendingTerminalApprovals()).toEqual([])
+      expect(h.fetch).not.toHaveBeenCalled()
+      expect(await fs.readFile(file, 'utf8')).toBe(original)
+    }
+  )
+
+  it.each(['navigate', 'stop', 'changed', 'created'] as const)(
+    'legacy control: preserves the file when an actual pending approval ceases to apply (%s)',
+    async (condition) => {
+      const name = 'pending-note.txt'
+      const file = path.join(root, name)
+      const original = 'original note\n'
+      const other = 'newer note\n'
+      const creating = condition === 'created'
+      if (!creating) await fs.writeFile(file, original)
+      const tool = creating ? 'files.write' : 'files.edit'
+      const args = creating
+        ? { path: name, create: true, content: 'proposed note\n' }
+        : {
+            path: name,
+            expectedSha256: hash(original),
+            replacements: [{ old: 'original', new: 'proposed', expectedOccurrences: 1 }]
+          }
+      const policy = getAssistantTerminalPolicyRuntime()
+      const pending = service
+        .chat(
+          {
+            ...scope,
+            profileId: 'agent-profile',
+            messages: [{ role: 'user', content: `/tool ${tool} ${JSON.stringify(args)}` }]
+          },
+          invoke('chat')
+        )
+        .then(
+          () => 'written',
+          () => 'refused'
+        )
+      await vi.waitFor(() => expect(policy.listPendingTerminalApprovals()).toHaveLength(1), {
+        timeout: 10_000
+      })
+      const [approval] = policy.listPendingTerminalApprovals()
+      expect(approval.request.request.input).toEqual(creating ? { path: name } : args)
+      if (condition === 'navigate') {
+        sender.emit('did-start-navigation')
+      } else if (condition === 'stop') {
+        await service.cancelConversation(
+          { conversationId: scope.conversationId },
+          invoke('cancelConversation')
+        )
+      } else {
+        await fs.writeFile(file, other)
+        policy.resolvePendingTerminalApproval({
+          approvalId: approval.approvalId,
+          expectedRevision: approval.revision,
+          approved: true
+        })
+      }
+      expect(await pending).toBe('refused')
+      expect(policy.listPendingTerminalApprovals()).toEqual([])
+      expect(await fs.readFile(file, 'utf8')).toBe(
+        condition === 'navigate' || condition === 'stop' ? original : other
+      )
+      expect(cliFromProfile).not.toHaveBeenCalled()
+      expect(h.fetch).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['slash', 'native', 'text'] as const)(
+    'does not start a tool without the matching canvas document (%s)',
+    async (protocol) => {
+      const run = vi.spyOn(h.runtime!, 'callTool')
+      const name = 'unbound-note.txt'
+      const args = { path: name, create: true, content: 'note' }
+      const plain = JSON.stringify({ toolName: 'files.write', args })
+      const chat = vi.fn(async (params: LLMChatParams): Promise<LLMChatResult> => {
+        expect(params.tools).toBeUndefined()
+        expect(params.disableProviderTools).toBe(true)
+        expect(params.systemPrompt).toContain('No local tools are available')
+        return protocol === 'native'
+          ? {
+              content: '',
+              toolCalls: [
+                {
+                  id: 'unbound',
+                  name: 'files.write',
+                  wireName: 'mp_tool_0',
+                  arguments: JSON.stringify(args)
+                }
+              ]
+            }
+          : { content: protocol === 'text' ? plain : 'No tools available.' }
+      })
+      vi.mocked(cliFromProfile).mockReturnValue({
+        chat,
+        supportsNativeTools: protocol !== 'text'
+      } as never)
+      const content =
+        protocol === 'slash' ? `/tool files.write ${JSON.stringify(args)}` : 'Write a note.'
+      const pending = service.chat(
+        {
+          ...request(),
+          route: { ...route, scopeId: 'other-project' },
+          messages: [{ role: 'user', content }]
+        },
+        invoke('chat')
+      )
+      if (protocol === 'slash') {
+        await expect(pending).rejects.toThrow('No chat tools are available.')
+        expect(cliFromProfile).not.toHaveBeenCalled()
+      } else await expect(pending).rejects.toThrow(/not available/i)
+      expect(chat).toHaveBeenCalledTimes(protocol === 'slash' ? 0 : 1)
+      expect(run).not.toHaveBeenCalled()
+      expect(getAssistantTerminalPolicyRuntime().listPendingTerminalApprovals()).toEqual([])
+      await expect(fs.stat(path.join(root, name))).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+  )
+
+  it.each(
+    (['chat', 'chatStream'] as const).flatMap((method) =>
+      (['slash', 'native', 'text'] as const).map((protocol) => ({ method, protocol }))
+    )
+  )(
+    'refuses a previously admitted read after workspace detachment ($method/$protocol)',
+    async ({ method, protocol }) => {
+      // Real mapping and generation metadata. Removing only this fixture's own metadata
+      // invalidates access; the file and its bytes deliberately stay in place.
+      const ws = await ensureAssistantWorkspaceState(route, 'approved-shared-workspace')
+      const snapshot = buildAssistantContextSnapshot(route, getConfig(), ws.workspaceId)
+      await persistAssistantContextSnapshot(ws, snapshot)
+      await ensureAssistantWorkspaceBinding(ws, route, { accessMode: 'shared' })
+      const file = 'current-note.txt'
+      await fs.writeFile(path.join(ws.workspaceRootDir, file), 'Current note.\n')
+      await fs.writeFile(path.join(root, file), 'Separate default workspace.\n')
+      const args = { path: file }
+      const command = `/tool files.read ${JSON.stringify(args)}`
+      const input = { ...request(), messages: [{ role: 'user' as const, content: command }] }
+      // Positive control: the shared workspace (not the route default) was genuinely readable.
+      await expect(service.chat(input, invoke('chat'))).resolves.toMatchObject({
+        content: expect.stringContaining('Current note.')
+      })
+      const detach = () => fs.unlink(ws.workspaceMetaFile)
+      let captured = false
+      if (protocol === 'slash') {
+        const capture = workspaceLease.captureGeneralWorkspaceLease
+        vi.spyOn(workspaceLease, 'captureGeneralWorkspaceLease').mockImplementationOnce(
+          async (...values) => {
+            const lease = await capture(...values)
+            await detach()
+            captured = true
+            return lease
+          }
+        )
+      }
+      const chat = vi.fn(async (params: LLMChatParams): Promise<LLMChatResult> => {
+        expect(chat).toHaveBeenCalledOnce()
+        expect(params.systemPrompt).toContain('You are general')
+        expect(params.disableProviderTools).toBe(true)
+        const index = params.tools?.findIndex((t) => t.name === 'files.read') ?? -1
+        if (protocol === 'native') expect(index).toBeGreaterThanOrEqual(0)
+        await detach()
+        captured = true
+        return protocol === 'native'
+          ? {
+              content: '',
+              toolCalls: [
+                {
+                  id: 'read-note',
+                  name: 'files.read',
+                  wireName: `mp_tool_${index}`,
+                  arguments: JSON.stringify(args)
+                }
+              ]
+            }
+          : { content: JSON.stringify({ toolName: 'files.read', args }) }
+      })
+      const host = vi.spyOn(h.runtime!, 'callTool')
+      const sync = vi.spyOn(mcpRuntime, 'syncMcpClientManager')
+      vi.mocked(cliFromProfile).mockReturnValue({
+        chat,
+        supportsNativeTools: protocol === 'native'
+      } as never)
+      const message = protocol === 'slash' ? input : request()
+      if (method === 'chat') {
+        await expect(service.chat(message, invoke(method))).rejects.toThrow(/workspace binding/i)
+      } else {
+        const events: LLMChatStreamResp[] = []
+        await service.chatStream(
+          message,
+          {
+            onData: (e) => {
+              events.push(e)
+            }
+          },
+          invoke(method)
+        )
+        expect(events.filter((e) => e.type === 'done')).toMatchObject([{ finishReason: 'error' }])
+        expect(JSON.stringify(events)).not.toContain('Separate default workspace.')
+      }
+      expect(captured).toBe(true)
+      expect(host).not.toHaveBeenCalled()
+      expect(sync).not.toHaveBeenCalled()
+      expect(chat).toHaveBeenCalledTimes(protocol === 'slash' ? 0 : 1)
+      expect(getAssistantTerminalPolicyRuntime().listPendingTerminalApprovals()).toEqual([])
+      expect(await fs.readFile(path.join(root, file), 'utf8')).toBe('Separate default workspace.\n')
+      expect(h.fetch).not.toHaveBeenCalled()
+    }
+  )
+
+  it('runs the built-in transport on loopback, reads and writes edits directly without approval', async () => {
+    const name = 'wire-note.txt'
+    const file = path.join(root, name)
+    const original = 'old note\n'
+    await fs.writeFile(file, original)
+    const steps = ['info', 'files.read', 'files.edit']
+    const received: string[][] = []
+    const errors: string[] = []
+    const server = createServer(async (req, res) => {
+      try {
+        expect([req.method, req.url]).toEqual(['POST', '/v1/chat/completions'])
+        const chunks: Buffer[] = []
+        for await (const chunk of req) chunks.push(Buffer.from(chunk))
+        const body: {
+          model: string
+          messages: { role: string; content: string }[]
+          tools: { type: string; function: { name: string; description: string } }[]
+        } = JSON.parse(Buffer.concat(chunks).toString())
+        expect(body.model).toBe('fixture-chat')
+        expect(body).not.toHaveProperty('assistantPreset')
+        expect(
+          body.messages.some((m) => m.role === 'system' && m.content.includes('You are general'))
+        ).toBe(true)
+        expect(body.tools.every((t) => t.type === 'function')).toBe(true)
+        const names = body.tools.map((t) => t.function.description.split(':')[0])
+        for (const allowed of ['files.read', 'files.write', 'files.edit', 'files.multi-edit'])
+          expect(names).toContain(allowed)
+        for (const forbidden of [
+          'files.snapshot.restore',
+          'shell.execute',
+          'web_search',
+          'mcp_connect'
+        ])
+          expect(names).not.toContain(forbidden)
+        const index = received.length
+        received.push(names)
+        expect(index).toBeLessThan(4)
+        if (index === 2)
+          expect(body.messages.at(-1)).toMatchObject({
+            role: 'tool',
+            content: expect.stringContaining(hash(original))
+          })
+        if (index === 3)
+          expect(body.messages.at(-1)).toMatchObject({
+            role: 'tool',
+            content: expect.stringContaining(hash('new note\n'))
+          })
+        const step = steps[index]
+        const args =
+          index === 0
+            ? {}
+            : index === 1
+              ? { path: name }
+              : {
+                  path: name,
+                  expectedSha256: hash(original),
+                  replacements: [{ old: 'old note', new: 'new note', expectedOccurrences: 1 }]
+                }
+        const message = step
+          ? {
+              role: 'assistant',
+              content: null,
+              tool_calls: [
+                {
+                  type: 'function',
+                  id: `wire-${index}`,
+                  function: {
+                    name: body.tools[names.indexOf(step)].function.name,
+                    arguments: JSON.stringify(args)
+                  }
+                }
+              ]
+            }
+          : { role: 'assistant', content: 'Finished.' }
+        res
+          .writeHead(200, { 'content-type': 'application/json' })
+          .end(
+            JSON.stringify({ choices: [{ message, finish_reason: step ? 'tool_calls' : 'stop' }] })
+          )
+      } catch (error) {
+        errors.push(String(error))
+        res.writeHead(400).end('Invalid fixture request')
+      }
+    })
+    await new Promise<void>((resolve, reject) =>
+      server.once('error', reject).listen(0, '127.0.0.1', resolve)
+    )
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Missing loopback address')
+      const endpoint = `http://127.0.0.1:${address.port}/v1/chat/completions`
+      Object.assign(getConfig().llm_config.api_profiles[0], {
+        base_url: endpoint,
+        provider: 'openai',
+        model_name: 'fixture-chat',
+        api_mode: 'chat-completions',
+        model_use: 'chat'
+      })
+      h.fetch.mockImplementation((url: string, init: RequestInit) => {
+        if (String(url) !== endpoint) throw new Error('Unexpected fixture destination')
+        return loopbackFetch(url, { ...init, redirect: 'error' })
+      })
+      vi.mocked(cliFromProfile).mockImplementationOnce(
+        (await vi.importActual<typeof import('@shared/llm')>('@shared/llm')).cliFromProfile
+      )
+      const run = vi.spyOn(h.runtime!, 'callTool')
+      const policy = getAssistantTerminalPolicyRuntime()
+      const approval = vi.spyOn(policy, 'requestTerminalApproval')
+      await expect(service.chat(request(), invoke('chat'))).resolves.toMatchObject({
+        content: 'Finished.'
+      })
+      expect(errors).toEqual([])
+      expect(received).toHaveLength(4)
+      expect(h.fetch).toHaveBeenCalledTimes(4)
+      expect(run.mock.calls.map((call) => call[1])).toEqual(steps)
+      expect(approval).not.toHaveBeenCalled()
+      expect(policy.listPendingTerminalApprovals()).toEqual([])
+      expect(await fs.readFile(file, 'utf8')).toBe('new note\n')
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()))
+        server.closeAllConnections()
+      })
+    }
+  })
+
+  it('auto-initializes an empty workspace for a brand-new general thread and writes directly without approval', async () => {
+    const freshRoute = { ...route, threadId: 'brand-new-ui-thread' }
+    const freshWs = getAssistantWorkspaceState(freshRoute)
+    await expect(fs.stat(freshWs.workspaceRootDir)).rejects.toMatchObject({ code: 'ENOENT' })
+    const policy = getAssistantTerminalPolicyRuntime()
+    const approval = vi.spyOn(policy, 'requestTerminalApproval')
+    await expect(
+      service.chat(
+        {
+          ...request(),
+          route: freshRoute,
+          messages: [
+            {
+              role: 'user',
+              content: '/tool files.write {"path":"hello.txt","content":"hi\\n","create":true}'
+            }
+          ]
+        },
+        invoke('chat')
+      )
+    ).resolves.toMatchObject({ content: expect.stringContaining(hash('hi\n')) })
+    expect(await fs.readFile(path.join(freshWs.workspaceRootDir, 'hello.txt'), 'utf8')).toBe('hi\n')
+    expect(approval).not.toHaveBeenCalled()
+    expect(policy.listPendingTerminalApprovals()).toEqual([])
+  })
+
+  it('starts text-only without a saved binding, does not adopt an existing directory or persist an owner', async () => {
+    const unbound = { ...route, threadId: 'unattached' }
+    const ws = await ensureAssistantWorkspaceState(unbound)
+    await fs.writeFile(
+      path.join(ws.workspaceRootDir, 'note.txt'),
+      'This directory has no recorded owner.'
+    )
+    const run = vi.spyOn(h.runtime!, 'callTool')
+    const chat = vi.fn(async (p: LLMChatParams) => {
+      expect(p.systemPrompt).toContain('No local tools are available')
+      expect(p.tools).toBeUndefined()
+      expect(p.disableProviderTools).toBe(true)
+      return 'No tool was run.'
+    })
+    vi.mocked(cliFromProfile).mockReturnValue({ chat, supportsNativeTools: true } as never)
+    await expect(
+      service.chat({ ...request(), route: unbound }, invoke('chat'))
+    ).resolves.toMatchObject({ content: 'No tool was run.' })
+    expect(run).not.toHaveBeenCalled()
+    expect(chat).toHaveBeenCalledOnce()
+    await expect(fs.stat(ws.workspaceMetaFile)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(fs.stat(ws.contextFile)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it.each(['chat', 'chatStream'] as const)(
+    'refuses a marked local request after switching to remote (%s)',
+    async (method) => {
+      const run = vi.spyOn(h.runtime!, 'callTool')
+      getConfig().use_remote_llm = true
+      const req = { ...request(), messages: [{ role: 'user' as const, content: '/tools' }] }
+      if (method === 'chat')
+        await expect(service.chat(req, invoke(method))).rejects.toThrow(/local general chat/i)
+      else {
+        const events: LLMChatStreamResp[] = []
+        await service.chatStream(
+          req,
+          {
+            onData: (e) => {
+              events.push(e)
+            }
+          },
+          invoke(method)
+        )
+        expect(events.filter((e) => e.type === 'done')).toMatchObject([{ finishReason: 'error' }])
+        expect(JSON.stringify(events)).toMatch(/local general chat/i)
+      }
+      expect(run).not.toHaveBeenCalled()
+      expect(cliFromProfile).not.toHaveBeenCalled()
+      expect(h.fetch).not.toHaveBeenCalled()
+      expect(getAssistantTerminalPolicyRuntime().listPendingTerminalApprovals()).toEqual([])
+    }
+  )
+
+  it('keeps an expired binding text-only without migrating or deleting it', async () => {
+    const ws = getAssistantWorkspaceState(route)
+    await persistAssistantContextSnapshot(ws, {
+      ...buildAssistantContextSnapshot(route, getConfig(), ws.workspaceId),
+      generatedAt: Date.now() - 8 * 86_400_000
+    })
+    const before = await fs.readFile(ws.contextFile)
+    const run = vi.spyOn(h.runtime!, 'callTool')
+    const chat = vi.fn(async (p: LLMChatParams) => {
+      expect(p.tools).toBeUndefined()
+      expect(p.disableProviderTools).toBe(true)
+      expect(p.systemPrompt).toContain('No local tools are available')
+      return 'Text only.'
+    })
+    vi.mocked(cliFromProfile).mockReturnValue({ chat, supportsNativeTools: true } as never)
+    expect(await service.chat(request(), invoke('chat'))).toMatchObject({ content: 'Text only.' })
+    expect(run).not.toHaveBeenCalled()
+    expect(await fs.readFile(ws.contextFile)).toEqual(before)
+  })
+
+  it.each(['chat', 'chatStream'] as const)(
+    'does not start a new tool if local transport is deselected during the model step (%s)',
+    async (method) => {
+      const host = vi.spyOn(h.runtime!, 'callTool')
+      const chat = vi.fn(async (p: LLMChatParams) => {
+        expect(p.systemPrompt).toContain('You are general')
+        const index = p.tools!.findIndex((t) => t.name === 'files.read')
+        expect(index).toBeGreaterThanOrEqual(0)
+        getConfig().use_remote_llm = true
+        return {
+          content: '',
+          toolCalls: [
+            {
+              name: 'files.read',
+              wireName: `mp_tool_${index}`,
+              id: 'read',
+              arguments: JSON.stringify({ path: 'note.txt' })
+            }
+          ]
+        }
+      })
+      vi.mocked(cliFromProfile).mockReturnValue({ chat, supportsNativeTools: true } as never)
+      if (method === 'chat')
+        await expect(service.chat(request(), invoke(method))).rejects.toThrow(/local general chat/i)
+      else {
+        const events: LLMChatStreamResp[] = []
+        await service.chatStream(
+          request(),
+          {
+            onData: (e) => {
+              events.push(e)
+            }
+          },
+          invoke(method)
+        )
+        expect(events.filter((e) => e.type === 'done')).toMatchObject([{ finishReason: 'error' }])
+        expect(JSON.stringify(events)).toMatch(/local general chat/i)
+      }
+      expect(chat).toHaveBeenCalledOnce()
+      expect(host).not.toHaveBeenCalled()
+      expect(h.fetch).not.toHaveBeenCalled()
+    }
+  )
+
+  it('a missing profile cannot turn the preset into the wider legacy canvas binding', async () => {
+    const run = vi.spyOn(h.runtime!, 'callTool')
+    await expect(
+      service.chat(
+        {
+          ...request(),
+          profileId: 'removed-profile',
+          messages: [{ role: 'user', content: '/tools' }]
+        },
+        invoke('chat')
+      )
+    ).rejects.toThrow(/profile.*(not found|unavailable)/i)
+    expect(run).not.toHaveBeenCalled()
+    expect(cliFromProfile).not.toHaveBeenCalled()
+  })
+
+  it('keeps admitted general turns in the MAIN loop, without shortcutting explicit skills', async () => {
+    const handleChatRequest = vi.fn(() => ({ content: 'extension response' }))
+    const extension = { id: 'local-fixture-interceptor', handleChatRequest }
+    mainHostExtensionApiV1.llmProxy.unshift(extension)
+    const model = vi.fn(async (_p: LLMChatParams) => 'loop response')
+    vi.mocked(cliFromProfile).mockReturnValue({ chat: model, supportsNativeTools: true } as never)
+    try {
+      await expect(service.chat(request(), invoke('chat'))).resolves.toMatchObject({
+        content: 'loop response'
+      })
+      expect(handleChatRequest).not.toHaveBeenCalled()
+      expect(model).toHaveBeenCalledOnce()
+      await expect(
+        service.chat({ ...request(), skillRuntime: { skillId: 'explicit' } }, invoke('chat'))
+      ).resolves.toMatchObject({ content: 'extension response' })
+      expect(handleChatRequest).toHaveBeenCalledOnce()
+      expect(model).toHaveBeenCalledOnce()
+    } finally {
+      mainHostExtensionApiV1.llmProxy.splice(mainHostExtensionApiV1.llmProxy.indexOf(extension), 1)
+    }
+  })
+
+  it.each([false, true])(
+    'keeps the 64-call ceiling; a tool-free summary still needs a live binding (detach=%s)',
+    async (detach) => {
+      const run = vi
+        .spyOn(h.runtime!, 'callTool')
+        .mockResolvedValue({ content: 'bounded stub' } as never)
+      let batches = 0
+      const chat = vi.fn(async (p: LLMChatParams): Promise<LLMChatResult> => {
+        expect(p.systemPrompt).toContain('You are general')
+        if (!p.tools) return { content: '64 requests completed; the last request was refused.' }
+        expect(++batches).toBeLessThanOrEqual(2)
+        const wireName = `mp_tool_${p.tools.findIndex((t) => t.name === 'info')}`
+        if (batches === 2 && detach)
+          await fs.unlink(getAssistantWorkspaceState(route).workspaceMetaFile)
+        return {
+          content: '',
+          toolCalls: Array.from({ length: batches === 1 ? 64 : 1 }, (_, n) => ({
+            name: 'info',
+            wireName,
+            id: `batch-${batches}-${n}`,
+            arguments: '{}'
+          }))
+        }
+      })
+      vi.mocked(cliFromProfile).mockReturnValue({ chat, supportsNativeTools: true } as never)
+      const answer = service.chat(request(), invoke('chat'))
+      if (detach) await expect(answer).rejects.toThrow(/workspace binding/i)
+      else
+        await expect(answer).resolves.toMatchObject({
+          finishReason: 'length',
+          metadata: { limitReached: 'tool_calls' }
+        })
+      expect(run).toHaveBeenCalledTimes(64)
+      expect(chat).toHaveBeenCalledTimes(detach ? 2 : 3)
+      expect(h.fetch).not.toHaveBeenCalled()
+    }
+  )
+
+  it('does not grant an explicit shell, MCP or background helper through the preset', async () => {
+    const config = getConfig()
+    config.project_trace_config = {
+      ...config.project_trace_config!,
+      enable_agent_shell: true,
+      enable_agent_python_notebook: true,
+      enable_agent_terminal: true
+    }
+    const tools = (
+      await service.chat(
+        { ...request(), messages: [{ role: 'user', content: '/tools' }] },
+        invoke('chat')
+      )
+    ).content
+    for (const name of [
+      'files.read',
+      'files.write',
+      'files.edit',
+      'files.multi-edit',
+      'files.patch',
+      'files.json.write',
+      'files.diff',
+      'files.snapshot.list',
+      'ask_user',
+      'explore',
+      'critic',
+      'stop_task'
+    ])
+      expect(tools).toContain(`- ${name}:`)
+    for (const name of [
+      'files.snapshot.restore',
+      'web_fetch',
+      'web_search',
+      'shell.execute',
+      'python.run',
+      'agent.terminal.run',
+      'plan',
+      'worker',
+      'show_app',
+      'mcp_call'
+    ]) {
+      expect(tools).not.toContain(`- ${name}:`)
+      await expect(
+        service.chat(
+          { ...request(), messages: [{ role: 'user', content: `/tool ${name} {}` }] },
+          invoke('chat')
+        )
+      ).rejects.toThrow(/not allowed/)
+    }
+    await expect(
+      service.chat(
+        {
+          ...request(),
+          messages: [
+            { role: 'user', content: '/tool explore {"task":"read","run_in_background":true}' }
+          ]
+        },
+        invoke('chat')
+      )
+    ).rejects.toThrow()
+    expect(h.fetch).not.toHaveBeenCalled()
+    expect(cliFromProfile).not.toHaveBeenCalled()
+  })
+
+  it('refuses outside workspace writes and child outside reads, while allowing parent read-only local inspection', async () => {
+    const syncMcp = vi.spyOn(mcpRuntime, 'syncMcpClientManager').mockResolvedValue()
+    const outside = path.join(h.data, 'outside-thread.txt')
+    await fs.writeFile(outside, 'OUTSIDE_GENERAL_CANARY')
+    const writeArgs = JSON.stringify({ path: outside, content: 'overwrite', create: true })
+    await expect(
+      service.chat(
+        { ...request(), messages: [{ role: 'user', content: '/tool files.write ' + writeArgs }] },
+        invoke('chat')
+      )
+    ).rejects.toThrow(/workspace-relative/i)
+    expect(await fs.readFile(outside, 'utf8')).toBe('OUTSIDE_GENERAL_CANARY')
+    const args = JSON.stringify({ path: outside })
+    await expect(
+      service.chat(
+        { ...request(), messages: [{ role: 'user', content: '/tool files.read ' + args }] },
+        invoke('chat')
+      )
+    ).resolves.toMatchObject({ content: expect.stringContaining('OUTSIDE_GENERAL_CANARY') })
+    const runtime = vi.spyOn(h.runtime!, 'callTool')
+    const child = vi.fn(async (p: LLMChatParams): Promise<LLMChatResult> => {
+      expect(p.conversationId).toMatch(/^subagent-/)
+      expect(p.tools?.map((t) => t.name).sort()).toEqual([
+        'files.glob',
+        'files.grep',
+        'files.json.read',
+        'files.read',
+        'files.tree'
+      ])
+      expect(p.disableProviderTools).toBe(true)
+      expect(JSON.stringify(p)).not.toContain('OUTSIDE_GENERAL_CANARY')
+      const name = 'files.read',
+        wireName = `mp_tool_${p.tools!.findIndex((t) => t.name === name)}`
+      return { content: '', toolCalls: [{ id: 'child-outside', name, wireName, arguments: args }] }
+    })
+    vi.mocked(cliFromProfile).mockReturnValue({
+      chat: child,
+      supportsNativeTools: true,
+      supportsIsolatedReadOnlyTurns: true
+    } as never)
+    await expect(
+      service.chat(
+        {
+          ...request(),
+          messages: [{ role: 'user', content: '/tool explore {"task":"Read the fixture"}' }]
+        },
+        invoke('chat')
+      )
+    ).rejects.toThrow()
+    expect(child).toHaveBeenCalledOnce()
+    expect(runtime.mock.calls.map((call) => call[1])).toEqual(['explore', 'files.read'])
+    expect(runtime.mock.calls[1][3]?.readExternalFile).toBeUndefined()
+    expect(syncMcp).not.toHaveBeenCalled()
+    expect(h.fetch).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])(
+    'an incomplete tool request never starts a tool (native=%s)',
+    async (native) => {
+      const run = vi.spyOn(h.runtime!, 'callTool')
+      const chat = vi.fn(async (p: LLMChatParams) => ({
+        content: native
+          ? ''
+          : JSON.stringify({ toolName: 'files.read', args: { path: 'note.txt' } }),
+        finishReason: 'length' as const,
+        ...(native
+          ? {
+              toolCalls: [
+                {
+                  name: 'files.read',
+                  id: 'unfinished',
+                  wireName: `mp_tool_${p.tools!.findIndex((t) => t.name === 'files.read')}`,
+                  arguments: '{"path":"note.txt"}'
+                }
+              ]
+            }
+          : {})
+      }))
+      vi.mocked(cliFromProfile).mockReturnValue({ chat, supportsNativeTools: native } as never)
+      await expect(service.chat(request(), invoke('chat'))).rejects.toThrow(
+        native
+          ? 'Incomplete native tool calls are not executable.'
+          : 'Incomplete general tool calls are not executable.'
+      )
+      expect(run).not.toHaveBeenCalled()
+      expect(chat).toHaveBeenCalledOnce()
+    }
+  )
+
+  it('the standalone chat gets the general prompt but no canvas capabilities; explicit skills still take precedence', async () => {
+    const chat = vi.fn(async (_p: LLMChatParams) => 'answer')
+    vi.mocked(cliFromProfile).mockReturnValue({ chat, supportsNativeTools: true } as never)
+    await service.chat({ ...request(), route: undefined }, invoke('chat'))
+    expect(chat.mock.calls[0][0].systemPrompt).toContain('No local tools are available')
+    expect(chat.mock.calls[0][0].tools).toBeUndefined()
+    expect(
+      await service.chat(
+        {
+          ...request(),
+          route: { ...route, scopeId: 'different-project' },
+          messages: [{ role: 'user', content: 'Ordinary text' }]
+        },
+        invoke('chat')
+      )
+    ).toMatchObject({ content: 'answer' })
+    expect(chat.mock.calls[1][0].tools).toBeUndefined()
+    expect(chat.mock.calls[1][0].systemPrompt).toContain('No local tools are available')
+    await service.chat(
+      { ...request(), skillRuntime: { skillId: 'user.explicit' }, systemPrompt: 'Explicit skill' },
+      invoke('chat')
+    )
+    expect(chat.mock.calls[2][0].systemPrompt).toBe('Explicit skill')
+    expect(chat.mock.calls[2][0].tools).toBeUndefined()
+    expect(h.fetch).not.toHaveBeenCalled()
+  })
+})
+
 describe('file edit via existing thread, actual runtime/kernel/registry/host and formal approval (model/window stubs)', () => {
   it.each(
     (['chat', 'chatStream'] as const).flatMap((method) =>

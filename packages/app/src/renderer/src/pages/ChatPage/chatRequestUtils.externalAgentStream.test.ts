@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_CONFIG, type Config, type CustomSkill } from '@shared/config/config'
 import type { LLMChatStreamResp, LLMProxySvc } from '@shared/api/svcLLMProxy'
-import { requestChatCompletionStream, supportsStreamingChatCompletion } from './chatRequestUtils'
+import {
+  requestChatCompletion,
+  requestChatCompletionStream,
+  supportsStreamingChatCompletion
+} from './chatRequestUtils'
 
 const createConfig = (): Config => ({
   ...DEFAULT_CONFIG,
@@ -68,6 +72,37 @@ afterEach(() => {
 })
 
 describe('external-agent and IPC stream completion gates', () => {
+  it.each([false, true])(
+    'never sends the default general preference to an external agent (stream=%s)',
+    async (stream) => {
+      const remoteFetch = vi.fn(async (_req: unknown) => ({
+        status: 200,
+        statusText: 'OK',
+        body: '{"content":"fixture"}'
+      }))
+      const externalAgentStream = vi.fn(async (_req: unknown, response: StreamResponse) => {
+        response.onData(done('fixture'))
+      })
+      installApi({ remoteFetch, externalAgentStream })
+      const input = {
+        config: createConfig(),
+        assistantPreset: 'general' as const,
+        externalAgentSkill,
+        messages: [{ role: 'user' as const, content: 'External skill fixture' }]
+      }
+      if (stream) await requestChatCompletionStream({ ...input, onEvent: vi.fn() })
+      else await requestChatCompletion(input)
+      const calls = stream ? externalAgentStream.mock.calls : remoteFetch.mock.calls
+      expect(calls).toHaveLength(1)
+      const sent = calls[0][0] as { url: string; body: string }
+      expect(sent.url).toBe(externalAgentSkill.apiAddress)
+      expect(sent).not.toHaveProperty('assistantPreset')
+      expect(JSON.parse(sent.body)).toMatchObject({ systemPrompt: externalAgentSkill.prompt })
+      expect(JSON.parse(sent.body)).not.toHaveProperty('assistantPreset')
+      expect(stream ? remoteFetch : externalAgentStream).not.toHaveBeenCalled()
+    }
+  )
+
   it('fails an IPC stream that resolves without a terminal done event', async () => {
     let stream!: StreamResponse
     let resolveStream!: () => void

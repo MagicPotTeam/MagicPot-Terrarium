@@ -1399,6 +1399,7 @@ const dispatchNewSession = async (
     skillId?: string
     profileId?: string
     initialMessage?: string
+    initialMessages?: { role: 'user' | 'assistant'; content: string }[]
     initialAttachments?: ChatAttachment[]
   },
   scope = 'runtime-flow'
@@ -2706,6 +2707,116 @@ describe('ChatPage runtime workflow integration', () => {
     ).not.toBeInTheDocument()
   })
 
+  it.each([false, true])(
+    'default general only on sends from a new ordinary conversation (stream=%s)',
+    async (stream) => {
+      const legacy: ChatSession = {
+        id: 'before-general',
+        title: 'Legacy empty conversation',
+        messages: [],
+        profileId: 'base-model'
+      }
+      hoisted.storedSessions.value = [legacy]
+      hoisted.supportsStreamingChatCompletionMock.mockReturnValue(stream)
+      const send = stream
+        ? hoisted.requestChatCompletionStreamMock
+        : hoisted.requestChatCompletionMock
+      const result = { content: 'Local fixture answer', finishReason: 'stop' as const }
+      hoisted.requestChatCompletionMock.mockResolvedValue(result)
+      hoisted.requestChatCompletionStreamMock.mockResolvedValue({
+        result,
+        response: result.content
+      })
+      renderChatPage()
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBe(legacy.id))
+      expect(send).not.toHaveBeenCalled()
+      const submit = async (text: string) => {
+        fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
+          target: { value: text }
+        })
+        fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
+        await waitFor(() =>
+          expect(readCurrentSessionState()?.messages.at(-1)?.content).toBe('Local fixture answer')
+        )
+      }
+      await submit('old session')
+      expect(send.mock.calls[0][0].assistantPreset).toBeUndefined()
+      await dispatchNewSession({ title: 'An ordinary new conversation', profileId: 'base-model' })
+      await waitFor(() => expect(readCurrentSessionState()?.assistantPreset).toBe('general'))
+      const id = readCurrentSessionState()!.id
+      expect(id).not.toBe(legacy.id)
+      expect(send).toHaveBeenCalledTimes(1)
+      await submit('new session')
+      expect(send.mock.calls[1][0]).toMatchObject({
+        assistantPreset: 'general',
+        conversationId: id,
+        profileId: 'base-model'
+      })
+      expect(send.mock.calls[1][0].skillRuntime).toBeUndefined()
+      expect(send.mock.calls[1][0].externalAgentSkill).toBeUndefined()
+      expect(hoisted.storedSessions.value.find((s) => s.id === legacy.id)).not.toHaveProperty(
+        'assistantPreset'
+      )
+    }
+  )
+
+  it.each(['text', 'attachment', 'history'] as const)(
+    'does not attach default general to a seeded new conversation (%s)',
+    async (seed) => {
+      renderChatPage()
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+      const previousId = readCurrentSessionState()!.id
+      const title = `Seeded ${seed}`
+      await dispatchNewSession({
+        title,
+        profileId: 'vision-model',
+        ...(seed === 'text'
+          ? { initialMessage: 'Seed message.' }
+          : seed === 'attachment'
+            ? { initialAttachments: [createImageAttachment('seed.png')] }
+            : { initialMessages: [{ role: 'user' as const, content: 'Seed history.' }] })
+      })
+      await waitFor(() => {
+        const current = readCurrentSessionState()
+        expect(current?.id).toBeTruthy()
+        expect(current!.id).not.toBe(previousId)
+      })
+      const current = readCurrentSessionState()!
+      expect(current).not.toHaveProperty('assistantPreset')
+      if (seed === 'history') {
+        expect(current.messages[0]).toMatchObject({ role: 'user', content: 'Seed history.' })
+        expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+      } else {
+        await waitFor(() => expect(hoisted.requestChatCompletionMock).toHaveBeenCalledOnce())
+        expect(hoisted.requestChatCompletionMock.mock.calls[0][0].conversationId).toBe(current.id)
+        expect(hoisted.requestChatCompletionMock.mock.calls[0][0].assistantPreset).toBeUndefined()
+      }
+    }
+  )
+
+  it('starts an ordinary empty conversation after removal of the last legacy record without sending', async () => {
+    const old = {
+      id: 'last-legacy',
+      title: 'Only conversation',
+      profileId: 'base-model',
+      messages: []
+    }
+    hoisted.storedSessions.value = [old]
+    renderChatPage()
+    await waitFor(() => expect(readCurrentSessionState()?.id).toBe(old.id))
+    expect(readCurrentSessionState()).not.toHaveProperty('assistantPreset')
+    await act(async () =>
+      window.dispatchEvent(
+        new CustomEvent('chat:deleteSession', {
+          detail: { scope: 'runtime-flow', sessionId: old.id }
+        })
+      )
+    )
+    await waitFor(() => expect(readCurrentSessionState()?.assistantPreset).toBe('general'))
+    expect(readCurrentSessionState()?.id).not.toBe(old.id)
+    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+  })
+
   it('restores the last selected model when bootstrapping the initial session', async () => {
     localStorage.setItem(
       scopedStorageKey(STORAGE_KEY_SELECTED_PROFILE, 'runtime-flow'),
@@ -2717,7 +2828,9 @@ describe('ChatPage runtime workflow integration', () => {
     await waitFor(() => {
       const currentSession = readCurrentSessionState()
       expect(currentSession?.profileId).toBe('vision-model')
+      expect(currentSession?.assistantPreset).toBe('general')
     })
+    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
   })
 
   it('recovers from an initial storage read failure through the real Retry button', async () => {
@@ -16273,6 +16386,7 @@ describe('ChatPage runtime workflow integration', () => {
 
     await waitFor(() => {
       expect(readCurrentSessionState()?.id).toBe(firstSessionId)
+      expect(readCurrentSessionState()).not.toHaveProperty('assistantPreset')
       expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue('draft on unsaved session')
       expect(screen.getByTestId('chat-composer-attachment-count').textContent).toBe('1')
       expect(screen.getByTestId('chat-composer-attachment-names').textContent).toContain(

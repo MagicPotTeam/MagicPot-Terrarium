@@ -94,6 +94,14 @@ import type {
   AgentSideContinueReq,
   AgentSideMutationReq
 } from '@shared/api/agentThreadSide'
+import {
+  describeGeneralTool,
+  generalFamilyGuidance,
+  generalSystemPrompt,
+  generalUsageInstructions,
+  isOrdinaryGeneralTurn
+} from './generalAssistant'
+import { generalProfileModel, supportsGeneralChat } from '@shared/llm/generalChatProfile'
 import { extractSkillRuntimeAllowedToolNames } from './skillRuntimeToolPolicy'
 import { captureAgentHtmlScope, setAgentHtmlScope } from './agentThreadHtmlScope'
 import { authorizeAgentThreadScope } from './agentThreadScope'
@@ -250,6 +258,7 @@ import {
 import { resolveRemoteProfileRouting } from '@shared/llm/remoteProfileRouting'
 import type { LLMAgentLoopLimit } from '@shared/llm/types'
 import { getAssistantRuntime } from '../assistantRuntime/runtime'
+import type { GeneralWorkspaceLease } from '../assistantRuntime/generalWorkspaceLease'
 import {
   getAssistantSessionKey,
   type AssistantRoute,
@@ -327,6 +336,9 @@ const applySkillRuntimeContextMessageLimit = (req: LLMChatReq): LLMChatReq => {
 // ==================== Chat execution helpers ====================
 
 type ChatExecutionOptions = LLMChatOptions & {
+  /** MAIN selected the ordinary general preset; never deserialized as a tool binding. */
+  general?: true
+  generalWorkspace?: GeneralWorkspaceLease
   /** Main-owned schemas, only used together with the matching executeTool callback. */
   additionalToolDefinitions?: ToolSummary[]
   canvasToolAdmission?: CanvasToolAdmission
@@ -1245,6 +1257,7 @@ const buildSkillRuntimeToolInstructions = (
   tools: ToolSummary[],
   options?: {
     outputMode?: string
+    workspaceOnly?: boolean
   }
 ): string => {
   if (!tools.length) {
@@ -1261,13 +1274,15 @@ const buildSkillRuntimeToolInstructions = (
     'If you want a tool to run, respond with JSON only using this exact shape:',
     '{"toolName":"<tool-name>","args":{...}}',
     'Do not wrap the JSON in Markdown fences or append a normal answer before the tool result.',
-    'Use valid JSON escaping for backslashes, or use forward slashes for Windows paths (D:/folder/file.docx).',
-    ...(tools.some((tool) => tool.name === 'files.read')
+    options?.workspaceOnly
+      ? 'Use relative paths in the thread workspace.'
+      : 'Use valid JSON escaping for backslashes, or use forward slashes for Windows paths (D:/folder/file.docx).',
+    ...(!options?.workspaceOnly && tools.some((tool) => tool.name === 'files.read')
       ? [
           'files.read is an actual local file tool. Trusted local desktop Agent chat can read absolute local file paths directly without asking for per-path confirmation. It can extract passive text from DOCX. Do not claim you cannot read a local document before using the tool; summarize only the returned content.'
         ]
       : []),
-    ...(tools.some((tool) => tool.name === 'files.tree')
+    ...(!options?.workspaceOnly && tools.some((tool) => tool.name === 'files.tree')
       ? [
           'files.tree lists directories, not file contents. Trusted local desktop Agent chat can list any absolute local directory or drive root such as D:/ directly without asking for confirmation. Use the actual absolute path, not a replacement relative workspace path. Listings are bounded and may be truncated. Read-only access never permits writes, deletions or command execution.'
         ]
@@ -1376,6 +1391,26 @@ const buildSkillRuntimeRoute = (req: LLMChatReq): AssistantRoute =>
         fallbackScopeId: 'skill-runtime'
       })) as AssistantRoute
 
+// Only the newly marked ordinary request has this second, MAIN-owned guard. When no
+// workspace was bound at entry, drop every synthesized capability (not just its UI list)
+// while retaining document cancellation and cleanup of the original request.
+async function bindGeneralWorkspaceForTurn(
+  canvas: ReturnType<typeof prepareCanvasAgentTools>,
+  req: LLMChatReq,
+  signal?: AbortSignal
+): Promise<ReturnType<typeof prepareCanvasAgentTools>> {
+  if (!canvas.bindGeneralWorkspace) return canvas
+  if (!signal) throw new Error('General requires a live request.')
+  if (await canvas.bindGeneralWorkspace(signal)) return canvas
+  return {
+    request: { ...req, systemPrompt: generalSystemPrompt(req.systemPrompt) },
+    general: true,
+    signal: canvas.signal,
+    assertSkillContext: canvas.assertSkillContext,
+    dispose: canvas.dispose
+  }
+}
+
 const listRequestTools = (
   runtime: ReturnType<typeof getAssistantRuntime> | undefined,
   allowedToolNames: string[] | null,
@@ -1388,7 +1423,7 @@ const listRequestTools = (
   if (!allowedToolNames) return []
   const allowed = new Set(allowedToolNames)
   const seen = new Set<string>()
-  return [
+  const visible = [
     ...((runtime?.listTools(allowedToolNames) ?? []) as ToolSummary[]),
     ...(options?.canvasToolProvider?.listTools() || []),
     ...(options?.executeTool ? options.additionalToolDefinitions || [] : [])
@@ -1397,6 +1432,7 @@ const listRequestTools = (
     seen.add(tool.name)
     return true
   })
+  return options?.general ? visible.map(describeGeneralTool) : visible
 }
 
 /**
@@ -1433,9 +1469,7 @@ const tryHandleSkillRuntimeToolCommand = async (
   restricted?: RestrictedChatLoop
 ): Promise<LLMChatResp | null> => {
   const allowedToolNames = extractSkillRuntimeAllowedToolNames(req)
-  if (allowedToolNames === null) {
-    return null
-  }
+  if (allowedToolNames === null && !options?.general) return null
 
   const lastMessage = req.messages.at(-1)
   if (!lastMessage || lastMessage.role !== 'user') {
@@ -1447,6 +1481,12 @@ const tryHandleSkillRuntimeToolCommand = async (
     return null
   }
 
+  if (allowedToolNames === null) {
+    // General text-only: report the missing capability here. Do not send command arguments
+    // to the model to explain a refusal or try another dispatcher.
+    if (command.kind === 'tools') return { content: formatToolList([]) }
+    throw new Error('No chat tools are available.')
+  }
   const runtime = restricted ? undefined : getAssistantRuntime()
   restricted?.assertCurrent()
 
@@ -1481,6 +1521,8 @@ const tryHandleSkillRuntimeToolCommand = async (
         })
       : runtime!.callTool(buildSkillRuntimeRoute(req), command.toolName, command.args, {
           allowedToolNames,
+          generalTools: options?.general,
+          generalWorkspace: options?.generalWorkspace,
           ...(options?.signal ? { signal: options.signal } : {}),
           ...(options?.readExternalFile ? { readExternalFile: options.readExternalFile } : {}),
           ...(options?.canvasToolProvider ? { toolProvider: options.canvasToolProvider } : {})
@@ -3057,6 +3099,31 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     return parseTaggerProviderResponse(rawText)
   }
 
+  private assertGeneralChatProfile(
+    config: Config,
+    req: LLMChatReq,
+    id: string | undefined
+  ): string {
+    const profiles = getScopedApiProfiles(config, req.profileScope).filter(isRunnableProfile)
+    const profile = id
+      ? profiles.find((p) => p.id === id)
+      : getDefaultScopedApiProfile(profiles, req.profileScope)
+    // A stale selection must not fall through to the wider canvas /tool dispatcher.
+    if (config.use_remote_llm || !profile || !supportsGeneralChat(profile, req.profileId))
+      throw new Error('The selected profile is unavailable for local general chat.')
+    return profile.id
+  }
+
+  private bindGeneralChatProfile(req: LLMChatReq, preset: unknown): (() => void) | undefined {
+    if (preset !== 'general' || !isOrdinaryGeneralTurn(req)) return undefined
+    const requested = this.normalizeRequestedProfileId(req.profileId)
+    const selected = this.assertGeneralChatProfile(getConfig(), req, requested)
+    return () => {
+      if (this.assertGeneralChatProfile(getConfig(), req, requested) !== selected)
+        throw new Error('The selected profile changed; start a new request.')
+    }
+  }
+
   private subagentClientFactory(req: LLMChatReq): SubagentClientFactory | undefined {
     const config = structuredClone(getConfig())
     if (
@@ -3211,7 +3278,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     assertTeamRequestActive(req)
     // The turn's End checks, built from the request as it entered; requests without teamMember get none.
     const teamChecks = createMemberTeamChecks(req)
-    const { threadImageReview, threadImageHistory, ...chatRequest } = req
+    const { assistantPreset, threadImageReview, threadImageHistory, ...chatRequest } = req
     req = ensureCorrelationId(chatRequest)
     // A member-message delivery: MAIN records its start (or refuses it) before any other set-up.
     req = this.teamMessageQueue.admitDelivery(req, invocation)
@@ -3249,9 +3316,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
           goalProgressToken: undefined,
           systemPrompt: [req.systemPrompt, goalProgress.prompt].filter(Boolean).join('\n\n')
         }
-      const readExternalFile = getConfig().use_remote_llm
-        ? undefined
-        : createCanvasPathReadHandler(req, invocation)
       const parentRoute = buildSkillRuntimeRoute(req)
       // Sub-agent and memory-helper children run tools outside the step's charged admission: a goal
       // step (like goal progress) gets neither, so its tool-call budget has no way around it.
@@ -3261,6 +3325,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         goalProgress || goalStep ? undefined : this.memoryHelperClientFactory(req)
       const requestRoute = req.route ? Object.freeze({ ...req.route }) : undefined
       canvas = prepareCanvasAgentTools(req, invocation, {
+        general: this.bindGeneralChatProfile(req, assistantPreset),
         threadImageReview,
         threadImageHistory,
         createImageGenerator: () => this.createThreadImageGenerator(req),
@@ -3333,15 +3398,20 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             () =>
               getAssistantRuntime().callTool(parentRoute, name, args, {
                 allowedToolNames: [...SUBAGENT_READ_TOOLS],
+                generalTools: canvas?.general,
+                generalWorkspace: canvas?.generalWorkspace,
                 signal: child.signal,
                 runId: child.runId,
                 toolCallId: child.toolCallId,
-                readExternalFile
+                readExternalFile: canvas?.general ? undefined : readExternalFile
               }),
             assertDocument
           )
         }
       })
+      const readExternalFile: CanvasPathReadHandler | undefined = getConfig().use_remote_llm
+        ? undefined
+        : createCanvasPathReadHandler(req, invocation)
       const documentSignal = canvas.signal
       if (documentSignal) {
         const onDocumentAbort = () => abortContext.abort(documentSignal.reason)
@@ -3349,6 +3419,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         detachDocumentAbort = () => documentSignal.removeEventListener('abort', onDocumentAbort)
         if (documentSignal.aborted) onDocumentAbort()
       }
+      canvas = await bindGeneralWorkspaceForTurn(canvas, req, abortContext.signal)
       const skillContext = await canvas.prepareSkillContext?.(abortContext.signal)
       throwIfAborted(abortContext.signal)
       req = skillContext
@@ -3386,6 +3457,8 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       const result = await this.chatViaAPI(req, {
         ...options,
         readExternalFile,
+        general: canvas.general,
+        generalWorkspace: canvas.generalWorkspace,
         canvasToolAdmission: canvas.admission,
         canvasToolProvider: canvas.toolProvider,
         imageToolAttachments: canvas.imageAttachments,
@@ -3656,8 +3729,20 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         (profile) => profile.id === requestedProfileId
       )
     if (requestedProfile) assertProfileNotRetired(requestedProfile)
+    if (options?.general) {
+      if (options.generalWorkspace) {
+        if (!options.signal) throw new Error('General requires a live request.')
+        await options.generalWorkspace.assertCurrent(options.signal)
+        options.assertSkillContext?.()
+      }
+      this.assertGeneralChatProfile(getConfig(), req, requestedProfileId)
+    }
 
-    for (const extension of options?.goalProgress ? [] : mainHostExtensionApiV1.llmProxy) {
+    // General may use the chosen model transport, but no whole-request extension may
+    // take over its tool loop, approval checks or budget. Explicit skills are unchanged.
+    for (const extension of options?.goalProgress || options?.general
+      ? []
+      : mainHostExtensionApiV1.llmProxy) {
       const extensionResponse = await extension.handleChatRequest?.(req, {
         config,
         fetchImpl: this.getFetchImpl(),
@@ -3991,6 +4076,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
 
       const allowedToolNames = extractSkillRuntimeAllowedToolNames(req)
       const hasAllowedMcpTools =
+        !options?.general &&
         !options?.goalProgress &&
         Boolean(allowedToolNames?.some((toolName) => toolName.toLowerCase().startsWith('mcp.')))
       if (hasAllowedMcpTools) {
@@ -4005,6 +4091,11 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       }
       const runtime = options?.goalProgress ? undefined : getAssistantRuntime()
       const availableSkillTools = listRequestTools(runtime, allowedToolNames, options)
+      if (options?.general) {
+        const guidance = generalFamilyGuidance(generalProfileModel(effectiveProfile, req.profileId))
+        if (guidance)
+          req = { ...req, systemPrompt: [req.systemPrompt, guidance].filter(Boolean).join('\n\n') }
+      }
       return await this.#runToolLoop(req, options, cli, availableSkillTools, runtime)
     } finally {
       imagePreparation?.clear()
@@ -4049,6 +4140,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       req.skillRuntime?.execution?.outputMode !== 'structured'
     // Latched once at 75 % of the tool-call cap: one note in the system prompt, never repeated.
     let softBudgetNoted = false
+    const generalUsage = options?.general ? generalUsageInstructions(availableSkillTools) : ''
     const toolAwareSystemPrompt = (): string | undefined => {
       if (failedEditExplanation)
         return [
@@ -4060,11 +4152,13 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       const toolInstructionBlock = nativeToolsEnabled
         ? 'Use the provided native functions when needed. Do not print tool invocation JSON as an answer. Wait for actual tool results before claiming a file was read or an operation succeeded. Local file permissions remain enforced by the application.'
         : buildSkillRuntimeToolInstructions(availableSkillTools, {
+            workspaceOnly: options?.general,
             outputMode: req.skillRuntime?.execution?.outputMode
           })
       return (
         [
           req.systemPrompt?.trim() || '',
+          generalUsage,
           toolInstructionBlock,
           softBudgetNoted ? AGENT_TOOL_BUDGET_SOFT_NOTE : ''
         ]
@@ -4142,6 +4236,10 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         // member's team has ended; a step already sent is never recalled.
         teamEndCheck()
         restricted?.assertCurrent()
+        if (options?.generalWorkspace) {
+          if (!options.signal) throw new Error('General requires a live request.')
+          await options.generalWorkspace.assertCurrent(options.signal)
+        }
         options?.assertSkillContext?.()
         if (modelStepCount >= MAX_AGENT_MODEL_STEPS) {
           limitReached = 'model_steps'
@@ -4149,7 +4247,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         }
         if (budgetLandingAllowed && step >= AGENT_TOOL_CALL_SOFT_BUDGET) softBudgetNoted = true
         const stepStream =
-          availableSkillTools.length > 0 && !failedEditExplanation
+          (availableSkillTools.length > 0 || options?.general) && !failedEditExplanation
             ? createSkillToolStream(
                 ordinaryDesktopRead && options?.onDelta
                   ? (event) => {
@@ -4166,17 +4264,23 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             correlationId: req.correlationId,
             // A message delivery is admitted once: after any provider attempt
             // fails its result may be unknown, even before output is visible.
-            ...(failedEditExplanation || req.teamMessageHop || req.threadEventOrigin
+            ...(failedEditExplanation ||
+            req.teamMessageHop ||
+            req.threadEventOrigin ||
+            options?.general
               ? { retryCapacity: false }
               : !req.videoGenerationOptions && this.retryModelCapacity
                 ? { retryCapacity: true }
                 : {}),
-            ...(failedEditExplanation || options?.goalProgress || restricted
+            ...(failedEditExplanation || options?.goalProgress || restricted || options?.general
               ? { disableProviderTools: true }
               : {}),
             // The admitted ordinary image tool owns generation and its approval. Event text is
             // untrusted data: never an inferred image request.
-            ...(failedEditExplanation || options?.imageToolAttachments || req.threadEventOrigin
+            ...(failedEditExplanation ||
+            options?.imageToolAttachments ||
+            req.threadEventOrigin ||
+            options?.general
               ? { disableAutomaticImageGeneration: true }
               : {}),
             ...(nativeToolsEnabled
@@ -4295,15 +4399,32 @@ export class LLMProxySvcImpl implements LLMProxySvc {
           ['length', 'cancelled', 'error'].includes(chatResult.finishReason || '')
         )
           throw new Error('Incomplete native tool calls are not executable.')
+        if (
+          options?.general &&
+          ['length', 'cancelled', 'error'].includes(chatResult.finishReason || '') &&
+          (chatResult.toolCalls?.length || classifySkillToolPrefix(content) !== 'text')
+        )
+          throw new Error('Incomplete general tool calls are not executable.')
         const nativeBatch =
           nativeToolsEnabled && chatResult.toolCalls?.length
             ? prepareNativeToolBatch(chatResult.toolCalls, availableSkillTools)
             : []
+        if (options?.general && !nativeToolsEnabled && chatResult.toolCalls?.length)
+          throw new Error('Native tools are not available for this request.')
         const parsedTool = nativeBatch.length
           ? { kind: 'text' as const }
           : availableSkillTools.length > 0
             ? parseSkillToolInvocation(content, availableSkillToolNames)
             : { kind: 'text' as const }
+        // The legacy parser permits unknown framed calls as ordinary display text. Do
+        // not report an unoffered general action as a successful answer or reroute it.
+        if (
+          options?.general &&
+          !nativeBatch.length &&
+          parsedTool.kind === 'text' &&
+          classifySkillToolPrefix(content) === 'tool'
+        )
+          throw new Error('The requested tool is not available for this request.')
         if (parsedTool.kind === 'invalid') {
           stepStream?.finish(true)
           throwIfAborted(options?.signal)
@@ -4397,6 +4518,8 @@ export class LLMProxySvcImpl implements LLMProxySvc {
               : undefined
           const toolOptions = {
             allowedToolNames,
+            generalTools: options?.general,
+            generalWorkspace: options?.generalWorkspace,
             signal: options?.signal,
             runId,
             toolCallId,
@@ -4628,6 +4751,10 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         } catch {
           throw limitError
         }
+        if (options?.generalWorkspace) {
+          if (!options.signal) throw new Error('General requires a live request.')
+          await options.generalWorkspace.assertCurrent(options.signal)
+        }
         options?.assertSkillContext?.()
         throwIfAborted(options?.signal)
         // Exactly one more model call: no tools, no provider tools, no media, no structured output.
@@ -4637,7 +4764,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
           landed = normalizeLLMChatResult(
             await cli.chat({
               correlationId: req.correlationId,
-              ...(req.teamMessageHop || req.threadEventOrigin
+              ...(req.teamMessageHop || req.threadEventOrigin || options?.general
                 ? { retryCapacity: false }
                 : !req.videoGenerationOptions && this.retryModelCapacity
                   ? { retryCapacity: true }
@@ -4805,7 +4932,13 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     assertTeamRequestActive(req)
     // The turn's End checks, built from the request as it entered; requests without teamMember get none.
     const teamChecks = createMemberTeamChecks(req)
-    const { threadImageReview, threadImageHistory, expectedStreamDestination, ...chatRequest } = req
+    const {
+      assistantPreset,
+      threadImageReview,
+      threadImageHistory,
+      expectedStreamDestination,
+      ...chatRequest
+    } = req
     req = ensureCorrelationId(chatRequest)
     // A member-message delivery: MAIN records its start (or refuses it) before any other set-up.
     req = this.teamMessageQueue.admitDelivery(req, invocation)
@@ -5577,8 +5710,12 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       // Renderer preflight and persisted continuation ownership use its config snapshot.
       // Compare it to the snapshot actually used for this dispatch. Neither the IPC
       // digest nor the account credential belongs in the forwarded request body.
+      // A renderer may have sent a local ordinary turn just before transport settings changed.
+      // Never hand that marked request to remote (including the streaming shortcut).
       const streamConfig = getConfig()
+      const general = this.bindGeneralChatProfile(req, assistantPreset)
       if (streamConfig.use_remote_llm) {
+        if (general) throw new Error('The selected profile is unavailable for local general chat.')
         if (threadImageReview !== undefined)
           throw new Error('远程会话不能读取本地历史图片；请把图片作为本轮附件。')
         await remoteStream(streamConfig.remote_llm_server_config)
@@ -5589,14 +5726,14 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       // Keep local workspace tools out of the remote transport. The remote
       // server has its own policy and must not receive this renderer-scoped
       // binding or its local workspace instructions.
-      const readExternalFile = createCanvasPathReadHandler(req, invocation)
       const parentRoute = buildSkillRuntimeRoute(req)
       const createSubagentClient =
         localGoalProgress || localGoalStep ? undefined : this.subagentClientFactory(req)
       const createMemoryClient =
         localGoalProgress || localGoalStep ? undefined : this.memoryHelperClientFactory(req)
       const requestRoute = req.route ? Object.freeze({ ...req.route }) : undefined
-      const canvas = (localCanvas = prepareCanvasAgentTools(req, invocation, {
+      let canvas = (localCanvas = prepareCanvasAgentTools(req, invocation, {
+        general,
         threadImageReview,
         threadImageHistory,
         createImageGenerator: () => this.createThreadImageGenerator(req),
@@ -5669,15 +5806,20 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             () =>
               getAssistantRuntime().callTool(parentRoute, name, args, {
                 allowedToolNames: [...SUBAGENT_READ_TOOLS],
+                generalTools: canvas?.general,
+                generalWorkspace: canvas?.generalWorkspace,
                 signal: child.signal,
                 runId: child.runId,
                 toolCallId: child.toolCallId,
-                readExternalFile
+                readExternalFile: canvas?.general ? undefined : readExternalFile
               }),
             assertDocument
           )
         }
       }))
+      const readExternalFile: CanvasPathReadHandler | undefined = getConfig().use_remote_llm
+        ? undefined
+        : createCanvasPathReadHandler(req, invocation)
       const documentSignal = canvas.signal
       if (documentSignal) {
         const onDocumentAbort = () => abortContext.abort(documentSignal.reason)
@@ -5685,6 +5827,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         detachDocumentAbort = () => documentSignal.removeEventListener('abort', onDocumentAbort)
         if (documentSignal.aborted) onDocumentAbort()
       }
+      canvas = await bindGeneralWorkspaceForTurn(canvas, req, abortContext.signal)
       const skillContext = await canvas.prepareSkillContext?.(abortContext.signal)
       throwIfAborted(abortContext.signal)
       req = skillContext
@@ -5700,6 +5843,8 @@ export class LLMProxySvcImpl implements LLMProxySvc {
           }
         : canvas.request
       const result = await this.chatViaAPI(req, {
+        general: canvas.general,
+        generalWorkspace: canvas.generalWorkspace,
         canvasToolAdmission: canvas.admission,
         canvasToolProvider: canvas.toolProvider,
         imageToolAttachments: canvas.imageAttachments,

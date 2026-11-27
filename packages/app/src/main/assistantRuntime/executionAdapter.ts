@@ -1,9 +1,18 @@
 import { invokeManagedRealChat, isManagedRealChatService } from '../api/svcLLMProxyImpl'
 import { withCooperativeOperation } from './cooperativeOperation'
-import { invokePreparedManagedTextFirstRun, type PreparedManagedTextFirstRun } from '../llmProxy/managedTextFirstRun'
-import { assertManagedTextFirstRunGuard, type ManagedTextFirstRunRuntimeContext } from './managedTextFirstRunRuntime'
+import {
+  invokePreparedManagedTextFirstRun,
+  type PreparedManagedTextFirstRun
+} from '../llmProxy/managedTextFirstRun'
+import {
+  assertManagedTextFirstRunGuard,
+  type ManagedTextFirstRunRuntimeContext
+} from './managedTextFirstRunRuntime'
 import { createProviderRawWorkRetainer } from './providerRawWorkRetention'
-import { ManagedRuntimeRecording, type ManagedRuntimeExecution } from '../magicAgentPlatform2/agents/managedRuntimeRecording'
+import {
+  ManagedRuntimeRecording,
+  type ManagedRuntimeExecution
+} from '../magicAgentPlatform2/agents/managedRuntimeRecording'
 import { captureManagedData } from '../magicAgentPlatform2/agents/managedRuntimeSnapshot'
 import { AssistantToolResultError, settleFileEditFailureFeedback } from './toolFailure'
 import { ASSISTANT_TOOL_OUTCOME_UNKNOWN, resolveAssistantToolReplayRunId } from './toolRecovery'
@@ -102,6 +111,8 @@ export type AssistantExecutionRequest = {
   workspaceMetaFile?: string
   workspaceRootDir?: string
   readExternalFile?: AssistantToolCallContext['readExternalFile']
+  exactFileWriteApproval?: true
+  autoApproveWorkspaceFileWrites?: true
   toolProvider?: AssistantInboundMessage['toolProvider']
   resumeRun?: (
     route: AssistantRoute,
@@ -434,19 +445,42 @@ export class AssistantExecutionAdapter {
   readonly #managedTextFirstRun: boolean
 
   #assertManaged(managed?: ManagedRuntimeExecution): void {
-    if (this.#managedTextFirstRun) throw Error('Managed text first run requires its prepared executor; ordinary dispatch is unavailable.')
+    if (this.#managedTextFirstRun)
+      throw Error(
+        'Managed text first run requires its prepared executor; ordinary dispatch is unavailable.'
+      )
     if (!managed && !this.#managedRecording) return
-    if (!managed || managed.coordinator !== this.#managedRecording || managed.runtime !== this.#managedRuntime)
+    if (
+      !managed ||
+      managed.coordinator !== this.#managedRecording ||
+      managed.runtime !== this.#managedRuntime
+    )
       throw new Error('Managed adapter requires its exact private runtime lease.')
     managed.coordinator.assertBound(managed.runtime, managed.lease)
   }
 
   constructor(deps: AssistantExecutionAdapterDeps) {
-    if (isManagedRealChatService(deps.chatService) && !deps.managedRecording && !deps.managedTextFirstRun) throw Error('Managed real-chat adapter requires concrete recording.')
-    if (deps.managedTextFirstRun && (!isManagedRealChatService(deps.chatService) || deps.managedRecording || deps.toolRegistry || deps.onAgentAction)) throw Error('Managed text first-run adapter requires its exact bounded service, no tools or callbacks.')
+    if (
+      isManagedRealChatService(deps.chatService) &&
+      !deps.managedRecording &&
+      !deps.managedTextFirstRun
+    )
+      throw Error('Managed real-chat adapter requires concrete recording.')
+    if (
+      deps.managedTextFirstRun &&
+      (!isManagedRealChatService(deps.chatService) ||
+        deps.managedRecording ||
+        deps.toolRegistry ||
+        deps.onAgentAction)
+    )
+      throw Error(
+        'Managed text first-run adapter requires its exact bounded service, no tools or callbacks.'
+      )
     this.#managedTextFirstRun = deps.managedTextFirstRun === true
     this.chatService = deps.chatService
-    this.toolRegistry = this.#managedTextFirstRun ? AssistantToolRegistry.createManagedTextFirstRunRegistry() : deps.toolRegistry || new AssistantToolRegistry()
+    this.toolRegistry = this.#managedTextFirstRun
+      ? AssistantToolRegistry.createManagedTextFirstRunRegistry()
+      : deps.toolRegistry || new AssistantToolRegistry()
     this.onAgentAction = deps.onAgentAction || (() => undefined)
     this.#managedRecording = deps.managedRecording
     this.#managedRuntime = deps.managedRuntime
@@ -461,14 +495,22 @@ export class AssistantExecutionAdapter {
     signal: AbortSignal
   ): Promise<LLMChatResp> {
     if (!this.#managedTextFirstRun) throw Error('Adapter is not a prepared managed text executor.')
-    const check = () => { assertManagedTextFirstRunGuard(context.assertDispatchCurrent); signal.throwIfAborted() }
+    const check = () => {
+      assertManagedTextFirstRunGuard(context.assertDispatchCurrent)
+      signal.throwIfAborted()
+    }
     check()
-    return withCooperativeOperation(parent, 'llm-inference', signal, async children => {
+    return withCooperativeOperation(parent, 'llm-inference', signal, async (children) => {
       check()
-      return invokePreparedManagedTextFirstRun(this.chatService, model.plan, { signal, runId: context.runId }, {
-        assertCurrent: check,
-        retainRawWork: createProviderRawWorkRetainer(children, signal, check)
-      })
+      return invokePreparedManagedTextFirstRun(
+        this.chatService,
+        model.plan,
+        { signal, runId: context.runId },
+        {
+          assertCurrent: check,
+          retainRawWork: createProviderRawWorkRetainer(children, signal, check)
+        }
+      )
     })
   }
 
@@ -476,7 +518,8 @@ export class AssistantExecutionAdapter {
     allowedToolNames?: string[] | null,
     toolProvider?: AssistantInboundMessage['toolProvider']
   ) {
-    if (this.#managedTextFirstRun) throw Error('Managed text first run does not expose an ordinary tool catalog.')
+    if (this.#managedTextFirstRun)
+      throw Error('Managed text first run does not expose an ordinary tool catalog.')
     syncAssistantToolsWithAgentKernel(this.toolRegistry)
     const seen = new Set<string>()
     const tools = [...this.toolRegistry.listTools(), ...(toolProvider?.listTools() || [])].filter(
@@ -572,14 +615,25 @@ export class AssistantExecutionAdapter {
         assertAssistantToolAllowed(requestedAction.payload.toolName, allowedToolNames)
         if (previousResult.payload.error?.code === ASSISTANT_TOOL_OUTCOME_UNKNOWN) {
           throw Object.assign(
-            new Error('The interrupted tool outcome is unknown; review its effects before retrying.'),
+            new Error(
+              'The interrupted tool outcome is unknown; review its effects before retrying.'
+            ),
             { code: 'TOOL_REPLAY_REQUIRES_REVIEW' }
           )
         }
         if (!previousResult.payload.ok) {
-          const failure = { message: previousResult.payload.error?.message || 'The previous tool execution failed.', code: 'TOOL_EXECUTION_ALREADY_SETTLED' }
-          if (previousResult.payload.content !== undefined || previousResult.payload.metadata !== undefined)
-            throw new AssistantToolResultError(failure, { content: previousResult.payload.content ?? '', metadata: previousResult.payload.metadata })
+          const failure = {
+            message: previousResult.payload.error?.message || 'The previous tool execution failed.',
+            code: 'TOOL_EXECUTION_ALREADY_SETTLED'
+          }
+          if (
+            previousResult.payload.content !== undefined ||
+            previousResult.payload.metadata !== undefined
+          )
+            throw new AssistantToolResultError(failure, {
+              content: previousResult.payload.content ?? '',
+              metadata: previousResult.payload.metadata
+            })
           throw Object.assign(new Error(failure.message), { code: failure.code })
         }
         return previousResult
@@ -610,12 +664,15 @@ export class AssistantExecutionAdapter {
     managed?: ManagedRuntimeExecution
   ): Promise<{ action: ToolResultAction; result: AssistantToolCallResult }> {
     this.#assertManaged(managed)
-    if (managed) { action = captureManagedData(action); descriptor = captureManagedData(descriptor) }
+    if (managed) {
+      action = captureManagedData(action)
+      descriptor = captureManagedData(descriptor)
+    }
     return withCooperativeOperation(
       request.cooperativeExecution,
       'tool-invocation',
       request.signal,
-      async children => {
+      async (children) => {
         // Omit is compile-time only: a full execution request may carry req and
         // its parent gate at runtime. Do not retain it in the tool-only context.
         const context: AssistantToolExecutionContext & { req?: unknown } = {
@@ -624,7 +681,11 @@ export class AssistantExecutionAdapter {
         }
         delete context.req
         return this.executeAdmittedToolInvokeAction(
-          action, descriptor, Object.freeze(context), allowedToolNames, managed
+          action,
+          descriptor,
+          Object.freeze(context),
+          allowedToolNames,
+          managed
         )
       }
     )
@@ -664,13 +725,21 @@ export class AssistantExecutionAdapter {
         inFlightToolIdentities.delete(request.sessionStore)
       }
     }
-    const retainInvocation: RetainToolInvocation = startOwner => {
+    const retainInvocation: RetainToolInvocation = (startOwner) => {
       // Publish the retained owner before a provider/gate can synchronously abort
       // or re-enter. Its completion is separate from caller/journal completion.
       invocationOwners++
-      const settled = (): void => { invocationOwners--; releaseIfDrained() }
+      const settled = (): void => {
+        invocationOwners--
+        releaseIfDrained()
+      }
       let owner: Promise<void>
-      try { owner = startOwner() } catch (error) { settled(); throw error }
+      try {
+        owner = startOwner()
+      } catch (error) {
+        settled()
+        throw error
+      }
       void owner.then(settled, settled)
     }
     try {
@@ -700,16 +769,16 @@ export class AssistantExecutionAdapter {
     // observer, provider catalog or any dispatch. Managed replay never short-cuts
     // this through bounded session history.
     const managedTool = managed?.coordinator.prepareTool(managed.runtime, managed.lease, {
-      invocationId: action.payload.invocationId, runtimeRunId: descriptor.runId,
-      toolName: action.payload.toolName, args: action.payload.args, route: request.route,
+      invocationId: action.payload.invocationId,
+      runtimeRunId: descriptor.runId,
+      toolName: action.payload.toolName,
+      args: action.payload.args,
+      route: request.route,
       ...(descriptor.toolCallId === undefined ? {} : { toolCallId: descriptor.toolCallId })
     })
-    const settledAction = managed ? undefined : await this.readSettledToolAction(
-      request,
-      action,
-      descriptor,
-      allowedToolNames
-    )
+    const settledAction = managed
+      ? undefined
+      : await this.readSettledToolAction(request, action, descriptor, allowedToolNames)
     if (settledAction) {
       return {
         action: settledAction,
@@ -722,18 +791,36 @@ export class AssistantExecutionAdapter {
     const toolName = action.payload.toolName
     const args = action.payload.args
     // Keep ordinary observer ordering and its dispatch-start timestamp unchanged.
-    if (!managed) { await this.recordToolAction(request, action); await this.onAgentAction(action) }
+    if (!managed) {
+      await this.recordToolAction(request, action)
+      await this.onAgentAction(action)
+    }
     const startedAt = Date.now()
-    const invocation: ToolInvocationState = { started: false, settled: false, outcomeUnknown: false }
+    const invocation: ToolInvocationState = {
+      started: false,
+      settled: false,
+      outcomeUnknown: false
+    }
     let executionCompleted = false
     let outcomeAttempted = false
     let builtInFileEdit = false
-    const publishManagedOutcome = (receipt: Parameters<ManagedRuntimeRecording['completeTool']>[3]): 'reported-result' | 'unknown' => {
+    const publishManagedOutcome = (
+      receipt: Parameters<ManagedRuntimeRecording['completeTool']>[3]
+    ): 'reported-result' | 'unknown' => {
       outcomeAttempted = true
-      return managed!.coordinator.completeTool(managed!.runtime, managed!.lease, managedTool!, receipt)
+      return managed!.coordinator.completeTool(
+        managed!.runtime,
+        managed!.lease,
+        managedTool!,
+        receipt
+      )
     }
     try {
-      if (managed) { await this.recordToolAction(request, action); await this.onAgentAction(action); this.#assertManaged(managed) }
+      if (managed) {
+        await this.recordToolAction(request, action)
+        await this.onAgentAction(action)
+        this.#assertManaged(managed)
+      }
       assertAssistantToolAllowed(toolName, allowedToolNames)
       request.signal?.throwIfAborted()
       const provider = request.toolProvider
@@ -760,7 +847,8 @@ export class AssistantExecutionAdapter {
           async () => {
             try {
               request.signal?.throwIfAborted()
-              if (managed) managed.coordinator.startTool(managed.runtime, managed.lease, managedTool!)
+              if (managed)
+                managed.coordinator.startTool(managed.runtime, managed.lease, managedTool!)
               invocation.started = true
               const value = await (usesProvider
                 ? provider!.callTool(toolName, args, {
@@ -787,6 +875,8 @@ export class AssistantExecutionAdapter {
                       workspaceMetaFile: request.workspaceMetaFile,
                       workspaceRootDir: request.workspaceRootDir,
                       readExternalFile: request.readExternalFile,
+                      exactFileWriteApproval: request.exactFileWriteApproval,
+                      autoApproveWorkspaceFileWrites: request.autoApproveWorkspaceFileWrites,
                       resumeRun: request.resumeRun,
                       resumeWorkflow: request.resumeWorkflow,
                       startTaskGroup: request.startTaskGroup,
@@ -812,8 +902,14 @@ export class AssistantExecutionAdapter {
       })
       const rawResult = await withToolAbort(invocationResult, request.signal, invocation)
       const result = managed ? captureManagedData(rawResult) : rawResult
-      if (managed && publishManagedOutcome({ started: invocation.started, failed: false, value: result }) === 'unknown')
-        throw Object.assign(new Error('Managed tool execution outcome unknown; review required.'), { code: ASSISTANT_TOOL_OUTCOME_UNKNOWN })
+      if (
+        managed &&
+        publishManagedOutcome({ started: invocation.started, failed: false, value: result }) ===
+          'unknown'
+      )
+        throw Object.assign(new Error('Managed tool execution outcome unknown; review required.'), {
+          code: ASSISTANT_TOOL_OUTCOME_UNKNOWN
+        })
       const finishedAt = Date.now()
       const resultAction = createToolResultAction({
         actionId: `${action.actionId}:result`,
@@ -841,7 +937,11 @@ export class AssistantExecutionAdapter {
       if (executionCompleted || outcomeAttempted) throw error
       const failureResult = error instanceof AssistantToolResultError ? error.toolResult : undefined
       const managedOutcome = managed
-        ? publishManagedOutcome({ started: invocation.started, failed: true, error: toSafeError(error) })
+        ? publishManagedOutcome({
+            started: invocation.started,
+            failed: true,
+            error: toSafeError(error)
+          })
         : undefined
       const finishedAt = Date.now()
       const resultAction = createToolResultAction({
@@ -852,12 +952,15 @@ export class AssistantExecutionAdapter {
           ...(action.payload.toolCallId ? { toolCallId: action.payload.toolCallId } : {}),
           toolName,
           ok: false,
-          ...(failureResult ? { content: failureResult.content, metadata: toJsonMetadata(failureResult.metadata) } : {}),
+          ...(failureResult
+            ? { content: failureResult.content, metadata: toJsonMetadata(failureResult.metadata) }
+            : {}),
           // The durable managed classification must also block journal-based
           // recovery. Ordinary callers keep their exact cancellation semantics.
-          error: invocation.outcomeUnknown || managedOutcome === 'unknown'
-            ? { ...toSafeError(error), code: ASSISTANT_TOOL_OUTCOME_UNKNOWN }
-            : toSafeError(error),
+          error:
+            invocation.outcomeUnknown || managedOutcome === 'unknown'
+              ? { ...toSafeError(error), code: ASSISTANT_TOOL_OUTCOME_UNKNOWN }
+              : toSafeError(error),
           startedAt,
           finishedAt,
           durationMs: Math.max(0, finishedAt - startedAt)
@@ -866,9 +969,19 @@ export class AssistantExecutionAdapter {
       try {
         await this.recordToolAction(request, resultAction)
         await this.onAgentAction(resultAction)
-        if (builtInFileEdit && invocation.settled && !invocation.outcomeUnknown && !request.signal?.aborted &&
-            typeof request.sessionStore?.appendEvents === 'function' && action.payload.toolCallId)
-          settleFileEditFailureFeedback(error, { routeKey: getAssistantSessionKey(request.route), runId: descriptor.runId, toolCallId: action.payload.toolCallId })
+        if (
+          builtInFileEdit &&
+          invocation.settled &&
+          !invocation.outcomeUnknown &&
+          !request.signal?.aborted &&
+          typeof request.sessionStore?.appendEvents === 'function' &&
+          action.payload.toolCallId
+        )
+          settleFileEditFailureFeedback(error, {
+            routeKey: getAssistantSessionKey(request.route),
+            runId: descriptor.runId,
+            toolCallId: action.payload.toolCallId
+          })
       } catch {
         // Preserve the original execution or authorization failure.
       }
@@ -911,7 +1024,10 @@ export class AssistantExecutionAdapter {
     )
     return execution.result
   }
-  async run(request: AssistantExecutionRequest, managed?: ManagedRuntimeExecution): Promise<AssistantExecutionResult> {
+  async run(
+    request: AssistantExecutionRequest,
+    managed?: ManagedRuntimeExecution
+  ): Promise<AssistantExecutionResult> {
     this.#assertManaged(managed)
     const executionRunId = request.req.resumeFromRunId
       ? await resolveAssistantToolReplayRunId(request.req.resumeFromRunId, request.route, (id) =>
@@ -1092,7 +1208,7 @@ export class AssistantExecutionAdapter {
       request.cooperativeExecution,
       'llm-inference',
       request.signal,
-      async children => {
+      async (children) => {
         this.#assertManaged(managed)
         // One immutable gate binding per chat invocation. A captured executeTool
         // must never recover the live turn/root through either request path.
@@ -1123,16 +1239,22 @@ export class AssistantExecutionAdapter {
             // This callback belongs to this exact chat, so its local signal may
             // narrow but must not replace the chat's cancellation after dispatch.
             // Standalone callTool keeps its existing explicit override semantics.
-            const signal = childRequest.signal && invocation.signal &&
-              childRequest.signal !== invocation.signal
-              ? AbortSignal.any([childRequest.signal, invocation.signal])
-              : invocation.signal ?? childRequest.signal
-            return this.callTool(invocation.toolName, invocation.args, childRequest, {
-              allowedToolNames: effectiveAllowedToolNames,
-              signal,
-              runId: invocation.runId,
-              toolCallId: invocation.toolCallId
-            }, managed)
+            const signal =
+              childRequest.signal && invocation.signal && childRequest.signal !== invocation.signal
+                ? AbortSignal.any([childRequest.signal, invocation.signal])
+                : (invocation.signal ?? childRequest.signal)
+            return this.callTool(
+              invocation.toolName,
+              invocation.args,
+              childRequest,
+              {
+                allowedToolNames: effectiveAllowedToolNames,
+                signal,
+                runId: invocation.runId,
+                toolCallId: invocation.toolCallId
+              },
+              managed
+            )
           }
         }
         // Catalog callbacks may revoke the owner/epoch. Check again immediately
@@ -1140,19 +1262,28 @@ export class AssistantExecutionAdapter {
         this.#assertManaged(managed)
         if (managedRealChat) {
           if (!managed) throw Error('Managed real-chat requires exact executor binding.')
-          return invokeManagedRealChat(this.chatService, {
-            messages: request.messages,
-            route: request.route,
-            skillRuntime: { bindings: skillRuntime.bindings },
-            ...(request.profileId ? { profileId: request.profileId } : {}),
-            ...(request.maxOutputTokens === undefined ? {} : { maxOutputTokens: request.maxOutputTokens }),
-            ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
-            ...(systemPrompt ? { systemPrompt } : {})
-          }, chatOptions, {
-            config: request.config,
-            assertCurrent: () => this.#assertManaged(managed),
-            retainRawWork: createProviderRawWorkRetainer(children, request.signal, () => this.#assertManaged(managed))
-          })
+          return invokeManagedRealChat(
+            this.chatService,
+            {
+              messages: request.messages,
+              route: request.route,
+              skillRuntime: { bindings: skillRuntime.bindings },
+              ...(request.profileId ? { profileId: request.profileId } : {}),
+              ...(request.maxOutputTokens === undefined
+                ? {}
+                : { maxOutputTokens: request.maxOutputTokens }),
+              ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
+              ...(systemPrompt ? { systemPrompt } : {})
+            },
+            chatOptions,
+            {
+              config: request.config,
+              assertCurrent: () => this.#assertManaged(managed),
+              retainRawWork: createProviderRawWorkRetainer(children, request.signal, () =>
+                this.#assertManaged(managed)
+              )
+            }
+          )
         }
         return this.chatService.chat(
           {

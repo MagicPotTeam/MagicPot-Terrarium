@@ -2,6 +2,8 @@
 
 ## Scope
 
+For the ordinary local chat preset and its capability differences from KT, see [Default general assistant](default-general-assistant.md).
+
 MagicAgent tools are callable capabilities used by the assistant runtime, skills, MCP bridges, and debugging flows. They are implemented in the main process and described through shared JSON-schema-like contracts so tool catalogs can be rendered in UI, synchronized into the `AgentKernel`, and exposed through the MagicPot MCP platform.
 
 ## Tool layers
