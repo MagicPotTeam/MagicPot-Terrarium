@@ -3,6 +3,7 @@ import {
   type TeamMessageIntent,
   type TeamMessageSource
 } from './agentTeamMessageTools'
+import { createAgentTeamStatusTools, type TeamStatusReader } from './agentTeamStatusTools'
 import {
   createAgentThreadMemoryFiles,
   type MemoryHelperClientFactory
@@ -41,6 +42,7 @@ import {
   SUBAGENT_READ_TOOLS,
   type SubagentClientFactory
 } from './agentThreadSubagents'
+import { SUBAGENT_WORKER_WRITE_TOOLS } from './agentThreadSubagentCatalog'
 import { createAgentThreadJobTools } from './agentThreadJobTools'
 import { createAgentThreadMcpConnectionTools } from './agentThreadMcpConnections'
 import { createAgentThreadMcpTools } from './agentThreadMcpTools'
@@ -160,6 +162,7 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
         signal?: AbortSignal
       ): Promise<{ requestId: string }>
     }
+    teamStatus?: TeamStatusReader
     createMemoryClient?: MemoryHelperClientFactory
     commitMemoryFile?: (
       provider: AssistantRunToolProvider,
@@ -171,6 +174,14 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
       name: string,
       args: Record<string, unknown>,
       context: Parameters<Parameters<typeof createAgentThreadSubagents>[0]['callReadTool']>[2],
+      assertDocument?: () => void
+    ) => Promise<{ content: string }>
+    callSubagentWriteTool?: (
+      name: string,
+      args: Record<string, unknown>,
+      context: Parameters<
+        NonNullable<Parameters<typeof createAgentThreadSubagents>[0]['callWriteTool']>
+      >[2],
       assertDocument?: () => void
     ) => Promise<{ content: string }>
     /** Team member requests only: throws once the member's team has ended. Helpers call it only before a
@@ -193,6 +204,7 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
   imageAttachments?: () => import('@shared/llm').ChatAttachment[]
   reviewImage?: ReturnType<typeof createThreadImageReviewLoader>
   readAdmission?: CanvasReadAdmission
+  workerWriteAdmission?: CanvasReadAdmission
   prepareSkillContext?: (signal?: AbortSignal) => Promise<string>
   assertSkillContext?: () => void
   assertDocument?: () => void
@@ -408,7 +420,7 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
         : undefined
     const imageNames = new Set(imageTools?.listTools().map((tool) => tool.name) || [])
     htmlApps =
-      interactions && !general && options.htmlAppsEnabled?.()
+      interactions && options.htmlAppsEnabled?.()
         ? createThreadHtmlProvider({
             request,
             invocation,
@@ -460,18 +472,17 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
         })
       : undefined
     const memoryNames = new Set(memoryTools?.listTools().map((tool) => tool.name) ?? [])
-    const scratchpadTools =
-      interactions && !general
-        ? createAgentThreadScratchpadTools({
-            scope: skillScope,
-            invocation,
-            lease: interactions,
-            assertInvocation
-          })
-        : undefined
+    const scratchpadTools = interactions
+      ? createAgentThreadScratchpadTools({
+          scope: skillScope,
+          invocation,
+          lease: interactions,
+          assertInvocation,
+          autoApprove: Boolean(general)
+        })
+      : undefined
     const scratchpadNames = new Set(scratchpadTools?.listTools().map((tool) => tool.name) ?? [])
     const memoryFiles =
-      !general &&
       !options.goalProgress &&
       interactions &&
       options.createMemoryClient &&
@@ -499,7 +510,8 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
                   assertActive()
                   input.assertLive()
                 },
-                approve: (payload, signal) => approveMemoryFileWrite(route, payload, signal),
+                approve: (payload, signal) =>
+                  approveMemoryFileWrite(route, payload, signal, { autoApprove: Boolean(general) }),
                 durable: options.commitMemoryFile!
               })
             }
@@ -522,6 +534,18 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
             enqueue: (intent, signal) => options.teamMessages!.enqueue(intent, interactions, signal)
           })
         : undefined
+    const teamStatusTools =
+      interactions && !options.goalProgress && options.teamStatus
+        ? createAgentTeamStatusTools({
+            route,
+            conversationId: request.conversationId!,
+            teamMember: request.teamMember,
+            lease: interactions,
+            assertInvocation,
+            reader: options.teamStatus
+          })
+        : undefined
+    const teamStatusNames = new Set(teamStatusTools?.listTools().map((tool) => tool.name) ?? [])
     const teamMessageNames = new Set(teamMessages?.listTools().map((tool) => tool.name) ?? [])
     const memoryFileNames = new Set(memoryFiles?.listTools().map((tool) => tool.name) ?? [])
     const helpers = createAgentThreadToolProvider({
@@ -544,6 +568,22 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
         return general ? visible.map(describeGeneralTool) : visible
       }
     })
+    const listSubagentReadTools = () => {
+      const reads =
+        options.listTools?.(
+          SUBAGENT_READ_TOOLS.filter((name) => !general || boundNames.has(name))
+        ) || []
+      return general ? reads.map(describeGeneralTool) : reads
+    }
+    const listSubagentWriteTools = options.callSubagentWriteTool
+      ? () => {
+          const writes =
+            options.listTools?.(
+              SUBAGENT_WORKER_WRITE_TOOLS.filter((name) => !general || boundNames.has(name))
+            ) || []
+          return general ? writes.map(describeGeneralTool) : writes
+        }
+      : undefined
     if (
       !options.goalProgress &&
       interactions &&
@@ -558,8 +598,10 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
         signal: interactions.signal,
         createClient: options.createSubagentClient,
         assertTeamActive: options.assertBackgroundTeamActive ?? options.assertTeamActive,
-        listReadTools: () => options.listTools?.([...SUBAGENT_READ_TOOLS]) || [],
-        callReadTool: options.callSubagentReadTool
+        listReadTools: listSubagentReadTools,
+        ...(listSubagentWriteTools ? { listWriteTools: listSubagentWriteTools } : {}),
+        callReadTool: options.callSubagentReadTool,
+        ...(options.callSubagentWriteTool ? { callWriteTool: options.callSubagentWriteTool } : {})
       })
     }
     subagents =
@@ -574,24 +616,21 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
             assertInvocation,
             createClient: options.createSubagentClient,
             assertTeamActive: options.assertTeamActive,
-            foregroundOnly: Boolean(general),
             assertBeforeModelStep: general ? checkGeneralWorkspace : undefined,
-            startBackground: general ? undefined : jobs?.start,
-            listReadTools: () => {
-              const reads =
-                options.listTools?.(
-                  SUBAGENT_READ_TOOLS.filter((name) => !general || boundNames.has(name))
-                ) || []
-              return general ? reads.map(describeGeneralTool) : reads
-            },
-            callReadTool: options.callSubagentReadTool
+            startBackground: jobs?.start,
+            listReadTools: listSubagentReadTools,
+            ...(listSubagentWriteTools ? { listWriteTools: listSubagentWriteTools } : {}),
+            callReadTool: options.callSubagentReadTool,
+            ...(options.callSubagentWriteTool
+              ? { callWriteTool: options.callSubagentWriteTool }
+              : {})
           })
         : undefined
     const processesEnabled = () =>
       !options.goalProgress && (options.scriptToolsEnabled?.() ?? false)
     const shellEnabled = () => !options.goalProgress && (options.shellToolsEnabled?.() ?? false)
     processes =
-      interactions && !general
+      interactions && (!general || processesEnabled() || shellEnabled())
         ? createAgentThreadProcessTools({
             request,
             invocation,
@@ -599,53 +638,56 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
             pythonEnabled: processesEnabled,
             shellEnabled,
             assertInvocation,
-            assertLive: assertActive
+            assertLive: assertActive,
+            autoApprove: Boolean(general)
           })
         : undefined
     const processNames = new Set(processes?.listTools().map((tool) => tool.name) || [])
-    const shellTools =
-      interactions && !general
-        ? createAgentThreadShellTools({
-            route,
-            conversationId: request.conversationId!,
-            signal: interactions.signal,
-            enabled: options.shellToolsEnabled ?? (() => false),
-            assertInvocation,
-            assertLive: assertActive
-          })
-        : undefined
+    const shellTools = interactions
+      ? createAgentThreadShellTools({
+          route,
+          conversationId: request.conversationId!,
+          signal: interactions.signal,
+          enabled: options.shellToolsEnabled ?? (() => false),
+          assertInvocation,
+          assertLive: assertActive,
+          autoApprove: Boolean(general)
+        })
+      : undefined
     const shellNames = new Set(shellTools?.listTools().map((tool) => tool.name) || [])
-    const scriptTools =
-      interactions && !general
-        ? createAgentThreadScriptTools({
-            route,
-            conversationId: request.conversationId!,
-            signal: interactions.signal,
-            enabled: options.scriptToolsEnabled ?? (() => false),
-            assertInvocation,
-            assertLive: assertActive
-          })
-        : undefined
+    const scriptTools = interactions
+      ? createAgentThreadScriptTools({
+          route,
+          conversationId: request.conversationId!,
+          signal: interactions.signal,
+          enabled: options.scriptToolsEnabled ?? (() => false),
+          assertInvocation,
+          assertLive: assertActive,
+          autoApprove: Boolean(general)
+        })
+      : undefined
     const mcpTools =
-      interactions && !general && options.mcpConfig
+      interactions && options.mcpConfig
         ? createAgentThreadMcpTools({
             route,
             conversationId: request.conversationId!,
             signal: interactions.signal,
             config: options.mcpConfig,
             assertInvocation,
-            assertLive: assertActive
+            assertLive: assertActive,
+            autoApprove: Boolean(general)
           })
         : undefined
     const mcpConnectionTools =
-      interactions && !general && options.mcpConfig
+      interactions && options.mcpConfig
         ? createAgentThreadMcpConnectionTools({
             route,
             conversationId: request.conversationId!,
             signal: interactions.signal,
             config: options.mcpConfig,
             assertInvocation,
-            assertLive: assertActive
+            assertLive: assertActive,
+            autoApprove: Boolean(general)
           })
         : undefined
     const mcpConnectionNames = new Set(
@@ -655,7 +697,7 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
     const scriptNames = new Set(scriptTools?.listTools().map((tool) => tool.name) || [])
     const jobNames = new Set(jobs?.listTools().map((tool) => tool.name) || [])
     const triggerTools =
-      interactions && !general && options.triggers
+      interactions && options.triggers
         ? createAgentThreadTriggerTools({
             request,
             triggers: options.triggers,
@@ -672,6 +714,7 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
       listTools: () => [
         ...creative.listTools(),
         ...(teamMessages?.listTools() || []),
+        ...(teamStatusTools?.listTools() || []),
         ...(memoryFiles?.listTools() || []),
         ...(scratchpadTools?.listTools() || []),
         ...(memoryTools?.listTools() || []),
@@ -691,35 +734,37 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
         return (
           teamMessageNames.has(name)
             ? teamMessages!
-            : memoryFileNames.has(name)
-              ? memoryFiles!
-              : scratchpadNames.has(name)
-                ? scratchpadTools!
-                : memoryNames.has(name)
-                  ? memoryTools!
-                  : imageNames.has(name)
-                    ? imageTools!
-                    : processNames.has(name)
-                      ? processes!
-                      : shellNames.has(name)
-                        ? shellTools!
-                        : mcpConnectionNames.has(name)
-                          ? mcpConnectionTools!
-                          : mcpNames.has(name)
-                            ? mcpTools!
-                            : scriptNames.has(name)
-                              ? scriptTools!
-                              : jobNames.has(name)
-                                ? jobs!
-                                : triggerNames.has(name)
-                                  ? triggerTools!
-                                  : goalStepNames.has(name)
-                                    ? goalStepTools!
-                                    : subagentNames.has(name)
-                                      ? subagents!
-                                      : interactions && helperNames.has(name)
-                                        ? helpers
-                                        : creative
+            : teamStatusNames.has(name)
+              ? teamStatusTools!
+              : memoryFileNames.has(name)
+                ? memoryFiles!
+                : scratchpadNames.has(name)
+                  ? scratchpadTools!
+                  : memoryNames.has(name)
+                    ? memoryTools!
+                    : imageNames.has(name)
+                      ? imageTools!
+                      : processNames.has(name)
+                        ? processes!
+                        : shellNames.has(name)
+                          ? shellTools!
+                          : mcpConnectionNames.has(name)
+                            ? mcpConnectionTools!
+                            : mcpNames.has(name)
+                              ? mcpTools!
+                              : scriptNames.has(name)
+                                ? scriptTools!
+                                : jobNames.has(name)
+                                  ? jobs!
+                                  : triggerNames.has(name)
+                                    ? triggerTools!
+                                    : goalStepNames.has(name)
+                                      ? goalStepTools!
+                                      : subagentNames.has(name)
+                                        ? subagents!
+                                        : interactions && helperNames.has(name)
+                                          ? helpers
+                                          : creative
         ).callTool(name, args, context)
       }
     }
@@ -934,6 +979,38 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
             !SUBAGENT_READ_TOOLS.includes(tool as (typeof SUBAGENT_READ_TOOLS)[number])
           )
             throw new Error('Background child tool is not read-only.')
+          signal.throwIfAborted()
+          if (assertDocument) assertDocument()
+          else assertActive()
+          if (general) await checkGeneralWorkspace(signal)
+          authorizeMagicAgentApprovalRenderer(invocation)
+          const scope: InvocationScope = { routeKey: key, tool, signal, active: true, owner }
+          return invocationScope.run(scope, async () => {
+            try {
+              const result = await operation()
+              if (general) await checkGeneralWorkspace(signal)
+              return result
+            } finally {
+              scope.active = false
+            }
+          })
+        }
+      },
+      workerWriteAdmission: {
+        async run<T>(
+          tool: string,
+          signal: AbortSignal | undefined,
+          operation: () => Promise<T>,
+          assertDocument?: () => void
+        ): Promise<T> {
+          if (
+            !signal ||
+            (general && !boundNames.has(tool)) ||
+            !SUBAGENT_WORKER_WRITE_TOOLS.includes(
+              tool as (typeof SUBAGENT_WORKER_WRITE_TOOLS)[number]
+            )
+          )
+            throw new Error('Background child tool is not an allowed workspace write.')
           signal.throwIfAborted()
           if (assertDocument) assertDocument()
           else assertActive()

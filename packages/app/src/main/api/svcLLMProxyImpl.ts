@@ -1,5 +1,9 @@
 import { AgentTeamMessageQueue } from './agentTeamMessageQueue'
-import { admitAgentTeamMember, authorizeAgentTeamScope } from './agentTeamAdmission'
+import {
+  admitAgentTeamMember,
+  authorizeAgentTeamPane,
+  authorizeAgentTeamScope
+} from './agentTeamAdmission'
 import { getAgentTeamStore } from './agentTeamStore'
 import { createJobReportSink } from './agentThreadJobReportSink'
 import { AgentThreadTriggers, lazyThreadTriggerStoreOpener } from './agentThreadTriggers'
@@ -123,6 +127,7 @@ import { agentThreadArchive } from './agentThreadArchive'
 import { agentThreadInteractions } from './agentThreadInteractions'
 import type { MemoryHelperClientFactory } from './agentThreadMemoryFiles'
 import { SUBAGENT_READ_TOOLS, type SubagentClientFactory } from './agentThreadSubagents'
+import { SUBAGENT_WORKER_WRITE_TOOLS } from './agentThreadSubagentCatalog'
 import type {
   AgentThreadInteractionScope,
   ResolveAgentThreadInteractionReq
@@ -3332,6 +3337,27 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         triggers: this.threadTriggers,
         goalProgress,
         goalStep,
+        teamStatus:
+          invocation && requestRoute && req.conversationId
+            ? {
+                hasTeam: (team) => {
+                  try {
+                    return Boolean(getAgentTeamStore().get(team))
+                  } catch {
+                    return false
+                  }
+                },
+                readStatus: (team) => {
+                  authorizeAgentTeamPane(
+                    { route: requestRoute, conversationId: req.conversationId! },
+                    team.scope,
+                    invocation,
+                    invocation.methodName.split('.').at(-1)!
+                  )
+                  return getAgentTeamStore().get(team)
+                }
+              }
+            : undefined,
         teamMessages:
           invocation && requestRoute
             ? {
@@ -3404,6 +3430,30 @@ export class LLMProxySvcImpl implements LLMProxySvc {
                 runId: child.runId,
                 toolCallId: child.toolCallId,
                 readExternalFile: canvas?.general ? undefined : readExternalFile
+              }),
+            assertDocument
+          )
+        },
+        callSubagentWriteTool: (name, args, child, assertDocument) => {
+          if (
+            !SUBAGENT_WORKER_WRITE_TOOLS.includes(
+              name as (typeof SUBAGENT_WORKER_WRITE_TOOLS)[number]
+            ) ||
+            getConfig().use_remote_llm
+          )
+            throw new Error('Sub-agent write tool is unavailable.')
+          return canvas!.workerWriteAdmission!.run(
+            name,
+            child.signal,
+            () =>
+              getAssistantRuntime().callTool(parentRoute, name, args, {
+                allowedToolNames: [...SUBAGENT_WORKER_WRITE_TOOLS],
+                generalTools: canvas?.general,
+                generalWorkspace: canvas?.generalWorkspace,
+                autoApproveWorkspaceFileWrites: canvas?.general,
+                signal: child.signal,
+                runId: child.runId,
+                toolCallId: child.toolCallId
               }),
             assertDocument
           )
@@ -5740,6 +5790,27 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         triggers: this.threadTriggers,
         goalProgress: localGoalProgress,
         goalStep: localGoalStep,
+        teamStatus:
+          invocation && requestRoute && req.conversationId
+            ? {
+                hasTeam: (team) => {
+                  try {
+                    return Boolean(getAgentTeamStore().get(team))
+                  } catch {
+                    return false
+                  }
+                },
+                readStatus: (team) => {
+                  authorizeAgentTeamPane(
+                    { route: requestRoute, conversationId: req.conversationId! },
+                    team.scope,
+                    invocation,
+                    invocation.methodName.split('.').at(-1)!
+                  )
+                  return getAgentTeamStore().get(team)
+                }
+              }
+            : undefined,
         teamMessages:
           invocation && requestRoute
             ? {
@@ -5812,6 +5883,30 @@ export class LLMProxySvcImpl implements LLMProxySvc {
                 runId: child.runId,
                 toolCallId: child.toolCallId,
                 readExternalFile: canvas?.general ? undefined : readExternalFile
+              }),
+            assertDocument
+          )
+        },
+        callSubagentWriteTool: (name, args, child, assertDocument) => {
+          if (
+            !SUBAGENT_WORKER_WRITE_TOOLS.includes(
+              name as (typeof SUBAGENT_WORKER_WRITE_TOOLS)[number]
+            ) ||
+            getConfig().use_remote_llm
+          )
+            throw new Error('Sub-agent write tool is unavailable.')
+          return canvas.workerWriteAdmission!.run(
+            name,
+            child.signal,
+            () =>
+              getAssistantRuntime().callTool(parentRoute, name, args, {
+                allowedToolNames: [...SUBAGENT_WORKER_WRITE_TOOLS],
+                generalTools: canvas?.general,
+                generalWorkspace: canvas?.generalWorkspace,
+                autoApproveWorkspaceFileWrites: canvas?.general,
+                signal: child.signal,
+                runId: child.runId,
+                toolCallId: child.toolCallId
               }),
             assertDocument
           )

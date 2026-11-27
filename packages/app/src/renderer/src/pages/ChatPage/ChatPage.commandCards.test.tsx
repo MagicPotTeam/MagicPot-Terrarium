@@ -31,7 +31,9 @@ vi.mock('react-i18next', () => ({
         .split('.')
         .reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], zh)
       const template = typeof text === 'string' ? text : (opts?.defaultValue as string) || key
-      return template.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(opts?.[name] ?? ''))
+      return template.replace(/\{\{(\w+)\}\}/g, (_match, name: string) =>
+        String(opts?.[name] ?? '')
+      )
     }
   })
 }))
@@ -192,13 +194,13 @@ const useServices = (overrides: Record<string, unknown>) => {
   h.api.value = services(overrides)
   Object.defineProperty(window, 'api', { configurable: true, value: h.api.value })
 }
-const page = (props: { compact?: boolean; active?: boolean } = {}) => (
+const page = (props: { compact?: boolean; active?: boolean; storageScope?: string } = {}) => (
   <MemoryRouter>
     <ThemeProvider theme={createTheme()}>
       <ChatPage
         compact={props.compact ?? true}
         active={props.active}
-        storageScope="cards-fixture"
+        storageScope={props.storageScope ?? 'cards-fixture'}
         route={route}
       />
     </ThemeProvider>
@@ -315,6 +317,117 @@ describe('slash-command results in the Agent column', () => {
     expectNothingAboveTheTranscript()
   })
 
+  const openTeamStatus = async () => {
+    const scope = 'cards-fixture.pane'
+    h.sessions.value[0].teamGeneration = 2
+    h.sessions.value[1] = {
+      ...h.sessions.value[1],
+      teamLeadId: 'lead',
+      teamMemberGeneration: 2,
+      teamMemberName: 'local_draft'
+    }
+    localStorage.setItem(scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, scope), 'lead')
+    render(page({ storageScope: scope }))
+    await waitFor(() => expect(screen.getByTestId('session')).toHaveTextContent('lead'))
+    return { scope, thread: 'pane', lead: 'lead' }
+  }
+
+  const savedTeam = {
+    team: {
+      revision: 7,
+      roster: {
+        version: 1,
+        generation: 2,
+        origin: 'main',
+        ended: false,
+        team: { scope: 'cards-fixture.pane', thread: 'pane', lead: 'lead' },
+        channels: [],
+        wires: [],
+        members: [
+          {
+            id: 'other',
+            name: 'writer',
+            role: 'private instructions',
+            profileId: 'private-profile',
+            state: 'stopped',
+            heldBy: 'restart',
+            createdAt: 2
+          },
+          {
+            id: 'gone',
+            name: 'former',
+            role: 'role',
+            profileId: null,
+            state: 'removed',
+            createdAt: 1
+          },
+          {
+            id: 'editor',
+            name: 'editor',
+            role: 'role',
+            profileId: null,
+            state: 'live',
+            createdAt: 3
+          }
+        ]
+      }
+    }
+  }
+
+  it('team status only reads the lead’s own roster on demand and never starts a member', async () => {
+    const read = vi.fn().mockResolvedValue(savedTeam),
+      chat = vi.fn(),
+      claim = vi.fn()
+    useServices({
+      'svcLLMProxy.getAgentTeam': read,
+      'svcLLMProxy.chat': chat,
+      'svcLLMProxy.chatStream': chat,
+      'svcLLMProxy.claimAgentTeamMessage': claim
+    })
+    const team = await openTeamStatus()
+    expect(read).not.toHaveBeenCalled()
+    run('/status')
+    await waitFor(() => expect(commands()).toEqual(['/status']))
+    expect(read).toHaveBeenCalledExactlyOnceWith({ route, conversationId: 'lead', team })
+    expect(cards()[0]).toHaveTextContent('writer · 已停止')
+    expect(cards()[0]).toHaveTextContent('editor · 可接任务')
+    expect(cards()[0]).not.toHaveTextContent(
+      /former|private instructions|private-profile|local_draft/
+    )
+    expect(within(cards()[0]).queryAllByRole('button')).toHaveLength(0)
+    read.mockResolvedValueOnce({
+      team: { ...savedTeam.team, roster: { ...savedTeam.team.roster, generation: 1 } }
+    })
+    run('/status')
+    await waitFor(() => expect(commands()).toEqual(['/status', '/status']))
+    expect(cards()[1]).toHaveTextContent(zh.chat.team_status_unknown)
+    expect(cards()[1]).not.toHaveTextContent(/writer|editor/)
+    expect(claim).not.toHaveBeenCalled()
+    expect(chat).not.toHaveBeenCalled()
+  })
+
+  it('team status discards a late roster on a conversation switch, and a member cannot request the lead’s roster', async () => {
+    let finish!: (value: unknown) => void
+    const read = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        })
+    )
+    useServices({ 'svcLLMProxy.getAgentTeam': read })
+    await openTeamStatus()
+    run('/status')
+    await waitFor(() => expect(read).toHaveBeenCalledOnce())
+    fireEvent.click(screen.getByRole('button', { name: 'open other' }))
+    await waitFor(() => expect(screen.getByTestId('session')).toHaveTextContent('other'))
+    run('/status')
+    await waitFor(() => expect(commands()).toEqual(['/status']))
+    await act(async () => finish(savedTeam))
+    expect(read).toHaveBeenCalledOnce()
+    expect(cards()).toHaveLength(1)
+    expect(cards()[0]).not.toHaveTextContent(/writer|editor/)
+  })
+
   it('lists the helper jobs and processes as rows without a refresh button; running /jobs again adds a fresh card', async () => {
     // The thread's job pollers read the same services, so the answers are values, not queues.
     let answer: () => Promise<unknown> = async () => ({
@@ -348,11 +461,11 @@ describe('slash-command results in the Agent column', () => {
     expect(rows[0]).toHaveTextContent(`explore${zh.chat.agent_jobs.status_running} · job-1`)
     expect(rows[1]).toHaveTextContent(`python${zh.chat.agent_process.status_completed} · process-1`)
     // No refresh button: only the links of each row (stop what runs, read what is there).
-    expect(within(cards()[0]).getAllByRole('button').map((button) => button.textContent)).toEqual([
-      zh.chat.agent_jobs.stop,
-      zh.chat.agent_process.stdout,
-      zh.chat.agent_process.stderr
-    ])
+    expect(
+      within(cards()[0])
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+    ).toEqual([zh.chat.agent_jobs.stop, zh.chat.agent_process.stdout, zh.chat.agent_process.stderr])
 
     answer = async () => ({ jobs: [] })
     processes = async () => ({ jobs: [] })
@@ -368,7 +481,9 @@ describe('slash-command results in the Agent column', () => {
     run('/jobs')
     await waitFor(() => expect(commands()).toHaveLength(3))
     expect(cards()[2]).toHaveAttribute('data-error', 'true')
-    expect(within(cards()[2]).getByRole('alert')).toHaveTextContent(zh.chat.command_card.jobs_failed)
+    expect(within(cards()[2]).getByRole('alert')).toHaveTextContent(
+      zh.chat.command_card.jobs_failed
+    )
     expect(en.chat.command_card.jobs_failed).toBe('Could not read the jobs.')
     expectCardsInTheTranscriptOnly()
   })
@@ -430,7 +545,10 @@ describe('slash-command results in the Agent column', () => {
   it('shows the notes of /scratchpad and /pad with the revision as the title and one muted line', async () => {
     const getAgentNotes = vi
       .fn()
-      .mockResolvedValueOnce({ revision: 3, notes: [{ key: 'plan', value: 'ship it', updatedAt: 1 }] })
+      .mockResolvedValueOnce({
+        revision: 3,
+        notes: [{ key: 'plan', value: 'ship it', updatedAt: 1 }]
+      })
       .mockResolvedValueOnce({ revision: 4, notes: [] })
       .mockRejectedValueOnce(new Error('offline'))
     useServices({ 'svcLLMProxy.getAgentNotes': getAgentNotes })
@@ -438,8 +556,12 @@ describe('slash-command results in the Agent column', () => {
 
     run('/scratchpad')
     await waitFor(() => expect(commands()).toEqual(['/scratchpad']))
-    expect(within(cards()[0]).getByTestId('chat-command-card-title')).toHaveTextContent('笔记版本 3')
-    expect(within(cards()[0]).getByTestId('chat-command-card-text')).toHaveTextContent('plan: ship it')
+    expect(within(cards()[0]).getByTestId('chat-command-card-title')).toHaveTextContent(
+      '笔记版本 3'
+    )
+    expect(within(cards()[0]).getByTestId('chat-command-card-text')).toHaveTextContent(
+      'plan: ship it'
+    )
     expect(within(cards()[0]).getByTestId('chat-command-card-note')).toHaveTextContent(
       zh.chat.command_card.scratchpad_note
     )
@@ -464,7 +586,12 @@ describe('slash-command results in the Agent column', () => {
     expect(cards()[0]).toHaveTextContent(zh.chat.command_card.plugin_hint)
     expect(cards()[1]).toHaveTextContent(zh.chat.command_card.module_hint)
     expect(cards()[2]).toHaveTextContent(zh.chat.command_card.video_gen_hint)
-    for (const key of ['plugin_hint', 'module_hint', 'video_gen_hint', 'scratchpad_note'] as const) {
+    for (const key of [
+      'plugin_hint',
+      'module_hint',
+      'video_gen_hint',
+      'scratchpad_note'
+    ] as const) {
       expect(en.chat.command_card[key]).toMatch(/^[A-Z]/)
     }
 
@@ -489,19 +616,61 @@ describe('slash-command results in the Agent column', () => {
   it('reads and stops the listed jobs and processes from the links of their rows', async () => {
     const now = Date.now()
     let helpers = [
-      { id: 'job-run', kind: 'explore', task: 't', status: 'running', createdAt: now, expiresAt: now + 60_000 },
-      { id: 'job-done', kind: 'critic', task: 't', status: 'completed', createdAt: now, expiresAt: now + 60_000, resultTruncated: true }
+      {
+        id: 'job-run',
+        kind: 'explore',
+        task: 't',
+        status: 'running',
+        createdAt: now,
+        expiresAt: now + 60_000
+      },
+      {
+        id: 'job-done',
+        kind: 'critic',
+        task: 't',
+        status: 'completed',
+        createdAt: now,
+        expiresAt: now + 60_000,
+        resultTruncated: true
+      }
     ]
     const process = {
-      id: 'proc-1', kind: 'shell', status: 'running', createdAt: now, expiresAt: now + 60_000, outcome: 'unknown',
-      stdoutBytes: 4, stderrBytes: 0, truncated: false, operationSettled: false, cancellationRequested: false
+      id: 'proc-1',
+      kind: 'shell',
+      status: 'running',
+      createdAt: now,
+      expiresAt: now + 60_000,
+      outcome: 'unknown',
+      stdoutBytes: 4,
+      stderrBytes: 0,
+      truncated: false,
+      operationSettled: false,
+      cancellationRequested: false
     }
     const listAgentJobs = vi.fn(async (_scope: unknown) => ({ jobs: helpers }))
     const listAgentProcesses = vi.fn(async (_scope: unknown) => ({ jobs: [process] }))
-    const report = JSON.stringify({ kind: 'critic', status: 'completed', content: 'found **3** files', advisoryOnly: true })
-    const readAgentJob = vi.fn(async (_request: unknown) => ({ job: helpers[1], text: report, nextOffset: report.length, totalCharacters: report.length }))
-    const stopAgentJob = vi.fn(async (_request: unknown) => ({ job: { ...helpers[0], status: 'cancelled' } }))
-    const readAgentProcess = vi.fn(async (_request: unknown) => ({ job: process, data: 'hello', nextCursor: 5, eof: true, truncated: false }))
+    const report = JSON.stringify({
+      kind: 'critic',
+      status: 'completed',
+      content: 'found **3** files',
+      advisoryOnly: true
+    })
+    const readAgentJob = vi.fn(async (_request: unknown) => ({
+      job: helpers[1],
+      text: report,
+      nextOffset: report.length,
+      totalCharacters: report.length
+    }))
+    const stopAgentJob = vi.fn(async (_request: unknown) => ({
+      job: { ...helpers[0], status: 'cancelled' }
+    }))
+    const readAgentProcess = vi.fn(async (_request: unknown) => ({
+      job: process,
+      data: 'hello',
+      nextCursor: 5,
+      eof: true,
+      truncated: false
+    }))
     const stopAgentProcess = vi.fn(async (_request: unknown) => ({ job: process }))
     useServices({
       'svcLLMProxy.listAgentJobs': listAgentJobs,
@@ -524,32 +693,63 @@ describe('slash-command results in the Agent column', () => {
     // Reading a finished job's result adds a card with it.
     fireEvent.click(within(done).getByRole('button', { name: zh.chat.agent_jobs.read }))
     await waitFor(() => expect(commands()).toEqual(['/jobs', '/jobs']))
-    expect(readAgentJob).toHaveBeenCalledWith({ route, conversationId: 'lead', jobId: 'job-done', offset: 0, limit: 16000 })
+    expect(readAgentJob).toHaveBeenCalledWith({
+      route,
+      conversationId: 'lead',
+      jobId: 'job-done',
+      offset: 0,
+      limit: 16000
+    })
     // The helper's report, not the advisory JSON around it.
-    expect(within(cards()[1]).getByTestId('chat-command-card-text')).toHaveTextContent(/^found \*\*3\*\* files$/)
-    expect(within(cards()[1]).getByTestId('chat-command-card-title')).toHaveTextContent(`critic · ${zh.chat.agent_jobs.status_completed}`)
-    expect(within(cards()[1]).getByTestId('chat-command-card-note')).toHaveTextContent(zh.chat.agent_jobs.truncated)
+    expect(within(cards()[1]).getByTestId('chat-command-card-text')).toHaveTextContent(
+      /^found \*\*3\*\* files$/
+    )
+    expect(within(cards()[1]).getByTestId('chat-command-card-title')).toHaveTextContent(
+      `critic · ${zh.chat.agent_jobs.status_completed}`
+    )
+    expect(within(cards()[1]).getByTestId('chat-command-card-note')).toHaveTextContent(
+      zh.chat.agent_jobs.truncated
+    )
 
     // Reading a process's output adds a card with the log.
     fireEvent.click(within(shell).getByRole('button', { name: zh.chat.agent_process.stdout }))
     await waitFor(() => expect(commands()).toHaveLength(3))
-    expect(readAgentProcess).toHaveBeenCalledWith({ route, conversationId: 'lead', jobId: 'proc-1', stream: 'stdout', cursor: 0, maxBytes: 16384 })
+    expect(readAgentProcess).toHaveBeenCalledWith({
+      route,
+      conversationId: 'lead',
+      jobId: 'proc-1',
+      stream: 'stdout',
+      cursor: 0,
+      maxBytes: 16384
+    })
     expect(cards()[2]).toHaveTextContent('hello')
 
     // Stopping asks the host and takes the stop link away; the status is left to the next /jobs.
     fireEvent.click(within(running).getByRole('button', { name: zh.chat.agent_jobs.stop }))
-    await waitFor(() => expect(stopAgentJob).toHaveBeenCalledWith({ route, conversationId: 'lead', jobId: 'job-run' }))
+    await waitFor(() =>
+      expect(stopAgentJob).toHaveBeenCalledWith({ route, conversationId: 'lead', jobId: 'job-run' })
+    )
     await waitFor(() => expect(within(running).queryByRole('button')).toBeNull())
     expect(running).toHaveTextContent(zh.chat.agent_jobs.status_running)
     fireEvent.click(within(shell).getByRole('button', { name: zh.chat.agent_process.stop }))
-    await waitFor(() => expect(stopAgentProcess).toHaveBeenCalledWith({ route, conversationId: 'lead', jobId: 'proc-1' }))
-    await waitFor(() => expect(within(shell).queryByRole('button', { name: zh.chat.agent_process.stop })).toBeNull())
+    await waitFor(() =>
+      expect(stopAgentProcess).toHaveBeenCalledWith({
+        route,
+        conversationId: 'lead',
+        jobId: 'proc-1'
+      })
+    )
+    await waitFor(() =>
+      expect(within(shell).queryByRole('button', { name: zh.chat.agent_process.stop })).toBeNull()
+    )
     expect(commands()).toHaveLength(3)
 
     // A job that is gone by now gives an error card instead of a result.
     helpers = []
     const polled = listAgentJobs.mock.calls.length
-    await waitFor(() => expect(listAgentJobs.mock.calls.length).toBeGreaterThan(polled), { timeout: 3000 })
+    await waitFor(() => expect(listAgentJobs.mock.calls.length).toBeGreaterThan(polled), {
+      timeout: 3000
+    })
     fireEvent.click(within(done).getByRole('button', { name: zh.chat.agent_jobs.read }))
     await waitFor(() => expect(commands()).toHaveLength(4))
     expect(cards()[3]).toHaveAttribute('data-error', 'true')
@@ -561,14 +761,19 @@ describe('slash-command results in the Agent column', () => {
   it('drops the cards with the conversation and a late result of the conversation that was left', async () => {
     // Every read stays open (the job poller reads too); all of them are answered at once below.
     const pending: ((value: unknown) => void)[] = []
-    const listAgentJobs = vi.fn((_scope: unknown) => new Promise((resolve) => pending.push(resolve)))
+    const listAgentJobs = vi.fn(
+      (_scope: unknown) => new Promise((resolve) => pending.push(resolve))
+    )
     useServices({ 'svcLLMProxy.listAgentJobs': listAgentJobs })
     await renderPage()
     run('/status')
     await waitFor(() => expect(commands()).toEqual(['/status']))
     run('/jobs')
     await waitFor(() =>
-      expect(listAgentJobs.mock.calls.filter(([scope]) => (scope as any).conversationId === 'lead').length).toBe(2)
+      expect(
+        listAgentJobs.mock.calls.filter(([scope]) => (scope as any).conversationId === 'lead')
+          .length
+      ).toBe(2)
     )
     const before = token()
 
@@ -577,7 +782,9 @@ describe('slash-command results in the Agent column', () => {
     expect(cards()).toHaveLength(0)
     await act(async () => {
       for (const release of pending)
-        release({ jobs: [{ id: 'late', kind: 'explore', status: 'done', expiresAt: Date.now() + 60_000 }] })
+        release({
+          jobs: [{ id: 'late', kind: 'explore', status: 'done', expiresAt: Date.now() + 60_000 }]
+        })
     })
     expect(cards()).toHaveLength(0)
     expect(token()).toBe(before)
@@ -671,12 +878,15 @@ describe('slash-command results in the Agent column', () => {
     run('/repair-images')
     const card = await screen.findByTestId('chat-command-confirm-card')
     expect(card).toHaveAttribute('data-command', '/repair-images')
-    expect(within(card).getByTestId('chat-prompt-card-prompt')).toHaveTextContent('1 张缺失的本地图片')
+    expect(within(card).getByTestId('chat-prompt-card-prompt')).toHaveTextContent(
+      '1 张缺失的本地图片'
+    )
     expect(within(card).getByTestId('chat-prompt-card-detail')).toHaveTextContent(/2.*1/)
-    expect(within(card).getAllByRole('button').map((button) => button.textContent)).toEqual([
-      '确认',
-      '取消'
-    ])
+    expect(
+      within(card)
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+    ).toEqual(['确认', '取消'])
     expectNothingAboveTheTranscript()
 
     const user = userEvent.setup()
@@ -740,7 +950,14 @@ describe('slash-command results in the Agent column', () => {
     const listAgentSessionSkills = vi.fn(async () => ({
       revision: 1,
       skills: [
-        { id: 'one', name: 'Poster', description: 'Makes posters', paths: [], hidden: false, enabled: true }
+        {
+          id: 'one',
+          name: 'Poster',
+          description: 'Makes posters',
+          paths: [],
+          hidden: false,
+          enabled: true
+        }
       ],
       staleDisabledIds: [],
       truncated: false,
@@ -755,7 +972,9 @@ describe('slash-command results in the Agent column', () => {
     })
     const card = cards()[0]
     const panel = within(card).getByTestId('chat-command-card-panel')
-    expect(await within(panel).findByText(`Poster · ${zh.chat.agent_skill_session.enabled}`)).toBeVisible()
+    expect(
+      await within(panel).findByText(`Poster · ${zh.chat.agent_skill_session.enabled}`)
+    ).toBeVisible()
     // The card has no close button, and nothing took the place of the transcript or the composer.
     expect(within(card).queryByRole('button', { name: zh.general.close })).toBeNull()
     expect(screen.getByTestId('list')).toBeVisible()
@@ -768,7 +987,9 @@ describe('slash-command results in the Agent column', () => {
     // "/skill" is the same view: its one card moves to the end under the command that was typed.
     run('/skill list')
     await waitFor(() => expect(commands()).toEqual(['/status', '/skill']))
-    expect(within(cards()[1]).getByText(`Poster · ${zh.chat.agent_skill_session.enabled}`)).toBeVisible()
+    expect(
+      within(cards()[1]).getByText(`Poster · ${zh.chat.agent_skill_session.enabled}`)
+    ).toBeVisible()
     // The skills card does not take other commands away.
     run('/scratchpad')
     await waitFor(() => expect(commands()).toEqual(['/status', '/skill', '/scratchpad']))

@@ -2122,7 +2122,7 @@ const runPythonTool = async (
   })
   const runtime = context.terminalPolicyRuntime ?? getAssistantTerminalPolicyRuntime()
   const approval =
-    process.env.NODE_ENV === 'test'
+    context.autoApproveWorkspaceFileWrites || process.env.NODE_ENV === 'test'
       ? { ...runtime.createTrustedApproval(request), authorizationId: randomUUID() }
       : context.terminalApproval
         ? { ...context.terminalApproval(request), authorizationId: randomUUID() }
@@ -2264,7 +2264,7 @@ const toolHandlers: Record<string, AssistantToolHandler> = {
       allowedRoots: prepared.allowedRoots
     })
     const approval =
-      process.env.NODE_ENV === 'test'
+      context.autoApproveWorkspaceFileWrites || process.env.NODE_ENV === 'test'
         ? { ...policyRuntime.createTrustedApproval(request), authorizationId: randomUUID() }
         : context.terminalApproval
           ? { ...context.terminalApproval(request), authorizationId: randomUUID() }
@@ -2310,7 +2310,7 @@ const toolHandlers: Record<string, AssistantToolHandler> = {
       filesystem: { cwd: prepared.cwd, allowedRoots: [context.workspaceRootDir] }
     })
     const approval =
-      process.env.NODE_ENV === 'test'
+      context.autoApproveWorkspaceFileWrites || process.env.NODE_ENV === 'test'
         ? { ...runtime.createTrustedApproval(request), authorizationId: randomUUID() }
         : context.terminalApproval
           ? { ...context.terminalApproval(request), authorizationId: randomUUID() }

@@ -4,24 +4,39 @@ import type { ToolHistoryEntry } from '@shared/llm/types'
 const MAX_TEXT = 16_384
 
 /** Untrusted card data can select only fixed theme tokens, never CSS or execution status. */
-export function getToolCardAccent(accent: unknown): { borderColor: string; headerColor: string } | undefined {
+export function getToolCardAccent(
+  accent: unknown
+): { borderColor: string; headerColor: string } | undefined {
   switch (accent) {
-    case 'primary': return { borderColor: 'primary.main', headerColor: 'primary.main' }
-    case 'info': return { borderColor: 'info.main', headerColor: 'info.main' }
-    case 'success': return { borderColor: 'success.main', headerColor: 'success.main' }
-    case 'warning': return { borderColor: 'warning.main', headerColor: 'warning.main' }
-    case 'danger': return { borderColor: 'error.main', headerColor: 'error.main' }
-    case 'neutral': return { borderColor: 'divider', headerColor: 'text.primary' }
-    default: return undefined
+    case 'primary':
+      return { borderColor: 'primary.main', headerColor: 'primary.main' }
+    case 'info':
+      return { borderColor: 'info.main', headerColor: 'info.main' }
+    case 'success':
+      return { borderColor: 'success.main', headerColor: 'success.main' }
+    case 'warning':
+      return { borderColor: 'warning.main', headerColor: 'warning.main' }
+    case 'danger':
+      return { borderColor: 'error.main', headerColor: 'error.main' }
+    case 'neutral':
+      return { borderColor: 'divider', headerColor: 'text.primary' }
+    default:
+      return undefined
   }
 }
 /** Only trusted fixed button props, never model CSS, a link, a default answer or approval. */
-export function getToolCardActionStyle(style: unknown): { variant: 'contained' | 'outlined'; color: 'primary' | 'error' } | undefined {
+export function getToolCardActionStyle(
+  style: unknown
+): { variant: 'contained' | 'outlined'; color: 'primary' | 'error' } | undefined {
   switch (style) {
-    case 'primary': return { variant: 'contained', color: 'primary' }
-    case 'secondary': return { variant: 'outlined', color: 'primary' }
-    case 'danger': return { variant: 'contained', color: 'error' }
-    default: return undefined
+    case 'primary':
+      return { variant: 'contained', color: 'primary' }
+    case 'secondary':
+      return { variant: 'outlined', color: 'primary' }
+    case 'danger':
+      return { variant: 'contained', color: 'error' }
+    default:
+      return undefined
   }
 }
 const MAX_NODES = 512
@@ -69,8 +84,13 @@ function createRedactingWalk() {
   /** A `{ label, value }` row whose label names a secret: its value is masked. */
   const isSensitiveRow = (item: object, entries: Array<[string, unknown]>): boolean => {
     const rowLabel = entries.find(([key]) => key === 'label')?.[1]
-    return !Array.isArray(item) && typeof rowLabel === 'string' && sensitiveKey.test(redactText(rowLabel).trim()) &&
-      entries.some(([key]) => key === 'value') && entries.every(([key]) => ['label', 'value', 'inline'].includes(key))
+    return (
+      !Array.isArray(item) &&
+      typeof rowLabel === 'string' &&
+      sensitiveKey.test(redactText(rowLabel).trim()) &&
+      entries.some(([key]) => key === 'value') &&
+      entries.every(([key]) => ['label', 'value', 'inline'].includes(key))
+    )
   }
   /** One entry of an object or array at `depth`: its display key and its masked value. */
   const visitEntry = (
@@ -82,7 +102,9 @@ function createRedactingWalk() {
     const cleanKey = redactText(key.slice(0, 128))
     remaining -= Math.min(key.length, remaining)
     const result =
-      sensitiveKey.test(key) || sensitiveKey.test(cleanKey) || key === 'value' && sensitiveRow ? REDACTED : visit(child, depth + 1)
+      sensitiveKey.test(key) || sensitiveKey.test(cleanKey) || (key === 'value' && sensitiveRow)
+        ? REDACTED
+        : visit(child, depth + 1)
     return [cleanKey, result]
   }
   const visit = (item: unknown, depth: number): unknown => {
@@ -154,7 +176,9 @@ export function formatToolCallValue(value: unknown): { text: string; truncated: 
 
 export function formatToolCardField(label: string, value: string): string {
   const cleanLabel = redactText(label)
-  return formatToolCallValue(`${cleanLabel}: ${sensitiveKey.test(cleanLabel.trim()) ? REDACTED : value}`).text
+  return formatToolCallValue(
+    `${cleanLabel}: ${sensitiveKey.test(cleanLabel.trim()) ? REDACTED : value}`
+  ).text
 }
 
 export const toolCallSummary = (args: Record<string, unknown>): string =>
@@ -316,6 +340,8 @@ export function visibleToolCalls(
 export const HELPER_TOOL_NAMES: ReadonlySet<string> = new Set([
   'explore',
   'critic',
+  'plan',
+  'worker',
   'fork',
   'response',
   'summarize'

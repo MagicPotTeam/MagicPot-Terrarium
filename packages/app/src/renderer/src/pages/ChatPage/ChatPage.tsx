@@ -18,7 +18,7 @@ import {
   type HelperInvocationHandle
 } from './useHelperInvocationObserver'
 import { createTeamLiveActivity } from './teamLiveActivity'
-import { useAgentTeamRosterImport } from './agentTeamRoster'
+import { teamStatusForDisplay, useAgentTeamRosterImport } from './agentTeamRoster'
 import { registerTeamApprovalSurface } from '../../components/teamApprovalSurface'
 import { AgentTeamMemberImages } from './components/AgentTeamTree'
 import { useTeamImagePlacement } from './components/useTeamImagePlacement'
@@ -11158,7 +11158,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     isReady && !config.use_remote_llm && route?.channel === 'canvas' && route.scopeType === 'thread'
   const teamEnabled = active && teamDeliveryEnabled
   // S6-1: MAIN imports this team's stored fields once into its roster (the fields stay as they are).
-  // Nothing reads the roster yet: the rows below still come from the stored team (S6-4 switches them).
+  // The thread rows still come from the stored conversations; /status only reads a roster snapshot.
   useAgentTeamRosterImport({
     enabled: teamDeliveryEnabled,
     storageScope,
@@ -11171,8 +11171,15 @@ const ChatPage: React.FC<ChatPageProps> = ({
     key: '',
     ids: ''
   })
+  // Presentation only: a notice carries neither a delivery ID nor an operation that could replay it.
+  const [unconfirmedTeamMessages, setUnconfirmedTeamMessages] = useState<{
+    key: string
+    owner: symbol
+    recipients: ReadonlyMap<string, symbol>
+  } | null>(null)
   const teamMessageDispatcherRef = useRef<{
     dispatcher: TeamMessageDispatcher
+    noticeOwner: symbol
     wake: () => void
   } | null>(null)
   const messageLeadId = teamLead?.id
@@ -11379,6 +11386,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       generation = messageGeneration
     const scopeEpoch = sessionLoadEpochRef.current
     const key = messageKey
+    const noticeOwner = Symbol(key)
     let alive = true,
       polling = false
     const scopeRoute = {
@@ -11448,7 +11456,29 @@ const ChatPage: React.FC<ChatPageProps> = ({
           onTeamResponseReceived: () => stage('response_received')
         })
       },
-      (entries) => {
+      (entries, unknownMember) => {
+        if (unknownMember && isCurrent() && isMember(unknownMember)) {
+          const ticket = Symbol()
+          const members = new Set(
+            sessionsRef.current
+              .filter(
+                (s) =>
+                  s.teamLeadId === leadId &&
+                  !s.archived &&
+                  (s.teamMemberGeneration ?? 0) === generation
+              )
+              .map((s) => s.id)
+          )
+          setUnconfirmedTeamMessages((previous) => {
+            const recipients =
+              previous?.owner === noticeOwner
+                ? new Map(previous.recipients)
+                : new Map<string, symbol>()
+            for (const id of recipients.keys()) if (!members.has(id)) recipients.delete(id)
+            recipients.set(unknownMember, ticket)
+            return { key, owner: noticeOwner, recipients }
+          })
+        }
         const ids = [
           ...new Set(
             entries.flatMap((entry) =>
@@ -11542,11 +11572,12 @@ const ChatPage: React.FC<ChatPageProps> = ({
       pump()
       void tick()
     })
-    teamMessageDispatcherRef.current = { dispatcher, wake: poller.wake }
+    teamMessageDispatcherRef.current = { dispatcher, noticeOwner, wake: poller.wake }
     return () => {
       alive = false
       poller.stop()
       dispatcher.end()
+      setUnconfirmedTeamMessages((previous) => (previous?.owner === noticeOwner ? null : previous))
       if (teamMessageDispatcherRef.current?.dispatcher === dispatcher)
         teamMessageDispatcherRef.current = null
     }
@@ -11786,6 +11817,28 @@ const ChatPage: React.FC<ChatPageProps> = ({
     text: string
   } | null>(null)
   const inspectionScope = JSON.stringify({ route, conversationId: currentSessionId, storageScope })
+  const teamStatusOwner =
+    teamEnabled &&
+    !currentSession?.teamLeadId &&
+    route?.threadId &&
+    currentSession &&
+    !currentSession.archived &&
+    (currentSession.teamGeneration !== undefined ||
+      teamMembers.length > 0 ||
+      currentSession.teamEnded)
+      ? JSON.stringify([
+          inspectionScope,
+          currentSession.teamGeneration ?? 0,
+          !!currentSession.teamEnded
+        ])
+      : null
+  const teamStatusOwnerRef = useRef(teamStatusOwner)
+  useLayoutEffect(() => {
+    teamStatusOwnerRef.current = teamStatusOwner
+    return () => {
+      teamStatusOwnerRef.current = null
+    }
+  }, [teamStatusOwner])
   // The Agent column shows the result of a command as a card at the end of the transcript.
   // Cards are view state of the open conversation: kept in order, never stored. A card stays
   // after the message that was the last one when the command ran (its anchor).
@@ -12124,7 +12177,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
   const composerCommandsRemote = Boolean(config?.use_remote_llm)
   const composerCommandsCanvasThread = route?.channel === 'canvas' && route.scopeType === 'thread'
   const composerCommandsTeamMember = Boolean(currentSession?.teamLeadId)
-  const composerCommandsBoundTools = selectedSkillToolHelpItems.length > 0
+  const composerCommandsBoundTools =
+    selectedSkillToolHelpItems.length > 0 ||
+    (composerCommandsCanvasThread && !composerCommandsRemote)
   const composerSuggestionCommands = useMemo(
     () =>
       composerCommandsReady
@@ -12354,9 +12409,52 @@ const ChatPage: React.FC<ChatPageProps> = ({
             null,
             2
           )
-          if (compact)
-            appendTailCard(inspectionScope, { kind: 'text', command: '/status', text, mono: true })
-          else setInspectionView({ scope: inspectionScope, title: '/status', text })
+          const show = (detail?: string) => {
+            const content = detail ? `${text}\n\n${detail}` : text
+            if (compact)
+              appendTailCard(inspectionScope, {
+                kind: 'text',
+                command: '/status',
+                text: content,
+                mono: true
+              })
+            else setInspectionView({ scope: inspectionScope, title: '/status', text: content })
+          }
+          if (!teamStatusOwner || !route?.threadId) show()
+          else {
+            // Only the lead's explicit local /status asks MAIN; a UI row is not proof of liveness.
+            const team = { scope: storageScope, thread: route.threadId, lead: id }
+            const generation = session.teamGeneration ?? 0
+            const epoch = sessionSelectionEpochRef.current
+            const visibleEpoch = teamVisibilityRef.current.epoch
+            const current = () =>
+              teamStatusOwnerRef.current === teamStatusOwner &&
+              currentSessionIdRef.current === id &&
+              sessionSelectionEpochRef.current === epoch &&
+              teamVisibilityRef.current.epoch === visibleEpoch
+            void Promise.resolve()
+              .then(async () => {
+                if (!current()) return
+                const { team: view } = await api().svcLLMProxy.getAgentTeam({
+                  route,
+                  conversationId: id,
+                  team
+                })
+                if (!current()) return
+                const roster = teamStatusForDisplay(view, team, generation)
+                const summary = roster.ended
+                  ? t('chat.team_status_ended')
+                  : roster.members.length
+                    ? roster.members
+                        .map(({ name, state }) => `${name} · ${t(`chat.team_status_${state}`)}`)
+                        .join('\n')
+                    : t('chat.team_status_empty')
+                show(`${t('chat.team_status_snapshot')}\n${summary}`)
+              })
+              .catch(() => {
+                if (current()) show(t('chat.team_status_unknown'))
+              })
+          }
         } else if (command === 'video_gen') {
           if (compact) appendTailCard(inspectionScope, configurationTailCard('video_gen'))
           else setConfigurationView({ scope: inspectionScope, kind: 'video_gen' })
@@ -12885,6 +12983,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     teamMembers,
     sendMessage,
     isAutoContextCompressionAvailable,
+    teamStatusOwner,
     inspectionScope,
     appendTailCard,
     showTailPanel,
@@ -13964,6 +14063,28 @@ const ChatPage: React.FC<ChatPageProps> = ({
     )
   }
 
+  const noticeMember =
+    teamEnabled &&
+    sessionsLoaded &&
+    sessionsLoadedScopeRef.current === storageScope &&
+    !sessionLoadError &&
+    !showingSide &&
+    !skillDetailsOpen &&
+    teamLead &&
+    !teamLead.teamEnded &&
+    !teamLead.archived &&
+    currentSession?.teamLeadId === teamLead.id &&
+    teamMembers.some((member) => member.id === currentSession.id) &&
+    !hasSessionDeleteTombstone(currentSession.id, storageScope)
+      ? currentSession.id
+      : undefined
+  const noticeTicket =
+    noticeMember &&
+    unconfirmedTeamMessages?.key === messageKey &&
+    unconfirmedTeamMessages.owner === teamMessageDispatcherRef.current?.noticeOwner
+      ? unconfirmedTeamMessages.recipients.get(noticeMember)
+      : undefined
+
   // The Agent column's status line: one text line under the toolbar, drawn by the active pane.
   // Hosted by the Agent column (it passes the host): errors go to its status line instead of an Alert.
   const statusInColumn = compact && statusLineHost !== undefined
@@ -14548,6 +14669,33 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 overflow: 'hidden'
               }}
             >
+              {noticeMember && noticeTicket ? (
+                <Alert
+                  severity="warning"
+                  role="status"
+                  data-testid="team-member-unconfirmed"
+                  action={
+                    <Button
+                      type="button"
+                      size="small"
+                      color="inherit"
+                      onClick={() => {
+                        setUnconfirmedTeamMessages((previous) => {
+                          if (!previous || previous.recipients.get(noticeMember) !== noticeTicket)
+                            return previous
+                          const recipients = new Map(previous.recipients)
+                          recipients.delete(noticeMember)
+                          return recipients.size ? { ...previous, recipients } : null
+                        })
+                      }}
+                    >
+                      {t('chat.team_notice.dismiss_unknown')}
+                    </Button>
+                  }
+                >
+                  {t('chat.team_notice.result_unknown')}
+                </Alert>
+              ) : null}
               {teamEnabled && !compact && (
                 <Box
                   sx={{

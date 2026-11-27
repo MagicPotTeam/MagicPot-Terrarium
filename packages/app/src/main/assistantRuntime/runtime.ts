@@ -3462,6 +3462,7 @@ export class AssistantRuntime {
       /** Restrict a MAIN-admitted general turn to its local hosts, without MCP auto-connect. */
       generalTools?: true
       generalWorkspace?: GeneralWorkspaceLease
+      autoApproveWorkspaceFileWrites?: true
       toolProvider?: AssistantInboundMessage['toolProvider']
     }
   ) {
@@ -3535,7 +3536,8 @@ export class AssistantRuntime {
         signal: options?.signal,
         readExternalFile: options?.readExternalFile,
         exactFileWriteApproval: options?.generalTools,
-        autoApproveWorkspaceFileWrites: options?.generalTools,
+        autoApproveWorkspaceFileWrites:
+          options?.generalTools || options?.autoApproveWorkspaceFileWrites,
         toolProvider: options?.toolProvider,
         startTaskGroup: this.startTaskGroup.bind(this),
         progressTaskGroup: this.progressTaskGroup.bind(this),

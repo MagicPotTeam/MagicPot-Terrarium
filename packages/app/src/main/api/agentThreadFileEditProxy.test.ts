@@ -247,16 +247,40 @@ describe('default general, real MAIN tool hosts with an in-process model', () =>
           const names: string[] = JSON.parse(
             native ? info : info.slice(info.indexOf('\n\n') + 2)
           ).tools.map((t: { name: string }) => t.name)
-          expect(names).toContain('files.read')
-          expect(names).toContain('files.write')
-          expect(names).toContain('files.edit')
-          expect(names).toContain('files.multi-edit')
+          for (const expected of [
+            'files.read',
+            'files.write',
+            'files.edit',
+            'files.multi-edit',
+            'web_search',
+            'web_fetch',
+            'scratchpad',
+            'memory_read',
+            'memory_write',
+            'add_timer',
+            'add_schedule',
+            'delete_trigger',
+            'show_app',
+            'explore',
+            'critic',
+            'plan',
+            'worker',
+            'response',
+            'summarize',
+            'fork',
+            'jobs.list',
+            'jobs.status',
+            'jobs.read',
+            'jobs.wait',
+            'stop_task'
+          ])
+            expect(names).toContain(expected)
           for (const forbidden of [
             'files.snapshot.restore',
             'shell.execute',
             'trigger.install',
             'mcp_connect',
-            'show_app'
+            'group_status'
           ])
             expect(names).not.toContain(forbidden)
         }
@@ -333,11 +357,11 @@ describe('default general, real MAIN tool hosts with an in-process model', () =>
             restoreToken: `files-restore:${hash('synthetic snapshot id')}`
           }
         ],
-        ['shell.execute', { command: 'echo hi' }],
-        ['python.run', { code: 'print(1)' }],
+        ['shell.execute', { code: 'echo hi' }],
+        ['python.execute', { code: 'print(1)' }],
         ['agent.terminal.run', { command: 'git status' }],
-        ['web_search', { query: 'test' }],
-        ['mcp_call', { server: 's', tool: 't', args: {} }]
+        ['mcp_call', { server: 's', tool: 't', args: {} }],
+        ['nonexistent.tool', {}]
       ]
       const names = forbiddenCalls.map(([name]) => name)
       const list = await service.chat(
@@ -640,13 +664,23 @@ describe('default general, real MAIN tool hosts with an in-process model', () =>
         ).toBe(true)
         expect(body.tools.every((t) => t.type === 'function')).toBe(true)
         const names = body.tools.map((t) => t.function.description.split(':')[0])
-        for (const allowed of ['files.read', 'files.write', 'files.edit', 'files.multi-edit'])
+        for (const allowed of [
+          'files.read',
+          'files.write',
+          'files.edit',
+          'files.multi-edit',
+          'web_search',
+          'scratchpad',
+          'plan',
+          'worker',
+          'add_timer'
+        ])
           expect(names).toContain(allowed)
         for (const forbidden of [
           'files.snapshot.restore',
           'shell.execute',
-          'web_search',
-          'mcp_connect'
+          'mcp_connect',
+          'group_status'
         ])
           expect(names).not.toContain(forbidden)
         const index = received.length
@@ -960,7 +994,7 @@ describe('default general, real MAIN tool hosts with an in-process model', () =>
     }
   )
 
-  it('does not grant an explicit shell, MCP or background helper through the preset', async () => {
+  it('exposes unlocked KT-aligned tools, background helpers, and settings-enabled shell/python/terminal while keeping unoffered bounds closed', async () => {
     const config = getConfig()
     config.project_trace_config = {
       ...config.project_trace_config!,
@@ -984,23 +1018,36 @@ describe('default general, real MAIN tool hosts with an in-process model', () =>
       'files.diff',
       'files.snapshot.list',
       'ask_user',
+      'show_card',
+      'show_app',
+      'web_fetch',
+      'web_search',
+      'scratchpad',
+      'memory_read',
+      'memory_write',
+      'add_timer',
+      'add_schedule',
+      'delete_trigger',
+      'shell.execute',
+      'shell.background',
+      'python.execute',
+      'python.background',
+      'agent.terminal.run',
       'explore',
       'critic',
+      'plan',
+      'worker',
+      'response',
+      'summarize',
+      'fork',
+      'jobs.list',
+      'jobs.status',
+      'jobs.read',
+      'jobs.wait',
       'stop_task'
     ])
       expect(tools).toContain(`- ${name}:`)
-    for (const name of [
-      'files.snapshot.restore',
-      'web_fetch',
-      'web_search',
-      'shell.execute',
-      'python.run',
-      'agent.terminal.run',
-      'plan',
-      'worker',
-      'show_app',
-      'mcp_call'
-    ]) {
+    for (const name of ['files.snapshot.restore', 'mcp_call', 'group_status', 'nonexistent.tool']) {
       expect(tools).not.toContain(`- ${name}:`)
       await expect(
         service.chat(
@@ -1009,17 +1056,6 @@ describe('default general, real MAIN tool hosts with an in-process model', () =>
         )
       ).rejects.toThrow(/not allowed/)
     }
-    await expect(
-      service.chat(
-        {
-          ...request(),
-          messages: [
-            { role: 'user', content: '/tool explore {"task":"read","run_in_background":true}' }
-          ]
-        },
-        invoke('chat')
-      )
-    ).rejects.toThrow()
     expect(h.fetch).not.toHaveBeenCalled()
     expect(cliFromProfile).not.toHaveBeenCalled()
   })

@@ -9493,6 +9493,9 @@ describe('ChatPage runtime workflow integration', () => {
       await waitFor(() =>
         expect(dispatch.status(alice.id, bob.id, 'member queued message')).toBe('response_received')
       )
+      await dispatchSwitchSession(bob.id)
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBe(bob.id))
+      expect(screen.queryByTestId('team-member-unconfirmed')).not.toBeInTheDocument()
       expect(hoisted.claimAgentTeamMessageMock).toHaveBeenCalledTimes(1)
     } finally {
       finish?.({ content: 'cleanup' })
@@ -9685,15 +9688,39 @@ describe('ChatPage runtime workflow integration', () => {
       await waitFor(() =>
         expect(dispatch.status(alice.id, bob.id, 'unknown hint fixture')).toBe('unknown')
       )
-      // No unknown-result check is shown any more (d3e35c51 removed the hint): the dispatcher
-      // record is 'unknown', and Bob's delegated line in the lead's transcript shows the failed run
-      // and its task, and offers no send of its own.
+      // The lead still sees a failed turn, not a message activity panel or a retry action.
       await waitFor(() => expect(delegatedLineStates()).toEqual(['failed']))
       const line = screen.getByTestId('team-delegated-row')
       expect(line).toHaveTextContent('unknown hint fixture')
       expect(
         within(line).queryByRole('button', { name: /发送|重试|retry|send/i })
       ).not.toBeInTheDocument()
+      expect(screen.queryByTestId('team-member-unconfirmed')).not.toBeInTheDocument()
+      await dispatchSwitchSession(bob.id)
+      const notice = await screen.findByTestId('team-member-unconfirmed')
+      expect(notice).toHaveTextContent(zhLocaleText('chat.team_notice.result_unknown'))
+      expect(notice).not.toHaveTextContent('unknown hint fixture')
+      fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
+        target: { value: 'my unsent note' }
+      })
+      expect(notice).toBeInTheDocument()
+      await dispatchSwitchSession(alice.id)
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBe(alice.id))
+      expect(screen.queryByTestId('team-member-unconfirmed')).not.toBeInTheDocument()
+      await dispatchSwitchSession(bob.id)
+      const reopened = await screen.findByTestId('team-member-unconfirmed')
+      const dismiss = within(reopened).getByRole('button', {
+        name: zhLocaleText('chat.team_notice.dismiss_unknown')
+      })
+      expect(within(reopened).getAllByRole('button')).toEqual([dismiss])
+      await waitFor(() =>
+        expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue('my unsent note')
+      )
+      fireEvent.click(dismiss)
+      expect(screen.queryByTestId('team-member-unconfirmed')).not.toBeInTheDocument()
+      expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue('my unsent note')
+      expect(dispatch.status(alice.id, bob.id)).toBe('unknown')
+      expect(hoisted.claimAgentTeamMessageMock).toHaveBeenCalledOnce()
       expect(hoisted.requestChatCompletionMock).toHaveBeenCalledTimes(1)
       expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
     } finally {
@@ -9754,6 +9781,9 @@ describe('ChatPage runtime workflow integration', () => {
         expect(dispatch.records(alice.id, bob.id).map((entry) => entry.status)).toEqual([
           'unavailable'
         ])
+        await dispatchSwitchSession(bob.id)
+        await waitFor(() => expect(readCurrentSessionState()?.id).toBe(bob.id))
+        expect(screen.queryByTestId('team-member-unconfirmed')).not.toBeInTheDocument()
         expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
         expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
       } finally {
@@ -10418,6 +10448,9 @@ describe('ChatPage runtime workflow integration', () => {
           )
         ).toBe(true)
       )
+      await dispatchSwitchSession(bob.id)
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBe(bob.id))
+      expect(screen.queryByTestId('team-member-unconfirmed')).not.toBeInTheDocument()
       expect(hoisted.claimAgentTeamMessageMock).toHaveBeenCalledTimes(1)
     } finally {
       finish?.({ content: 'cleanup' })

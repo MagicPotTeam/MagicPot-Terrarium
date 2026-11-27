@@ -1,6 +1,11 @@
 import { useEffect } from 'react'
 import type { AgentRouteLike } from '@shared/agent'
-import type { AgentTeamLegacySnapshot } from '@shared/api/agentTeam'
+import {
+  validateAgentTeamRoster,
+  type AgentTeamLegacySnapshot,
+  type AgentTeamRosterView
+} from '@shared/api/agentTeam'
+import type { LLMTeamIdentity } from '@shared/api/svcLLMProxy'
 import { api } from '@renderer/utils/windowUtils'
 import type { ChatSession } from './chatStorage'
 
@@ -38,6 +43,30 @@ export function legacyTeamSnapshot(
       ...(member.archived !== undefined ? { archived: member.archived } : {}),
       ...(member.createdAt !== undefined ? { createdAt: member.createdAt } : {})
     }))
+  }
+}
+
+/** Display-only snapshot; never put role text, profile IDs or conversation history in the status card. */
+export function teamStatusForDisplay(
+  view: AgentTeamRosterView | undefined,
+  expected: LLMTeamIdentity,
+  generation: number
+) {
+  const roster = view?.roster
+  validateAgentTeamRoster(roster)
+  if (
+    roster.team.scope !== expected.scope ||
+    roster.team.thread !== expected.thread ||
+    roster.team.lead !== expected.lead ||
+    roster.generation !== generation
+  ) {
+    throw new Error('The team roster does not match the open team.')
+  }
+  return {
+    ended: roster.ended,
+    members: roster.members.flatMap(({ name, state }) =>
+      state === 'removed' ? [] : [{ name, state }]
+    )
   }
 }
 
