@@ -1857,7 +1857,22 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
             }}
           >
             {imageActionButton}
-            {workbench ? null : (
+            {workbench ? (
+              <IconButton
+                data-testid="chat-composer-upload-button"
+                aria-label={t('chat.add_file')}
+                title={t('chat.add_file')}
+                disabled={disabled || !active}
+                onClick={onUploadFile}
+                sx={{
+                  ...controlSx,
+                  color: columnTokens.muted,
+                  '&:hover': { backgroundColor: columnTokens.hover, color: columnTokens.text }
+                }}
+              >
+                <AttachFileIcon sx={{ fontSize: 16 }} />
+              </IconButton>
+            ) : (
               <>
                 <IconButton
                   data-testid="chat-composer-add-menu-button"

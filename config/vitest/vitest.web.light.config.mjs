@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config'
 import webConfig from './vitest.web.config.mjs'
 
-const HEAVY_WEB_TESTS = [
+export const HEAVY_WEB_TESTS = [
   'packages/app/src/renderer/src/pages/QuickAppPage/QAppDesignPanel/QAppDesignPanel.test.tsx',
   'packages/app/src/renderer/src/pages/QuickAppPage/CustomSkillManagerPage.test.tsx',
   'packages/app/src/renderer/src/pages/SettingsPage/PanelPlugin.test.tsx',

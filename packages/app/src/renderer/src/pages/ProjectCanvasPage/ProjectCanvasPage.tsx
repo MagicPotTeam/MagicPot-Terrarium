@@ -162,6 +162,11 @@ import { useCanvasFileIntake } from './useCanvasFileIntake'
 import { useCanvasCustomAddEvents } from './useCanvasCustomAddEvents'
 import { useCanvasKeyboardShortcuts } from './useCanvasKeyboardShortcuts'
 import { useCanvasBridgeActions } from './useCanvasBridgeActions'
+import {
+  CANVAS_SEND_SELECTION_EVENT,
+  publishCanvasSelectionCount,
+  type CanvasSendSelectionRequest
+} from './canvasSelectionAgentBridge'
 import { useCanvasViewportPersistence } from './useCanvasViewportPersistence'
 import { useCanvasLegacyCropUpgrade } from './useCanvasLegacyCropUpgrade'
 import { useCanvasProvenCropRegistryFill } from './useCanvasProvenCropRegistryFill'
@@ -550,6 +555,13 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     [items, selectedIds]
   )
 
+  // Reuse the selection already filtered by isCanvasExportableItem rather than scan twice.
+  const exportableSelectedCount = selectedExportableItems.length
+  useEffect(() => {
+    publishCanvasSelectionCount(canvasId, exportableSelectedCount)
+  }, [canvasId, exportableSelectedCount])
+  useEffect(() => () => publishCanvasSelectionCount(canvasId, 0), [canvasId])
+
   const {
     canvasBoundsToStageRect,
     buildCanvasAssetMetadata,
@@ -730,6 +742,18 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     renderCanvasItemsImageDataUrl,
     renderCanvasItemsSvgMarkup
   })
+
+  useEffect(() => {
+    const handleSendSelection = (event: Event) => {
+      const { detail } = event as CustomEvent<CanvasSendSelectionRequest>
+      if (detail?.canvasId !== canvasId || typeof detail.targetScope !== 'string') return
+      if (selectedExportableItems.length) {
+        void handleSendCanvasItemsToAgent(selectedExportableItems, detail.targetScope)
+      }
+    }
+    window.addEventListener(CANVAS_SEND_SELECTION_EVENT, handleSendSelection)
+    return () => window.removeEventListener(CANVAS_SEND_SELECTION_EVENT, handleSendSelection)
+  }, [canvasId, selectedExportableItems, handleSendCanvasItemsToAgent])
 
   const {
     handleCopyCanvasItemsAsImage,

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { convertImageToBase64 } from '@shared/llm/clients'
 import { DEFAULT_CONFIG } from '@shared/config/config'
 import { sharedHostExtensionApiV1 } from '@shared/extensions/generatedRegistry'
 import {
@@ -186,6 +187,23 @@ describe('QuickApp renderer LLM compatibility', () => {
     }
 
     expect(defaultCliFromProfile(config)).toBeInstanceOf(MainProcessQAppLLMProxyCli)
+  })
+
+  it('reads the downloaded image with FileReader when Blob lacks arrayBuffer', async () => {
+    const response = new Response(PNG_BYTES, { headers: { 'content-type': 'image/png' } })
+    class LegacyBlob extends Blob {}
+    Object.defineProperty(LegacyBlob.prototype, 'arrayBuffer', { value: undefined })
+    const read = vi.spyOn(FileReader.prototype, 'readAsArrayBuffer')
+    vi.stubGlobal('Blob', LegacyBlob)
+    try {
+      await expect(
+        convertImageToBase64('blob:synthetic-image', undefined, vi.fn().mockResolvedValue(response))
+      ).resolves.toBe('iVBORw0KGgo=')
+      expect(read).toHaveBeenCalledExactlyOnceWith(expect.any(LegacyBlob))
+    } finally {
+      vi.unstubAllGlobals()
+      read.mockRestore()
+    }
   })
 
   it('materializes built-in provider images without profile attachment capabilities', async () => {

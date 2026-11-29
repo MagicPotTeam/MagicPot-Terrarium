@@ -1,7 +1,7 @@
 import React from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AgentGoal, AgentGoalView } from '@shared/api/agentThreadGoal'
+import { type AgentGoal, type AgentGoalView, AGENT_GOAL_LIMITS } from '@shared/api/agentThreadGoal'
 import AgentThreadGoalRecordsPanel from './AgentThreadGoalRecordsPanel'
 
 const getApi = vi.hoisted(() =>
@@ -9,37 +9,40 @@ const getApi = vi.hoisted(() =>
     throw Error('Panel must not access IPC')
   })
 )
+
 vi.mock('../../../utils/windowUtils', () => ({ api: getApi }))
-const spec = {
-  objective: 'Objective',
-  successCriteria: [],
-  constraints: [],
-  autonomy: 'manual',
-  completionPolicy: 'user_confirm',
-  budgets: { maxTurns: 10, maxToolCalls: 50, maxWalltimeSeconds: 3600 }
-} as const
-const goal = (id: string, status: AgentGoal['status']): AgentGoal => ({
-  id,
-  title: id,
-  status,
-  generation: 1,
-  spec: { ...spec, successCriteria: [], constraints: [] },
-  createdAt: 1,
-  updatedAt: 1,
-  reason: ''
-})
-const view = (goals: AgentGoal[] = []): AgentGoalView => ({
-  revision: 0,
-  goals,
-  untrustedData: true,
-  grantsPermission: false
-})
-const callbacks = () => ({ onCreate: vi.fn(), onControl: vi.fn() })
-afterEach(() => {
-  cleanup()
-  vi.clearAllMocks()
-})
+
 describe('thread goal records pure panel', () => {
+  const spec = {
+    objective: 'Objective',
+    successCriteria: [],
+    constraints: [],
+    autonomy: 'manual',
+    completionPolicy: 'user_confirm',
+    budgets: { maxTurns: 10, maxToolCalls: 50, maxWalltimeSeconds: 3600 }
+  } as const
+  const goal = (id: string, status: AgentGoal['status']): AgentGoal => ({
+    id,
+    title: id,
+    status,
+    generation: 1,
+    spec: { ...spec, successCriteria: [], constraints: [] },
+    createdAt: 1,
+    updatedAt: 1,
+    reason: ''
+  })
+  const view = (goals: AgentGoal[] = []): AgentGoalView => ({
+    revision: 0,
+    goals,
+    untrustedData: true,
+    grantsPermission: false
+  })
+  const callbacks = () => ({ onCreate: vi.fn(), onControl: vi.fn() })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
   it('associates the panel with its visible title for assistive navigation', () => {
     const cb = callbacks()
     render(<AgentThreadGoalRecordsPanel view={view()} pending={false} error={null} {...cb} />)
@@ -52,7 +55,15 @@ describe('thread goal records pure panel', () => {
   })
 
   it('embedded in a command card draws no frame and no heading, and keeps its name', () => {
-    render(<AgentThreadGoalRecordsPanel view={view()} pending={false} error={null} embedded {...callbacks()} />)
+    render(
+      <AgentThreadGoalRecordsPanel
+        view={view()}
+        pending={false}
+        error={null}
+        embedded
+        {...callbacks()}
+      />
+    )
     const panel = screen.getByRole('region', { name: 'Thread goals' })
     // The card names the view in its header: the panel does not repeat it.
     expect(screen.queryByText('Thread goals')).toBeNull()
@@ -218,5 +229,118 @@ describe('thread goal records pure panel', () => {
     expect(screen.getByRole('button', { name: 'Pause active' })).toBeDisabled()
     expect(screen.getByLabelText('Goal title')).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Create draft' })).toBeDisabled()
+  })
+})
+
+describe('goal capacity explanation', () => {
+  const spec = {
+    objective: 'Synthetic objective',
+    successCriteria: [],
+    constraints: [],
+    autonomy: 'manual' as const,
+    completionPolicy: 'user_confirm' as const,
+    budgets: { maxTurns: 1, maxToolCalls: 1, maxWalltimeSeconds: 60 }
+  }
+  const goal = (index: number) => ({
+    id: `synthetic-${index}`,
+    title: `Synthetic ${index}`,
+    status: 'draft' as const,
+    generation: 1,
+    spec,
+    createdAt: 1,
+    updatedAt: 1,
+    reason: ''
+  })
+  const view = (count: number): AgentGoalView => ({
+    revision: count,
+    goals: Array.from({ length: count }, (_, i) => goal(i)),
+    untrustedData: true,
+    grantsPermission: false
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('explains why a full, successfully loaded view cannot create a draft and leaves text intact if capacity changes', () => {
+    const onCreate = vi.fn(),
+      onControl = vi.fn()
+    const page = render(
+      <AgentThreadGoalRecordsPanel
+        view={view(AGENT_GOAL_LIMITS.goals - 1)}
+        pending={false}
+        error={null}
+        onCreate={onCreate}
+        onControl={onControl}
+      />
+    )
+    fireEvent.change(screen.getByLabelText('Goal title'), {
+      target: { value: 'Unsubmitted title' }
+    })
+    fireEvent.change(screen.getByLabelText('Objective'), {
+      target: { value: 'Unsubmitted objective' }
+    })
+    expect(screen.getByRole('button', { name: 'Create draft' })).toBeEnabled()
+    expect(screen.queryByText(/Goal limit reached/)).not.toBeInTheDocument()
+
+    page.rerender(
+      <AgentThreadGoalRecordsPanel
+        view={view(AGENT_GOAL_LIMITS.goals)}
+        pending={false}
+        error={null}
+        onCreate={onCreate}
+        onControl={onControl}
+      />
+    )
+    expect(screen.getByRole('button', { name: 'Create draft' })).toBeDisabled()
+    expect(screen.getByText(`Goal limit reached (${AGENT_GOAL_LIMITS.goals}).`)).toBeVisible()
+    expect(screen.queryByText(/cannot delete/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Goal title')).toHaveValue('Unsubmitted title')
+    expect(screen.getByLabelText('Objective')).toHaveValue('Unsubmitted objective')
+    fireEvent.submit(screen.getByLabelText('Goal title').closest('form')!)
+    expect(onCreate).not.toHaveBeenCalled()
+
+    page.rerender(
+      <AgentThreadGoalRecordsPanel
+        view={view(AGENT_GOAL_LIMITS.goals - 1)}
+        pending={false}
+        error={null}
+        onCreate={onCreate}
+        onControl={onControl}
+      />
+    )
+    expect(screen.queryByText(/Goal limit reached/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Create draft' })).toBeEnabled()
+    expect(screen.getByLabelText('Goal title')).toHaveValue('Unsubmitted title')
+    expect(onControl).not.toHaveBeenCalled()
+    expect(getApi).not.toHaveBeenCalled()
+  })
+  it('does not attribute an unavailable view or pending request to capacity', () => {
+    const onCreate = vi.fn(),
+      onControl = vi.fn()
+    const page = render(
+      <AgentThreadGoalRecordsPanel
+        view={null}
+        pending={false}
+        error="Unavailable"
+        onCreate={onCreate}
+        onControl={onControl}
+      />
+    )
+    expect(screen.getByRole('button', { name: 'Create draft' })).toBeDisabled()
+    expect(screen.queryByText(/Goal limit reached/)).not.toBeInTheDocument()
+    page.rerender(
+      <AgentThreadGoalRecordsPanel
+        view={view(0)}
+        pending
+        error={null}
+        onCreate={onCreate}
+        onControl={onControl}
+      />
+    )
+    expect(screen.getByRole('button', { name: 'Create draft' })).toBeDisabled()
+    expect(screen.queryByText(/Goal limit reached/)).not.toBeInTheDocument()
+    expect(onCreate).not.toHaveBeenCalled()
+    expect(getApi).not.toHaveBeenCalled()
   })
 })

@@ -37,7 +37,8 @@ import {
   DEFAULT_OPENAI_RESPONSES_IMAGE_POLICY,
   OPENAI_RESPONSES_IMAGE_URL_ERROR,
   normalizeOpenAIImageGenerationOptions,
-  serializeOpenAIResponsesOutput,
+  extractOpenAIResponsesOutput,
+  serializeExtractedOpenAIResponsesOutput,
   shouldUseOpenAIImageGeneration,
   validateOpenAIResponsesImages,
   type OpenAIResponsesInputMessage
@@ -55,6 +56,7 @@ import {
   PROVIDER_CHAT_DEADLINE_MS,
   PROVIDER_JSON_MAX_BYTES
 } from './openaiRequestControl'
+import { countReasoningBytes, readChatCompletionReasoning } from './openaiReasoning'
 import { readOpenAIStream } from './openaiStreaming'
 import {
   normalizeReasoningEffort,
@@ -1640,11 +1642,17 @@ export class OpenAIAPICli implements LLMCli {
         : {}
       if (native.toolCalls?.length && streamed?.finishReason === 'length')
         throw new Error('Incomplete native tool calls are not executable.')
-      const serialized = serializeOpenAIResponsesOutput(data)
-      if (!serialized && !native.toolCalls?.length && streamed?.finishReason !== 'length') {
-        throw new Error(
-          `OpenAI Responses API returned empty or invalid content. Response: ${JSON.stringify(data)}`
-        )
+      const output = extractOpenAIResponsesOutput(data)
+      const serialized = serializeExtractedOpenAIResponsesOutput(output)
+      const reasoningContent = output.reasoning || streamed?.reasoningContent
+      if (reasoningContent) countReasoningBytes(reasoningContent)
+      if (
+        !serialized &&
+        (!reasoningContent || useImageGeneration) &&
+        !native.toolCalls?.length &&
+        streamed?.finishReason !== 'length'
+      ) {
+        throw new Error('OpenAI Responses API returned empty or invalid content.')
       }
 
       const jsonStatus = data as { status?: string; incomplete_details?: { reason?: string } }
@@ -1660,6 +1668,9 @@ export class OpenAIAPICli implements LLMCli {
       const result = normalizeLLMChatResult(serialized ?? { content: '' })
       const usage = normalizeProviderTokenUsage(data)
       control.check()
+      if (!streamed && reasoningContent) {
+        params.onDelta?.({ type: 'text-delta', delta: '', reasoningDelta: reasoningContent })
+      }
       if (!streamed && params.onDelta && result.content) {
         params.onDelta({
           type: 'text-delta',
@@ -1673,6 +1684,7 @@ export class OpenAIAPICli implements LLMCli {
       return {
         ...result,
         ...native,
+        ...(reasoningContent ? { reasoningContent } : {}),
         ...(finishReason ? { finishReason } : {}),
         ...(native.toolCalls?.length ? { finishReason: 'tool_call' as const } : {}),
         ...(usage ? { usage } : {}),
@@ -1826,7 +1838,13 @@ export class OpenAIAPICli implements LLMCli {
       output?: unknown[]
       choices?: Array<{
         finish_reason?: string
-        message?: { content?: unknown; images?: unknown[]; tool_calls?: unknown[] }
+        message?: {
+          content?: unknown
+          images?: unknown[]
+          tool_calls?: unknown[]
+          reasoning_content?: unknown
+          reasoning?: unknown
+        }
         content?: unknown
       }>
       message?: { content?: unknown }
@@ -1865,6 +1883,9 @@ export class OpenAIAPICli implements LLMCli {
       }
     }
 
+    const reasoningContent = readChatCompletionReasoning(data?.choices?.[0]?.message)
+    const reasoningFields = reasoningContent ? { reasoningContent } : {}
+    if (reasoningContent) countReasoningBytes(reasoningContent)
     const content =
       data?.choices?.[0]?.message?.content ??
       data?.choices?.[0]?.content ??
@@ -1872,6 +1893,7 @@ export class OpenAIAPICli implements LLMCli {
       data?.output?.flatMap((entry) =>
         entry &&
         typeof entry === 'object' &&
+        (entry as { type?: unknown }).type !== 'reasoning' &&
         Array.isArray((entry as { content?: unknown }).content)
           ? ((entry as { content: unknown[] }).content ?? [])
           : []
@@ -1906,6 +1928,9 @@ export class OpenAIAPICli implements LLMCli {
       throw new Error('Native tool response is missing its call frames.')
     if (native.toolCalls?.length && streamed?.finishReason === 'length')
       throw new Error('Incomplete native tool calls are not executable.')
+    if (!streamed && reasoningContent) {
+      params.onDelta?.({ type: 'text-delta', delta: '', reasoningDelta: reasoningContent })
+    }
     if (native.toolCalls?.length) {
       const text =
         typeof content === 'string'
@@ -1916,6 +1941,7 @@ export class OpenAIAPICli implements LLMCli {
       if (!streamed && text) params.onDelta?.({ type: 'text-delta', delta: text })
       return {
         content: text,
+        ...reasoningFields,
         ...native,
         finishReason: 'tool_call',
         usage: normalizeProviderTokenUsage(data),
@@ -1972,6 +1998,7 @@ export class OpenAIAPICli implements LLMCli {
           })
         return {
           content: text.trim(),
+          ...reasoningFields,
           ...(attachments.length ? { attachments, imageUrl: attachments[0].url } : {}),
           ...toolMetadata,
           // Text-parts JSON must preserve the same incomplete status as scalar
@@ -2001,6 +2028,7 @@ export class OpenAIAPICli implements LLMCli {
       const usage = normalizeProviderTokenUsage(data)
       return {
         content: '',
+        ...reasoningFields,
         finishReason: 'tool_call',
         metadata: {
           ...withOpenAIUpstreamStreamingMetadata(undefined, upstreamStreamingMetadataRef.current!),
@@ -2010,24 +2038,27 @@ export class OpenAIAPICli implements LLMCli {
       }
     }
 
-    if (typeof content !== 'string' || (!content && streamed?.finishReason !== 'length')) {
-      throw new Error(
-        `OpenAI API returned empty or invalid content. Response: ${JSON.stringify(data)}`
-      )
+    const answer = content == null && reasoningContent ? '' : content
+    if (
+      typeof answer !== 'string' ||
+      (!answer && !reasoningContent && streamed?.finishReason !== 'length')
+    ) {
+      throw new Error('OpenAI API returned empty or invalid content.')
     }
     const usage = normalizeProviderTokenUsage(data)
     control.check()
-    if (!streamed && params.onDelta)
+    if (!streamed && params.onDelta && answer)
       params.onDelta({
         type: 'text-delta',
-        delta: content,
+        delta: answer,
         metadata: withOpenAIUpstreamStreamingMetadata(
           'metadata' in toolMetadata ? (toolMetadata.metadata as LLMChatMetadata) : undefined,
           upstreamStreamingMetadataRef.current!
         )
       })
     return normalizeLLMChatResult({
-      content: content.trim(),
+      content: answer.trim(),
+      ...reasoningFields,
       ...toolMetadata,
       ...(streamed
         ? { finishReason: streamed.finishReason }

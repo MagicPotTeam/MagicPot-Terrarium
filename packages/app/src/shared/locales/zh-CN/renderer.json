@@ -1456,6 +1456,17 @@
     "agent_skill_active": "外部技能已激活",
     "agent_skill_active_desc": "模型选择器已隐藏，消息将直接发送到选中的 Agent 技能。",
     "reply_model": "模型：{{model}}",
+    "reasoning": {
+      "thinking": "思考中...",
+      "thought": "已思考",
+      "thought_for": "已思考 {{duration}}"
+    },
+    "place_on_canvas": "贴到画布",
+    "placed_on_canvas": "已贴入画布",
+    "canvas_selection": {
+      "count": "已选画布 {{count}} 项",
+      "attach": "引用到对话"
+    },
     "copy_reply": "复制回复",
     "reply_copied": "已复制回复",
     "drag_reply_to_canvas": "拖拽回复到画布",

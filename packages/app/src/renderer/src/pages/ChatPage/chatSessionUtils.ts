@@ -200,10 +200,12 @@ export const appendAssistantDeltaToSession = (
   input: {
     sessionId: string
     delta: string
+    reasoningDelta?: string
+    reasoningDurationMs?: number
   }
 ): ChatSession[] =>
   updateSessionById(sessions, input.sessionId, (session) => {
-    if (!input.delta) {
+    if (!input.delta && !input.reasoningDelta && input.reasoningDurationMs === undefined) {
       return session
     }
 
@@ -218,7 +220,13 @@ export const appendAssistantDeltaToSession = (
         ...session.messages.slice(0, -1),
         {
           ...lastMessage,
-          content: `${lastMessage.content || ''}${input.delta}`
+          content: `${lastMessage.content || ''}${input.delta}`,
+          ...(input.reasoningDelta
+            ? { reasoningContent: (lastMessage.reasoningContent ?? '') + input.reasoningDelta }
+            : {}),
+          ...(input.reasoningDurationMs !== undefined
+            ? { reasoningDurationMs: input.reasoningDurationMs }
+            : {})
         }
       ]
     }
@@ -337,6 +345,7 @@ export const removeTrailingEmptyAssistantMessage = (
     if (
       lastMessage?.role !== 'assistant' ||
       lastMessage.content ||
+      lastMessage.reasoningContent ||
       lastMessage.toolHistory?.length ||
       lastMessage.attachments?.length ||
       lastMessage.ocrResult

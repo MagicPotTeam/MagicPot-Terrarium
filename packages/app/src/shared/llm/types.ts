@@ -74,6 +74,8 @@ export type LLMToolStatus = {
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
   content: string
+  reasoningContent?: string
+  reasoningDurationMs?: number
   attachments?: ChatAttachment[]
   ocrResult?: OCRResult
   hiddenContext?: string
@@ -118,6 +120,7 @@ export interface LLMChatResult {
   toolCalls?: LLMFunctionCall[]
   toolResponseItems?: Record<string, unknown>[]
   content: string
+  reasoningContent?: string
   imageUrl?: string
   sessionUrl?: string
   attachments?: ChatAttachment[]
@@ -131,6 +134,7 @@ export interface LLMDeltaEvent {
   type: 'text-delta' | 'attachment' | 'session' | 'tool-status' | 'retry' | 'done' | 'error'
   retry?: LLMRetryStatus
   delta?: string
+  reasoningDelta?: string
   attachment?: ChatAttachment
   sessionUrl?: string
   content?: string
@@ -337,6 +341,9 @@ export const normalizeLLMChatResult = (value: string | LLMChatResult): LLMChatRe
   if (typeof value !== 'string') {
     return {
       content: typeof value.content === 'string' ? value.content : '',
+      ...(typeof value.reasoningContent === 'string'
+        ? { reasoningContent: value.reasoningContent }
+        : {}),
       ...(Array.isArray(value.toolCalls) ? { toolCalls: value.toolCalls } : {}),
       ...(Array.isArray(value.toolResponseItems)
         ? { toolResponseItems: value.toolResponseItems }

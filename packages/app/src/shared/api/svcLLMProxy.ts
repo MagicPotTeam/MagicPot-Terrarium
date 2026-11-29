@@ -153,6 +153,8 @@ export type ChatAttachment = {
 export type ChatMessage = {
   role: 'system' | 'user' | 'assistant'
   content: string
+  reasoningContent?: string
+  reasoningDurationMs?: number
   attachments?: ChatAttachment[]
   ocrResult?: OCRResult
   hiddenContext?: string
@@ -308,6 +310,7 @@ export type LLMChatReq = {
 
 export type LLMChatResp = {
   content: string
+  reasoningContent?: string
   /** 如果返回的是图片 URL */
   imageUrl?: string
   /** 会话续传 URL */
@@ -342,6 +345,8 @@ export type LLMChatStreamResp = {
   retry?: LLMRetryStatus
   /** 增量内容 */
   delta: string
+  reasoningDelta?: string
+  reasoningContent?: string
   /** 是否完成 */
   done: boolean
   /** 完整内容（仅在 done=true 时有值） */

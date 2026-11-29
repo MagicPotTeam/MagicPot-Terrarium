@@ -198,7 +198,7 @@ export async function retryModelCapacity<T>(
         return
       }
       if (
-        (event.type === 'text-delta' && Boolean(event.delta)) ||
+        (event.type === 'text-delta' && Boolean(event.delta || event.reasoningDelta)) ||
         event.type === 'attachment' ||
         event.type === 'tool-status'
       ) {

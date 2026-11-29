@@ -23,7 +23,9 @@ export const createSkillToolStream = (emit?: (event: LLMDeltaEvent) => void) => 
   const onDelta = (event: LLMDeltaEvent): void => {
     // Provider-step completion must never terminate the outer multi-step Agent turn.
     if (finished || event.type === 'done') return
-    if (ordinaryText || event.type === 'error' || event.type === 'retry') {
+    // Structured reasoning has no visible prose to classify as a tool invocation.
+    const reasoningOnly = event.type === 'text-delta' && !event.delta && event.reasoningDelta
+    if (ordinaryText || reasoningOnly || event.type === 'error' || event.type === 'retry') {
       emit?.(event)
       return
     }

@@ -1,7 +1,10 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { emitChatPageRunLifecycleEvent, startScopedChatPageRun } from '@shared/chatPageRunLifecycle'
 
 import {
   AUTO_SAVED_CHAT_IMAGE_TRACKER_LIMIT,
+  CHAT_PAGE_RUN_LIFECYCLE_EVENT,
+  clearScopedChatPageRunLifecycles,
   autoSavedChatImageTracker,
   buildAutoSavedChatImageKey,
   buildHy3dProfileId,
@@ -289,6 +292,23 @@ describe('auto-saved chat image tracker', () => {
       [...autoSavedChatImageTracker].every((storedKey) => !storedKey.startsWith('data:'))
     ).toBe(true)
   })
+})
+
+it('dispatches scoped run detail only when the accepted lifecycle status changes', () => {
+  const run = { scope: 'project.lifecycle', sessionId: 'session', runId: 'run' }
+  const event = { ...run, status: 'waiting-tool' as const, timestamp: 123 }
+  const listener = vi.fn()
+  window.addEventListener(CHAT_PAGE_RUN_LIFECYCLE_EVENT, listener)
+  try {
+    startScopedChatPageRun(run)
+    expect(emitChatPageRunLifecycleEvent(event)?.status).toBe(event.status)
+    expect(listener).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: event }))
+    expect(emitChatPageRunLifecycleEvent({ ...event, timestamp: 124 })?.status).toBe(event.status)
+    expect(listener).toHaveBeenCalledTimes(1)
+  } finally {
+    window.removeEventListener(CHAT_PAGE_RUN_LIFECYCLE_EVENT, listener)
+    clearScopedChatPageRunLifecycles(run.scope)
+  }
 })
 
 describe('external loading session ids', () => {

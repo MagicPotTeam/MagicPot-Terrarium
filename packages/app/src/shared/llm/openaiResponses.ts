@@ -42,6 +42,7 @@ export type OpenAIResponsesCitation = {
 
 export type OpenAIResponsesOutput = {
   citations: OpenAIResponsesCitation[]
+  reasoning?: string
   text: string
   images: OpenAIResponsesImageAttachment[]
 }
@@ -142,7 +143,13 @@ function utf8ByteLength(value: string): number {
     const unit = value.charCodeAt(index)
     if (unit <= 0x7f) bytes += 1
     else if (unit <= 0x7ff) bytes += 2
-    else if (unit >= 0xd800 && unit <= 0xdbff && index + 1 < value.length && value.charCodeAt(index + 1) >= 0xdc00 && value.charCodeAt(index + 1) <= 0xdfff) {
+    else if (
+      unit >= 0xd800 &&
+      unit <= 0xdbff &&
+      index + 1 < value.length &&
+      value.charCodeAt(index + 1) >= 0xdc00 &&
+      value.charCodeAt(index + 1) <= 0xdfff
+    ) {
       bytes += 4
       index++
     } else bytes += 3
@@ -671,9 +678,10 @@ const tryExtractImageAttachment = (value: unknown): OpenAIResponsesImageAttachme
   return null
 }
 
-const collectOutputTextAndImages = (
+const collectOutput = (
   value: unknown,
   textParts: string[],
+  reasoningParts: string[],
   images: OpenAIResponsesImageAttachment[],
   citations: OpenAIResponsesCitation[]
 ): void => {
@@ -682,6 +690,18 @@ const collectOutputTextAndImages = (
   }
 
   const record = value as Record<string, unknown>
+  if (record.type === 'reasoning') {
+    for (const parts of [record.summary, record.content]) {
+      if (!Array.isArray(parts)) continue
+      for (const part of parts) {
+        if (part && typeof part === 'object' && typeof part.text === 'string' && part.text) {
+          reasoningParts.push(part.text)
+        }
+      }
+    }
+    return // Raw reasoning items (including encrypted_content) remain available for tool replay only.
+  }
+  if (record.type === 'reasoning_text' || record.type === 'summary_text') return
   pushUniqueText(textParts, record.output_text)
   pushUniqueText(textParts, record.text)
 
@@ -866,6 +886,7 @@ export function buildOpenAIResponsesInput(
 
 export function extractOpenAIResponsesOutput(payload: unknown): OpenAIResponsesOutput {
   const textParts: string[] = []
+  const reasoningParts: string[] = []
   const images: OpenAIResponsesImageAttachment[] = []
   const citations: OpenAIResponsesCitation[] = []
 
@@ -874,22 +895,30 @@ export function extractOpenAIResponsesOutput(payload: unknown): OpenAIResponsesO
   }
 
   const record = payload as Record<string, unknown>
-  collectOutputTextAndImages(record, textParts, images, citations)
+  collectOutput(record, textParts, reasoningParts, images, citations)
 
   const output = Array.isArray(record.output) ? record.output : []
   for (const item of output) {
-    collectOutputTextAndImages(item, textParts, images, citations)
+    collectOutput(item, textParts, reasoningParts, images, citations)
   }
 
   return {
     citations,
     text: textParts.join('\n').trim(),
+    ...(reasoningParts.length ? { reasoning: reasoningParts.join('\n') } : {}),
     images
   }
 }
 
 export function serializeOpenAIResponsesOutput(payload: unknown): string | null {
-  const { text, images, citations } = extractOpenAIResponsesOutput(payload)
+  return serializeExtractedOpenAIResponsesOutput(extractOpenAIResponsesOutput(payload))
+}
+
+export function serializeExtractedOpenAIResponsesOutput({
+  text,
+  images,
+  citations
+}: OpenAIResponsesOutput): string | null {
   const formattedText = appendCitationText(text, citations)
 
   if (!images.length) {

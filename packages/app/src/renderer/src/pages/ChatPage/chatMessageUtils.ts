@@ -6,6 +6,7 @@ import { buildNormalizedTaggingSidecarText, parseNormalizedTaggingResponse } fro
 import { getDownloadFileNameFromUrl, isModel3DUrl, normalizeLocalMediaUrl } from './chatPageShared'
 import { guessMimeTypeFromFileName } from '@renderer/utils/fileDisplay'
 import { BUILT_IN_TAGGING_SKILL_ID } from './builtInSkills'
+import { resolveMessageReasoning } from './chatReasoningDisplay'
 
 const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg']
 const VIDEO_EXTENSIONS = ['.mp4', '.webm', '.mov', '.m4v']
@@ -578,6 +579,8 @@ export const withoutReportBundleBinding = (attachment: ChatAttachment): ChatAtta
 export const buildAssistantMessageFromResult = (
   result: {
     content?: string
+    reasoningContent?: string
+    reasoningDurationMs?: number
     attachments?: ChatAttachment[]
     ocrResult?: ChatMessage['ocrResult']
     toolHistory?: ChatMessage['toolHistory']
@@ -597,15 +600,29 @@ export const buildAssistantMessageFromResult = (
   if (!options?.keepReportBundleBindings && result.attachments?.some(hasReportBundleBinding)) {
     result = { ...result, attachments: result.attachments.map(withoutReportBundleBinding) }
   }
+  // Separate a leading thinking block before interpreting markdown as attachments.
+  const { visibleContent, reasoningText } = resolveMessageReasoning({
+    content: result.content ?? '',
+    reasoningContent: result.reasoningContent
+  })
+  const reasoning = {
+    ...(reasoningText ? { reasoningContent: reasoningText } : {}),
+    ...(result.reasoningDurationMs !== undefined
+      ? { reasoningDurationMs: result.reasoningDurationMs }
+      : {})
+  }
   const toolHistory = normalizeChatToolHistory(result.toolHistory ?? result.metadata?.toolHistory)
   if (options?.skillId === BUILT_IN_TAGGING_SKILL_ID) {
-    const taggingMessage = buildBuiltInTaggingAssistantMessage(result, modelName)
+    const taggingMessage = buildBuiltInTaggingAssistantMessage(
+      { ...result, content: visibleContent },
+      modelName
+    )
     if (taggingMessage) {
-      return { ...taggingMessage, ...(toolHistory ? { toolHistory } : {}) }
+      return { ...taggingMessage, ...reasoning, ...(toolHistory ? { toolHistory } : {}) }
     }
   }
 
-  const message = buildAssistantMessageFromResponse(result.content || '', modelName)
+  const message = buildAssistantMessageFromResponse(visibleContent, modelName)
   const structuredAttachments = normalizeStructuredAttachments(result.attachments, result.ocrResult)
   const attachments =
     structuredAttachments?.length || message.attachments?.length
@@ -616,6 +633,7 @@ export const buildAssistantMessageFromResult = (
   const normalizedMessage: ChatMessage = {
     role: 'assistant',
     content,
+    ...reasoning,
     ...(attachments?.length ? { attachments } : {}),
     ...(result.ocrResult ? { ocrResult: result.ocrResult } : {}),
     ...(toolHistory ? { toolHistory } : {}),

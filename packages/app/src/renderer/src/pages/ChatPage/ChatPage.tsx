@@ -22,6 +22,13 @@ import { teamStatusForDisplay, useAgentTeamRosterImport } from './agentTeamRoste
 import { registerTeamApprovalSurface } from '../../components/teamApprovalSurface'
 import { AgentTeamMemberImages } from './components/AgentTeamTree'
 import { useTeamImagePlacement } from './components/useTeamImagePlacement'
+import { dispatchCanvasTargetMediaAttachmentToCanvas } from '../ProjectCanvasPage/canvasTargetMediaDispatch'
+import {
+  CANVAS_SELECTION_SUMMARY_EVENT,
+  readCanvasSelectionCount,
+  requestSendCanvasSelectionToAgent,
+  type CanvasSelectionSummary
+} from '../ProjectCanvasPage/canvasSelectionAgentBridge'
 import {
   readMemberModelChoice,
   resolveTeamRecipient,
@@ -188,6 +195,7 @@ import {
   type ChatContextTokenCalibration
 } from './chatContextCompression'
 import type { ChatLoadingStatus } from './chatLoadingStatus'
+import { resolveMessageReasoning } from './chatReasoningDisplay'
 import {
   buildAssistantMessageFromResult,
   normalizeChatToolHistory,
@@ -1197,6 +1205,63 @@ const buildChatAttachmentFromDroppedFile = async (
     mimeType: normalizeFileMimeType(file.name, file.type),
     relativePath: options?.relativePath
   })
+}
+
+function CanvasSelectionBar({
+  canvasId,
+  storageScope
+}: {
+  canvasId: string
+  storageScope: string
+}) {
+  const { t } = useTranslation()
+  const theme = useTheme()
+  const subscribe = useCallback(
+    (changed: () => void) => {
+      const onSummary = (event: Event) => {
+        if ((event as CustomEvent<CanvasSelectionSummary>).detail?.canvasId === canvasId) changed()
+      }
+      window.addEventListener(CANVAS_SELECTION_SUMMARY_EVENT, onSummary)
+      return () => window.removeEventListener(CANVAS_SELECTION_SUMMARY_EVENT, onSummary)
+    },
+    [canvasId]
+  )
+  const canvasSelectionCount = React.useSyncExternalStore(subscribe, () =>
+    readCanvasSelectionCount(canvasId)
+  )
+  if (!canvasSelectionCount) return null
+
+  const tokens = getAgentColumnTokens(theme)
+  return (
+    <Box
+      data-testid="chat-canvas-selection-bar"
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        mx: '8px',
+        mb: '4px',
+        px: '10px',
+        py: '4px',
+        borderRadius: `${tokens.radius.pill}px`,
+        bgcolor: tokens.toolTint.header,
+        border: `1px solid ${tokens.toolTint.hairline}`,
+        color: tokens.text,
+        fontSize: tokens.fontSize.small
+      }}
+    >
+      <span>{t('chat.canvas_selection.count', { count: canvasSelectionCount })}</span>
+      <Button
+        type="button"
+        size="small"
+        data-testid="chat-canvas-selection-attach-btn"
+        onClick={() => requestSendCanvasSelectionToAgent(canvasId, storageScope)}
+        sx={{ minWidth: 0, px: '6px', py: 0, fontSize: 'inherit', textTransform: 'none' }}
+      >
+        {t('chat.canvas_selection.attach')}
+      </Button>
+    </Box>
+  )
 }
 
 const ChatPage: React.FC<ChatPageProps> = ({
@@ -9540,6 +9605,14 @@ const ChatPage: React.FC<ChatPageProps> = ({
         externalAgentSkill: activeExternalAgentSkill
       })
       let streamedResponse = ''
+      let streamedReasoning = ''
+      let reasoningStartedAt: number | undefined
+      let reasoningDurationMs: number | undefined
+      const finishReasoning = () => {
+        if (reasoningStartedAt !== undefined && reasoningDurationMs === undefined) {
+          reasoningDurationMs = Math.max(0, Date.now() - reasoningStartedAt)
+        }
+      }
       const changedFileHint =
         !config.use_remote_llm && !activeExternalAgentSkill
           ? t('chat.local_files.errors.FILE_CHANGED')
@@ -9675,6 +9748,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
         let response = result.content
         const hasStructuredResponse =
           Boolean(response?.trim()) ||
+          Boolean(result.reasoningContent?.trim()) ||
           Boolean(result.attachments?.length) ||
           Boolean(result.ocrResult)
 
@@ -9878,8 +9952,13 @@ const ChatPage: React.FC<ChatPageProps> = ({
               return
             }
 
-            if (event.type === 'text-delta' && event.delta) {
-              if (!hasMarkedStreamingOutput) {
+            if (event.type === 'done') {
+              finishReasoning()
+              return
+            }
+
+            if (event.type === 'text-delta' && (event.reasoningDelta || event.delta)) {
+              if (!hasMarkedStreamingOutput && event.delta) {
                 hasMarkedStreamingOutput = true
                 updateLoadingStatus(
                   t('chat.loading_generate_answer', {
@@ -9898,12 +9977,33 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 return
               }
               streamedResponse += event.delta
-              setSessions((prev) =>
-                appendAssistantDeltaToSession(prev, {
-                  sessionId: targetSessionId,
-                  delta: event.delta
+              if (event.reasoningDelta) streamedReasoning += event.reasoningDelta
+              if (
+                reasoningStartedAt === undefined &&
+                (event.reasoningDelta || /^\s*<think>/.test(streamedResponse))
+              ) {
+                reasoningStartedAt = Date.now()
+              }
+              if (
+                event.delta &&
+                reasoningStartedAt !== undefined &&
+                reasoningDurationMs === undefined
+              ) {
+                const { visibleContent } = resolveMessageReasoning({
+                  content: streamedResponse,
+                  isStreaming: true
                 })
-              )
+                // The opening tag itself can be split across answer-channel deltas.
+                if (visibleContent.trim() && !'<think>'.startsWith(streamedResponse.trimStart()))
+                  finishReasoning()
+              }
+              const update = {
+                sessionId: targetSessionId,
+                delta: event.delta,
+                reasoningDelta: event.reasoningDelta,
+                reasoningDurationMs
+              }
+              setSessions((prev) => appendAssistantDeltaToSession(prev, update))
               return
             }
 
@@ -9951,6 +10051,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
             !requestState.sessionUrl ||
             !canRestartExpiredContinuation(error) ||
             streamedResponse ||
+            streamedReasoning ||
             streamedAttachments.length > 0 ||
             Boolean(streamedToolHistory?.length)
           ) {
@@ -9980,8 +10081,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
             }
           )
         )
+        finishReasoning()
         const response = streamedResult.response.replace(/file:\/\/\//g, 'local-media:///')
         streamedResponse = response
+        streamedReasoning = streamedResult.result.reasoningContent ?? streamedReasoning
         streamedSessionUrl = streamedResult.result.sessionUrl || streamedSessionUrl
         streamedOcrResult = streamedResult.result.ocrResult
         for (const attachment of streamedResult.result.attachments || []) {
@@ -9989,7 +10092,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
         }
 
         const hasStructuredResponse =
-          Boolean(response?.trim()) || streamedAttachments.length > 0 || Boolean(streamedOcrResult)
+          Boolean(response?.trim() || streamedReasoning.trim()) ||
+          streamedAttachments.length > 0 ||
+          Boolean(streamedOcrResult)
 
         if (!hasStructuredResponse) {
           console.error('[ChatPage] Empty streamed response returned from LLM')
@@ -10011,6 +10116,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
           result: {
             ...streamedResult.result,
             content: response,
+            reasoningContent: streamedReasoning,
             attachments: streamedAttachments.length > 0 ? streamedAttachments : undefined,
             sessionUrl: streamedSessionUrl,
             ocrResult: streamedOcrResult
@@ -10203,6 +10309,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
                     runtime: activeSkillRuntime,
                     content: singleResult.response
                   }),
+                  reasoningContent: singleResult.result.reasoningContent,
                   attachments: singleResult.result.attachments,
                   ocrResult: singleResult.result.ocrResult,
                   metadata: singleResult.result.metadata
@@ -10253,7 +10360,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
                         runtime: activeSkillRuntime,
                         content: responseContent
                       }),
-                      ...(index === 0 ? { metadata: result.metadata } : {})
+                      ...(index === 0
+                        ? { metadata: result.metadata, reasoningContent: result.reasoningContent }
+                        : {})
                     },
                     responseModelName,
                     {
@@ -10315,6 +10424,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
                     runtime: activeSkillRuntime,
                     content: response
                   }),
+                  reasoningContent: result.reasoningContent,
+                  reasoningDurationMs,
                   attachments: result.attachments,
                   ocrResult: result.ocrResult,
                   // A validated stream checkpoint is already part of this assistant
@@ -10378,10 +10489,19 @@ const ChatPage: React.FC<ChatPageProps> = ({
         const wasCancelled = Boolean(
           targetSessionId && cancelledSessionsRef.current.has(targetSessionId)
         )
+        finishReasoning()
+        const partial = resolveMessageReasoning({
+          content: fileChanged ? '' : failedResult?.partialResult?.content || streamedResponse,
+          reasoningContent: fileChanged ? undefined : streamedReasoning
+        })
+        const partialReasoning = {
+          ...(partial.reasoningText ? { reasoningContent: partial.reasoningText } : {}),
+          ...(reasoningDurationMs !== undefined ? { reasoningDurationMs } : {})
+        }
         if (wasCancelled) {
           lifecycleEvent('cancelled')
           const hasPartialStreamedResponse =
-            Boolean(streamedResponse.trim()) ||
+            Boolean(streamedResponse.trim() || streamedReasoning.trim()) ||
             streamedAttachments.length > 0 ||
             Boolean(streamedOcrResult) ||
             Boolean(failedToolHistory?.length)
@@ -10401,7 +10521,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 sessionId: targetSessionId,
                 message: {
                   role: 'assistant',
-                  content: streamedResponse,
+                  content: partial.visibleContent,
+                  ...partialReasoning,
                   ...(failedToolHistory ? { toolHistory: failedToolHistory } : {}),
                   ...(streamedAttachments.length > 0 ? { attachments: streamedAttachments } : {}),
                   ...(streamedOcrResult ? { ocrResult: streamedOcrResult } : {}),
@@ -10448,10 +10569,11 @@ const ChatPage: React.FC<ChatPageProps> = ({
             : formatChatFailureMessage(publicErrorMessage, runId)
           const errorMessage: ChatMessage = {
             role: 'assistant',
+            ...partialReasoning,
             content: interrupted
-              ? failedResult?.partialResult?.content || streamedResponse || ''
+              ? partial.visibleContent
               : [
-                  !fileChanged && (failedResult?.partialResult?.content || streamedResponse),
+                  partial.visibleContent,
                   t('chat.error_message', {
                     error: decoratedErrorMessage
                   })
@@ -14225,6 +14347,27 @@ const ChatPage: React.FC<ChatPageProps> = ({
     )
   }
 
+  const workbenchCanvasId =
+    compact && route?.channel === 'canvas' && route.scopeType === 'thread'
+      ? route.scopeId
+      : undefined
+  const placeAttachmentsOnCanvas = useCallback(
+    async (attachments: readonly ChatAttachment[]) => {
+      if (!workbenchCanvasId) return
+      let placed = false
+      for (const attachment of attachments) {
+        const result = await dispatchCanvasTargetMediaAttachmentToCanvas(
+          attachment,
+          workbenchCanvasId,
+          currentSessionId || undefined
+        )
+        if (result.dispatched) placed = true
+      }
+      if (placed) notifySuccess(t('chat.placed_on_canvas'))
+    },
+    [workbenchCanvasId, currentSessionId, notifySuccess, t]
+  )
+
   // ==================== 渲染 ====================
 
   if (!isReady || !config) {
@@ -14941,6 +15084,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
                   onPreviewImage={imagePreview.setPreviewImage}
                   onImageContextMenu={handleImageContextMenu}
                   onDownloadAttachment={downloadAttachment}
+                  onPlaceAttachmentOnCanvas={
+                    workbenchCanvasId ? placeAttachmentsOnCanvas : undefined
+                  }
                   onSendModelToDcc={sendModelToDcc}
                   onResolvePendingConfirmation={handleResolvePendingConfirmation}
                   onRegenerateLatestReply={
@@ -15214,6 +15360,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
             {/* 底部输入框 */}
 
             <Box sx={{ display: showingSide ? 'none' : 'contents' }}>
+              {active && !showingSide && workbenchCanvasId ? (
+                <CanvasSelectionBar canvasId={workbenchCanvasId} storageScope={storageScope} />
+              ) : null}
               <ChatComposer
                 workbench={compact && route?.channel === 'canvas' && route.scopeType === 'thread'}
                 active={active}

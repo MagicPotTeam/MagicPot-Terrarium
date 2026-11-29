@@ -2,7 +2,9 @@
 /* eslint-disable react-refresh/only-export-components */
 import React from 'react'
 import { createPortal } from 'react-dom'
+import ChatReasoningBlock from './ChatReasoningBlock'
 import ChatToolCalls from './ChatToolCalls'
+import { resolveMessageReasoning } from '../chatReasoningDisplay'
 import ThreadEventMessage from './ThreadEventMessage'
 import { isEqual } from 'es-toolkit'
 import {
@@ -19,6 +21,7 @@ import {
   useTheme
 } from '@mui/material'
 import {
+  AddPhotoAlternateOutlined as AddPhotoAlternateOutlinedIcon,
   Autorenew as AutorenewIcon,
   Edit as EditIcon,
   Download as DownloadIcon,
@@ -176,6 +179,7 @@ interface ChatMessageListProps {
   onDownloadAttachment: (attachment: ChatAttachment) => void
   onSendModelToDcc: (attachment: ChatAttachment, target: DccBridgeTarget) => void
   onResolvePendingConfirmation?: (requestId: string, confirmed: boolean) => void
+  onPlaceAttachmentOnCanvas?: (attachments: readonly ChatAttachment[]) => void
   onRegenerateLatestReply?: () => void
   chatContainerRef: React.RefObject<HTMLDivElement | null>
   messagesEndRef: React.RefObject<HTMLDivElement | null>
@@ -869,6 +873,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
   onDownloadAttachment,
   onSendModelToDcc,
   onResolvePendingConfirmation,
+  onPlaceAttachmentOnCanvas,
   onRegenerateLatestReply,
   chatContainerRef,
   messagesEndRef
@@ -1392,6 +1397,9 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
                   onImageContextMenu={onImageContextMenu}
                   onDownloadAttachment={onDownloadAttachment}
                   onSendModelToDcc={onSendModelToDcc}
+                  onPlaceAttachmentOnCanvas={
+                    message.role === 'assistant' ? onPlaceAttachmentOnCanvas : undefined
+                  }
                   onRegenerate={
                     onRegenerateLatestReply && !isLoading && index === messages.length - 1
                       ? onRegenerateLatestReply
@@ -2934,6 +2942,7 @@ const AssistantMessageBubble: React.FC<{
   onImageContextMenu: (event: React.MouseEvent, imageUrl: string) => void
   onDownloadAttachment: (attachment: ChatAttachment) => void
   onSendModelToDcc: (attachment: ChatAttachment, target: DccBridgeTarget) => void
+  onPlaceAttachmentOnCanvas?: ChatMessageListProps['onPlaceAttachmentOnCanvas']
   onRegenerate?: () => void
   notifySuccess: (msg: string) => void
   t: TFunction<'translation'>
@@ -2958,6 +2967,7 @@ const AssistantMessageBubble: React.FC<{
   onImageContextMenu,
   onDownloadAttachment,
   onSendModelToDcc,
+  onPlaceAttachmentOnCanvas,
   onRegenerate,
   notifySuccess,
   t,
@@ -2966,6 +2976,15 @@ const AssistantMessageBubble: React.FC<{
 }) => {
   const visibleAttachments = sortReportBundleAttachmentsForDisplay(message.attachments)
   const attachmentKeys = useChatAttachmentRenderKeys(visibleAttachments)
+  const { visibleContent, reasoningText, isThinkingInProgress } =
+    message.role === 'assistant'
+      ? resolveMessageReasoning({
+          content: message.content ?? '',
+          reasoningContent: message.reasoningContent,
+          isStreaming: isLoading
+        })
+      : { visibleContent: message.content ?? '', reasoningText: '', isThinkingInProgress: false }
+  const hasReasoning = Boolean(reasoningText || isThinkingInProgress)
   const retry = isLoading ? loadingStatus?.retry : undefined
   const [retryNow, setRetryNow] = React.useState(Date.now)
   React.useEffect(() => {
@@ -3025,6 +3044,14 @@ const AssistantMessageBubble: React.FC<{
             : {})
         }}
       >
+        {hasReasoning && (
+          <ChatReasoningBlock
+            reasoningText={reasoningText}
+            isThinkingInProgress={isThinkingInProgress}
+            durationMs={message.reasoningDurationMs}
+            columnTokens={columnTokens}
+          />
+        )}
         <ChatToolCalls
           history={message.toolHistory}
           live={isLoading}
@@ -3036,7 +3063,7 @@ const AssistantMessageBubble: React.FC<{
             sx={
               columnTokens
                 ? { display: 'flex', flexDirection: 'column', gap: '6px', minWidth: 0 }
-                : { mb: message.content ? 1.5 : 0 }
+                : { mb: visibleContent ? 1.5 : 0 }
             }
           >
             {visibleAttachments.map((attachment, attIdx) => (
@@ -3081,55 +3108,33 @@ const AssistantMessageBubble: React.FC<{
           </Box>
         )}
         {/* AI 文本回复（Markdown 渲染） */}
-        {message.content ? (
-          <>
-            <AssistantMarkdownContent
-              content={message.content}
-              replyDownloadBaseName={replyDownloadBaseName}
-              downloadMode={replyDownloadMode}
-              batchSidecarExportEntries={batchSidecarExportEntries}
-              attachments={visibleAttachments}
-              attachmentKeys={attachmentKeys}
-              active={active}
-              isLight={isLight}
-              onPreviewImage={onPreviewImage}
-              onImageContextMenu={onImageContextMenu}
-              onDownloadAttachment={onDownloadAttachment}
-              onRegenerate={onRegenerate}
-              notifySuccess={notifySuccess}
-              t={t}
-              columnTokens={columnTokens}
-            />
-            {showLoadingStatus ? renderWorkingLine(loadingStatus?.label || '') : null}
-          </>
-        ) : visibleAttachments.length > 0 ? (
-          showLoadingStatus ? (
-            renderWorkingLine(loadingStatus?.label || '')
-          ) : (
-            <AssistantMarkdownContent
-              content=""
-              replyDownloadBaseName={replyDownloadBaseName}
-              downloadMode={replyDownloadMode}
-              batchSidecarExportEntries={batchSidecarExportEntries}
-              attachments={visibleAttachments}
-              attachmentKeys={attachmentKeys}
-              active={active}
-              isLight={isLight}
-              onPreviewImage={onPreviewImage}
-              onImageContextMenu={onImageContextMenu}
-              onDownloadAttachment={onDownloadAttachment}
-              onRegenerate={onRegenerate}
-              notifySuccess={notifySuccess}
-              t={t}
-              columnTokens={columnTokens}
-            />
-          )
-        ) : isLoading ? (
+        {visibleContent || (visibleAttachments.length > 0 && !showLoadingStatus) ? (
+          <AssistantMarkdownContent
+            content={visibleContent}
+            replyDownloadBaseName={replyDownloadBaseName}
+            downloadMode={replyDownloadMode}
+            batchSidecarExportEntries={batchSidecarExportEntries}
+            attachments={visibleAttachments}
+            attachmentKeys={attachmentKeys}
+            active={active}
+            isLight={isLight}
+            onPreviewImage={onPreviewImage}
+            onImageContextMenu={onImageContextMenu}
+            onDownloadAttachment={onDownloadAttachment}
+            onPlaceAttachmentOnCanvas={onPlaceAttachmentOnCanvas}
+            onRegenerate={onRegenerate}
+            notifySuccess={notifySuccess}
+            t={t}
+            columnTokens={columnTokens}
+          />
+        ) : null}
+        {showLoadingStatus ? (
+          renderWorkingLine(loadingStatus?.label || '')
+        ) : visibleContent || visibleAttachments.length || hasReasoning ? null : isLoading ? (
           renderWorkingLine(
             loadingStatus?.label || t('chat.loading_status_default', { defaultValue: '正在处理' })
           )
-        ) : message.toolHistory?.length ||
-          (message.content !== undefined && message.content !== '') ? null : (
+        ) : message.toolHistory?.length ? null : (
           <Typography variant="body2" sx={{ color: 'text.disabled', fontStyle: 'italic' }}>
             {t('chat.response_interrupted')}
           </Typography>
@@ -3138,9 +3143,7 @@ const AssistantMessageBubble: React.FC<{
           // Cut off: the stream broke, or the run ended by a reload, a crash or quitting while
           // the reply was being written (only the exact 'streaming' value counts).
           (message.responseInterrupted || message.runState === 'streaming') &&
-          Boolean(
-            message.toolHistory?.length || (message.content !== undefined && message.content !== '')
-          ) && (
+          Boolean(message.toolHistory?.length || visibleContent || hasReasoning) && (
             <Typography
               component="p"
               variant="caption"
@@ -3679,6 +3682,7 @@ const AssistantMarkdownContent: React.FC<{
   onPreviewImage: (url: string) => void
   onImageContextMenu: (event: React.MouseEvent, imageUrl: string) => void
   onDownloadAttachment: (attachment: ChatAttachment) => void
+  onPlaceAttachmentOnCanvas?: ChatMessageListProps['onPlaceAttachmentOnCanvas']
   onRegenerate?: () => void
   notifySuccess: (msg: string) => void
   t: TFunction<'translation'>
@@ -3695,6 +3699,7 @@ const AssistantMarkdownContent: React.FC<{
   onPreviewImage,
   onImageContextMenu,
   onDownloadAttachment,
+  onPlaceAttachmentOnCanvas,
   onRegenerate,
   notifySuccess,
   t,
@@ -3716,7 +3721,6 @@ const AssistantMarkdownContent: React.FC<{
   }, [active])
   const isSidecarDownload = downloadMode === 'sidecar'
   const hasTextContent = Boolean(textContent)
-  const hasImageAttachments = attachments.some((attachment) => attachment.type === 'image')
   const canBatchExportSidecars =
     hasTextContent && isSidecarDownload && (batchSidecarExportEntries?.length ?? 0) > 1
   const textDownloadOptions = !hasTextContent
@@ -3759,10 +3763,16 @@ const AssistantMarkdownContent: React.FC<{
       setDownloadMenuAnchorEl(null)
     }
   }))
+  const placeableOptions = attachmentDownloadOptions.filter(
+    ({ attachment: { type } }) => type === 'image' || type === 'video' || type === 'model3d'
+  )
+  const placeableAttachments = placeableOptions.map(({ attachment }) => attachment)
   const actionBarAttachmentOptions = hasTextContent
     ? attachmentDownloadOptions
-    : attachmentDownloadOptions.filter(({ attachment }) => attachment.type === 'image')
-  const showReplyActions = hasTextContent || hasImageAttachments
+    : onPlaceAttachmentOnCanvas
+      ? placeableOptions
+      : placeableOptions.filter(({ attachment }) => attachment.type === 'image')
+  const showReplyActions = hasTextContent || actionBarAttachmentOptions.length > 0
   const handleDownloadReply = (extension: '.md' | '.txt') => {
     const fileName = `${replyDownloadBaseName}${extension}`
     downloadTextContentFile(
@@ -4015,6 +4025,22 @@ const AssistantMarkdownContent: React.FC<{
                 }
               }
             />
+          ) : null}
+          {onPlaceAttachmentOnCanvas && placeableAttachments.length > 0 ? (
+            <Tooltip title={t('chat.place_on_canvas')} placement="top">
+              <IconButton
+                data-testid="assistant-place-on-canvas-btn"
+                aria-label={t('chat.place_on_canvas')}
+                size="small"
+                disabled={!active}
+                onClick={() => onPlaceAttachmentOnCanvas(placeableAttachments)}
+                sx={columnActionSx}
+              >
+                <AddPhotoAlternateOutlinedIcon
+                  sx={{ fontSize: columnTokens ? COLUMN_ACTION_ICON_SIZE : 17 }}
+                />
+              </IconButton>
+            </Tooltip>
           ) : null}
           {onRegenerate ? (
             <Tooltip

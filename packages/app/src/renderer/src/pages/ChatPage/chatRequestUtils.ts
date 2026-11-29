@@ -209,6 +209,7 @@ export type RequestChatTokenUsage = {
 
 type RequestChatCompletionResult = {
   content: string
+  reasoningContent?: string
   sessionUrl?: string
   attachments?: ChatAttachment[]
   ocrResult?: OCRResult
@@ -219,7 +220,7 @@ type RequestChatCompletionResult = {
 }
 
 export type RequestChatCompletionStreamEvent =
-  | { type: 'text-delta'; delta: string }
+  | { type: 'text-delta'; delta: string; reasoningDelta?: string }
   | { type: 'attachment'; attachment: ChatAttachment }
   | { type: 'session'; sessionUrl: string }
   | { type: 'tool-status'; toolStatus: LLMToolStatus; toolHistory?: unknown }
@@ -2068,6 +2069,7 @@ const normalizeContextChatTokenUsage = (
 
 const normalizeResponse = (response: {
   content?: string
+  reasoningContent?: string
   reply?: string
   message?: string
   text?: string
@@ -2103,6 +2105,9 @@ const normalizeResponse = (response: {
   const contextUsage = normalizeContextChatTokenUsage(response.metadata, usage)
   const normalized: RequestChatCompletionResult = {
     content: normalizedContent,
+    ...(typeof response.reasoningContent === 'string' && response.reasoningContent
+      ? { reasoningContent: response.reasoningContent }
+      : {}),
     sessionUrl: response.sessionUrl,
     attachments,
     ...(response.finishReason !== undefined ? { finishReason: response.finishReason } : {}),
@@ -2467,6 +2472,7 @@ const toRequestChatCompletionStreamResult = (
 ): RequestChatCompletionStreamResult => {
   const normalized = normalizeResponse({
     content: response.content ?? response.fullContent,
+    reasoningContent: response.reasoningContent,
     imageUrl: response.imageUrl,
     sessionUrl: response.sessionUrl,
     attachments: response.attachments,
@@ -2519,6 +2525,7 @@ const requestLocalChatCompletionStream = async (
     response: ''
   }
   let partialContent = ''
+  let partialReasoning = ''
   let partialFinishReason: LLMChatStreamResp['finishReason'] | undefined
   let partialMetadata: Record<string, unknown> | undefined
   let receivedTerminalDone = false
@@ -2578,12 +2585,14 @@ const requestLocalChatCompletionStream = async (
 
         partialMetadata = mergeStreamMetadata(partialMetadata, chunk.metadata)
         partialFinishReason = chunk.finishReason ?? partialFinishReason
-        if (chunk.type === 'text-delta' && chunk.delta) {
+        if (chunk.type === 'text-delta' && (chunk.reasoningDelta || chunk.delta)) {
           refreshStreamDeadline()
-          partialContent += chunk.delta
+          partialReasoning += chunk.reasoningDelta ?? ''
+          partialContent += chunk.delta ?? ''
           input.onEvent({
             type: 'text-delta',
-            delta: chunk.delta
+            delta: chunk.delta ?? '',
+            ...(chunk.reasoningDelta ? { reasoningDelta: chunk.reasoningDelta } : {})
           })
         }
 
@@ -2651,6 +2660,7 @@ const requestLocalChatCompletionStream = async (
           streamedResponse = toRequestChatCompletionStreamResult({
             ...chunk,
             content: chunk.content ?? chunk.fullContent ?? partialContent,
+            reasoningContent: chunk.reasoningContent ?? partialReasoning,
             attachments: chunk.attachments ?? streamedResponse.result.attachments,
             sessionUrl: chunk.sessionUrl ?? streamedResponse.result.sessionUrl,
             ocrResult: chunk.ocrResult ?? streamedResponse.result.ocrResult,
@@ -2782,10 +2792,11 @@ const dispatchChatCompletionStreamRequest = async (
 
   const result = await dispatchChatCompletionRequest({ ...input, stream: false })
   throwIfAborted(input.signal)
-  if (result.content) {
+  if (result.reasoningContent || result.content) {
     input.onEvent({
       type: 'text-delta',
-      delta: result.content
+      delta: result.content,
+      ...(result.reasoningContent ? { reasoningDelta: result.reasoningContent } : {})
     })
     throwIfAborted(input.signal)
   }

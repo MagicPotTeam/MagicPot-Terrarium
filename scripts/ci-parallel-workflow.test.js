@@ -3,6 +3,7 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
+import { HEAVY_WEB_TESTS } from '../config/vitest/vitest.web.light.config.mjs'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.unmock('node:fs')
@@ -58,7 +59,7 @@ describe('parallel CI preserves the complete existing validation contract', () =
     expect(workflow.jobs.quality).not.toHaveProperty('needs')
   })
 
-  it('retains all three light shards, all nine isolated heavy scripts and the full node suite', () => {
+  it('runs nine heavy suites in three serial groups alongside all light shards and the node suite', () => {
     const commands = workflow.jobs.tests.strategy.matrix.include.flatMap((group) =>
       group.command.split(' && ')
     )
@@ -69,12 +70,43 @@ describe('parallel CI preserves the complete existing validation contract', () =
       ).toHaveLength(1)
       expect(scripts[`test:web:light:${shard}`]).toContain(`--shard=${shard}/3`)
     }
-    const heavy = Object.keys(scripts).filter((name) => name.startsWith('test:web:heavy:'))
-    expect(heavy).toHaveLength(9)
-    for (const script of heavy) {
-      expect(commands.filter((command) => command === `npm run ${script}`)).toHaveLength(1)
-      expect(scripts[script]).toContain('NODE_OPTIONS=--max-old-space-size=6144')
-    }
+    const prefix = 'test:web:heavy:'
+    const byGroup = [
+      ['qapp-design', 'custom-skill-manager', 'panel-plugin'],
+      ['panel-llm', 'chat-agent-skill', 'image-edit-panel'],
+      ['image-viewer', 'side-panel', 'qapp-context']
+    ]
+    const singles = byGroup.flat().map((id) => prefix + id)
+    const groups = byGroup.map((_, i) => `${prefix}group-${i + 1}`)
+    expect(
+      Object.keys(scripts)
+        .filter((k) => k.startsWith(prefix))
+        .sort()
+    ).toEqual([...singles, ...groups].sort())
+    const base =
+      'cross-env NODE_OPTIONS=--max-old-space-size=6144 vitest run --config config/vitest/vitest.web.config.mjs'
+    const serial = '--pool=forks --fileParallelism=false --maxWorkers=1'
+    const paths = []
+    byGroup.forEach((ids, i) => {
+      const key = groups[i]
+      expect(
+        workflow.jobs.tests.strategy.matrix.include
+          .filter((g) => g.group === `web-heavy-${i + 1}`)
+          .map((g) => g.command)
+      ).toEqual([`npm run ${key}`])
+      const three = ids.map((id) => {
+        const cmd = scripts[prefix + id]
+        const file = cmd.split(' ').at(-1)
+        expect(file).toMatch(/^packages\/app\/src\/renderer\/src\/[\w./-]+\.test\.tsx$/)
+        expect(cmd).toBe(`${base} ${file}`)
+        expect(fs.statSync(path.join(root, file)).isFile()).toBe(true)
+        return file
+      })
+      expect(scripts[key]).toBe(`${base} ${serial} ${three.join(' ')}`)
+      paths.push(...three)
+    })
+    expect(new Set(paths).size).toBe(9)
+    expect([...paths].sort()).toEqual([...HEAVY_WEB_TESTS].sort())
   })
 
   it('retains audit, host preparation, lint, types, benchmark smoke and security posture', () => {

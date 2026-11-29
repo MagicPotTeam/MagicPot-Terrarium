@@ -6,6 +6,7 @@ import type {
 
 type SkillOutputResult = {
   content: string
+  reasoningContent?: string
   sessionUrl?: string
   attachments?: ChatAttachment[]
   ocrResult?: ChatMessage['ocrResult']
@@ -274,6 +275,7 @@ export const applySkillOutputModeContract = (
 
     return {
       content,
+      ...(result.reasoningContent ? { reasoningContent: result.reasoningContent } : {}),
       sessionUrl: result.sessionUrl
     }
   }
@@ -295,6 +297,7 @@ export const applySkillOutputModeContract = (
 
   return {
     content: '',
+    ...(result.reasoningContent ? { reasoningContent: result.reasoningContent } : {}),
     sessionUrl: result.sessionUrl,
     attachments: matchingAttachments
   }

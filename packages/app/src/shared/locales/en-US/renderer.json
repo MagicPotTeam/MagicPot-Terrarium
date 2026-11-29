@@ -1601,6 +1601,17 @@
     "copy_prompt": "Copy prompt",
     "prompt_copied": "Prompt copied",
     "copy_failed": "Failed to copy text. Try again.",
+    "reasoning": {
+      "thinking": "Thinking...",
+      "thought": "Thought process",
+      "thought_for": "Thought for {{duration}}"
+    },
+    "place_on_canvas": "Place on canvas",
+    "placed_on_canvas": "Placed on canvas",
+    "canvas_selection": {
+      "count": "{{count}} canvas items selected",
+      "attach": "Add to chat"
+    },
     "copy_reply": "Copy reply",
     "reply_copied": "Reply copied",
     "drag_reply_to_canvas": "Drag reply to canvas",

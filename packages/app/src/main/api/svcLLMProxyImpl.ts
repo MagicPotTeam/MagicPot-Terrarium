@@ -20,6 +20,7 @@ import {
   resolveRemoteChatServer,
   serializeRemoteChatStreamDestination
 } from '@shared/llm/remoteChatDestination'
+import { countReasoningBytes } from '@shared/llm/openaiReasoning'
 import type {
   AgentThreadTriggerListScope,
   AgentThreadTriggerView
@@ -1053,6 +1054,7 @@ const toLLMChatResp = (value: string | LLMChatResult): LLMChatResp => {
 
   return {
     content: structuredContent ? structuredContent.content : normalized.content,
+    ...(normalized.reasoningContent ? { reasoningContent: normalized.reasoningContent } : {}),
     ...(normalized.imageUrl || structuredContent?.imageUrl
       ? { imageUrl: normalized.imageUrl || structuredContent?.imageUrl }
       : {}),
@@ -4179,6 +4181,13 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         ? options.readExternalFile
         : undefined
     let visibleText = ''
+    const stepReasoning: string[] = []
+    let stepReasoningBytes = 0
+    const rememberReasoning = (reasoning?: string) => {
+      if (!reasoning || restricted) return
+      stepReasoningBytes = countReasoningBytes(reasoning, stepReasoningBytes)
+      stepReasoning.push(reasoning)
+    }
     let failedEditExplanation: AssistantToolResultError | undefined
     // Callers that cannot accept a plain-text landing keep the budget error: managed
     // real-chat and goal runs (exact dispatch accounting, 'length' is a failure there)
@@ -4365,7 +4374,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
                     // A capacity retry is a new provider request: refuse it after End.
                     if (event.type === 'retry') teamEndCheck()
                     if (
-                      (event.type === 'text-delta' && event.delta) ||
+                      (event.type === 'text-delta' && (event.delta || event.reasoningDelta)) ||
                       event.type === 'attachment' ||
                       event.type === 'tool-status'
                     )
@@ -4391,6 +4400,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
           throw error
         }
         chatResult = normalizeLLMChatResult(nextChatResult)
+        rememberReasoning(chatResult.reasoningContent)
         restricted?.assertCurrent()
         if (restricted) {
           if (['length', 'error', 'cancelled'].includes(chatResult.finishReason || ''))
@@ -4862,6 +4872,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         }
         finalStream.finish(false)
         content = landed.content
+        rememberReasoning(landed.reasoningContent)
         chatResult = {
           content,
           finishReason: 'length',
@@ -4892,6 +4903,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       }
       throw failure
     }
+    if (stepReasoning.length) chatResult.reasoningContent = stepReasoning.join('')
     if (totalUsage) chatResult.usage = totalUsage
     const generatedImages = options?.imageToolAttachments?.()
     if (generatedImages?.length)
@@ -5019,6 +5031,16 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     let localFailure: unknown
     let localCanvasSuccess = false
     let streamedText = ''
+    let streamedReasoning = ''
+    let streamedReasoningBytes = 0
+    const appendReasoning = (delta: string) => {
+      streamedReasoningBytes = countReasoningBytes(delta, streamedReasoningBytes)
+      streamedReasoning += delta
+    }
+    const terminalReasoning = (complete?: string) => {
+      const reasoningContent = complete || streamedReasoning
+      return reasoningContent ? { reasoningContent } : {}
+    }
     let lastSessionUrl = req.sessionUrl?.trim() || undefined
     const seenAttachmentKeys = new Set<string>()
 
@@ -5070,6 +5092,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         done: true,
         fullContent: visibleStreamedText(),
         content: visibleStreamContent(),
+        ...(!structuredOutput ? terminalReasoning() : {}),
         finishReason: 'cancelled'
       })
     }
@@ -5143,6 +5166,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
           done: true,
           fullContent: visibleStreamedText(),
           content: visibleStreamContent(),
+          ...(!structuredOutput ? terminalReasoning() : {}),
           error: message,
           finishReason: 'error',
           ...diagnosticFields
@@ -5163,8 +5187,9 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       if (!canWriteData()) return false
 
       if (event.type === 'session' && localGoalProgress) return true // Do not persist a provider continuation containing shared goal data.
-      if (event.type === 'text-delta' && event.delta) {
-        streamedText += event.delta
+      if (event.type === 'text-delta') {
+        streamedText += event.delta || ''
+        if (event.reasoningDelta) appendReasoning(event.reasoningDelta)
         // Do not expose an unvalidated prefix of a structured response.
         if (structuredOutput) return true
       }
@@ -5180,6 +5205,9 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       return emitData({
         type: event.type,
         delta: event.delta || '',
+        ...(event.type === 'text-delta' && event.reasoningDelta
+          ? { reasoningDelta: event.reasoningDelta }
+          : {}),
         done: false,
         fullContent: streamedText || undefined,
         ...(event.content !== undefined ? { content: event.content } : {}),
@@ -5403,6 +5431,15 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         if (!isPlainRecord(event) || typeof event.type !== 'string') {
           throw new Error('Remote LLM streaming response contained an invalid event.')
         }
+        if (
+          (event.reasoningDelta !== undefined &&
+            (event.type !== 'text-delta' || typeof event.reasoningDelta !== 'string')) ||
+          (event.reasoningContent !== undefined &&
+            (event.type !== 'done' || typeof event.reasoningContent !== 'string'))
+        ) {
+          throw new Error('Remote LLM streaming response contained an invalid reasoning field.')
+        }
+        if (event.reasoningContent) countReasoningBytes(event.reasoningContent)
         const { errorCode: _untrustedErrorCode, ...remoteEvent } = event
         const safeEvent: LLMChatStreamResp =
           remoteEvent.type === 'error' && remoteEvent.error
@@ -5441,8 +5478,9 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             `Remote LLM streaming response contained an unknown event type: ${safeEvent.type}`
           )
         }
-        if (safeEvent.type === 'text-delta' && safeEvent.delta) {
-          streamedText += safeEvent.delta
+        if (safeEvent.type === 'text-delta') {
+          streamedText += safeEvent.delta || ''
+          if (safeEvent.reasoningDelta) appendReasoning(safeEvent.reasoningDelta)
           // Structured responses are emitted atomically after the terminal
           // event has been parsed and validated below.
           if (structuredOutput) return true
@@ -5466,18 +5504,15 @@ export class LLMProxySvcImpl implements LLMProxySvc {
           }
           terminalStarted = true
           abortContext.cleanup()
-          resp.onData(
-            structuredOutput
-              ? {
-                  ...safeEvent,
-                  type: 'done',
-                  done: true,
-                  delta: '',
-                  fullContent: finalContent,
-                  content: finalContent
-                }
-              : { ...safeEvent, type: 'done', done: true }
-          )
+          resp.onData({
+            ...safeEvent,
+            ...terminalReasoning(safeEvent.reasoningContent),
+            type: 'done',
+            done: true,
+            ...(structuredOutput
+              ? { delta: '', fullContent: finalContent, content: finalContent }
+              : {})
+          })
           return false
         }
         if (safeEvent.type === 'error') {
@@ -5500,6 +5535,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             done: true,
             fullContent: visibleStreamedText(),
             content: visibleStreamContent(),
+            ...(!structuredOutput ? terminalReasoning() : {}),
             ...(safeEvent.attachments ? { attachments: safeEvent.attachments } : {}),
             ...(safeEvent.imageUrl ? { imageUrl: safeEvent.imageUrl } : {}),
             ...(safeEvent.sessionUrl ? { sessionUrl: safeEvent.sessionUrl } : {}),
@@ -5571,6 +5607,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             done: true,
             fullContent: streamedText || undefined,
             content: result.content,
+            ...(result.reasoningContent ? { reasoningContent: result.reasoningContent } : {}),
             ...(result.imageUrl ? { imageUrl: result.imageUrl } : {}),
             ...(result.attachments ? { attachments: result.attachments } : {}),
             ...(result.sessionUrl ? { sessionUrl: result.sessionUrl } : {}),
@@ -5646,6 +5683,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
               done: true,
               fullContent: streamedText || undefined,
               content: streamedText,
+              ...terminalReasoning(),
               finishReason: 'stop'
             })
           }
@@ -6032,6 +6070,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         done: true,
         fullContent: finalFullContent,
         content: result.content,
+        ...terminalReasoning(result.reasoningContent),
         ...(result.imageUrl ? { imageUrl: result.imageUrl } : {}),
         ...(result.attachments ? { attachments: result.attachments } : {}),
         ...(result.sessionUrl ? { sessionUrl: result.sessionUrl } : {}),
