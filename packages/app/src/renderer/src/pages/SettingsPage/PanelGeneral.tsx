@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { Box, Stack, Checkbox, FormControlLabel } from '@mui/material'
-import { Language as LanguageIcon, Palette as PaletteIcon } from '@mui/icons-material'
+import LanguageIcon from '@mui/icons-material/Language'
+import PaletteIcon from '@mui/icons-material/Palette'
 import { useColorScheme, useTheme } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
 import InputSelect from '../../components/inputs/InputSelect'

@@ -70,8 +70,7 @@ vi.mock('@renderer/utils/windowUtils', () => ({
     svcLLMProxy: {
       chat: f.request,
       chatStream: f.stream,
-      remoteFetch: f.probe,
-      signHy3DModel: vi.fn()
+      remoteFetch: f.probe
     },
     svcReportBundles: { verify: (...args: unknown[]) => f.verify(...args) }
   })

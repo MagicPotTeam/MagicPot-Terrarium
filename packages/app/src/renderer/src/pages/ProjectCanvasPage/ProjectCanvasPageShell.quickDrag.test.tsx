@@ -110,7 +110,7 @@ function PageHarness({
     htmlItems: [],
     renderedModel3DItems: [],
     selectionOverlayGroups: [],
-    historySnapshots: [],
+    historySteps: [],
     stagePos,
     stageScale,
     scalePercent: Math.round(stageScale * 100),

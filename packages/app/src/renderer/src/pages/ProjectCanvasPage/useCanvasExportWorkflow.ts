@@ -12,8 +12,14 @@ import { flushSync } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { CanvasTranslate, CanvasTranslationKey } from './canvasTranslation'
 import type { CanvasFigmaBinding } from '@shared/figma'
+import { MAX_FULL_FILE_BYTES } from '@shared/api/svcFs'
 import { api } from '../../utils/windowUtils'
-import { exportCanvasFile, exportCanvasFileAsStandalone } from './canvasStorage'
+import {
+  exportCanvasFile,
+  exportCanvasFileAsStandalone,
+  type CanvasFileSaveError,
+  type CanvasFileSaveOutcome
+} from './canvasStorage'
 import {
   getExportFileExtension,
   getExportMimeType,
@@ -26,6 +32,10 @@ import type { CanvasProvenCropRegistry } from './canvasProvenCropRegistry'
 import { type ExportSubmenuPlacement, resolveExportSubmenuPlacement } from './exportMenuPlacement'
 import type { CanvasRasterLimits } from './canvasExportRasterUtils'
 import type { CanvasExportBounds } from './groupPlaybackUtils'
+import {
+  createCanvasOverlayMeasurePass,
+  type CanvasOverlayMeasurePass
+} from './canvasLiveOverlayBounds'
 import {
   getProjectCanvasRuntimeExportBounds,
   withProjectCanvasRuntime,
@@ -54,6 +64,16 @@ import type {
 
 type NotifyFn = (message: string) => import('notistack').SnackbarKey
 type CanvasRenderedImageFormat = 'png' | 'jpeg' | 'svg'
+const MAX_NATIVE_CANVAS_FILE_MB = Math.round(MAX_FULL_FILE_BYTES / (1024 * 1024))
+
+// canvasStorage is mocked by several tests: recognise its error by name, not by class.
+const isCanvasFileTooLargeError = (error: unknown): boolean =>
+  error instanceof Error &&
+  error.name === 'CanvasFileSaveError' &&
+  (error as CanvasFileSaveError).reason === 'too-large'
+
+const getPathBaseName = (fullPath: string): string =>
+  fullPath.split(/[\\/]/).filter(Boolean).pop() || fullPath
 const QUICK_CANVAS_IMAGE_URL_CACHE_LIMIT = 12
 type CanvasExportClipBounds = CanvasExportBounds
 
@@ -74,7 +94,10 @@ type UseCanvasExportWorkflowOptions = {
   loadImageFromSrc: (
     src: string
   ) => Promise<{ img: HTMLImageElement; width: number; height: number }>
-  getCanvasItemVisualBounds: (item: CanvasItem) => CanvasExportBounds | null
+  getCanvasItemVisualBounds: (
+    item: CanvasItem,
+    measurePass?: CanvasOverlayMeasurePass
+  ) => CanvasExportBounds | null
   notifySuccess: NotifyFn
   notifyError: NotifyFn
   notifyInfo?: (message: string, duration?: number | null) => import('notistack').SnackbarKey
@@ -648,7 +671,9 @@ export function useCanvasExportWorkflow({
   useEffect(() => {
     const owner = saveFeedbackOwnerRef.current
     // Passive replay can retire work started by a mounting effect after layout replay.
-    return () => { if (owner) retireCanvasFileSaveFeedback(owner) }
+    return () => {
+      if (owner) retireCanvasFileSaveFeedback(owner)
+    }
   }, [canvasId, retireCanvasFileSaveFeedback])
   const renderCanvasFileSaveProgress = useCallback(
     (attempt: CanvasFileSaveAttempt, progress: number) => {
@@ -660,7 +685,9 @@ export function useCanvasExportWorkflow({
       let key: import('notistack').SnackbarKey
       try {
         key = notifyInfo(
-          `Saving .mpcanvas… ${Math.max(0, Math.min(100, Math.round(progress)))}%`,
+          t('canvas.mpcanvas_saving_progress', {
+            percent: Math.max(0, Math.min(100, Math.round(progress)))
+          }),
           null
         )
       } catch {
@@ -671,7 +698,13 @@ export function useCanvasExportWorkflow({
       if (isCanvasFileSaveFeedbackCurrent(attempt)) attempt.progressKey = key
       else closeCanvasFileSaveMessage(attempt, key)
     },
-    [closeCanvasFileSaveMessage, closeCanvasFileSaveProgress, isCanvasFileSaveFeedbackCurrent, notifyInfo]
+    [
+      closeCanvasFileSaveMessage,
+      closeCanvasFileSaveProgress,
+      isCanvasFileSaveFeedbackCurrent,
+      notifyInfo,
+      t
+    ]
   )
   const beginCanvasFileSaveProgress = useCallback(
     (attempt: CanvasFileSaveAttempt) => {
@@ -783,7 +816,13 @@ export function useCanvasExportWorkflow({
       // Only bounded snapshots reduce the foreignObject's raster viewport. Keep
       // the original coordinate system so HTML lays out at its original size.
       // This does not bound the browser's internal HTML layout or image decoding.
-      if (limits && (!Number.isFinite(item.width) || !Number.isFinite(item.height) || item.width <= 0 || item.height <= 0)) {
+      if (
+        limits &&
+        (!Number.isFinite(item.width) ||
+          !Number.isFinite(item.height) ||
+          item.width <= 0 ||
+          item.height <= 0)
+      ) {
         throw new Error('Cannot render an HTML overview with invalid dimensions.')
       }
       const viewport = limits
@@ -1068,8 +1107,12 @@ export function useCanvasExportWorkflow({
   )
 
   const resolveCanvasExportEntryBounds = useCallback(
-    (item: CanvasItem, snapshot: ProjectCanvasRuntimeSnapshot): CanvasExportBounds | null => {
-      const visualBounds = getCanvasItemVisualBounds(item)
+    (
+      item: CanvasItem,
+      snapshot: ProjectCanvasRuntimeSnapshot,
+      measurePass: CanvasOverlayMeasurePass
+    ): CanvasExportBounds | null => {
+      const visualBounds = getCanvasItemVisualBounds(item, measurePass)
       if (isUsableCanvasExportBounds(visualBounds)) {
         return visualBounds
       }
@@ -1079,14 +1122,19 @@ export function useCanvasExportWorkflow({
     [getCanvasItemVisualBounds]
   )
 
+  // A measure pass may only be shared by synchronous callers; never carry one across an await
+  // (prepareExportRender re-renders the overlays these lookups cache).
   const createCanvasExportEntries = useCallback(
-    (targetItems: CanvasItem[]) => {
+    (
+      targetItems: CanvasItem[],
+      measurePass: CanvasOverlayMeasurePass = createCanvasOverlayMeasurePass()
+    ) => {
       const snapshot = createRuntimeExportSnapshot(targetItems)
       const entries = [...targetItems]
         .sort((a, b) => a.zIndex - b.zIndex)
         .map((item) => ({
           item,
-          bounds: resolveCanvasExportEntryBounds(item, snapshot)
+          bounds: resolveCanvasExportEntryBounds(item, snapshot, measurePass)
         }))
         .filter((entry): entry is { item: CanvasItem; bounds: CanvasExportBounds } =>
           isUsableCanvasExportBounds(entry.bounds)
@@ -1286,7 +1334,10 @@ export function useCanvasExportWorkflow({
   )
 
   const buildQuickCanvasItemsImageUrlKey = useCallback(
-    (targetItems: CanvasItem[]) => {
+    (
+      targetItems: CanvasItem[],
+      measurePass: CanvasOverlayMeasurePass = createCanvasOverlayMeasurePass()
+    ) => {
       const snapshot = createRuntimeExportSnapshot(targetItems)
       return JSON.stringify({
         canvasId,
@@ -1296,7 +1347,7 @@ export function useCanvasExportWorkflow({
           .sort((a, b) => a.zIndex - b.zIndex)
           .map((item) => ({
             item: buildQuickCanvasItemCacheSnapshot(item),
-            bounds: resolveCanvasExportEntryBounds(item, snapshot)
+            bounds: resolveCanvasExportEntryBounds(item, snapshot, measurePass)
           }))
       })
     },
@@ -1360,7 +1411,9 @@ export function useCanvasExportWorkflow({
       })
       const targetSnapshot = resolveQuickCanvasSnapshotItems(copiedTargets)
       if (!targetSnapshot) return null
-      const cacheKey = buildQuickCanvasItemsImageUrlKey(targetSnapshot)
+      // Shared only by the synchronous key and entry passes below; the queued render measures anew.
+      const measurePass = createCanvasOverlayMeasurePass()
+      const cacheKey = buildQuickCanvasItemsImageUrlKey(targetSnapshot, measurePass)
       const cachedImageUrl = quickCanvasImageUrlCacheRef.current.get(cacheKey)
       if (cachedImageUrl) {
         quickCanvasImageUrlCacheRef.current.delete(cacheKey)
@@ -1374,7 +1427,7 @@ export function useCanvasExportWorkflow({
       }
 
       const exportBounds = buildCanvasExportBounds(
-        createCanvasExportEntries(targetSnapshot).entries
+        createCanvasExportEntries(targetSnapshot, measurePass).entries
       )
       if (!exportBounds) return null
 
@@ -1506,34 +1559,86 @@ export function useCanvasExportWorkflow({
       const owner = saveFeedbackOwnerRef.current
       if (!owner || owner.canvasId !== canvasId || canvasFileSaveInProgressRef.current) return
       const attempt: CanvasFileSaveAttempt = {
-        owner, retired: false, progressKey: null, progressTimer: null, progressValue: 0, closeMessage
+        owner,
+        retired: false,
+        progressKey: null,
+        progressTimer: null,
+        progressValue: 0,
+        closeMessage
       }
       canvasFileSaveInProgressRef.current = attempt
       setIsSavingCanvasFile(true)
+      // Suppression (the Ctrl+S save) hides progress and success only: errors, the omitted-asset
+      // warning and the reason a download dialog appears are always shown.
       const shouldNotify = !options.suppressNotifications
+      const explainReopenedSaveDialog = (targetPath: string) => {
+        try {
+          const fileName = getPathBaseName(targetPath)
+          notifyError(t('canvas.mpcanvas_save_path_failed', { fileName }))
+        } catch {
+          // The Save dialog still reopens.
+        }
+      }
       try {
         if (shouldNotify) beginCanvasFileSaveProgress(attempt)
         closeExportMenus()
-        const outcome = mode === 'standalone'
-          ? await exportCanvasFileAsStandalone(
-              items, buildCanvasFileName(), canvasId, groups, figmaBinding, groupBranches
-            )
-          : await exportCanvasFile(
-              items, buildCanvasFileName(), canvasId, mode === 'save-as', groups,
-              figmaBinding, groupBranches
-            )
-        if (shouldNotify && isCanvasFileSaveFeedbackCurrent(attempt)) {
+        let outcome: CanvasFileSaveOutcome
+        try {
+          outcome =
+            mode === 'standalone'
+              ? await exportCanvasFileAsStandalone(
+                  items,
+                  buildCanvasFileName(),
+                  canvasId,
+                  groups,
+                  figmaBinding,
+                  groupBranches
+                )
+              : await exportCanvasFile(
+                  items,
+                  buildCanvasFileName(),
+                  canvasId,
+                  mode === 'save-as',
+                  groups,
+                  figmaBinding,
+                  groupBranches,
+                  true,
+                  undefined,
+                  explainReopenedSaveDialog
+                )
+        } catch (error) {
+          console.error('[Canvas Export] Saving the .mpcanvas file failed', error)
+          closeCanvasFileSaveProgress(attempt)
+          notifyError(
+            isCanvasFileTooLargeError(error)
+              ? t('canvas.mpcanvas_save_too_large')
+              : t('canvas.mpcanvas_save_failed')
+          )
+          return
+        }
+        const showOutcome = shouldNotify || outcome.status === 'download-requested'
+        if (showOutcome && isCanvasFileSaveFeedbackCurrent(attempt)) {
           closeCanvasFileSaveProgress(attempt)
           if (isCanvasFileSaveFeedbackCurrent(attempt)) {
-            const key = outcome.status === 'native-written'
-              ? notifySuccess('Saved .mpcanvas')
-              : outcome.status === 'download-requested'
-                ? notifyInfo?.('Download requested for .mpcanvas; check your browser to confirm completion.')
-                : undefined
+            const key =
+              outcome.status === 'native-written'
+                ? notifySuccess(t('canvas.mpcanvas_saved'))
+                : outcome.status === 'download-requested'
+                  ? notifyInfo?.(
+                      outcome.reason === 'too-large'
+                        ? t('canvas.mpcanvas_download_too_large', {
+                            sizeMb: MAX_NATIVE_CANVAS_FILE_MB
+                          })
+                        : t('canvas.mpcanvas_download_requested')
+                    )
+                  : undefined
             if (key !== undefined && !isCanvasFileSaveFeedbackCurrent(attempt)) {
               closeCanvasFileSaveMessage(attempt, key)
             }
           }
+        }
+        if (outcome.status !== 'cancelled' && outcome.omittedAssetCount) {
+          notifyError(t('canvas.mpcanvas_assets_omitted', { count: outcome.omittedAssetCount }))
         }
       } finally {
         attempt.retired = true
@@ -1546,9 +1651,22 @@ export function useCanvasExportWorkflow({
       }
     },
     [
-      beginCanvasFileSaveProgress, buildCanvasFileName, canvasId, closeCanvasFileSaveMessage,
-      closeCanvasFileSaveProgress, closeExportMenus, closeMessage, figmaBinding, groupBranches,
-      groups, isCanvasFileSaveFeedbackCurrent, items, notifyInfo, notifySuccess
+      beginCanvasFileSaveProgress,
+      buildCanvasFileName,
+      canvasId,
+      closeCanvasFileSaveMessage,
+      closeCanvasFileSaveProgress,
+      closeExportMenus,
+      closeMessage,
+      figmaBinding,
+      groupBranches,
+      groups,
+      isCanvasFileSaveFeedbackCurrent,
+      items,
+      notifyError,
+      notifyInfo,
+      notifySuccess,
+      t
     ]
   )
   const handleSaveCanvas = useCallback(
@@ -1565,15 +1683,21 @@ export function useCanvasExportWorkflow({
     [runCanvasFileSave]
   )
 
-  const rejectUnverifiedCroppedExport = useCallback((targetItems: readonly CanvasItem[]) => {
-    // Crop coordinates do not prove which version of the source they describe.
-    // Reject the entire export before choosing a path, reading pixels or writing.
-    if (!targetItems.some((item) => item.type === 'image' && item.crop)) return false
-    notifyError(t('canvas.export_cropped_image_failed', {
-      defaultValue: 'Cannot safely export or copy cropped images yet. Removing the crop exposes the full original.'
-    }))
-    return true
-  }, [notifyError, t])
+  const rejectUnverifiedCroppedExport = useCallback(
+    (targetItems: readonly CanvasItem[]) => {
+      // Crop coordinates do not prove which version of the source they describe.
+      // Reject the entire export before choosing a path, reading pixels or writing.
+      if (!targetItems.some((item) => item.type === 'image' && item.crop)) return false
+      notifyError(
+        t('canvas.export_cropped_image_failed', {
+          defaultValue:
+            'Cannot safely export or copy cropped images yet. Removing the crop exposes the full original.'
+        })
+      )
+      return true
+    },
+    [notifyError, t]
+  )
 
   const exportCanvasSceneAsImage = useCallback(
     async (

@@ -42,7 +42,9 @@ import { useState, useRef, useEffect } from 'react'
 import { isEqual } from 'es-toolkit'
 import QAppPanel from '../QAppExecutePanel/QAppInputPanel'
 import ResultSection from '../ResultList/ResultSection'
-import { Visibility, VisibilityOff, Close } from '@mui/icons-material'
+import Visibility from '@mui/icons-material/Visibility'
+import VisibilityOff from '@mui/icons-material/VisibilityOff'
+import Close from '@mui/icons-material/Close'
 import type { QAppCategory } from '@shared/qApp/category'
 import { getQAppCategoryOptions } from './qAppCategoryOptions'
 
@@ -130,7 +132,7 @@ export const QAppDesignPopUpPanel = ({
   const [showPreview, setShowPreview] = useState(false)
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false)
   const categoryOptions = getQAppCategoryOptions(t)
-  const qAppName = initialName || t('qapp.design.untitled_qapp', { defaultValue: '未命名快应用' })
+  const qAppName = initialName || t('qapp.design.untitled_qapp')
   const qAppGroupName = getQAppGroupName(initialKey)
   const title = qAppGroupName ? `${qAppGroupName} / ${qAppName}` : qAppName
 
@@ -292,7 +294,7 @@ export const QAppDesignPopUpPanel = ({
                   setEnabled={setIsCustomNodeUrlsEnabled}
                 />
 
-                <Typography variant="h6">所需模型</Typography>
+                <Typography variant="h6">{t('qapp.design.required_models')}</Typography>
                 <DsnRequiredModels
                   value={requiredModels}
                   setValue={setRequiredModels}
@@ -394,10 +396,12 @@ export const QAppDesignPopUpPanel = ({
                             designItem.component as keyof typeof qAppDesignInputMap
                           ] as QAppDesignComponent<typeof designItem.component> | undefined
                           if (!Component) {
-                            console.error(`未知的输入组件类型: ${designItem.component}`)
+                            console.error(`Unknown input component type: ${designItem.component}`)
                             return (
                               <Typography color="error">
-                                未知的输入组件类型: {designItem.component}
+                                {t('qapp.design.unknown_component', {
+                                  component: designItem.component
+                                })}
                               </Typography>
                             )
                           }
@@ -550,11 +554,11 @@ export const QAppDesignPopUpPanel = ({
           <Stack direction="row" spacing={2} alignItems="center">
             <FormControl size="small" sx={{ width: 180 }}>
               <InputLabel id="qapp-design-category-label">
-                {t('qapp.design.save.category_label', { defaultValue: '快应用分类' })}
+                {t('qapp.design.save.category_label')}
               </InputLabel>
               <Select<QAppCategory>
                 labelId="qapp-design-category-label"
-                label={t('qapp.design.save.category_label', { defaultValue: '快应用分类' })}
+                label={t('qapp.design.save.category_label')}
                 value={selectedCategory}
                 onChange={(event) => onSelectedCategoryChange(event.target.value as QAppCategory)}
               >

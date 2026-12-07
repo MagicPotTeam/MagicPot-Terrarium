@@ -31,7 +31,6 @@ export function createCodexThreadImageGenerator(
     request.comparisonRouting ||
     request.skillRuntime ||
     request.imageRequest ||
-    request.videoGenerationOptions ||
     (request.imageGenerationOptions &&
       (request.imageGenerationOptions.enabled !== false ||
         Object.keys(request.imageGenerationOptions).some((key) => key !== 'enabled')))
@@ -73,7 +72,7 @@ export function createCodexThreadImageGenerator(
       throw new Error('Selected image backend changed; start a new Agent thread request.')
   }
   // GIF output follows the backend: the Codex JSON image routes take output_format gif, the
-  // OpenAI images API has no GIF output. Every GIF request still waits for formal approval.
+  // OpenAI images API has no GIF output. Stills, edits and GIFs all run without approval.
   const gifEnabled = backend !== 'openai-images-api-key'
   const client = new CodexImageClient({
     cooldown: options.cooldown,

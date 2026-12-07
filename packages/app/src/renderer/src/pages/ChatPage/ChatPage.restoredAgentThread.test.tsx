@@ -220,11 +220,14 @@ const waitForPersistedSession = async (
   predicate: (session: ChatSession) => boolean
 ): Promise<ChatSession> => {
   let found: ChatSession | undefined
-  await waitFor(async () => {
-    const sessions = await loadAllSessions(scope)
-    found = sessions.find(predicate)
-    expect(found).toBeTruthy()
-  }, { timeout: 8000 })
+  await waitFor(
+    async () => {
+      const sessions = await loadAllSessions(scope)
+      found = sessions.find(predicate)
+      expect(found).toBeTruthy()
+    },
+    { timeout: 8000 }
+  )
   return found as ChatSession
 }
 
@@ -306,8 +309,7 @@ beforeEach(() => {
     value: {
       svcLLMProxy: {
         chat: fixture.ipcChat,
-        cancelConversation: vi.fn(async () => undefined),
-        signHy3DModel: vi.fn()
+        cancelConversation: vi.fn(async () => undefined)
       },
       svcManagedMedia: {
         importDataUrl: fixture.importDataUrl,

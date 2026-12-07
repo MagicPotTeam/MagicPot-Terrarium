@@ -119,7 +119,6 @@ vi.mock('@renderer/utils/windowUtils', () => ({
       writeTextFile: fixture.writeTextFile
     },
     svcLLMProxy: {
-      signHy3DModel: vi.fn(),
       generateThreadImage: fixture.generateThreadImage,
       cancelConversation: fixture.cancelConversation,
       managedFirstRunPaneRevision: async () => ({ revision: 0 }),
@@ -275,6 +274,7 @@ vi.mock('./components/ChatComposer', async (importOriginal) => {
         onSend,
         onRemoveAttachment,
         onUploadFile,
+        onUploadImage,
         pendingAttachments
       } = props
       return (
@@ -297,6 +297,9 @@ vi.mock('./components/ChatComposer', async (importOriginal) => {
           ))}
           <button type="button" data-testid="composer-send" onClick={onSend}>
             Send
+          </button>
+          <button type="button" data-testid="composer-upload-image" onClick={onUploadImage}>
+            Upload image
           </button>
           <button type="button" data-testid="composer-upload" onClick={onUploadFile}>
             Upload
@@ -483,124 +486,22 @@ afterEach(async () => {
   document.body.innerHTML = ''
 })
 
-describe('explicit canvas image action', () => {
-  const route: AgentRouteLike = {
-    channel: 'canvas',
-    scopeType: 'thread',
-    scopeId: 'project',
-    threadId: 'thread'
-  }
-  const reference = { sha256: 'b'.repeat(64), sizeBytes: 16, mimeType: 'image/png' }
-  const attachment: ChatAttachment = {
-    type: 'image',
-    url: 'file:///fixture.png',
-    media: {
-      version: 1,
-      kind: 'managed',
-      originalFileName: 'fixture.png',
-      ...reference,
-      relativePath: `originals/bb/${reference.sha256}.png`
-    }
-  }
-  const start = async (multiple = false) => {
-    fixture.actualComposer = true
-    const service = {
-      ...fixture.profiles[0],
-      model_name: 'gpt-image-1',
-      model_use: 'image' as const,
-      api_mode: 'images' as const,
-      base_url: 'https://fixture.invalid/v1',
-      api_key: 'fixture-key'
-    }
-    fixture.profiles.splice(0, 1, service)
-    if (multiple) fixture.profiles.push({ ...service, id: 'second' })
-    const session = makeSession([])
-    session.messages = [
-      { role: 'assistant', content: 'private transcript', attachments: [attachment] }
-    ]
-    await renderPage(session, route)
-    return screen.findByRole('button', { name: zhLocaleText('chat.thread_image_action') })
-  }
-  const button = (key: string) => screen.getByRole('button', { name: zhLocaleText(key) })
-  it('requires an explicit service; cancelling sends nothing and generating sends text only', async () => {
-    const open = await start(true)
-    fireEvent.click(open)
-    expect(button('chat.thread_image_generate')).toBeDisabled()
-    expect(within(screen.getByRole('dialog')).queryByText('gpt-image-1')).toBeNull()
-    fireEvent.click(button('chat.cancel'))
-    expect(fixture.generateThreadImage).not.toHaveBeenCalled()
-    fireEvent.click(open)
-    fireEvent.change(screen.getByLabelText(zhLocaleText('chat.thread_image_service')), {
-      target: { value: 'second' }
-    })
-    fixture.generateThreadImage.mockResolvedValue({
-      content: 'Generated.',
-      attachments: [attachment]
-    })
-    fireEvent.click(button('chat.thread_image_generate'))
-    expect(fixture.generateThreadImage).toHaveBeenCalledWith({
-      scope: { route, conversationId: 'fixture-session' },
-      profileId: 'second',
-      prompt: draftText,
-      cancellationId: expect.any(String)
-    })
-    await waitFor(() =>
-      expect(fixture.sessions[0].messages.slice(-2)).toMatchObject([
-        { role: 'user', content: draftText },
-        { role: 'assistant', attachments: [{ media: reference }] }
-      ])
+describe('composer image button', () => {
+  it('asks the file chooser for image types only, and the attachment button for all types', async () => {
+    configure()
+    await renderPage(makeSession([]))
+    await settleInitialDraftPersistence()
+    fixture.selectFile.mockResolvedValue(null)
+    fireEvent.click(screen.getByTestId('composer-upload-image'))
+    await waitFor(() => expect(fixture.selectFile).toHaveBeenCalledOnce())
+    expect(fixture.selectFile).toHaveBeenLastCalledWith(['.png', '.jpg', '.jpeg', '.gif', '.webp'])
+    fireEvent.click(screen.getByTestId('composer-upload'))
+    await waitFor(() => expect(fixture.selectFile).toHaveBeenCalledTimes(2))
+    expect(fixture.selectFile.mock.lastCall?.[0]).toEqual(
+      expect.arrayContaining(['.png', '.mp4', '.glb'])
     )
-    expect(fixture.request).not.toHaveBeenCalled()
+    expect(pendingAttachments()).toEqual([])
   })
-  it.each(['stop', 'switch', 'hide'])(
-    'edits using only managed history and cancels that exact request on %s',
-    async (cause) => {
-      const open = await start()
-      let finish!: (value: unknown) => void
-      fixture.generateThreadImage.mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            finish = resolve
-          })
-      )
-      fireEvent.click(open)
-      fireEvent.click(button('chat.thread_image_edit'))
-      const [[req]] = fixture.generateThreadImage.mock.calls
-      expect(req).toEqual({
-        scope: { route, conversationId: 'fixture-session' },
-        profileId: 'fixture-profile',
-        prompt: draftText,
-        cancellationId: expect.any(String),
-        referenceCount: 1,
-        threadImageHistory: [reference]
-      })
-      if (cause === 'stop') fireEvent.click(button('chat.stop_generating'))
-      else if (cause === 'switch')
-        act(() => {
-          window.dispatchEvent(
-            new CustomEvent('chat:switchSession', { detail: { scope, sessionId: 'other-session' } })
-          )
-        })
-      else
-        act(() => {
-          window.dispatchEvent(new Event('pagehide'))
-        })
-      await waitFor(() =>
-        expect(fixture.cancelConversation).toHaveBeenCalledWith({
-          conversationId: 'fixture-session',
-          cancellationId: req.cancellationId
-        })
-      )
-      await act(async () => finish({ content: 'late result', attachments: [attachment] }))
-      expect(currentSession().messages).toHaveLength(cause === 'switch' ? 0 : 1)
-      expect(
-        fixture.sessions
-          .flatMap((session) => session.messages)
-          .some((item) => item.content === 'late result')
-      ).toBe(false)
-      expect(fixture.request).not.toHaveBeenCalled()
-    }
-  )
 })
 
 describe('ChatPage image preflight at the send boundary', () => {
@@ -1830,14 +1731,12 @@ describe('ChatPage image review dispatch projection', () => {
 
   it.each([
     { label: 'Images endpoint', api_mode: 'images', model_use: 'chat' },
-    { label: 'image generation', api_mode: 'responses', model_use: 'image' },
-    { label: 'video generation', api_mode: 'responses', model_use: 'video' },
-    { label: 'Hunyuan 3D', api_mode: 'responses', model_use: 'chat' }
+    { label: 'image generation', api_mode: 'responses', model_use: 'image' }
   ] as const)(
     'declines review on a $label profile without reading or dispatching',
-    async ({ label, api_mode, model_use }) => {
+    async ({ api_mode, model_use }) => {
       configure()
-      const id = label === 'Hunyuan 3D' ? 'hunyuan3d-pro' : 'fixture-profile'
+      const id = 'fixture-profile'
       Object.assign(fixture.profiles[0], { id, api_mode, model_use })
       fixture.useRealCompletion = true
       const chat = vi.fn(),

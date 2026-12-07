@@ -28,19 +28,16 @@ import {
   type OpenAIImageAttachmentLoader,
   type OpenAIResponsesInputPreparer
 } from './clients'
-import { KlingVideoAPICli, VolcengineSeedanceAPICli } from './videoClients'
 import { resolveOpencodeZenAlias, resolveOpencodeZenModelApi } from './opencodeZenModels'
 import { validateProviderBaseUrl } from './providerEndpointPolicy'
 import { retiredProfileKind, assertProfileNotRetired } from './retiredProfile'
 
 type ProfileLike = {
   api_key?: string
-  api_secret?: string
   call_type?: LLMProfileCallType
   auth_mode?: string
   base_url?: string
   codex_fast_mode?: boolean
-  local_model_path?: string
   model_name?: string
   provider?: LLMProviderOption
   deployment?: LLMDeployment
@@ -68,7 +65,6 @@ export const isCodexFastModeEnabled = (
 const normalizeCallType = (callType?: string): LLMProfileCallType | undefined => {
   switch (callType) {
     case 'api':
-    case 'local':
       return callType
     default:
       return undefined
@@ -103,18 +99,6 @@ const looksLikeGlmOcrModel = (modelName?: string): boolean =>
     .toLowerCase()
     .includes('glm-ocr')
 
-const looksLikeKlingVideoModel = (modelName?: string): boolean =>
-  String(modelName || '')
-    .trim()
-    .toLowerCase()
-    .startsWith('kling-')
-
-const looksLikeVolcengineVideoModel = (modelName?: string): boolean =>
-  String(modelName || '')
-    .trim()
-    .toLowerCase()
-    .startsWith('doubao-seedance-')
-
 const normalizeProvider = (provider?: string): LLMProvider | undefined => {
   switch (provider) {
     case 'default':
@@ -123,8 +107,6 @@ const normalizeProvider = (provider?: string): LLMProvider | undefined => {
     case 'gemini':
     case 'claude':
     case 'ollama':
-    case 'kling':
-    case 'volcengine':
       return provider
     default:
       return undefined
@@ -151,7 +133,6 @@ const normalizeModelUse = (modelUse?: string): LLMModelUse | undefined => {
     case 'vision':
     case 'ocr':
     case 'image':
-    case 'video':
       return modelUse
     default:
       return undefined
@@ -193,16 +174,6 @@ const getBaseUrlHostname = (value: string): string | null => {
 const hostnameMatchesDomain = (hostname: string, domain: string): boolean =>
   hostname === domain || hostname.endsWith(`.${domain}`)
 
-const urlHostnameMatchesDomain = (url: string, domains: readonly string[]): boolean => {
-  const parsed = parseHttpUrl(url)
-  if (!parsed) {
-    return false
-  }
-
-  const hostname = parsed.hostname.toLowerCase()
-  return domains.some((domain) => hostnameMatchesDomain(hostname, domain))
-}
-
 export const isGeminiUrl = (url: string): boolean => {
   const hostname = getBaseUrlHostname(url)
   return Boolean(
@@ -232,25 +203,6 @@ export const isClaudeUrl = (url: string): boolean => {
       hostnameMatchesDomain(hostname, 'claude.ai'))
   )
 }
-
-export const isKlingUrl = (url: string): boolean =>
-  urlHostnameMatchesDomain(url, ['klingai.com', 'klingapi.com'])
-
-export const isVolcengineUrl = (url: string): boolean => {
-  const parsed = parseHttpUrl(url)
-  if (parsed) {
-    return parsed.pathname.toLowerCase().includes('/contents/generations/tasks')
-  }
-
-  return url.trim().toLowerCase().includes('/contents/generations/tasks')
-}
-
-const isVolcengineVideoBaseUrl = (url: string): boolean =>
-  urlHostnameMatchesDomain(url, [
-    'ark.cn-beijing.volces.com',
-    'volcengineapi.com',
-    'byteplusapi.com'
-  ])
 
 export const isOllamaUrl = (url: string): boolean => {
   const normalized = url.trim().toLowerCase()
@@ -325,10 +277,6 @@ export const isLocalBaseUrl = (url: string): boolean => {
 
 export const resolveProfileProvider = (profile: ProfileLike): LLMProvider | undefined => {
   if (retiredProfileKind(profile)) return undefined
-  if (resolveProfileCallType(profile) === 'local') {
-    return undefined
-  }
-
   for (const extension of sharedHostExtensionApiV1.llmProfiles) {
     const resolved = extension.resolveProfileProvider?.(profile)
     if (resolved) {
@@ -336,42 +284,13 @@ export const resolveProfileProvider = (profile: ProfileLike): LLMProvider | unde
     }
   }
 
-  const explicitModelUse = normalizeModelUse(profile.model_use)
-  const hasExplicitModelUse =
-    typeof profile.model_use === 'string' && profile.model_use.trim().length > 0
-  const isExplicitNonVideoProfile = hasExplicitModelUse && explicitModelUse !== 'video'
-  const isVideoProfile = explicitModelUse === 'video'
-
   const explicitProvider = normalizeProvider(profile.provider)
   if (explicitProvider) {
-    if (
-      !isExplicitNonVideoProfile ||
-      (explicitProvider !== 'kling' && explicitProvider !== 'volcengine')
-    ) {
-      return explicitProvider
-    }
+    return explicitProvider
   }
 
   if (profile.is_ollama || isOllamaUrl(profile.base_url || '')) {
     return 'ollama'
-  }
-
-  if (
-    !isExplicitNonVideoProfile &&
-    (isVideoProfile || looksLikeKlingVideoModel(profile.model_name)) &&
-    isKlingUrl(profile.base_url || '')
-  ) {
-    return 'kling'
-  }
-
-  if (
-    !isExplicitNonVideoProfile &&
-    (isVolcengineUrl(profile.base_url || '') ||
-      (isVideoProfile &&
-        (looksLikeVolcengineVideoModel(profile.model_name) ||
-          isVolcengineVideoBaseUrl(profile.base_url || ''))))
-  ) {
-    return 'volcengine'
   }
 
   if (isGeminiUrl(profile.base_url || '')) {
@@ -390,10 +309,6 @@ export const resolveProfileProvider = (profile: ProfileLike): LLMProvider | unde
 }
 
 export const resolveProfileDeployment = (profile: ProfileLike): LLMDeployment => {
-  if (resolveProfileCallType(profile) === 'local') {
-    return 'local'
-  }
-
   for (const extension of sharedHostExtensionApiV1.llmProfiles) {
     const resolved = extension.resolveProfileDeployment?.(profile)
     if (resolved) {
@@ -430,11 +345,6 @@ export const resolveProfileModelUse = (profile: ProfileLike): LLMModelUse => {
     return explicitModelUse
   }
 
-  const provider = resolveProfileProvider(profile)
-  if (provider === 'kling' || provider === 'volcengine') {
-    return 'video'
-  }
-
   if (profile.is_ocr_model || looksLikeGlmOcrModel(profile.model_name)) {
     return 'ocr'
   }
@@ -466,10 +376,6 @@ export const isRunnableProfile = (profile: ProfileLike): boolean => {
     }
   }
 
-  if (resolveProfileCallType(profile) === 'local') {
-    return false
-  }
-
   if (profile.auth_mode === 'codex_oauth') {
     return true
   }
@@ -485,14 +391,6 @@ export const isRunnableProfile = (profile: ProfileLike): boolean => {
   const provider = resolveProfileProvider(profile)
   if (provider === 'ollama') {
     return true
-  }
-
-  if (provider === 'kling') {
-    return Boolean(profile.api_key?.trim() && profile.api_secret?.trim())
-  }
-
-  if (provider === 'volcengine') {
-    return Boolean(profile.api_key?.trim())
   }
 
   if (provider === 'openai' && resolveProfileDeployment(profile) === 'local') {
@@ -534,7 +432,6 @@ export const usesOpenAIResponsesImagePolicy = (
 export const cliFromProfile = (
   profile: {
     api_key: string
-    api_secret?: string
     auth_mode?: string
     base_url: string
     codex_fast_mode?: boolean
@@ -625,21 +522,6 @@ export const cliFromProfile = (
         requestTimeoutMs:
           typeof profile.request_timeout_ms === 'number' ? profile.request_timeout_ms : undefined
       })
-    case 'kling':
-      return new KlingVideoAPICli(
-        profile.api_key,
-        profile.api_secret || '',
-        profile.base_url,
-        profile.model_name,
-        options?.fetchImpl
-      )
-    case 'volcengine':
-      return new VolcengineSeedanceAPICli(
-        profile.api_key,
-        profile.base_url,
-        profile.model_name,
-        options?.fetchImpl
-      )
     case 'openai': {
       const modelUse = resolveProfileModelUse(profile)
       const codexGateway = profile.call_type === 'cliproxyapi' || profile.call_type === 'codex'

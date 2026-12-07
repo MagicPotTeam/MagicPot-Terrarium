@@ -1,12 +1,10 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Box, ButtonBase, IconButton, Tooltip, Typography } from '@mui/material'
 import { useTheme } from '@mui/material/styles'
-import {
-  Add as AddIcon,
-  Autorenew as RefreshIcon,
-  StopRounded as StopRoundedIcon,
-  ExpandMore as ExpandMoreIcon
-} from '@mui/icons-material'
+import AddIcon from '@mui/icons-material/Add'
+import RefreshIcon from '@mui/icons-material/Autorenew'
+import StopRoundedIcon from '@mui/icons-material/StopRounded'
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import ChatPage from '@renderer/pages/ChatPage/ChatPage'

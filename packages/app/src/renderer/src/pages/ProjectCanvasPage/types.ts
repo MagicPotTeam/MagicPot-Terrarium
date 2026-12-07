@@ -1,7 +1,6 @@
 import type { FileItem } from '@shared/comfy/types'
 import type { MediaReference } from '@shared/mediaReference'
 import type { ReportBundleRole } from '@shared/reportBundle'
-import type { Hy3dMediaState, Hy3dParams } from '../ChatPage/hy3d/types'
 import type { CanvasImageSourceIdentity, CanvasImageThumbnailSet } from './canvasThumbnailTypes'
 
 // packages/app/src/renderer/src/pages/ProjectCanvasPage/types.ts
@@ -135,9 +134,6 @@ export interface CanvasModel3DItem extends CanvasItemBase {
   src: string // object URL or file path
   fileName: string
   sourceFile?: Blob
-  hy3dQuickAppKey?: string
-  hy3dParams?: Hy3dParams
-  hy3dMediaState?: Hy3dMediaState
   textures?: Record<string, string> // 贴图文件映射: 原始文件名 → blob URL
 }
 

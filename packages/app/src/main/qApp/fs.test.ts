@@ -617,8 +617,10 @@ describe('QAppFSCli with memfs', () => {
       const cli = new QAppFSCli()
       await writeBundle(USER_QAPPS_DIR, key, minimalQAppCfg(), minimalWorkflow())
 
-      await cli.renameQApp(key, name)
+      const newKey = await cli.renameQApp(key, name)
 
+      // The returned key keeps the app's folder, in the slash form keys use.
+      expect(newKey).toBe(key.split(path.sep).slice(0, -1).concat(name).join('/'))
       const baseOld = path.join(USER_QAPPS_DIR, key)
       const baseNew = path.join(USER_QAPPS_DIR, key.replace(path.basename(key), name))
       expect(fs.existsSync(`${baseOld}.qacfg.json`)).toBe(false)
@@ -677,6 +679,54 @@ describe('QAppFSCli with memfs', () => {
       expect(fs.existsSync(path.join(USER_QAPPS_DIR, 'builtin-only/App2.qacfg.json'))).toBe(true)
       expect(fs.existsSync(path.join(USER_QAPPS_DIR, 'builtin-only/App2.prompt.json'))).toBe(true)
       expect(fs.existsSync(path.join(BUILTIN_QAPPS_DIR, `${key}.qacfg.json`))).toBe(true)
+    })
+
+    it('renames the app inside its manifest too, keeping the rest', async () => {
+      await ensureQAppDirs(fsp)
+      await writeBundle(
+        USER_QAPPS_DIR,
+        'App1',
+        minimalQAppCfg(),
+        minimalWorkflow(),
+        JSON.stringify({ name: 'App1', version: '1.0.0', description: 'kept' }, null, 2)
+      )
+
+      const cli = new QAppFSCli()
+      await cli.renameQApp('App1', 'App2')
+
+      const manifest = JSON.parse(
+        await fsp.readFile(path.join(USER_QAPPS_DIR, 'App2.manifest.json'), 'utf8')
+      )
+      expect(manifest).toMatchObject({ name: 'App2', description: 'kept' })
+      expect((await cli.getQApp('App2')).manifest.name).toBe('App2')
+    })
+
+    it('changes only the case of a name where the file system ignores case', async () => {
+      await ensureQAppDirs(fsp)
+      await writeBundle(USER_QAPPS_DIR, 'portrait')
+      // Stand-ins for the app's own files as a case-insensitive file system shows them.
+      await writeBundle(USER_QAPPS_DIR, 'Portrait')
+      const realpath = vi
+        .spyOn(fsp, 'realpath')
+        .mockImplementation(async (target) => String(target).toLowerCase())
+
+      try {
+        await expect(new QAppFSCli().renameQApp('portrait', 'Portrait')).resolves.toBe('Portrait')
+      } finally {
+        realpath.mockRestore()
+      }
+      expect(fs.existsSync(path.join(USER_QAPPS_DIR, 'portrait.qacfg.json'))).toBe(false)
+      expect(fs.existsSync(path.join(USER_QAPPS_DIR, 'Portrait.qacfg.json'))).toBe(true)
+    })
+
+    it('refuses a case-only rename onto another app where the file system keeps case', async () => {
+      await ensureQAppDirs(fsp)
+      await writeBundle(USER_QAPPS_DIR, 'portrait')
+      await writeBundle(USER_QAPPS_DIR, 'Portrait')
+
+      await expect(new QAppFSCli().renameQApp('portrait', 'Portrait')).rejects.toThrow(
+        /already exists/
+      )
     })
   })
 })

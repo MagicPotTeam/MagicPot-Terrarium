@@ -7,7 +7,6 @@ import {
   clearScopedChatPageRunLifecycles,
   autoSavedChatImageTracker,
   buildAutoSavedChatImageKey,
-  buildHy3dProfileId,
   clearScopedActiveLoadingSessionIds,
   clearScopedExternalLoadingSessionIds,
   getBaseProfileId,
@@ -29,7 +28,6 @@ import {
   updateScopedActiveLoadingSessionId,
   updateScopedExternalLoadingSessionId
 } from './chatPageShared'
-import { DEFAULT_PARAMS } from './hy3d/types'
 
 beforeEach(() => {
   localStorage.clear()
@@ -38,58 +36,13 @@ beforeEach(() => {
   autoSavedChatImageTracker.clear()
 })
 
-describe('buildHy3dProfileId', () => {
-  it('encodes the selected Hunyuan3D params into a composite profile id', () => {
-    expect(
-      buildHy3dProfileId({
-        ...DEFAULT_PARAMS,
-        apiAction: 'SubmitHunyuanTo3DRapidJob',
-        modelVersion: '3.0',
-        generateType: 'Geometry',
-        faceCount: 3000,
-        targetFormat: 'GLB',
-        polygonType: 'quadrilateral',
-        enablePBR: true
-      })
-    ).toBe(
-      'hunyuan3d-pro::SubmitHunyuanTo3DRapidJob::3.0::Geometry::3000::GLB::quadrilateral::quadrilateral::1::DEFAULT'
-    )
-  })
-
-  it('uses the texture PBR toggle and convert target format for special actions', () => {
-    expect(
-      buildHy3dProfileId({
-        ...DEFAULT_PARAMS,
-        apiAction: 'Convert3DFormat',
-        convertTargetFormat: 'MP4',
-        enablePBR: false,
-        textureEnablePBR: true
-      })
-    ).toBe(
-      'hunyuan3d-pro::Convert3DFormat::3.1::Normal::500000::MP4::triangle::triangle::0::DEFAULT'
-    )
-  })
-
-  it('appends an encoded source file name hint when a post-process model came from an extensionless link', () => {
-    expect(
-      buildHy3dProfileId({
-        ...DEFAULT_PARAMS,
-        apiAction: 'SubmitTextureTo3DJob',
-        modelSourceFileName: 'Generated OBJ Package.zip'
-      })
-    ).toBe(
-      'hunyuan3d-pro::SubmitTextureTo3DJob::3.1::Normal::500000::DEFAULT::triangle::triangle::0::DEFAULT::source=Generated%20OBJ%20Package.zip'
-    )
-  })
-
-  it('can still recover the base profile id from a composite Hunyuan id', () => {
-    expect(getBaseProfileId(buildHy3dProfileId(DEFAULT_PARAMS))).toBe('hunyuan3d-pro')
+describe('composite profile ids', () => {
+  it('can still recover the base profile id from a composite id', () => {
+    expect(getBaseProfileId('profile-1::mode::extra')).toBe('profile-1')
   })
 
   it('normalizes stored composite profile ids to their base profile', () => {
-    expect(normalizeChatProfileIdForStorage(buildHy3dProfileId(DEFAULT_PARAMS))).toBe(
-      'hunyuan3d-pro'
-    )
+    expect(normalizeChatProfileIdForStorage('profile-1::mode::extra')).toBe('profile-1')
   })
 })
 

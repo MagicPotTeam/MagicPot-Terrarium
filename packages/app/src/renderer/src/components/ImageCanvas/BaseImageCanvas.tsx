@@ -9,7 +9,7 @@ import { HistoryResults } from './components/HistoryResults'
 import { HistoryProvider } from './contexts/HistoryContext'
 import { CanvasStage, CanvasStageRef } from './components/CanvasStage'
 import { TransformProvider } from './contexts/TransformContext'
-import { BackHand } from '@mui/icons-material'
+import BackHand from '@mui/icons-material/BackHand'
 import { DebugInfo } from './components/DebugInfo'
 
 type BaseImageCanvasProps = {

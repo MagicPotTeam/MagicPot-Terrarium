@@ -24,7 +24,7 @@ import {
 } from './canvasLiveOverlayBounds'
 import { CANVAS_NEW_RESULT_HINT_EVENT, type CanvasNewResultHintDetail } from './canvasNewResultHint'
 import { measureCanvasAnnotationTextHeight, measureCanvasTextBoxHeight } from './canvasTextLayout'
-import { ProjectCanvasPageSceneOverlay } from './ProjectCanvasPageSceneDecorations'
+import ProjectCanvasPageLiveSceneOverlay from './ProjectCanvasPageLiveSceneOverlay'
 import ProjectCanvasWebGLImageLayer, {
   PROJECT_CANVAS_WEBGL_IMAGE_RESIDENT_LIMIT,
   PROJECT_CANVAS_WEBGL_SOURCE_TEXTURE_MAX_SIDE,
@@ -884,6 +884,7 @@ export default function ProjectCanvasPageStageScene(props: any) {
     extractingImageId,
     cropOverlayRef,
     cursorStyle,
+    drawingDraftStore,
     drawingState,
     exactSelectedGroup,
     handleDragEnd,
@@ -1029,7 +1030,11 @@ export default function ProjectCanvasPageStageScene(props: any) {
   const domPreviewSyncParentIdSet = React.useMemo(() => {
     const parentIds = new Set<string>()
     for (const item of allCanvasItems) {
-      if (item.type === 'image' && typeof item.teamImageLabel === 'string' && item.teamImageLabel.trim()) {
+      if (
+        item.type === 'image' &&
+        typeof item.teamImageLabel === 'string' &&
+        item.teamImageLabel.trim()
+      ) {
         parentIds.add(item.id)
       }
       if (item.type !== 'annotation') {
@@ -4203,10 +4208,11 @@ export default function ProjectCanvasPageStageScene(props: any) {
               data-project-canvas-scene-overlay-follower="true"
               style={PROJECT_CANVAS_SCENE_OVERLAY_FOLLOWER_STYLE}
             >
-              <ProjectCanvasPageSceneOverlay
+              <ProjectCanvasPageLiveSceneOverlay
                 annotationColor={annotationColor}
                 annotationFillOpacity={annotationFillOpacity}
                 clipToBounds={false}
+                drawingDraftStore={drawingDraftStore}
                 drawingState={drawingState}
                 exactSelectedGroup={exactSelectedGroup}
                 isFillableShape={isFillableShape}

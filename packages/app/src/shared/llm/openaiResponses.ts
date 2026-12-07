@@ -173,7 +173,7 @@ const DEFAULT_IMAGE_ANALYSIS_PROMPT = 'Please analyze the attached image.'
 const DEFAULT_FILE_ANALYSIS_PROMPT = 'Please analyze the attached files.'
 const DEFAULT_MULTIMODAL_ANALYSIS_PROMPT = 'Please analyze the attached files and images.'
 const DEFAULT_IMAGE_MIME_TYPE = 'image/png'
-export const DEFAULT_RESPONSES_IMAGE_MODEL = 'gpt-image-2.5-sunburst'
+export const DEFAULT_RESPONSES_IMAGE_MODEL = 'gpt-image-2.6-sunburst'
 
 const IMAGE_GENERATION_ACTIONS = new Set<OpenAIImageGenerationAction>(['auto', 'generate', 'edit'])
 const IMAGE_GENERATION_BACKGROUNDS = new Set<OpenAIImageGenerationBackground>([

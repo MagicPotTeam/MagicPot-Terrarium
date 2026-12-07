@@ -1,12 +1,17 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_CONFIG } from '@shared/config/config'
 import { rendererHostExtensionApiV1 } from '@renderer/extensions/generatedRegistry'
-import { createEmptyCustomSkill, getCustomSkillValidationIssues } from './PanelLLM'
+import { useTranslation } from 'react-i18next'
+import type { Config, LLMAPIProfile } from '@shared/config/config'
+import {
+  ApiProfilesSection,
+  createEmptyCustomSkill,
+  getCustomSkillValidationIssues
+} from './PanelLLM'
 import PanelLLM from './PanelLLM'
 
 const showMessageBoxMock = vi.fn()
-const clearHy3DCosPrefixMock = vi.fn()
 const notifyInfoMock = vi.fn(() => 'message-key')
 const notifySuccessMock = vi.fn()
 const notifyWarningMock = vi.fn()
@@ -17,7 +22,7 @@ let translations: Record<string, string> = {
   'quickapp_api.open_quickapp_api': 'Open Quick App API',
   'llm.quickapp_api_hint_title': 'Quick App API lives in the plugin tab',
   'llm.quickapp_api_hint':
-    'Quick Apps, prompt assistance, image interrogation, and Hunyuan3D now use the separate Quick App API settings.',
+    'Quick Apps, prompt assistance, and image interrogation now use the separate Quick App API settings.',
   'llm.profile_title': 'Agent Thread Settings',
   'llm.model_name': 'Model Name',
   'llm.model_name_placeholder': 'Renderer Agent',
@@ -50,9 +55,6 @@ vi.mock('@renderer/utils/windowUtils', () => ({
   api: () => ({
     svcDialog: {
       showMessageBox: showMessageBoxMock
-    },
-    svcLLMProxy: {
-      clearHy3DCosPrefix: clearHy3DCosPrefixMock
     }
   })
 }))
@@ -82,13 +84,39 @@ const buildSettingsWithProfile = (profile: Record<string, unknown>) => ({
   }
 })
 
+/** The profile list on its own, without the rest of the Agent settings panel. */
+const PluginProfilesPanel = ({
+  settingsValue,
+  saveSettings
+}: {
+  settingsValue: Pick<Config, 'llm_config'>
+  saveSettings: (value: { llm_config: { api_profiles: LLMAPIProfile[] } }) => void
+  onSelectTab?: unknown
+}) => {
+  const { t, i18n } = useTranslation()
+  const profiles = settingsValue.llm_config.api_profiles
+  const save = (api_profiles: LLMAPIProfile[]) => saveSettings({ llm_config: { api_profiles } })
+  return (
+    <ApiProfilesSection
+      onAdd={vi.fn()}
+      onClone={vi.fn()}
+      onDelete={vi.fn()}
+      onReplaceProfiles={save}
+      onUpdate={(id, next) => save(profiles.map((profile) => (profile.id === id ? next : profile)))}
+      isChineseUi={i18n.language.startsWith('zh')}
+      profiles={profiles}
+      t={t as never}
+    />
+  )
+}
+
 beforeEach(() => {
   currentLanguage = 'en-US'
   translations = {
     'quickapp_api.open_quickapp_api': 'Open Quick App API',
     'llm.quickapp_api_hint_title': 'Quick App API lives in the plugin tab',
     'llm.quickapp_api_hint':
-      'Quick Apps, prompt assistance, image interrogation, and Hunyuan3D now use the separate Quick App API settings.',
+      'Quick Apps, prompt assistance, and image interrogation now use the separate Quick App API settings.',
     'llm.profile_title': 'Agent Thread Settings',
     'llm.image_model_selected_automatically':
       'Image models are selected automatically. Enter a chat model here.',
@@ -152,9 +180,9 @@ describe('PanelLLM Agent API settings', () => {
     expect(screen.queryByRole('button', { name: 'Open Quick App API' })).toBeNull()
   })
 
-  it('renders the call-type and capability selects without exposing protocol or deployment overrides', () => {
+  it('renders the call-type select without exposing capability, protocol or deployment overrides', () => {
     render(
-      <PanelLLM
+      <PluginProfilesPanel
         settingsValue={buildSettingsWithProfile({})}
         saveSettings={vi.fn()}
         onSelectTab={vi.fn()}
@@ -162,7 +190,7 @@ describe('PanelLLM Agent API settings', () => {
     )
 
     expect(screen.getByLabelText('Call Type')).toBeInTheDocument()
-    expect(screen.getByLabelText('Capability')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Capability')).toBeNull()
     expect(screen.getByLabelText('Model Name')).toBeInTheDocument()
     expect(screen.queryByText('Protocol')).toBeNull()
     expect(screen.queryByText('Cloud / Local')).toBeNull()
@@ -172,18 +200,14 @@ describe('PanelLLM Agent API settings', () => {
     const saveSettings = vi.fn()
     rendererHostExtensionApiV1.settings = {
       applyAgentApiProfileCallType: ({ callType, profile }) =>
-        callType === 'codex'
+        callType === 'cliproxyapi'
           ? {
               ...profile,
-              call_type: 'codex',
+              call_type: 'cliproxyapi',
               base_url: 'https://api.openai.com/v1',
               api_key: ''
             }
           : undefined,
-      buildAgentApiProfileCallTypeOptions: ({ baseOptions }) => [
-        ...baseOptions,
-        { label: 'Codex', value: 'codex' }
-      ],
       renderAgentApiProfileCardExtra: () => <div>Extension settings loaded</div>,
       resolveAgentApiProfileUi: ({ baseUi }) => ({
         ...baseUi,
@@ -193,7 +217,7 @@ describe('PanelLLM Agent API settings', () => {
     }
 
     render(
-      <PanelLLM
+      <PluginProfilesPanel
         settingsValue={buildSettingsWithProfile({})}
         saveSettings={saveSettings}
         onSelectTab={vi.fn()}
@@ -204,112 +228,20 @@ describe('PanelLLM Agent API settings', () => {
     expect(screen.getByText('Extension settings loaded')).toBeInTheDocument()
 
     fireEvent.mouseDown(screen.getByLabelText('Call Type'))
-    fireEvent.click(screen.getByRole('option', { name: 'Codex' }))
+    fireEvent.click(screen.getByRole('option', { name: 'sub2api/newapi' }))
 
     expect(saveSettings).toHaveBeenLastCalledWith({
       llm_config: {
         api_profiles: [
           expect.objectContaining({
             id: 'profile-1',
-            call_type: 'codex',
+            call_type: 'cliproxyapi',
             base_url: 'https://api.openai.com/v1',
             api_key: ''
           })
         ]
       }
     })
-  })
-
-  it('lets renderer extensions clean Codex private state when changing call type from the dropdown', () => {
-    const saveSettings = vi.fn()
-    rendererHostExtensionApiV1.settings = {
-      applyAgentApiProfileCallType: ({ callType, profile }) => {
-        if (callType !== 'api' || profile.call_type !== 'codex') {
-          return undefined
-        }
-
-        const {
-          auth_mode: _authMode,
-          auth_account_email: _authAccountEmail,
-          auth_connected_at: _authConnectedAt,
-          call_type: _callType,
-          codex_fast_mode: _codexFastMode,
-          api_secret: _apiSecret,
-          backup_api_keys: _backupApiKeys,
-          tencent_secret_id: _tencentSecretId,
-          tencent_secret_key: _tencentSecretKey,
-          api_region: _apiRegion,
-          cos_bucket: _cosBucket,
-          cos_region: _cosRegion,
-          cos_key_prefix: _CosKeyPrefix,
-          ...cleanedProfile
-        } = profile
-
-        return {
-          ...cleanedProfile,
-          api_key: '',
-          base_url: 'https://api.openai.com/v1',
-          provider: 'default',
-          deployment: undefined,
-          is_ollama: false
-        }
-      },
-      buildAgentApiProfileCallTypeOptions: ({ baseOptions }) => [
-        ...baseOptions,
-        { label: 'Codex', value: 'codex' }
-      ]
-    }
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({
-          model_name: 'Codex OAuth',
-          base_url: 'https://api.openai.com/v1',
-          api_key: 'codex-token',
-          backup_api_keys: ['backup-token'],
-          api_secret: 'video-secret',
-          auth_mode: 'codex_oauth',
-          auth_account_email: 'agent@example.com',
-          auth_connected_at: '2025-01-01T00:00:00.000Z',
-          call_type: 'codex',
-          codex_fast_mode: false,
-          tencent_secret_id: 'hy3d-id',
-          tencent_secret_key: 'hy3d-secret',
-          api_region: 'ap-guangzhou',
-          cos_bucket: 'bucket',
-          cos_region: 'ap-guangzhou',
-          cos_key_prefix: 'prefix'
-        })}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    fireEvent.mouseDown(screen.getByLabelText('Call Type'))
-    fireEvent.click(screen.getByRole('option', { name: 'API Model' }))
-
-    const savedProfile = saveSettings.mock.calls.at(-1)?.[0]?.llm_config?.api_profiles?.[0]
-    expect(savedProfile).toMatchObject({
-      id: 'profile-1',
-      model_name: 'Codex OAuth',
-      api_key: '',
-      base_url: 'https://api.openai.com/v1',
-      provider: 'default',
-      is_ollama: false
-    })
-    expect(savedProfile).not.toHaveProperty('auth_mode')
-    expect(savedProfile).not.toHaveProperty('auth_account_email')
-    expect(savedProfile).not.toHaveProperty('auth_connected_at')
-    expect(savedProfile).not.toHaveProperty('call_type')
-    expect(savedProfile).not.toHaveProperty('codex_fast_mode')
-    expect(savedProfile).not.toHaveProperty('backup_api_keys')
-    expect(savedProfile).not.toHaveProperty('api_secret')
-    expect(savedProfile).not.toHaveProperty('tencent_secret_id')
-    expect(savedProfile).not.toHaveProperty('tencent_secret_key')
-    expect(savedProfile).not.toHaveProperty('api_region')
-    expect(savedProfile).not.toHaveProperty('cos_bucket')
-    expect(savedProfile).not.toHaveProperty('cos_region')
-    expect(savedProfile).not.toHaveProperty('cos_key_prefix')
   })
 
   it('lets renderer extension extras replace the full Agent API profile list', () => {
@@ -368,6 +300,8 @@ describe('PanelLLM Agent API settings', () => {
       />
     )
 
+    // Two profiles start collapsed: open the first one to reach its extension extra.
+    fireEvent.click(screen.getByRole('button', { name: /^Codex OAuth/ }))
     fireEvent.click(screen.getAllByRole('button', { name: 'Extension disconnect all' })[0])
 
     expect(saveSettings).toHaveBeenLastCalledWith({
@@ -390,7 +324,7 @@ describe('PanelLLM Agent API settings', () => {
     })
   })
 
-  it('keeps image-only API profiles out of the chat capability option and preserves their backend configuration', () => {
+  it('shows no capability row for image-only API profiles and preserves their backend configuration', () => {
     const settings = buildSettingsWithProfile({
       id: 'image-profile',
       model_name: 'legacy-endpoint',
@@ -405,9 +339,9 @@ describe('PanelLLM Agent API settings', () => {
 
     expect(screen.queryByLabelText('Model Name')).not.toBeInTheDocument()
     expect(screen.getByLabelText('Base URL')).toHaveValue('https://images.example.com/v1')
-    fireEvent.mouseDown(screen.getByLabelText('Capability'))
-    expect(screen.queryByRole('option', { name: 'Chat' })).toBeNull()
-    expect(screen.getByRole('option', { name: 'Image Generation' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Capability')).toBeNull()
+    // The capability explanation stays visible without the row.
+    expect(screen.getByText('llm.image_service_not_chat_model')).toBeInTheDocument()
     expect(saveSettings).not.toHaveBeenCalled()
     expect(settings.llm_config.api_profiles[0]).toMatchObject({
       model_name: 'legacy-endpoint',
@@ -444,7 +378,7 @@ describe('PanelLLM Agent API settings', () => {
     }
   )
 
-  it('does not expose the chat capability for a legacy profile named after an image-only model', () => {
+  it('does not expose a capability choice for a legacy profile named after an image-only model', () => {
     const saveSettings = vi.fn()
     render(
       <PanelLLM
@@ -458,29 +392,75 @@ describe('PanelLLM Agent API settings', () => {
 
     expect(screen.queryByLabelText('Model Name')).not.toBeInTheDocument()
     expect(screen.queryByText('gpt-image-2.5-sunburst')).not.toBeInTheDocument()
-    fireEvent.mouseDown(screen.getByLabelText('Capability'))
+    expect(screen.queryByLabelText('Capability')).toBeNull()
     expect(screen.queryByRole('option', { name: 'Chat' })).toBeNull()
-    expect(screen.queryByRole('option', { name: 'Vision' })).toBeNull()
     expect(saveSettings).not.toHaveBeenCalled()
   })
 
-  it('keeps an image-input chat model available for vision and chat', () => {
+  it('keeps a stored capability without a capability row and still names it in the summary', () => {
+    const saveSettings = vi.fn()
     render(
       <PanelLLM
         settingsValue={buildSettingsWithProfile({
           model_name: 'qwen2.5-vl-7b-instruct',
           model_use: 'vision'
         })}
-        saveSettings={vi.fn()}
+        saveSettings={saveSettings}
       />
     )
-    fireEvent.mouseDown(screen.getByLabelText('Capability'))
-    expect(screen.getByRole('option', { name: 'Chat' })).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: 'Vision' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Capability')).toBeNull()
+    expect(screen.getByText(/API Model · Vision/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Model Name')).toHaveValue('qwen2.5-vl-7b-instruct')
+    expect(saveSettings).not.toHaveBeenCalled()
   })
 
-  it('creates new profiles with the explicit default provider and capability options', () => {
+  it('offers sub2api/newapi to other call types, then shows only Base URL and API Key', () => {
     const saveSettings = vi.fn()
+    rendererHostExtensionApiV1.settings = {
+      applyAgentApiProfileCallType: ({ callType, profile }) =>
+        callType === 'cliproxyapi'
+          ? { ...profile, call_type: 'cliproxyapi', model_use: 'agent' }
+          : undefined,
+      buildAgentApiProfileCallTypeOptions: ({ baseOptions }) => [
+        baseOptions[0],
+        { label: 'CLIProxyAPI/Codex', value: 'cliproxyapi' },
+        { label: 'Codex', value: 'codex' },
+        ...baseOptions.slice(1)
+      ]
+    }
+    const { unmount } = render(
+      <PanelLLM settingsValue={buildSettingsWithProfile({})} saveSettings={saveSettings} />
+    )
+    expect(screen.getByText(/^API Model$/)).toBeInTheDocument()
+    fireEvent.mouseDown(screen.getByLabelText('Call Type'))
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'sub2api/newapi',
+      'API Model'
+    ])
+    fireEvent.click(screen.getByRole('option', { name: 'sub2api/newapi' }))
+    const saved = saveSettings.mock.lastCall?.[0].llm_config.api_profiles[0]
+    expect(saved).toMatchObject({ id: 'profile-1', call_type: 'cliproxyapi', model_use: 'agent' })
+
+    unmount()
+    render(<PanelLLM settingsValue={buildSettingsWithProfile(saved)} saveSettings={saveSettings} />)
+    // A sub2api/newapi profile has no call type row and no call type in its summary.
+    expect(screen.queryByLabelText('Call Type')).toBeNull()
+    expect(screen.getByText(/^General Agent$/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Base URL')).toBeInTheDocument()
+    expect(screen.getByLabelText('API Key')).toBeInTheDocument()
+    expect(screen.queryByText(/sub2api\/newapi/)).toBeNull()
+    expect(screen.queryByText('CLIProxyAPI/Codex')).toBeNull()
+  })
+
+  it('creates new Agent profiles as sub2api/newapi general-agent profiles through the call-type seam', () => {
+    const saveSettings = vi.fn()
+    const applied: string[] = []
+    rendererHostExtensionApiV1.settings = {
+      applyAgentApiProfileCallType: ({ callType, profile }) => {
+        applied.push(callType)
+        return { ...profile, call_type: 'cliproxyapi', model_use: 'agent', is_vision_model: true }
+      }
+    }
 
     render(
       <PanelLLM settingsValue={DEFAULT_CONFIG} saveSettings={saveSettings} onSelectTab={vi.fn()} />
@@ -493,11 +473,14 @@ describe('PanelLLM Agent API settings', () => {
         api_profiles: [
           expect.objectContaining({
             provider: 'default',
-            model_use: 'default'
+            call_type: 'cliproxyapi',
+            model_use: 'agent',
+            is_vision_model: true
           })
         ]
       }
     })
+    expect(applied).toEqual(['cliproxyapi'])
   })
 
   it('persists API address and key changes immediately without waiting for blur', () => {
@@ -546,7 +529,7 @@ describe('PanelLLM Agent API settings', () => {
       }
     })
 
-    fireEvent.change(screen.getByLabelText('CLIProxyAPI API Key'), {
+    fireEvent.change(screen.getByLabelText('API Key'), {
       target: { value: 'proxy-secret' }
     })
     expect(saveSettings).toHaveBeenLastCalledWith({
@@ -639,937 +622,6 @@ describe('PanelLLM Agent API settings', () => {
     })
   })
 
-  it('stores the explicit default capability without leaving vision flags enabled', () => {
-    const saveSettings = vi.fn()
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({
-          model_use: 'vision',
-          is_vision_model: true,
-          is_ocr_model: false
-        })}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    const capabilitySelect = screen.getByLabelText('Capability')
-    fireEvent.mouseDown(capabilitySelect)
-    fireEvent.click(screen.getByRole('option', { name: 'Default' }))
-
-    expect(saveSettings).toHaveBeenLastCalledWith({
-      llm_config: {
-        api_profiles: [
-          {
-            id: 'profile-1',
-            model_name: 'Demo Model',
-            base_url: 'https://example.com/v1',
-            api_key: 'sk-test',
-            model_use: 'default',
-            provider: 'default',
-            is_ollama: false,
-            is_vision_model: false,
-            is_ocr_model: false
-          }
-        ]
-      }
-    })
-  })
-
-  it('marks OCR capability as vision-capable and OCR-capable', () => {
-    const saveSettings = vi.fn()
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({})}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    const capabilitySelect = screen.getByLabelText('Capability')
-    fireEvent.mouseDown(capabilitySelect)
-    fireEvent.click(screen.getByRole('option', { name: 'OCR' }))
-
-    expect(saveSettings).toHaveBeenCalledWith({
-      llm_config: {
-        api_profiles: [
-          {
-            id: 'profile-1',
-            model_name: 'Demo Model',
-            base_url: 'https://example.com/v1',
-            api_key: 'sk-test',
-            model_use: 'ocr',
-            provider: 'default',
-            is_ollama: false,
-            is_vision_model: true,
-            is_ocr_model: true
-          }
-        ]
-      }
-    })
-  })
-
-  it('marks multimodal capability as vision-capable without enabling OCR', () => {
-    const saveSettings = vi.fn()
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({})}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    const capabilitySelect = screen.getByLabelText('Capability')
-    fireEvent.mouseDown(capabilitySelect)
-    fireEvent.click(screen.getByRole('option', { name: 'Multimodal' }))
-
-    expect(saveSettings).toHaveBeenCalledWith({
-      llm_config: {
-        api_profiles: [
-          {
-            id: 'profile-1',
-            model_name: 'Demo Model',
-            base_url: 'https://example.com/v1',
-            api_key: 'sk-test',
-            model_use: 'multimodal',
-            provider: 'default',
-            is_ollama: false,
-            is_vision_model: true,
-            is_ocr_model: false
-          }
-        ]
-      }
-    })
-  })
-
-  it('marks general-agent capability as vision-capable without enabling OCR', () => {
-    const saveSettings = vi.fn()
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({})}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    const capabilitySelect = screen.getByLabelText('Capability')
-    fireEvent.mouseDown(capabilitySelect)
-    fireEvent.click(screen.getByRole('option', { name: 'General Agent' }))
-
-    expect(saveSettings).toHaveBeenCalledWith({
-      llm_config: {
-        api_profiles: [
-          {
-            id: 'profile-1',
-            model_name: 'Demo Model',
-            base_url: 'https://example.com/v1',
-            api_key: 'sk-test',
-            model_use: 'agent',
-            provider: 'default',
-            is_ollama: false,
-            is_vision_model: true,
-            is_ocr_model: false
-          }
-        ]
-      }
-    })
-  })
-
-  it('stores image-generation capability without enabling vision or OCR flags', () => {
-    const saveSettings = vi.fn()
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({})}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    const capabilitySelect = screen.getByLabelText('Capability')
-    fireEvent.mouseDown(capabilitySelect)
-    fireEvent.click(screen.getByRole('option', { name: 'Image Generation' }))
-
-    expect(saveSettings).toHaveBeenCalledWith({
-      llm_config: {
-        api_profiles: [
-          {
-            id: 'profile-1',
-            model_name: 'Demo Model',
-            base_url: 'https://example.com/v1',
-            api_key: 'sk-test',
-            model_use: 'image',
-            provider: 'default',
-            is_ollama: false,
-            is_vision_model: false,
-            is_ocr_model: false
-          }
-        ]
-      }
-    })
-  })
-
-  it('stores video-generation capability without enabling vision or OCR flags', () => {
-    const saveSettings = vi.fn()
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({})}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    const capabilitySelect = screen.getByLabelText('Capability')
-    fireEvent.mouseDown(capabilitySelect)
-    fireEvent.click(screen.getByRole('option', { name: 'Video Generation' }))
-
-    expect(saveSettings).toHaveBeenCalledWith({
-      llm_config: {
-        api_profiles: [
-          {
-            id: 'profile-1',
-            model_name: 'kling-v3',
-            base_url: 'https://api-beijing.klingai.com',
-            api_key: 'sk-test',
-            api_secret: '',
-            backup_api_keys: undefined,
-            model_use: 'video',
-            provider: 'kling',
-            deployment: 'cloud',
-            is_ollama: false,
-            is_vision_model: false,
-            is_ocr_model: false
-          }
-        ]
-      }
-    })
-  })
-
-  it('preserves Kling video provider settings and stores SecretKey edits', () => {
-    const saveSettings = vi.fn()
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({
-          model_name: 'kling-v3',
-          base_url: 'https://api-beijing.klingai.com',
-          api_key: 'access-id',
-          api_secret: '',
-          provider: 'kling',
-          deployment: 'cloud',
-          model_use: 'video'
-        })}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    expect(screen.getByLabelText('Video Provider')).toHaveTextContent('Kling')
-    expect(screen.getByLabelText('Kling AccessKey')).toBeInTheDocument()
-    expect(screen.getByLabelText('Kling SecretKey')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Add Backup Key' })).toBeNull()
-
-    fireEvent.change(screen.getByLabelText('Kling SecretKey'), {
-      target: { value: 'secret-key' }
-    })
-
-    expect(saveSettings).toHaveBeenLastCalledWith({
-      llm_config: {
-        api_profiles: [
-          expect.objectContaining({
-            id: 'profile-1',
-            model_name: 'kling-v3',
-            base_url: 'https://api-beijing.klingai.com',
-            api_key: 'access-id',
-            api_secret: 'secret-key',
-            provider: 'kling',
-            deployment: 'cloud',
-            model_use: 'video'
-          })
-        ]
-      }
-    })
-  })
-
-  it.each([
-    ['Default', 'default'],
-    ['Chat', 'chat'],
-    ['Image Generation', 'image']
-  ])(
-    'clears Kling SecretKey when switching a video profile back to %s capability',
-    (optionName, expectedModelUse) => {
-      const saveSettings = vi.fn()
-
-      render(
-        <PanelLLM
-          settingsValue={buildSettingsWithProfile({
-            model_name: 'kling-v3',
-            base_url: 'https://api-beijing.klingai.com',
-            api_key: 'access-id',
-            api_secret: 'secret-key',
-            provider: 'kling',
-            deployment: 'cloud',
-            model_use: 'video'
-          })}
-          saveSettings={saveSettings}
-          onSelectTab={vi.fn()}
-        />
-      )
-
-      const capabilitySelect = screen.getByLabelText('Capability')
-      fireEvent.mouseDown(capabilitySelect)
-      fireEvent.click(screen.getByRole('option', { name: optionName }))
-
-      const savedProfile = saveSettings.mock.lastCall?.[0]?.llm_config?.api_profiles?.[0]
-      expect(savedProfile).toMatchObject({
-        id: 'profile-1',
-        model_use: expectedModelUse,
-        provider: 'default'
-      })
-      expect(savedProfile?.deployment).toBeUndefined()
-      expect(savedProfile?.api_secret).toBeUndefined()
-    }
-  )
-
-  it('switches video profiles to Volcengine presets without keeping Kling secrets', () => {
-    const saveSettings = vi.fn()
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({
-          model_name: 'kling-v3',
-          base_url: 'https://api-beijing.klingai.com',
-          api_key: 'access-id',
-          api_secret: 'secret-key',
-          backup_api_keys: ['backup-secret'],
-          provider: 'kling',
-          deployment: 'cloud',
-          model_use: 'video'
-        })}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    const providerSelect = screen.getByLabelText('Video Provider')
-    fireEvent.mouseDown(providerSelect)
-    fireEvent.click(screen.getByRole('option', { name: 'Volcengine / BytePlus Seedance' }))
-
-    expect(saveSettings).toHaveBeenLastCalledWith({
-      llm_config: {
-        api_profiles: [
-          expect.objectContaining({
-            id: 'profile-1',
-            provider: 'volcengine',
-            deployment: 'cloud',
-            model_use: 'video',
-            model_name: 'doubao-seedance-1-0-pro-250528',
-            base_url: 'https://ark.cn-beijing.volces.com/api/v3',
-            api_secret: undefined,
-            is_vision_model: false,
-            is_ocr_model: false
-          })
-        ]
-      }
-    })
-  })
-
-  it('clears Kling AccessKey and SecretKey when cloning a video profile', () => {
-    const saveSettings = vi.fn()
-    const randomUUIDSpy = vi
-      .spyOn(crypto, 'randomUUID')
-      .mockReturnValue('00000000-0000-4000-8000-000000000000')
-
-    try {
-      render(
-        <PanelLLM
-          settingsValue={buildSettingsWithProfile({
-            model_name: 'kling-v3',
-            base_url: 'https://api-beijing.klingai.com',
-            api_key: 'access-id',
-            api_secret: 'secret-key',
-            provider: 'kling',
-            deployment: 'cloud',
-            model_use: 'video'
-          })}
-          saveSettings={saveSettings}
-          onSelectTab={vi.fn()}
-        />
-      )
-
-      fireEvent.click(screen.getByRole('button', { name: 'Clone' }))
-
-      expect(saveSettings).toHaveBeenLastCalledWith({
-        llm_config: {
-          api_profiles: [
-            expect.objectContaining({
-              id: 'profile-1',
-              api_key: 'access-id',
-              api_secret: 'secret-key'
-            }),
-            expect.objectContaining({
-              id: '00000000-0000-4000-8000-000000000000',
-              model_name: 'kling-v3',
-              provider: 'kling',
-              model_use: 'video',
-              api_key: '',
-              api_secret: undefined,
-              backup_api_keys: undefined
-            })
-          ]
-        }
-      })
-    } finally {
-      randomUUIDSpy.mockRestore()
-    }
-  })
-
-  it('clears Kling SecretKey when switching a video profile to local call type', () => {
-    const saveSettings = vi.fn()
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({
-          model_name: 'kling-v3',
-          base_url: 'https://api-beijing.klingai.com',
-          api_key: 'access-id',
-          api_secret: 'secret-key',
-          provider: 'kling',
-          deployment: 'cloud',
-          model_use: 'video'
-        })}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    const callTypeSelect = screen.getByLabelText('Call Type')
-    fireEvent.mouseDown(callTypeSelect)
-    fireEvent.click(screen.getByRole('option', { name: 'Local Model' }))
-
-    const savedProfile = saveSettings.mock.lastCall?.[0]?.llm_config?.api_profiles?.[0]
-    expect(savedProfile).toMatchObject({
-      id: 'profile-1',
-      call_type: 'local',
-      api_key: '',
-      provider: 'default'
-    })
-    expect(savedProfile?.deployment).toBeUndefined()
-    expect(savedProfile?.api_secret).toBeUndefined()
-  })
-
-  it('syncs local ONNX model profiles into the duplicate-check visual model list', () => {
-    const saveSettings = vi.fn()
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({
-          model_name: 'Local CLIP',
-          base_url: '',
-          api_key: '',
-          call_type: 'local',
-          local_model_path: ''
-        })}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    expect(screen.getByLabelText('Model Path')).toBeInTheDocument()
-    expect(screen.queryByLabelText('Base URL')).toBeNull()
-
-    fireEvent.change(screen.getByLabelText('Model Path'), {
-      target: { value: 'D:\\models\\vision\\local-clip.onnx' }
-    })
-    fireEvent.blur(screen.getByLabelText('Model Path'))
-
-    expect(saveSettings).toHaveBeenLastCalledWith({
-      llm_config: {
-        api_profiles: [
-          expect.objectContaining({
-            id: 'profile-1',
-            call_type: 'local',
-            model_name: 'Local CLIP',
-            local_model_path: 'D:\\models\\vision\\local-clip.onnx',
-            base_url: '',
-            api_key: '',
-            provider: 'default',
-            is_ollama: false
-          })
-        ]
-      },
-      plugin_config: {
-        duplicateCheck: {
-          visualModels: [
-            expect.objectContaining({
-              id: 'agent-local:profile-1',
-              name: 'Local CLIP',
-              modelPath: 'D:\\models\\vision\\local-clip.onnx',
-              enabled: true
-            })
-          ]
-        }
-      }
-    })
-  })
-
-  it('switches a Hunyuan3D preset to a local model and clears API-only fields', () => {
-    const saveSettings = vi.fn()
-    const { container, rerender } = render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({
-          model_name: 'Hunyuan3D Pro',
-          base_url: 'https://api.ai3d.cloud.tencent.com',
-          api_key: 'hy-token',
-          tencent_secret_id: 'secret-id',
-          tencent_secret_key: 'secret-key',
-          api_region: 'ap-shanghai',
-          cos_bucket: 'magicpot-1314265479',
-          cos_region: 'ap-guangzhou',
-          cos_key_prefix: 'magicpot/hunyuan3d'
-        })}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    expect(screen.getByLabelText('Call Type')).toHaveTextContent('Hunyuan3D')
-
-    fireEvent.mouseDown(screen.getByLabelText('Call Type'))
-    fireEvent.click(screen.getByRole('option', { name: 'Local Model' }))
-
-    const savedProfile = saveSettings.mock.lastCall?.[0].llm_config.api_profiles[0]
-    expect(savedProfile).toEqual(
-      expect.objectContaining({
-        id: 'profile-1',
-        call_type: 'local',
-        model_name: '',
-        base_url: '',
-        api_key: '',
-        provider: 'default',
-        model_use: 'default',
-        is_ollama: false,
-        is_vision_model: false,
-        is_ocr_model: false,
-        local_model_path: ''
-      })
-    )
-    expect(savedProfile).not.toHaveProperty('tencent_secret_id')
-    expect(savedProfile).not.toHaveProperty('tencent_secret_key')
-    expect(savedProfile).not.toHaveProperty('api_region')
-    expect(savedProfile).not.toHaveProperty('cos_bucket')
-    expect(savedProfile).not.toHaveProperty('cos_region')
-    expect(savedProfile).not.toHaveProperty('cos_key_prefix')
-
-    rerender(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile(savedProfile)}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-    expect(within(container).getByLabelText('Call Type')).toHaveTextContent('Local Model')
-    expect(within(container).getByLabelText('Model Name')).toHaveValue('')
-    expect(within(container).queryByText('Hunyuan3D Pro')).toBeNull()
-    expect(within(container).getByLabelText('Model Path')).toBeInTheDocument()
-    expect(within(container).queryByLabelText('Base URL')).toBeNull()
-  })
-
-  it('switches a local model back to a generic API model and clears the local path', () => {
-    const saveSettings = vi.fn()
-    const { container, rerender } = render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({
-          model_name: 'Local CLIP',
-          base_url: '',
-          api_key: '',
-          call_type: 'local',
-          local_model_path: 'D:\\models\\vision\\local-clip.onnx'
-        })}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    expect(screen.getByLabelText('Call Type')).toHaveTextContent('Local Model')
-
-    fireEvent.mouseDown(screen.getByLabelText('Call Type'))
-    fireEvent.click(screen.getByRole('option', { name: 'API Model' }))
-
-    const savedProfile = saveSettings.mock.lastCall?.[0].llm_config.api_profiles[0]
-    expect(savedProfile).toEqual(
-      expect.objectContaining({
-        id: 'profile-1',
-        model_name: '',
-        base_url: 'https://api.openai.com/v1',
-        api_key: '',
-        provider: 'default',
-        model_use: 'default',
-        is_ollama: false,
-        is_vision_model: false,
-        is_ocr_model: false
-      })
-    )
-    expect(savedProfile.call_type).toBeUndefined()
-    expect(savedProfile).not.toHaveProperty('local_model_path')
-
-    rerender(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile(savedProfile)}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-    expect(within(container).getByLabelText('Call Type')).toHaveTextContent('API Model')
-    expect(within(container).getByLabelText('Base URL')).toBeInTheDocument()
-    expect(within(container).queryByLabelText('Model Path')).toBeNull()
-  })
-
-  it('switches an API profile to the Tripo API preset', () => {
-    const saveSettings = vi.fn()
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({
-          model_name: 'Demo Model',
-          base_url: 'https://example.com/v1',
-          api_key: 'sk-test',
-          model_use: 'vision',
-          is_vision_model: true,
-          is_ocr_model: true
-        })}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    fireEvent.mouseDown(screen.getByLabelText('Call Type'))
-    fireEvent.click(screen.getByRole('option', { name: 'Tripo API' }))
-
-    expect(saveSettings).toHaveBeenLastCalledWith({
-      llm_config: {
-        api_profiles: [
-          expect.objectContaining({
-            id: 'profile-1',
-            call_type: 'api',
-            model_name: 'Tripo3D',
-            base_url: 'https://api.tripo3d.ai/v2/openapi',
-            api_key: '',
-            provider: 'default',
-            model_use: 'default',
-            is_ollama: false,
-            is_vision_model: false,
-            is_ocr_model: false
-          })
-        ]
-      }
-    })
-  })
-
-  it('lets Tripo API profiles switch between international and mainland endpoints', () => {
-    const saveSettings = vi.fn()
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({
-          model_name: 'Tripo3D',
-          base_url: 'https://api.tripo3d.ai/v2/openapi',
-          api_key: 'tripo-token',
-          call_type: 'api'
-        })}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    expect(screen.getByLabelText('Call Type')).toHaveTextContent('Tripo API')
-
-    fireEvent.mouseDown(screen.getByLabelText('Tripo Endpoint'))
-    fireEvent.click(screen.getByRole('option', { name: 'Mainland China api.tripo3d.com' }))
-
-    expect(saveSettings).toHaveBeenLastCalledWith({
-      llm_config: {
-        api_profiles: [
-          expect.objectContaining({
-            id: 'profile-1',
-            call_type: 'api',
-            model_name: 'Tripo3D',
-            base_url: 'https://api.tripo3d.com/v2/openapi',
-            api_key: 'tripo-token',
-            provider: 'default',
-            model_use: 'default',
-            is_ollama: false
-          })
-        ]
-      }
-    })
-  })
-
-  it('switches a Tripo API preset back to a generic API model', () => {
-    const saveSettings = vi.fn()
-    const { container, rerender } = render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({
-          model_name: 'Tripo3D',
-          base_url: 'https://api.tripo3d.ai/v2/openapi',
-          api_key: 'tripo-token',
-          call_type: 'api'
-        })}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    expect(screen.getByLabelText('Call Type')).toHaveTextContent('Tripo API')
-
-    fireEvent.mouseDown(screen.getByLabelText('Call Type'))
-    fireEvent.click(screen.getByRole('option', { name: 'API Model' }))
-
-    const savedProfile = saveSettings.mock.lastCall?.[0].llm_config.api_profiles[0]
-    expect(savedProfile).toEqual(
-      expect.objectContaining({
-        id: 'profile-1',
-        model_name: '',
-        base_url: 'https://api.openai.com/v1',
-        api_key: '',
-        provider: 'default',
-        model_use: 'default',
-        is_ollama: false,
-        is_vision_model: false,
-        is_ocr_model: false
-      })
-    )
-    expect(savedProfile.call_type).toBeUndefined()
-
-    rerender(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile(savedProfile)}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-    expect(within(container).getByLabelText('Call Type')).toHaveTextContent('API Model')
-    expect(within(container).getByLabelText('Model Name')).toHaveValue('')
-    expect(within(container).queryByText('Tripo3D')).toBeNull()
-  })
-
-  it('switches a Tripo API preset to a local model without keeping Tripo text', () => {
-    const saveSettings = vi.fn()
-    const { container, rerender } = render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({
-          model_name: 'Tripo3D',
-          base_url: 'https://api.tripo3d.ai/v2/openapi',
-          api_key: 'tripo-token',
-          call_type: 'api'
-        })}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    expect(screen.getByLabelText('Call Type')).toHaveTextContent('Tripo API')
-
-    fireEvent.mouseDown(screen.getByLabelText('Call Type'))
-    fireEvent.click(screen.getByRole('option', { name: 'Local Model' }))
-
-    const savedProfile = saveSettings.mock.lastCall?.[0].llm_config.api_profiles[0]
-    expect(savedProfile).toEqual(
-      expect.objectContaining({
-        id: 'profile-1',
-        call_type: 'local',
-        model_name: '',
-        base_url: '',
-        api_key: '',
-        provider: 'default',
-        model_use: 'default',
-        is_ollama: false,
-        is_vision_model: false,
-        is_ocr_model: false,
-        local_model_path: ''
-      })
-    )
-
-    rerender(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile(savedProfile)}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-    expect(within(container).getByLabelText('Call Type')).toHaveTextContent('Local Model')
-    expect(within(container).getByLabelText('Model Name')).toHaveValue('')
-    expect(within(container).queryByText('Tripo3D')).toBeNull()
-  })
-
-  it('switches an API profile to the Hunyuan3D preset', () => {
-    const saveSettings = vi.fn()
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({})}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    fireEvent.mouseDown(screen.getByLabelText('Call Type'))
-    fireEvent.click(screen.getByRole('option', { name: 'Hunyuan3D' }))
-
-    expect(saveSettings).toHaveBeenLastCalledWith({
-      llm_config: {
-        api_profiles: [
-          expect.objectContaining({
-            id: 'profile-1',
-            model_name: 'Hunyuan3D Pro',
-            base_url: 'https://api.ai3d.cloud.tencent.com',
-            api_key: 'sk-test',
-            provider: 'default',
-            model_use: 'default',
-            api_region: 'ap-guangzhou',
-            cos_region: 'ap-guangzhou',
-            cos_key_prefix: 'magicpot/hunyuan3d'
-          })
-        ]
-      }
-    })
-  })
-
-  it('switches a Hunyuan3D preset back to a generic API model and clears Tencent fields', () => {
-    const saveSettings = vi.fn()
-    const { container, rerender } = render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({
-          model_name: 'Hunyuan3D Pro',
-          base_url: 'https://api.ai3d.cloud.tencent.com',
-          api_key: 'hy-token',
-          tencent_secret_id: 'secret-id',
-          tencent_secret_key: 'secret-key',
-          api_region: 'ap-shanghai',
-          cos_bucket: 'magicpot-1314265479',
-          cos_region: 'ap-guangzhou',
-          cos_key_prefix: 'magicpot/hunyuan3d'
-        })}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    expect(screen.getByLabelText('Call Type')).toHaveTextContent('Hunyuan3D')
-
-    fireEvent.mouseDown(screen.getByLabelText('Call Type'))
-    fireEvent.click(screen.getByRole('option', { name: 'API Model' }))
-
-    const savedProfile = saveSettings.mock.lastCall?.[0].llm_config.api_profiles[0]
-    expect(savedProfile).toEqual(
-      expect.objectContaining({
-        id: 'profile-1',
-        model_name: '',
-        base_url: 'https://api.openai.com/v1',
-        api_key: '',
-        provider: 'default',
-        model_use: 'default',
-        is_ollama: false
-      })
-    )
-    expect(savedProfile.call_type).toBeUndefined()
-    expect(savedProfile).not.toHaveProperty('tencent_secret_id')
-    expect(savedProfile).not.toHaveProperty('tencent_secret_key')
-    expect(savedProfile).not.toHaveProperty('api_region')
-    expect(savedProfile).not.toHaveProperty('cos_bucket')
-    expect(savedProfile).not.toHaveProperty('cos_region')
-    expect(savedProfile).not.toHaveProperty('cos_key_prefix')
-
-    rerender(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile(savedProfile)}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-    expect(within(container).getByLabelText('Call Type')).toHaveTextContent('API Model')
-  })
-
-  it('edits Hunyuan3D Tencent and COS fields in the profile card', () => {
-    const saveSettings = vi.fn()
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({
-          model_name: 'Hunyuan3D Pro',
-          base_url: 'https://api.ai3d.cloud.tencent.com',
-          api_key: '',
-          tencent_secret_id: '',
-          tencent_secret_key: '',
-          api_region: 'ap-guangzhou',
-          cos_bucket: '',
-          cos_region: 'ap-guangzhou',
-          cos_key_prefix: 'magicpot/hunyuan3d'
-        })}
-        saveSettings={saveSettings}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    fireEvent.change(screen.getByLabelText('Tencent SecretId'), {
-      target: { value: 'secret-id' }
-    })
-    fireEvent.blur(screen.getByLabelText('Tencent SecretId'))
-
-    expect(saveSettings).toHaveBeenLastCalledWith({
-      llm_config: {
-        api_profiles: [
-          expect.objectContaining({
-            id: 'profile-1',
-            tencent_secret_id: 'secret-id'
-          })
-        ]
-      }
-    })
-  })
-
-  it('clears the selected Hunyuan3D profile COS prefix', async () => {
-    showMessageBoxMock.mockResolvedValue({ response: 1 })
-    clearHy3DCosPrefixMock.mockResolvedValue({
-      bucket: 'magicpot-1314265479',
-      region: 'ap-guangzhou',
-      keyPrefix: 'magicpot/hunyuan3d',
-      matchedCount: 2,
-      deletedCount: 2,
-      errorCount: 0
-    })
-
-    render(
-      <PanelLLM
-        settingsValue={buildSettingsWithProfile({
-          model_name: 'Hunyuan3D Pro',
-          base_url: 'https://api.ai3d.cloud.tencent.com',
-          api_key: '',
-          tencent_secret_id: 'secret-id',
-          tencent_secret_key: 'secret-key',
-          api_region: 'ap-guangzhou',
-          cos_bucket: 'magicpot-1314265479',
-          cos_region: 'ap-guangzhou',
-          cos_key_prefix: 'magicpot/hunyuan3d'
-        })}
-        saveSettings={vi.fn()}
-        onSelectTab={vi.fn()}
-      />
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'Clear Current Prefix' }))
-
-    await waitFor(() => {
-      expect(clearHy3DCosPrefixMock).toHaveBeenCalledWith({ profileId: 'profile-1' })
-      expect(notifySuccessMock).toHaveBeenCalledWith('Cleared 2 objects.')
-    })
-  })
-
   it('does not show recommended model dropdown options for API call type profiles', () => {
     render(
       <PanelLLM
@@ -1596,7 +648,7 @@ describe('PanelLLM Agent API settings', () => {
     translations = {
       'llm.quickapp_api_hint_title': 'Quick App API lives in the plugin tab',
       'llm.quickapp_api_hint':
-        'Quick Apps, prompt assistance, image interrogation, and Hunyuan3D now use the separate Quick App API settings.'
+        'Quick Apps, prompt assistance, and image interrogation now use the separate Quick App API settings.'
     }
 
     render(<PanelLLM settingsValue={DEFAULT_CONFIG} saveSettings={vi.fn()} />)
@@ -1608,7 +660,7 @@ describe('PanelLLM Agent API settings', () => {
       'quickapp_api.open_quickapp_api': 'Open Quick App API',
       'llm.quickapp_api_hint_title': 'Quick App API lives in the plugin tab',
       'llm.quickapp_api_hint':
-        'Quick Apps, prompt assistance, image interrogation, and Hunyuan3D now use the separate Quick App API settings.',
+        'Quick Apps, prompt assistance, and image interrogation now use the separate Quick App API settings.',
       'llm.profile_title': 'Agent Thread Settings',
       'llm.model_name': 'Model Name',
       'llm.model_name_placeholder': 'Renderer Agent',

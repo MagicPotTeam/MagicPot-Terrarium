@@ -1,7 +1,8 @@
 import { Box, Button, Typography, Stack } from '@mui/material'
 import { ChangeEvent, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CloudUpload, Delete } from '@mui/icons-material'
+import CloudUpload from '@mui/icons-material/CloudUpload'
+import Delete from '@mui/icons-material/Delete'
 
 type DsnIconProps = {
   value: string

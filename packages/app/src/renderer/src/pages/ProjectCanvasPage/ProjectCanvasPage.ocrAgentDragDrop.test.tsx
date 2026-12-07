@@ -774,7 +774,7 @@ describe('ProjectCanvasPage OCR agent drag/drop integration', () => {
     expect(registry!.totalBytes).toBe(0)
   })
 
-  it('preserves Hunyuan3D quick app provenance when dragging a canvas 3d model back out', async () => {
+  it('drags a canvas 3d model back out as a model3d item', async () => {
     render(
       <ThemeProvider theme={theme}>
         <ProjectCanvasPage />
@@ -796,24 +796,7 @@ describe('ProjectCanvasPage OCR agent drag/drop integration', () => {
             src: 'https://example.com/generated-model.glb',
             fileName: 'generated-model.glb',
             projectId: 'canvas-ocr-test',
-            select: true,
-            hy3dQuickAppKey: '~builtin/hunyuan3d/texture',
-            hy3dParams: {
-              apiAction: 'SubmitTextureTo3DJob',
-              modelUrl: 'https://example.com/source-model.glb',
-              texturePrompt: 'aged bronze'
-            },
-            hy3dMediaState: {
-              conceptImages: [],
-              textureRefImages: [
-                {
-                  type: 'image',
-                  url: 'https://example.com/texture-ref.png',
-                  fileName: 'texture-ref.png'
-                }
-              ],
-              profileRefImage: null
-            }
+            select: true
           }
         })
       )
@@ -835,11 +818,6 @@ describe('ProjectCanvasPage OCR agent drag/drop integration', () => {
     const dragPayload = JSON.parse(data.get(QAPP_IMAGE_DRAG_MIME) || '{}')
 
     expect(dragPayload.itemTypes).toEqual(['model3d'])
-    expect(dragPayload.hy3dQuickAppKey).toBe('~builtin/hunyuan3d/texture')
-    expect(dragPayload.hy3dParams?.apiAction).toBe('SubmitTextureTo3DJob')
-    expect(dragPayload.hy3dParams?.texturePrompt).toBe('aged bronze')
-    expect(dragPayload.hy3dMediaState?.textureRefImages?.[0]?.url).toBe(
-      'https://example.com/texture-ref.png'
-    )
+    expect(dragPayload).not.toHaveProperty('hy3dParams')
   })
 })

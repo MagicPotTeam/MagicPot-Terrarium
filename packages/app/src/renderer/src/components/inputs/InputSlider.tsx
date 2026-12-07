@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react'
 import { styled } from '@mui/material/styles'
 // 导入 MUI Box 组件
 import { Box } from '@mui/material'
+import { useTranslation } from 'react-i18next'
 
 /**
  * 容器样式 - 主容器
@@ -325,6 +326,7 @@ export default function InputSlider({
   step = 0.01,
   defaultValue = 1
 }: InputSliderProps) {
+  const { t } = useTranslation()
   // 输入框显示的值（可能是字符串，用于编辑状态）
   const [inputValue, setInputValue] = useState<number | string>(value)
 
@@ -455,12 +457,18 @@ export default function InputSlider({
           {/* 上下按钮组 - 垂直排列 */}
           <ButtonGroup>
             {/* 上调按钮 */}
-            <UpDownButton onClick={() => handleAdjust(ADJUST_STEP)} title="增加">
+            <UpDownButton
+              onClick={() => handleAdjust(ADJUST_STEP)}
+              title={t('input.slider.increase')}
+            >
               ▲
             </UpDownButton>
 
             {/* 下调按钮 */}
-            <UpDownButton onClick={() => handleAdjust(-ADJUST_STEP)} title="减小">
+            <UpDownButton
+              onClick={() => handleAdjust(-ADJUST_STEP)}
+              title={t('input.slider.decrease')}
+            >
               ▼
             </UpDownButton>
           </ButtonGroup>

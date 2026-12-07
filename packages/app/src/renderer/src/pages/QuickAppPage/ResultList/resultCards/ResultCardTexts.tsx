@@ -2,7 +2,9 @@ import { ResultCardComponent, ResultCardProps } from './types'
 import ResultCardLayout from './components/ResultCardLayout'
 import { Box, Stack, Typography, IconButton, Tooltip } from '@mui/material'
 import { useState, useEffect } from 'react'
-import { ZoomInOutlined, ContentCopy } from '@mui/icons-material'
+import { useTranslation } from 'react-i18next'
+import ZoomInOutlined from '@mui/icons-material/ZoomInOutlined'
+import ContentCopy from '@mui/icons-material/ContentCopy'
 import ResultIconButtonBase from './components/ResultIconButtonBase'
 import ModalLayout from '@renderer/components/ModalLayout'
 import { useMessage } from '@renderer/hooks/useMessage'
@@ -19,6 +21,7 @@ const ResultCardTexts: ResultCardComponent<'texts'> = ({
   autoSave = true,
   resultListMethods
 }: ResultCardProps<'texts'>) => {
+  const { t } = useTranslation()
   const [previewOpen, setPreviewOpen] = useState(false)
   const { notifySuccess } = useMessage()
 
@@ -45,10 +48,10 @@ const ResultCardTexts: ResultCardComponent<'texts'> = ({
           fileName,
           dir: targetDir
         })
-        console.log(`[自动保存] 快应用多文本已保存到 ${res.savedPath}`)
+        console.log(`[AutoSave] Quick app texts saved to ${res.savedPath}`)
       } catch (error) {
         comfyResultAutoSaveClaims.release(result.id)
-        console.error('[自动保存] 快应用多文本保存失败:', error)
+        console.error('[AutoSave] Failed to save quick app texts:', error)
       }
     }
 
@@ -64,11 +67,11 @@ const ResultCardTexts: ResultCardComponent<'texts'> = ({
     <ResultCardLayout
       result={result}
       resultListMethods={resultListMethods}
-      deleteButtonTooltip="删除文本"
+      deleteButtonTooltip={t('quickapp.results.delete_text')}
       br={[
         <ResultIconButtonBase
           key="preview"
-          tooltip="查看详情"
+          tooltip={t('quickapp.results.view_details')}
           onClick={() => setPreviewOpen(true)}
           Icon={ZoomInOutlined}
         />
@@ -118,14 +121,14 @@ const ResultCardTexts: ResultCardComponent<'texts'> = ({
                   <Typography variant="h6" sx={{ flex: 1, minWidth: 0 }}>
                     {item.nodeClassType} - {item.nodeTitle}
                   </Typography>
-                  <Tooltip title="复制文本">
+                  <Tooltip title={t('quickapp.results.copy_text')}>
                     <IconButton
                       size="small"
-                      aria-label="复制文本"
+                      aria-label={t('quickapp.results.copy_text')}
                       onClick={async () => {
                         try {
                           await navigator.clipboard.writeText(item.text ?? '')
-                          notifySuccess('文本已复制')
+                          notifySuccess(t('quickapp.results.text_copied'))
                         } catch (e) {
                           console.error(e)
                         }

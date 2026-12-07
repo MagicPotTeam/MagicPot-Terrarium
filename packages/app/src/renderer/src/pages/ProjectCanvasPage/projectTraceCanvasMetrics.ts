@@ -78,6 +78,26 @@ export function buildProjectTraceCanvasItemSignature(
     .join('|')
 }
 
+// A NaN metric never equals itself, so the general comparison reports it as changed even
+// against the very same record. The identity fast paths below only apply without one.
+function hasSelfUnequalProjectTraceCanvasMetric(
+  metrics: Record<string, ProjectTraceCanvasItemMetric>
+): boolean {
+  for (const metric of Object.values(metrics)) {
+    if (
+      metric.x !== metric.x ||
+      metric.y !== metric.y ||
+      metric.width !== metric.width ||
+      metric.height !== metric.height ||
+      metric.rotation !== metric.rotation ||
+      metric.zIndex !== metric.zIndex
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 export function summarizeProjectTraceCanvasChange(
   previous: Record<string, ProjectTraceCanvasItemMetric>,
   next: Record<string, ProjectTraceCanvasItemMetric>,
@@ -90,6 +110,17 @@ export function summarizeProjectTraceCanvasChange(
   textEditedItemCount: number
   movementDistancePx?: number
 } {
+  // Same record on both sides (selection-only change): nothing was added, moved or edited.
+  if (previous === next && !hasSelfUnequalProjectTraceCanvasMetric(next)) {
+    return {
+      summary: selectionChanged
+        ? `Selection changed to ${selectedCount} item(s)`
+        : 'Updated canvas state',
+      textEditedItemCount: 0,
+      affectedItemCount: selectionChanged ? selectedCount : 0
+    }
+  }
+
   const previousIds = new Set(Object.keys(previous))
   const nextIds = new Set(Object.keys(next))
   const created = Object.values(next).filter((item) => !previousIds.has(item.id))
@@ -162,6 +193,10 @@ export function measureProjectTraceCanvasRuleMetrics(
   maxRotationDeltaDeg?: number
   maxLayerDelta?: number
 } {
+  if (previous === next && !hasSelfUnequalProjectTraceCanvasMetric(next)) {
+    return {}
+  }
+
   const nextIds = new Set(Object.keys(next))
   const removedItemCount = Object.values(previous).filter((item) => !nextIds.has(item.id)).length
   const changedPairs = Object.values(next)

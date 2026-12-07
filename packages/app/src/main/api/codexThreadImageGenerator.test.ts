@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 vi.unmock('node:fs')
 import { createCodexThreadImageGenerator } from './codexThreadImageGenerator'
+import { CODEX_IMAGE_MODEL } from './codexImageClient'
 import { __resetCodexRequestGovernorForTests } from './codexRequestGovernor'
 import { CodexImageModelCooldownStore } from './codexImageModelCooldownStore'
 const profile: LLMAPIProfile = {
@@ -102,7 +103,7 @@ describe('explicit action on a saved Images service', () => {
         `${base}/images/edits`
       ])
       expect(h.fetch.mock.calls[0][1].headers.Authorization).toBe('Bearer picture-fixture')
-      expect(JSON.parse(h.fetch.mock.calls[0][1].body).model).toBe('gpt-image-2')
+      expect(JSON.parse(h.fetch.mock.calls[0][1].body).model).toBe(CODEX_IMAGE_MODEL)
       expect(h.fetch.mock.calls[1][1].body).toBeInstanceOf(FormData)
       expect(h.ensure).not.toHaveBeenCalled()
       expect(h.refresh).not.toHaveBeenCalled()
@@ -124,7 +125,6 @@ describe('explicit action on a saved Images service', () => {
   it.each<Partial<LLMAPIProfile>>([
     { call_type: 'local' },
     { provider: 'gemini' },
-    { model_use: 'video' },
     { model_use: 'ocr' },
     { api_mode: 'responses' },
     { auth_mode: 'codex_oauth' },
@@ -280,21 +280,29 @@ describe('MAIN-only selected Codex image backend capability, no provider work in
   )
 
   it.each([undefined, null, '', ' ', false, 42, 'unknown', 'chosen::codex-model::model'])(
-    'does not infer a backend for a non-Codex text model from invalid/missing selection %j',
+    'automatically uses the first eligible profile for a non-Codex text model with selection %j',
     (selection) => {
       const req = useSeparateTextProfile(selection)
       if (selection === undefined)
         Reflect.deleteProperty(config.llm_config.api_profiles[1], 'codex_image_profile_id')
-      expect(factory(req)).toBeUndefined()
+      expect(factory(req)?.approval).toEqual({
+        backend: 'codex-json-api-key',
+        endpoint: 'https://custom.fixture/codex',
+        profileId: 'chosen'
+      })
       expect(h.fetch).not.toHaveBeenCalled()
       expect(h.ensure).not.toHaveBeenCalled()
     }
   )
 
-  it('does not fall back to the source Codex login when its explicit image link is invalid', () => {
-    Object.assign(config.llm_config.api_profiles[0], { codex_image_profile_id: 'missing' })
-    expect(factory()).toBeUndefined()
+  it('falls back to the profile own backend when its saved image link is no longer eligible', () => {
+    config.llm_config.api_profiles.unshift({ ...profile, id: 'first-eligible', api_key: 'other' })
+    Object.assign(config.llm_config.api_profiles[1], { codex_image_profile_id: 'missing' })
+    expect(factory()?.approval.profileId).toBe('chosen')
+    Object.assign(config.llm_config.api_profiles[1], { codex_image_profile_id: 'first-eligible' })
+    expect(factory()?.approval.profileId).toBe('first-eligible')
     expect(h.ensure).not.toHaveBeenCalled()
+    expect(h.fetch).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -366,7 +374,10 @@ describe('MAIN-only selected Codex image backend capability, no provider work in
   it('does not accept model/renderer request fields as an image-profile selection', () => {
     const req = useSeparateTextProfile()
     Reflect.deleteProperty(config.llm_config.api_profiles[1], 'codex_image_profile_id')
-    expect(factory({ ...req, codex_image_profile_id: 'chosen' } as LLMChatReq)).toBeUndefined()
+    config.llm_config.api_profiles.push({ ...profile, id: 'requested', api_key: 'must-not-use' })
+    expect(
+      factory({ ...req, codex_image_profile_id: 'requested' } as LLMChatReq)?.approval.profileId
+    ).toBe('chosen')
     expect(h.ensure).not.toHaveBeenCalled()
     expect(h.fetch).not.toHaveBeenCalled()
   })
@@ -423,12 +434,12 @@ describe('MAIN-only selected Codex image backend capability, no provider work in
       'https://gateway.fixture/v1/images/edits'
     ])
     expect(JSON.parse(h.fetch.mock.calls[0][1].body)).toMatchObject({
-      model: 'gpt-image-2',
+      model: CODEX_IMAGE_MODEL,
       prompt: 'frog'
     })
     const init = h.fetch.mock.calls[1][1]
     expect(init.body).toBeInstanceOf(FormData)
-    expect(init.body.get('model')).toBe('gpt-image-2')
+    expect(init.body.get('model')).toBe(CODEX_IMAGE_MODEL)
     expect(init.body.get('image').type).toBe('image/png')
     expect(init.headers['Content-Type']).toBeUndefined()
     expect(h.ensure).not.toHaveBeenCalled()
@@ -453,11 +464,15 @@ describe('MAIN-only selected Codex image backend capability, no provider work in
       })!.generate(prompt, { transparentBackground: true, signal: new AbortController().signal })
     const reject = () => Response.json({ error: { code: 'unsupported_model' } }, { status: 400 })
     try {
-      h.fetch.mockResolvedValueOnce(reject()).mockResolvedValueOnce(reject())
+      h.fetch
+        .mockResolvedValueOnce(reject())
+        .mockResolvedValueOnce(reject())
+        .mockResolvedValueOnce(reject())
       await call('first')
       await call('second')
       now += 60_000
       h.fetch
+        .mockResolvedValueOnce(reject())
         .mockResolvedValueOnce(reject())
         .mockResolvedValueOnce(reject())
         .mockResolvedValueOnce(reject())
@@ -468,24 +483,26 @@ describe('MAIN-only selected Codex image backend capability, no provider work in
       })
       const calls = h.fetch.mock.calls
       expect(calls.map(([, init]) => JSON.parse(init.body).model)).toEqual([
+        CODEX_IMAGE_MODEL,
         'gpt-image-2',
         'gpt-image-1.5',
         'gpt-image-1',
         'gpt-image-1',
+        CODEX_IMAGE_MODEL,
         'gpt-image-2',
         'gpt-image-1.5',
         'gpt-image-1'
       ])
       expect(calls.map(([url]) => url)).toEqual(
-        Array(7).fill('https://gateway.fixture/v1/images/generations')
+        Array(9).fill('https://gateway.fixture/v1/images/generations')
       )
       expect(new Set(calls.map(([, init]) => init.headers.Authorization))).toEqual(
         new Set(['Bearer configured-fixture-key'])
       )
-      expect(new Set(calls.map(([, init]) => init.headers['Idempotency-Key'])).size).toBe(7)
+      expect(new Set(calls.map(([, init]) => init.headers['Idempotency-Key'])).size).toBe(9)
       expect(JSON.parse(calls[1][1].body)).toEqual({
         ...JSON.parse(calls[0][1].body),
-        model: 'gpt-image-1.5'
+        model: 'gpt-image-2'
       })
       expect(h.ensure).not.toHaveBeenCalled()
     } finally {
@@ -592,7 +609,6 @@ describe('MAIN-only selected Codex image backend capability, no provider work in
     { call_type: 'codex' },
     { call_type: 'cliproxyapi', auth_mode: 'codex_oauth' },
     { call_type: 'api', auth_mode: 'codex_oauth' },
-    { model_use: 'video' },
     { model_use: 'image' },
     { model_use: 'ocr' },
     { api_key: '' },
@@ -690,7 +706,7 @@ describe('MAIN-only selected Codex image backend capability, no provider work in
       expect(JSON.parse(init.body)).toEqual({
         prompt: 'fixture edit',
         background: 'transparent',
-        model: 'gpt-image-2',
+        model: CODEX_IMAGE_MODEL,
         size: 'auto',
         quality: 'auto',
         images: [{ image_url: 'data:image/png;base64,QUJD' }]

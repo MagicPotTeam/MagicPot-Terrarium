@@ -6,7 +6,6 @@ import type { ApiExtensionServices } from '@shared/api/extensionServices'
 import type { LLMCli } from '@shared/llm'
 import type { FetchImpl } from '@shared/llm/clients'
 import { codexMainLlmProxyExtension, createCodexApiExtensionServices } from './codexMainExtension'
-import { tripoMainLlmProxyExtension } from './tripoMainExtension'
 
 export type MainApiExtensionContextV1 = {
   baseApi: BaseApi
@@ -66,7 +65,7 @@ export const mainHostExtensionApiV1: MainHostExtensionApiV1 = {
   apiServices: [
     (context) => createCodexApiExtensionServices(context) as Partial<ApiExtensionServices>
   ],
-  llmProxy: [codexMainLlmProxyExtension, tripoMainLlmProxyExtension]
+  llmProxy: [codexMainLlmProxyExtension]
 }
 
 export const createApiExtensionServices = (

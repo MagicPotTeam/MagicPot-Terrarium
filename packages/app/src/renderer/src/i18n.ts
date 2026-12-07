@@ -9,6 +9,23 @@ export const resources = {
   'zh-CN': { translation: zh }
 }
 
+/**
+ * Tells the main process the UI language, so that its native dialogs (quit with unsaved changes,
+ * window recovery, ...) use it. Best effort: window.win is missing outside Electron and in the
+ * web test environment, and test beds may refuse the access, so every failure is ignored (the
+ * dialogs then follow the system locale).
+ */
+const reportUiLanguage = (): void => {
+  try {
+    if (typeof window === 'undefined') return
+    const language = i18n.resolvedLanguage || i18n.language
+    if (!language) return
+    void Promise.resolve(window.win?.setUiLanguage?.(language)).catch(() => undefined)
+  } catch {
+    // Not reported: see above.
+  }
+}
+
 i18n
   .use(initReactI18next)
   .use(I18nextBrowserLanguageDetector)
@@ -23,5 +40,8 @@ i18n
       escapeValue: false
     }
   })
+  .then(() => reportUiLanguage())
+
+i18n.on('languageChanged', () => reportUiLanguage())
 
 export default i18n

@@ -1,11 +1,19 @@
-import { describe, expect, it } from 'vitest'
+import '@renderer/testUtils/globalLocale'
+import i18next from 'i18next'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   getUnsupportedQuickAppDropMessage,
   isQuickAppBundleFile,
   isQuickAppImportImageFile
 } from './qAppDropValidation'
 
+const CJK = /[㐀-鿿]/
+
 describe('qAppDropValidation', () => {
+  afterEach(async () => {
+    await i18next.changeLanguage('zh-CN')
+  })
+
   it('accepts workflow images and qapp bundles', () => {
     expect(
       isQuickAppImportImageFile(new File(['img'], 'workflow.png', { type: 'image/png' }))
@@ -54,5 +62,51 @@ describe('qAppDropValidation', () => {
 
     expect(message).toContain('结果卡')
     expect(message).toContain('.mpqapp')
+  })
+
+  it('keeps the zh-CN root-drop rejection text unchanged', () => {
+    expect(
+      getUnsupportedQuickAppDropMessage([
+        new File(['doc'], 'brief.docx', { type: 'application/msword' }),
+        new File(['notes'], 'readme.md', { type: 'text/markdown' })
+      ])
+    ).toBe(
+      '当前快应用根区域只支持拖入带工作流的图片、从结果卡拖入的内部视频，或 .mpqapp 文件，不支持直接导入 .docx, .md。'
+    )
+    expect(
+      getUnsupportedQuickAppDropMessage([
+        new File(['video'], 'preview.mp4', { type: 'video/mp4' }),
+        new File(['doc'], 'brief.docx', { type: 'application/msword' })
+      ])
+    ).toBe(
+      '当前快应用根区域只支持拖入带工作流的图片、从结果卡拖入的内部视频，或 .mpqapp 文件，不支持直接导入 .docx。外部视频文件请从快应用结果卡拖入。'
+    )
+  })
+
+  it('shows the root-drop rejection in English when the UI is en-US', async () => {
+    await i18next.changeLanguage('en-US')
+
+    const unsupported = getUnsupportedQuickAppDropMessage([
+      new File(['doc'], 'brief.docx', { type: 'application/msword' }),
+      new File(['vector'], 'diagram.svg', { type: 'image/svg+xml' })
+    ])
+    expect(unsupported).toBe(
+      'The quick app area only accepts images with a workflow, videos dragged from result cards, or .mpqapp files. It cannot import .docx, .svg.'
+    )
+
+    const withVideo = getUnsupportedQuickAppDropMessage([
+      new File(['video'], 'preview.mp4', { type: 'video/mp4' }),
+      new File(['notes'], 'readme.md', { type: 'text/markdown' })
+    ])
+    expect(withVideo).toContain('.md')
+    expect(withVideo).toContain('result card')
+    expect(withVideo).not.toMatch(CJK)
+
+    const externalVideo = getUnsupportedQuickAppDropMessage([
+      new File(['video'], 'preview.mp4', { type: 'video/mp4' })
+    ])
+    expect(externalVideo).toContain('result card')
+    expect(externalVideo).toContain('.mpqapp')
+    expect(externalVideo).not.toMatch(CJK)
   })
 })

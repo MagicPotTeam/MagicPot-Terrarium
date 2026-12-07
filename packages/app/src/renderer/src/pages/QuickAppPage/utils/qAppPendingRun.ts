@@ -7,6 +7,11 @@ export type PendingQAppRun = {
 
 const PENDING_QAPP_RUN_PREFIX = 'qapp.pendingRun.'
 
+// Every id svcComfy.submitWorkflow returns starts with this (main/queue/taskQueue.ts), and main
+// ends a wait it cannot finish only for such ids. A run an older build stored with a raw ComfyUI
+// prompt id would be waited for, and keep the quick app running, forever.
+const QUEUE_TASK_ID_PREFIX = 'task-'
+
 const normalizeStoragePart = (value?: string): string => {
   const trimmed = value?.trim()
   return trimmed || 'default'
@@ -37,12 +42,14 @@ export const writePendingQAppRun = (detail: Omit<PendingQAppRun, 'createdAt'>): 
   }
 }
 
+/** The run stored for this quick app, or null. A run that cannot be a queue task is cleared. */
 export const readPendingQAppRun = (qAppKey: string, projectId?: string): PendingQAppRun | null => {
   const normalizedQAppKey = qAppKey.trim()
   if (!normalizedQAppKey) return null
 
   try {
-    const raw = localStorage.getItem(getPendingQAppRunStorageKey(normalizedQAppKey, projectId))
+    const storageKey = getPendingQAppRunStorageKey(normalizedQAppKey, projectId)
+    const raw = localStorage.getItem(storageKey)
     if (!raw) return null
 
     const parsed = JSON.parse(raw) as Partial<PendingQAppRun>
@@ -54,8 +61,14 @@ export const readPendingQAppRun = (qAppKey: string, projectId?: string): Pending
       return null
     }
 
+    const promptId = parsed.promptId.trim()
+    if (!promptId.startsWith(QUEUE_TASK_ID_PREFIX)) {
+      localStorage.removeItem(storageKey)
+      return null
+    }
+
     return {
-      promptId: parsed.promptId.trim(),
+      promptId,
       qAppKey: normalizedQAppKey,
       projectId:
         typeof parsed.projectId === 'string' && parsed.projectId.trim()

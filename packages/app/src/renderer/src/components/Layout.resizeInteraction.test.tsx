@@ -17,6 +17,8 @@ const mounts = vi.hoisted(() => ({
   mainAreaRenders: vi.fn(),
   titleBarRenders: vi.fn(),
   activityBarRenders: vi.fn(),
+  sidePanelRenders: vi.fn(),
+  bottomPanelRenders: vi.fn(),
   dispatch: vi.fn()
 }))
 let layout: LayoutState
@@ -48,8 +50,18 @@ vi.mock('./AgentWorkspace', () => ({
     return <div data-testid="agent-workspace" />
   }
 }))
-vi.mock('./SidePanel', () => ({ default: () => <div data-testid="side-panel" /> }))
-vi.mock('./BottomPanel', () => ({ default: () => <div data-testid="bottom-panel" /> }))
+vi.mock('./SidePanel', () => ({
+  default: () => {
+    mounts.sidePanelRenders()
+    return <div data-testid="side-panel" />
+  }
+}))
+vi.mock('./BottomPanel', () => ({
+  default: () => {
+    mounts.bottomPanelRenders()
+    return <div data-testid="bottom-panel" />
+  }
+}))
 
 function LayoutWithNavigationStore() {
   const [store] = React.useState(() =>
@@ -261,5 +273,52 @@ describe('Layout Agent column resize interaction', () => {
     } finally {
       recorder.dispose()
     }
+  })
+})
+
+describe('Layout side and bottom panel resize renders', () => {
+  const sash = (panel: 'side-panel' | 'bottom-panel') =>
+    document.querySelector(
+      `[data-canvas-document-drop-bypass="${panel}"] [data-workbench-sash]`
+    ) as HTMLElement
+
+  beforeEach(() => {
+    layout = { ...layout, activeSidePanel: 'quickapp', bottomPanelVisible: true }
+  })
+
+  it('does not re-render the side panel while the bottom panel is dragged', async () => {
+    renderLayout()
+    await screen.findByTestId('side-panel')
+    await screen.findByTestId('bottom-panel')
+    const sideRendersBefore = mounts.sidePanelRenders.mock.calls.length
+    const bottomRendersBefore = mounts.bottomPanelRenders.mock.calls.length
+
+    fireEvent.mouseDown(sash('bottom-panel'), { clientY: 600, buttons: 1 })
+    for (let step = 1; step <= 10; step += 1) {
+      fireEvent.mouseMove(window, { clientY: 600 - step * 10, buttons: 1 })
+      await nextFrame()
+    }
+    fireEvent.mouseUp(window)
+
+    expect(mounts.bottomPanelRenders.mock.calls.length).toBeGreaterThan(bottomRendersBefore)
+    expect(mounts.sidePanelRenders.mock.calls.length).toBe(sideRendersBefore)
+  })
+
+  it('does not re-render the bottom panel while the side panel is dragged', async () => {
+    renderLayout()
+    await screen.findByTestId('side-panel')
+    await screen.findByTestId('bottom-panel')
+    const sideRendersBefore = mounts.sidePanelRenders.mock.calls.length
+    const bottomRendersBefore = mounts.bottomPanelRenders.mock.calls.length
+
+    fireEvent.mouseDown(sash('side-panel'), { clientX: 460, buttons: 1 })
+    for (let step = 1; step <= 10; step += 1) {
+      fireEvent.mouseMove(window, { clientX: 460 + step * 5, buttons: 1 })
+      await nextFrame()
+    }
+    fireEvent.mouseUp(window)
+
+    expect(mounts.sidePanelRenders.mock.calls.length).toBeGreaterThan(sideRendersBefore)
+    expect(mounts.bottomPanelRenders.mock.calls.length).toBe(bottomRendersBefore)
   })
 })

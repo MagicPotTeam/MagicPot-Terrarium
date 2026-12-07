@@ -24,8 +24,10 @@
  * from the original bundle directory; a file swapped in that window is sent. A local process
  * can rewrite a file in place and restore its size and times (on Windows even its change
  * time); that is outside the threat model. Volumes without a change time (FAT/exFAT) refuse
- * every registration (fail closed). Two app instances on one userData would each keep their
- * own registry and the last writer wins (the app takes no single-instance lock).
+ * every registration (fail closed). Only one app instance per userData folder runs (index.ts
+ * takes the single-instance lock in packaged builds), so one registry owns the folder; unpackaged
+ * and automated test runs skip the lock, and two of them on one folder would each keep their own
+ * registry, the last writer winning.
  *
  * Durability: registry.json is never replaced by a registry that could not read it. A
  * transient read error is retried (and merged) before any write; unusable content is moved

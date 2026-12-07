@@ -59,7 +59,7 @@ describe('parallel CI preserves the complete existing validation contract', () =
     expect(workflow.jobs.quality).not.toHaveProperty('needs')
   })
 
-  it('runs nine heavy suites in three serial groups alongside all light shards and the node suite', () => {
+  it('runs eight heavy suites in three serial groups alongside all light shards and the node suite', () => {
     const commands = workflow.jobs.tests.strategy.matrix.include.flatMap((group) =>
       group.command.split(' && ')
     )
@@ -72,7 +72,7 @@ describe('parallel CI preserves the complete existing validation contract', () =
     }
     const prefix = 'test:web:heavy:'
     const byGroup = [
-      ['qapp-design', 'custom-skill-manager', 'panel-plugin'],
+      ['qapp-design', 'panel-plugin'],
       ['panel-llm', 'chat-agent-skill', 'image-edit-panel'],
       ['image-viewer', 'side-panel', 'qapp-context']
     ]
@@ -94,7 +94,7 @@ describe('parallel CI preserves the complete existing validation contract', () =
           .filter((g) => g.group === `web-heavy-${i + 1}`)
           .map((g) => g.command)
       ).toEqual([`npm run ${key}`])
-      const three = ids.map((id) => {
+      const files = ids.map((id) => {
         const cmd = scripts[prefix + id]
         const file = cmd.split(' ').at(-1)
         expect(file).toMatch(/^packages\/app\/src\/renderer\/src\/[\w./-]+\.test\.tsx$/)
@@ -102,10 +102,10 @@ describe('parallel CI preserves the complete existing validation contract', () =
         expect(fs.statSync(path.join(root, file)).isFile()).toBe(true)
         return file
       })
-      expect(scripts[key]).toBe(`${base} ${serial} ${three.join(' ')}`)
-      paths.push(...three)
+      expect(scripts[key]).toBe(`${base} ${serial} ${files.join(' ')}`)
+      paths.push(...files)
     })
-    expect(new Set(paths).size).toBe(9)
+    expect(new Set(paths).size).toBe(8)
     expect([...paths].sort()).toEqual([...HEAVY_WEB_TESTS].sort())
   })
 

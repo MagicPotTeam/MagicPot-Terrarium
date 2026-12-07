@@ -140,8 +140,7 @@ describe('canvas file tools without a persistent file form', () => {
     { route: { ...route, channel: 'generic' } },
     { route: { ...route, threadId: '' } },
     { conversationId: '' },
-    { imageGenerationOptions: { action: 'generate' } },
-    { videoGenerationOptions: {} }
+    { imageGenerationOptions: { action: 'generate' } }
   ] as Partial<LLMChatReq>[])('preserves explicit skill/media/route boundaries %j', (patch) => {
     trust()
     const r = { ...req(), ...patch }

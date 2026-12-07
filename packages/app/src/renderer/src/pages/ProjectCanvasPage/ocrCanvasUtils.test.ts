@@ -1,11 +1,15 @@
+import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 
 import {
   buildBboxToCellIdsMap,
   buildCanvasPreviewSheetsFromOcrResult,
   buildOcrResultHtml,
-  isNormalizedOcrBox
+  isNormalizedOcrBox,
+  OCR_RESULT_CSS
 } from './ocrCanvasUtils'
+
+const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex')
 
 const sampleOcrResult = {
   kind: 'table' as const,
@@ -37,6 +41,52 @@ describe('ocrCanvasUtils', () => {
     expect(html).toContain('data-ocr-bbox-ids="box-1"')
     expect(html).toContain('data-ocr-bbox-ids="box-1,box-2"')
     expect(html).toContain('result.xlsx')
+  })
+
+  it('keeps the OCR HTML output byte-identical, with its stylesheet still embedded', () => {
+    // Length and SHA-256 of each output, taken before the CSS moved into OCR_RESULT_CSS. The PNG and
+    // overview export render this raw HTML, so it must keep its embedded <style> unchanged.
+    const outputs = [
+      buildOcrResultHtml(sampleOcrResult, 'result.xlsx'),
+      buildOcrResultHtml({ kind: 'document', text: 'Plain <b>text</b> & more', boxes: [] }),
+      buildOcrResultHtml({ kind: 'table', boxes: [] })
+    ]
+
+    expect(outputs.map((html) => [html.length, sha256(html)])).toEqual([
+      [3593, 'b2980de98f1600a83907523dfc50bdd4fab50d728217e1c58086371858604c3e'],
+      [2966, '11bf86c314f0d53b3aeeecf27bd4d6e746a6b943f1c0d41b6634231188fa8bc2'],
+      [2942, '538fcde10ffaefbd085faaedb52a4d6ecc2bdbed3da7ef86313a06f92770c7cb']
+    ])
+    for (const html of outputs) {
+      expect(html.startsWith(`\n    <style>${OCR_RESULT_CSS}    </style>\n`)).toBe(true)
+    }
+  })
+
+  it('exports the OCR stylesheet with the rule order the hover cascade relies on', () => {
+    const selectors = Array.from(OCR_RESULT_CSS.matchAll(/^\s*([^{}\n]+?)\s*[{,]\s*$/gm), (match) =>
+      match[1].trim()
+    )
+
+    expect(selectors).toEqual([
+      '.mp-ocr-root',
+      '.mp-ocr-header',
+      '.mp-ocr-title',
+      '.mp-ocr-subtitle',
+      '.mp-ocr-badge',
+      '.mp-ocr-sheet + .mp-ocr-sheet',
+      '.mp-ocr-sheet-title',
+      '.mp-ocr-sheet-meta',
+      '.mp-ocr-table-wrap',
+      '.mp-ocr-table',
+      '.mp-ocr-cell',
+      '.mp-ocr-cell:hover',
+      '.mp-ocr-cell.is-active',
+      '.mp-ocr-cell.is-active',
+      '.mp-ocr-cell-text',
+      '.mp-ocr-cell-meta',
+      '.mp-ocr-empty'
+    ])
+    expect(OCR_RESULT_CSS).not.toMatch(/<\/?style/i)
   })
 
   it('builds inverse bbox-to-cell mappings for hover linking', () => {

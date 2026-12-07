@@ -1,5 +1,5 @@
 import type { ThreadProcessControl } from './agentThreadProcessHost'
-import Ajv from 'ajv'
+import { getLooseAjv, lazyValidator } from '../utils/lazyAjvValidator'
 import { getAgentSessionKey, normalizeAgentRoute, type AgentRouteLike } from '@shared/agent'
 import type { AssistantRunToolProvider } from '../assistantRuntime/types'
 import {
@@ -11,7 +11,7 @@ import {
 const validators = new Map(
   THREAD_SCRIPT_TOOL_DEFINITIONS.map((tool) => [
     tool.name,
-    new Ajv({ strict: false, ownProperties: true }).compile(tool.inputSchema)
+    lazyValidator(() => getLooseAjv().compile(tool.inputSchema))
   ])
 )
 export type ThreadScriptInvocation = {

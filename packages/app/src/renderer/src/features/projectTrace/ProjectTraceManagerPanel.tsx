@@ -19,15 +19,13 @@ import {
   Tooltip,
   Typography
 } from '@mui/material'
-import {
-  Close as CloseIcon,
-  DeleteOutline as DeleteIcon,
-  Download as DownloadIcon,
-  Refresh as RefreshIcon,
-  Save as SaveIcon,
-  StopCircleOutlined as StopIcon,
-  VerifiedUserOutlined as TrustIcon
-} from '@mui/icons-material'
+import CloseIcon from '@mui/icons-material/Close'
+import DeleteIcon from '@mui/icons-material/DeleteOutline'
+import DownloadIcon from '@mui/icons-material/Download'
+import RefreshIcon from '@mui/icons-material/Refresh'
+import SaveIcon from '@mui/icons-material/Save'
+import StopIcon from '@mui/icons-material/StopCircleOutlined'
+import TrustIcon from '@mui/icons-material/VerifiedUserOutlined'
 import {
   type ProjectTraceDocument,
   type ProjectTraceDocumentSummary,

@@ -21,7 +21,16 @@ export function summarizeCompletedImageToolReceipt(content: unknown): string {
       (r.output_format !== undefined && !['gif', 'png', 'jpeg', 'webp'].includes(r.output_format))
     )
       return completion
-    return `${completion} image_count=${r.image_count}; edited_images=${r.edited_images}${r.output_format ? `; output_format=${r.output_format}` : ''}.`
+    // The measured pixel size of each returned image, so the agent reports the real resolution.
+    const sizes =
+      Array.isArray(r.image_sizes) &&
+      r.image_sizes.length === r.image_count &&
+      r.image_sizes.every(
+        (size: unknown) => typeof size === 'string' && /^[1-9]\d{0,4}x[1-9]\d{0,4}$/u.test(size)
+      )
+        ? `; image_size=${r.image_sizes.join(',')}`
+        : ''
+    return `${completion} image_count=${r.image_count}; edited_images=${r.edited_images}${r.output_format ? `; output_format=${r.output_format}` : ''}${sizes}.`
   } catch {
     return completion
   }
@@ -31,7 +40,7 @@ export function summarizeCompletedImageToolReceipt(content: unknown): string {
 // arbitrary attachments, metadata, or a prompt replaced with an inline image.
 export function projectImageToolArgs(args: unknown): Record<string, unknown> {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return {}
-  const { prompt, transparent_background, num_last_images_to_include, gif } = args as Record<
+  const { prompt, transparent_background, num_last_images_to_include, gif, size } = args as Record<
     string,
     unknown
   >
@@ -42,6 +51,8 @@ export function projectImageToolArgs(args: unknown): Record<string, unknown> {
     projected.transparent_background = transparent_background
   if (boundedInt(num_last_images_to_include, 1, 5))
     projected.num_last_images_to_include = num_last_images_to_include
+  if (typeof size === 'string' && /^(?:auto|[1-9]\d{0,4}x[1-9]\d{0,4})$/u.test(size))
+    projected.size = size
   if (gif && typeof gif === 'object' && !Array.isArray(gif)) {
     const { frame_count, frame_duration_ms } = gif as Record<string, unknown>
     projected.gif = {

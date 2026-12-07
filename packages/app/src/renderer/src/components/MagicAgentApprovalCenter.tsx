@@ -19,6 +19,30 @@ import { api } from '../utils/windowUtils'
 
 const POLL_MS = 1000
 
+// Structural equality of two polled lists. Pending approvals are small plain-JSON records, so
+// comparing their JSON makes no assumption about when main bumps a revision; the id and revision
+// check first rejects most real changes without serialising anything. A list that cannot be
+// serialised counts as changed, which is what every poll did before.
+const sameApprovals = (
+  a: readonly MagicAgentPlatformPendingApproval[],
+  b: readonly MagicAgentPlatformPendingApproval[]
+): boolean => {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  if (
+    !a.every(
+      (item, index) =>
+        item.approvalId === b[index].approvalId && item.revision === b[index].revision
+    )
+  )
+    return false
+  try {
+    return JSON.stringify(a) === JSON.stringify(b)
+  } catch {
+    return false
+  }
+}
+
 // Each known tool maps to its label under agent_workspace.approval.actions.
 const actionLabelKeys = {
   memory_write: 'memory_write',
@@ -690,7 +714,12 @@ export default function MagicAgentApprovalCenter(): React.JSX.Element | null {
     const epoch = ++refreshEpoch.current
     try {
       const result = await api().svcMagicAgentPlatform.listPendingApprovals({})
-      if (epoch === refreshEpoch.current) setApprovals(result.approvals)
+      // Each poll returns a fresh array; keep the current one when its content is unchanged, so
+      // an idle poll neither re-renders nor reports waiting ids to every surface again.
+      if (epoch === refreshEpoch.current)
+        setApprovals((current) =>
+          sameApprovals(current, result.approvals) ? current : result.approvals
+        )
     } catch {
       // Keep current requests visible during transient transport failure.
     }

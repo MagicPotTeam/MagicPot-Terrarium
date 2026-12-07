@@ -32,7 +32,10 @@ app.setPath('userData', startupUserData.path)
 // Only record the startup owner's already-applied result. Never initialize/probe from a later read.
 try {
   if (app.getPath('userData') === startupUserData.path) {
-    startupStorageSnapshot.publish({ source: startupUserData.source, legacyLayout: startupUserData.legacyLayout })
+    startupStorageSnapshot.publish({
+      source: startupUserData.source,
+      legacyLayout: startupUserData.legacyLayout
+    })
   } else {
     startupStorageSnapshot.invalidate()
   }
@@ -74,7 +77,29 @@ if (startupUserData.source === 'env') {
 let mainWindow: BrowserWindow | null = null
 const launcherSmokeTest = startLauncherSmokeTest({ app })
 
-if (!launcherSmokeTest) {
+// One app instance per data folder. Electron keys the lock on the userData path set above, so a
+// second launch on the same folder (a double-click while the app starts, an exe started twice)
+// brings the running window to the front and exits at once: two instances would fight over
+// Chromium's storage (IndexedDB, Local Storage), config.json, the managed ComfyUI and LLM proxy
+// ports and autosave pruning. It exits with app.exit, never app.quit: a quit would run the
+// before-quit cleanup below on the folder the running instance uses, so it registers nothing.
+// No lock for the launcher's update smoke test or automated test runs (they share a data folder
+// with a running app on purpose), nor for unpackaged runs: an electron-vite dev restart kills the
+// main process and starts the next one at once, and that one must never lose the lock and end
+// the dev session.
+// Known effects: a process started with MAGICPOT_MCP_STDIO_SERVER=1 on a running app's data
+// folder now exits at once (it could not work beside it before either), and an app the launcher
+// starts while a directly started exe holds the folder exits early, which the launcher counts as
+// a failed launch.
+const skipSingleInstanceLock =
+  launcherSmokeTest || !app.isPackaged || getAppStartupTestWindowPolicy().automatedRun
+const ownsInstance = skipSingleInstanceLock || app.requestSingleInstanceLock()
+if (!ownsInstance) {
+  console.log('[App] Another instance is using this data folder: showing it and exiting.')
+  app.exit(0)
+}
+
+if (ownsInstance && !launcherSmokeTest) {
   initializeMainProcessRuntime(() => mainWindow)
   registerLocalMediaFileIntakeIpc(() => mainWindow)
 }
@@ -152,7 +177,7 @@ function openMainWindow(): void {
   }
 }
 
-if (!launcherSmokeTest)
+if (ownsInstance && !launcherSmokeTest)
   app.whenReady().then(async () => {
     await setupReadyAppRuntime()
     // Publish the recovered roster before opening a window. A broken file disables team runs,
@@ -194,16 +219,30 @@ if (!launcherSmokeTest)
     })
   })
 
-app.on('window-all-closed', () => {
+/** A second launch on this data folder (see ownsInstance) brings the running window forward. */
+function showRunningWindow(): void {
+  const window = mainWindow
+  // Still starting (no window yet, or not shown yet): the window shows itself when it is ready.
+  if (!window || window.isDestroyed() || (!window.isVisible() && !window.isMinimized())) {
+    return
+  }
+  if (window.isMinimized()) {
+    window.restore()
+  }
+  window.show()
+  window.focus()
+}
+
+function quitWhenAllWindowsClosed(): void {
   if (process.platform !== 'darwin') {
     app.quit()
   }
-})
+}
 
 let allowFinalQuit = false
 let updateQuitCleanupPromise: Promise<void> | null = null
 
-app.on('before-quit', async (event) => {
+async function handleBeforeQuit(event: Electron.Event): Promise<void> {
   // Terminal even when confirmation cancels: no old startup lease can become current again.
   startupStorageSnapshot.invalidate()
   if (allowFinalQuit) return
@@ -217,10 +256,18 @@ app.on('before-quit', async (event) => {
     if (!updateQuitCleanupPromise) {
       cleanupScreenshotManager()
       stopQAppWatcher()
-      updateQuitCleanupPromise = shutdownProviderDispatchOwner().catch(error => console.error('[App] Dispatch ownership shutdown was not confirmed; retained until process exit.', error)).then(() => cleanupSubProcesses()).finally(() => {
-        allowFinalQuit = true
-        app.quit()
-      })
+      updateQuitCleanupPromise = shutdownProviderDispatchOwner()
+        .catch((error) =>
+          console.error(
+            '[App] Dispatch ownership shutdown was not confirmed; retained until process exit.',
+            error
+          )
+        )
+        .then(() => cleanupSubProcesses())
+        .finally(() => {
+          allowFinalQuit = true
+          app.quit()
+        })
     }
     await updateQuitCleanupPromise
     return
@@ -232,7 +279,18 @@ app.on('before-quit', async (event) => {
   markAppQuitting()
   cleanupScreenshotManager()
   stopQAppWatcher()
-  await shutdownProviderDispatchOwner().catch(error => console.error('[App] Dispatch ownership shutdown was not confirmed; retained until process exit.', error))
+  await shutdownProviderDispatchOwner().catch((error) =>
+    console.error(
+      '[App] Dispatch ownership shutdown was not confirmed; retained until process exit.',
+      error
+    )
+  )
   await beforeQuit()
   app.exit(0)
-})
+}
+
+if (ownsInstance) {
+  app.on('second-instance', showRunningWindow)
+  app.on('window-all-closed', quitWhenAllWindowsClosed)
+  app.on('before-quit', handleBeforeQuit)
+}

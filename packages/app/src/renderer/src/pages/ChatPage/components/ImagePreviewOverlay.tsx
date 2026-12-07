@@ -1,7 +1,7 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
 import { Box, Button, CircularProgress, IconButton, Typography } from '@mui/material'
-import { Close as CloseIcon } from '@mui/icons-material'
+import CloseIcon from '@mui/icons-material/Close'
 import { useTranslation } from 'react-i18next'
 import { normalizeLocalMediaUrl } from '../chatPageShared'
 

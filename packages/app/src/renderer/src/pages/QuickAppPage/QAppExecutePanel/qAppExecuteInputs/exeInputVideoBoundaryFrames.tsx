@@ -1,4 +1,5 @@
 import React, { useImperativeHandle } from 'react'
+import i18next from 'i18next'
 import { getJsonPath, setJsonPath } from '@shared/utils/jsonPath'
 import { ExeInputBuilder, ExeInputProps } from './types'
 import { useQAppInputState } from '../../components/QAppContext'
@@ -8,8 +9,9 @@ import InputVideoBoundaryFrames, {
 } from '@renderer/components/inputs/InputVideoBoundaryFrames'
 import { Workflow } from '@shared/comfy/types'
 
+// Resolved when validate() runs, so the message follows the current UI language.
 export const getVideoBoundaryFramesValidationMessage = (label: string): string =>
-  `请先加载 ${label}`
+  i18next.t('qapp.execute.load_input_first', { label })
 
 const readDefaultFrameValue = (slot: string, workflow: Workflow): string => {
   try {

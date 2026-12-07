@@ -19,7 +19,9 @@ import { CustomActionButton } from './components/CustomActionButton'
 import { ActionCtx } from './types/actions'
 import { TransformProvider } from './contexts/TransformContext'
 import { useTranslation } from 'react-i18next'
-import { BackHand, Brush, CleaningServices } from '@mui/icons-material'
+import BackHand from '@mui/icons-material/BackHand'
+import Brush from '@mui/icons-material/Brush'
+import CleaningServices from '@mui/icons-material/CleaningServices'
 import BaseImageCanvas from './BaseImageCanvas'
 
 type MaskEditorProps = {

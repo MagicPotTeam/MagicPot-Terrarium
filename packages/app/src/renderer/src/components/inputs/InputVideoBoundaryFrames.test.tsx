@@ -1,6 +1,10 @@
 import React, { StrictMode } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
+import en from '@shared/locales/en-US/renderer.json'
+import zh from '@shared/locales/zh-CN/renderer.json'
 import InputVideoBoundaryFrames, { InputVideoBoundaryFramesValue } from './InputVideoBoundaryFrames'
 
 const mocks = vi.hoisted(() => ({
@@ -60,6 +64,33 @@ const renderInput = (value: InputVideoBoundaryFramesValue, onChange = vi.fn()) =
     />
   )
 
+// A private i18next instance passed through the provider only, so the other cases keep seeing keys.
+const renderInLocale = async (
+  language: 'en-US' | 'zh-CN',
+  value: InputVideoBoundaryFramesValue
+) => {
+  const i18n = createInstance()
+  await i18n.init({
+    lng: language,
+    fallbackLng: 'en-US',
+    resources: { 'en-US': { translation: en }, 'zh-CN': { translation: zh } },
+    interpolation: { escapeValue: false }
+  })
+  return render(
+    <I18nextProvider i18n={i18n}>
+      <InputVideoBoundaryFrames
+        label="Video"
+        value={value}
+        onChange={vi.fn()}
+        placeholder="Upload video"
+      />
+    </I18nextProvider>
+  )
+}
+
+// ComfyUI's missing-input error, which the quick-app error formatter turns into a friendly message.
+const missingInputError = new Error("[Errno 2] No such file or directory: 'input/frame.png'")
+
 const extractedFrame = (name: string) =>
   ({
     name,
@@ -100,13 +131,19 @@ describe('InputVideoBoundaryFrames', () => {
 
     newPreview.resolve({ result: new Uint8Array([2]) })
     await waitFor(() =>
-      expect(screen.getByAltText('首帧')).toHaveAttribute('src', 'blob:preview-1')
+      expect(screen.getByAltText('input.video_frames.first_frame')).toHaveAttribute(
+        'src',
+        'blob:preview-1'
+      )
     )
 
     oldPreview.resolve({ result: new Uint8Array([1]) })
     await waitFor(() => expect(mocks.getView).toHaveBeenCalledTimes(2))
 
-    expect(screen.getByAltText('首帧')).toHaveAttribute('src', 'blob:preview-1')
+    expect(screen.getByAltText('input.video_frames.first_frame')).toHaveAttribute(
+      'src',
+      'blob:preview-1'
+    )
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1)
   })
 
@@ -125,7 +162,10 @@ describe('InputVideoBoundaryFrames', () => {
     )
 
     await waitFor(() =>
-      expect(screen.getByAltText('首帧')).toHaveAttribute('src', 'blob:preview-1')
+      expect(screen.getByAltText('input.video_frames.first_frame')).toHaveAttribute(
+        'src',
+        'blob:preview-1'
+      )
     )
     unmount()
 
@@ -171,5 +211,55 @@ describe('InputVideoBoundaryFrames', () => {
     await Promise.resolve()
 
     expect(onChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows English labels and a fully English processing error in en-US', async () => {
+    mocks.createVideoBoundaryFrameFiles.mockRejectedValueOnce(missingInputError)
+    const { container } = await renderInLocale('en-US', emptyValue)
+
+    expect(
+      screen.getByText('Upload a video to generate its first and last frames automatically')
+    ).toBeInTheDocument()
+    expect(container.textContent).not.toMatch(/[㐀-鿿]/)
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, {
+      target: { files: [new File(['clip'], 'clip.mp4', { type: 'video/mp4' })] }
+    })
+
+    await waitFor(() =>
+      expect(mocks.notifyError).toHaveBeenCalledWith(
+        'Video processing failed: Load an image before generating'
+      )
+    )
+
+    fireEvent.change(input, {
+      target: { files: [new File(['text'], 'notes.txt', { type: 'text/plain' })] }
+    })
+    expect(mocks.notifyError).toHaveBeenLastCalledWith('Upload a video file')
+  })
+
+  it('keeps the zh-CN labels and processing error text unchanged', async () => {
+    mocks.getView.mockResolvedValue({ result: new Uint8Array([1]) })
+    mocks.createVideoBoundaryFrameFiles.mockRejectedValueOnce(new Error('decode failed'))
+    const { container } = await renderInLocale('zh-CN', {
+      ...emptyValue,
+      firstFrameValue: 'first.png'
+    })
+
+    await waitFor(() =>
+      expect(screen.getByAltText('首帧')).toHaveAttribute('src', 'blob:preview-1')
+    )
+    expect(screen.getByText('尾帧')).toBeInTheDocument()
+    expect(screen.getByText('尚未生成')).toBeInTheDocument()
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, {
+      target: { files: [new File(['clip'], 'clip.mp4', { type: 'video/mp4' })] }
+    })
+
+    await waitFor(() =>
+      expect(mocks.notifyError).toHaveBeenCalledWith('视频处理失败: decode failed')
+    )
   })
 })

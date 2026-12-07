@@ -110,25 +110,41 @@ describe('CanvasSelectionActionToolbar', () => {
     expect(onChatSelectedItems).toHaveBeenCalledTimes(1)
   })
 
-  it.each([false, true])('prevents multi-selection drag only when callback returns false (success=%s)', success => {
-    const selectedItems = [createImageItem('image-1'), createImageItem('image-2')]
-    const onDragSelectedItems = vi.fn(() => success)
-    const { container } = render(<ThemeProvider theme={theme}><CanvasSelectionActionToolbar
-      exactSelectedGroup={null} selectedItems={selectedItems} canCreateGroupFromSelection={false}
-      selectionActionStackPosition={{ left: 12, top: 24 }} stagePos={{ x: 0, y: 0 }} stageScale={1}
-      t={createTranslate()} onDragSelectedItems={onDragSelectedItems} onCopySelectedItems={vi.fn()}
-      onDownloadSelectedItems={vi.fn()} onSendSelectedItems={vi.fn()} onChatSelectedItems={vi.fn()}
-      onGenerateSelectedItems={vi.fn()} onCreateGroupFromSelection={vi.fn()}
-    /></ThemeProvider>)
-    const toolbar = container.querySelector('.selection-action-stack') as HTMLElement
-    const dragButton = within(toolbar).getAllByRole('button')[0]
-    const event = new Event('dragstart', { bubbles: true, cancelable: true })
-    const dataTransfer = { setData: vi.fn(), effectAllowed: 'all' }
-    Object.defineProperty(event, 'dataTransfer', { value: dataTransfer })
-    fireEvent(dragButton, event)
-    expect(onDragSelectedItems).toHaveBeenCalledWith(selectedItems, dataTransfer)
-    expect(event.defaultPrevented).toBe(!success)
-  })
+  it.each([false, true])(
+    'prevents multi-selection drag only when callback returns false (success=%s)',
+    (success) => {
+      const selectedItems = [createImageItem('image-1'), createImageItem('image-2')]
+      const onDragSelectedItems = vi.fn(() => success)
+      const { container } = render(
+        <ThemeProvider theme={theme}>
+          <CanvasSelectionActionToolbar
+            exactSelectedGroup={null}
+            selectedItems={selectedItems}
+            canCreateGroupFromSelection={false}
+            selectionActionStackPosition={{ left: 12, top: 24 }}
+            stagePos={{ x: 0, y: 0 }}
+            stageScale={1}
+            t={createTranslate()}
+            onDragSelectedItems={onDragSelectedItems}
+            onCopySelectedItems={vi.fn()}
+            onDownloadSelectedItems={vi.fn()}
+            onSendSelectedItems={vi.fn()}
+            onChatSelectedItems={vi.fn()}
+            onGenerateSelectedItems={vi.fn()}
+            onCreateGroupFromSelection={vi.fn()}
+          />
+        </ThemeProvider>
+      )
+      const toolbar = container.querySelector('.selection-action-stack') as HTMLElement
+      const dragButton = within(toolbar).getAllByRole('button')[0]
+      const event = new Event('dragstart', { bubbles: true, cancelable: true })
+      const dataTransfer = { setData: vi.fn(), effectAllowed: 'all' }
+      Object.defineProperty(event, 'dataTransfer', { value: dataTransfer })
+      fireEvent(dragButton, event)
+      expect(onDragSelectedItems).toHaveBeenCalledWith(selectedItems, dataTransfer)
+      expect(event.defaultPrevented).toBe(!success)
+    }
+  )
 
   it('keeps Agent last in the generic selection row without a group action', () => {
     const selectedItems = [createImageItem('image-1'), createImageItem('image-2')]
@@ -253,5 +269,83 @@ describe('CanvasSelectionActionToolbar', () => {
 
     expect(container.querySelector('.group-action-button')).toBeNull()
     expect(container.querySelectorAll('.selection-action-stack > *')).toHaveLength(6)
+  })
+
+  it('labels the drag, copy and download actions through their locale keys', () => {
+    const selectedItems = [createImageItem('image-1'), createImageItem('image-2')]
+
+    const { container } = render(
+      <ThemeProvider theme={theme}>
+        <CanvasSelectionActionToolbar
+          exactSelectedGroup={null}
+          selectedItems={selectedItems}
+          canCreateGroupFromSelection={false}
+          selectionActionStackPosition={{ left: 12, top: 24 }}
+          stagePos={{ x: 8, y: 16 }}
+          stageScale={1}
+          t={createTranslate()}
+          onDragSelectedItems={vi.fn()}
+          onCopySelectedItems={vi.fn()}
+          onDownloadSelectedItems={vi.fn()}
+          onSendSelectedItems={vi.fn()}
+          onChatSelectedItems={vi.fn()}
+          onGenerateSelectedItems={vi.fn()}
+          onCreateGroupFromSelection={vi.fn()}
+        />
+      </ThemeProvider>
+    )
+
+    const toolbar = container.querySelector('.selection-action-stack') as HTMLElement
+    const toolbarButtons = within(toolbar).getAllByRole('button')
+    expect(within(toolbar).getByRole('button', { name: 'canvas.selection_drag_selected' })).toBe(
+      toolbarButtons[0]
+    )
+    expect(within(toolbar).getByRole('button', { name: 'canvas.selection_copy_selected' })).toBe(
+      toolbarButtons[1]
+    )
+    expect(
+      within(toolbar).getByRole('button', { name: 'canvas.selection_download_selected' })
+    ).toBe(toolbarButtons[2])
+  })
+
+  it('falls back to English labels when the locale keys are missing', () => {
+    const selectedItems = [createImageItem('image-1'), createImageItem('image-2')]
+    const translateWithDefaults = ((key: string, options?: { defaultValue?: string }) =>
+      options?.defaultValue ?? key) as unknown as CanvasTranslate
+
+    const { container } = render(
+      <ThemeProvider theme={theme}>
+        <CanvasSelectionActionToolbar
+          exactSelectedGroup={null}
+          selectedItems={selectedItems}
+          canCreateGroupFromSelection={true}
+          selectionActionStackPosition={{ left: 12, top: 24 }}
+          stagePos={{ x: 8, y: 16 }}
+          stageScale={1}
+          t={translateWithDefaults}
+          onDragSelectedItems={vi.fn()}
+          onCopySelectedItems={vi.fn()}
+          onDownloadSelectedItems={vi.fn()}
+          onSendSelectedItems={vi.fn()}
+          onChatSelectedItems={vi.fn()}
+          onGenerateSelectedItems={vi.fn()}
+          onCreateGroupFromSelection={vi.fn()}
+        />
+      </ThemeProvider>
+    )
+
+    const toolbar = container.querySelector('.selection-action-stack') as HTMLElement
+    const names = within(toolbar)
+      .getAllByRole('button')
+      .map((button) => button.getAttribute('aria-label'))
+    expect(names).toEqual([
+      'Drag selected items',
+      'Copy selected items',
+      'Download selected items',
+      'Send',
+      'Generate from selection',
+      'Group',
+      'Send selected items to Agent'
+    ])
   })
 })

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import Ajv from 'ajv'
+import { getLooseAjv, lazyValidator } from '../utils/lazyAjvValidator'
 import { getAgentSessionKey, normalizeAgentRoute, type AgentRouteLike } from '@shared/agent'
 import type { Config, McpExternalServerConfig } from '@shared/config/config'
 import {
@@ -48,8 +48,12 @@ const definitions = [
     )
   }
 ]
-const ajv = new Ajv({ strict: false, ownProperties: true })
-const validators = new Map(definitions.map((tool) => [tool.name, ajv.compile(tool.inputSchema)]))
+const validators = new Map(
+  definitions.map((tool) => [
+    tool.name,
+    lazyValidator(() => getLooseAjv().compile(tool.inputSchema))
+  ])
+)
 type Pinned = { pin: McpPinnedTool; schema: Record<string, unknown>; expiresAt: number }
 const activeScopes = new Set<string>()
 let activeCalls = 0

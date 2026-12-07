@@ -3,7 +3,8 @@ import { InputProps } from './InputProps'
 import { isEqual } from 'es-toolkit'
 import { Box, Button, IconButton, Typography } from '@mui/material'
 import BaseInputTextField from './BaseInputTextField'
-import { Add, Delete } from '@mui/icons-material'
+import Add from '@mui/icons-material/Add'
+import Delete from '@mui/icons-material/Delete'
 
 type InputTextListItemProps = {
   index: number

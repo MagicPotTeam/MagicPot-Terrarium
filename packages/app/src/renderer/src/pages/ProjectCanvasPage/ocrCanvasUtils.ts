@@ -9,96 +9,13 @@ export type CanvasOcrHoverDetail = {
   cellIds: string[]
 }
 
-const escapeHtml = (value: string): string =>
-  value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-
-const formatConfidence = (confidence?: number): string | null => {
-  if (typeof confidence !== 'number' || !Number.isFinite(confidence)) {
-    return null
-  }
-
-  const normalized = confidence <= 1 ? confidence * 100 : confidence
-  return `${Math.max(0, Math.min(100, Math.round(normalized)))}%`
-}
-
-const buildCellMarkup = (
-  cell: OCRTableCell | undefined,
-  rowIndex: number,
-  colIndex: number
-): string => {
-  const bboxIds = cell?.bboxIds?.filter(Boolean) || []
-  const confidenceLabel = formatConfidence(cell?.confidence)
-  const titleParts = [
-    `R${rowIndex + 1}C${colIndex + 1}`,
-    confidenceLabel ? `Confidence ${confidenceLabel}` : null
-  ].filter(Boolean)
-
-  return [
-    `<td class="mp-ocr-cell"`,
-    cell?.id ? ` data-ocr-cell-id="${escapeHtml(cell.id)}"` : '',
-    bboxIds.length > 0 ? ` data-ocr-bbox-ids="${escapeHtml(bboxIds.join(','))}"` : '',
-    titleParts.length > 0 ? ` title="${escapeHtml(titleParts.join(' | '))}"` : '',
-    '>',
-    `<div class="mp-ocr-cell-text">${escapeHtml(cell?.text || '') || '&nbsp;'}</div>`,
-    confidenceLabel
-      ? `<div class="mp-ocr-cell-meta">${escapeHtml(confidenceLabel)}</div>`
-      : '<div class="mp-ocr-cell-meta">&nbsp;</div>',
-    '</td>'
-  ].join('')
-}
-
-const buildTableMarkup = (ocrResult: OCRResult): string => {
-  if (!ocrResult.sheets?.length) {
-    const fallbackText = ocrResult.text?.trim() || 'No structured table rows were returned.'
-    return `<div class="mp-ocr-empty">${escapeHtml(fallbackText)}</div>`
-  }
-
-  return ocrResult.sheets
-    .map((sheet, sheetIndex) => {
-      const cellMap = new Map<string, OCRTableCell>()
-      for (const cell of sheet.cells) {
-        cellMap.set(`${cell.row}:${cell.col}`, cell)
-      }
-
-      const rows = Array.from({ length: Math.max(sheet.rows, 1) }, (_, rowIndex) => {
-        const columns = Array.from({ length: Math.max(sheet.cols, 1) }, (_, colIndex) =>
-          buildCellMarkup(cellMap.get(`${rowIndex}:${colIndex}`), rowIndex, colIndex)
-        )
-        return `<tr>${columns.join('')}</tr>`
-      })
-
-      return `
-        <section class="mp-ocr-sheet" data-ocr-sheet-index="${sheetIndex}">
-          <div class="mp-ocr-sheet-title">${escapeHtml(sheet.name || `Sheet ${sheetIndex + 1}`)}</div>
-          <div class="mp-ocr-sheet-meta">${sheet.rows} x ${sheet.cols}</div>
-          <div class="mp-ocr-table-wrap">
-            <table class="mp-ocr-table">
-              <tbody>${rows.join('')}</tbody>
-            </table>
-          </div>
-        </section>
-      `
-    })
-    .join('')
-}
-
-export const buildOcrResultHtml = (ocrResult: OCRResult, attachmentName?: string): string => {
-  const title =
-    ocrResult.kind === 'table'
-      ? 'OCR Table View'
-      : ocrResult.kind === 'document'
-        ? 'OCR Document View'
-        : 'OCR Result View'
-  const subtitle = attachmentName || (ocrResult.kind === 'table' ? 'Structured OCR output' : null)
-  const boxCount = ocrResult.boxes?.length || 0
-
-  return `
-    <style>
+/**
+ * Stylesheet of the OCR result view. buildOcrResultHtml still embeds it in a <style> element,
+ * because the PNG/overview export renders an item's raw HTML. HtmlOverlay renders this same text
+ * as a trusted stylesheet, since its sanitizer drops every <style> found in item HTML. Keep the
+ * rule order: the :hover / .is-active cascade depends on it.
+ */
+export const OCR_RESULT_CSS = `
       .mp-ocr-root {
         font-family: "Segoe UI", sans-serif;
         background: linear-gradient(180deg, #f8fafc 0%, #eef2ff 100%);
@@ -193,7 +110,98 @@ export const buildOcrResultHtml = (ocrResult: OCRResult, attachmentName?: string
         line-height: 1.5;
         white-space: pre-wrap;
       }
-    </style>
+`
+
+const escapeHtml = (value: string): string =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+
+const formatConfidence = (confidence?: number): string | null => {
+  if (typeof confidence !== 'number' || !Number.isFinite(confidence)) {
+    return null
+  }
+
+  const normalized = confidence <= 1 ? confidence * 100 : confidence
+  return `${Math.max(0, Math.min(100, Math.round(normalized)))}%`
+}
+
+const buildCellMarkup = (
+  cell: OCRTableCell | undefined,
+  rowIndex: number,
+  colIndex: number
+): string => {
+  const bboxIds = cell?.bboxIds?.filter(Boolean) || []
+  const confidenceLabel = formatConfidence(cell?.confidence)
+  const titleParts = [
+    `R${rowIndex + 1}C${colIndex + 1}`,
+    confidenceLabel ? `Confidence ${confidenceLabel}` : null
+  ].filter(Boolean)
+
+  return [
+    `<td class="mp-ocr-cell"`,
+    cell?.id ? ` data-ocr-cell-id="${escapeHtml(cell.id)}"` : '',
+    bboxIds.length > 0 ? ` data-ocr-bbox-ids="${escapeHtml(bboxIds.join(','))}"` : '',
+    titleParts.length > 0 ? ` title="${escapeHtml(titleParts.join(' | '))}"` : '',
+    '>',
+    `<div class="mp-ocr-cell-text">${escapeHtml(cell?.text || '') || '&nbsp;'}</div>`,
+    confidenceLabel
+      ? `<div class="mp-ocr-cell-meta">${escapeHtml(confidenceLabel)}</div>`
+      : '<div class="mp-ocr-cell-meta">&nbsp;</div>',
+    '</td>'
+  ].join('')
+}
+
+const buildTableMarkup = (ocrResult: OCRResult): string => {
+  if (!ocrResult.sheets?.length) {
+    const fallbackText = ocrResult.text?.trim() || 'No structured table rows were returned.'
+    return `<div class="mp-ocr-empty">${escapeHtml(fallbackText)}</div>`
+  }
+
+  return ocrResult.sheets
+    .map((sheet, sheetIndex) => {
+      const cellMap = new Map<string, OCRTableCell>()
+      for (const cell of sheet.cells) {
+        cellMap.set(`${cell.row}:${cell.col}`, cell)
+      }
+
+      const rows = Array.from({ length: Math.max(sheet.rows, 1) }, (_, rowIndex) => {
+        const columns = Array.from({ length: Math.max(sheet.cols, 1) }, (_, colIndex) =>
+          buildCellMarkup(cellMap.get(`${rowIndex}:${colIndex}`), rowIndex, colIndex)
+        )
+        return `<tr>${columns.join('')}</tr>`
+      })
+
+      return `
+        <section class="mp-ocr-sheet" data-ocr-sheet-index="${sheetIndex}">
+          <div class="mp-ocr-sheet-title">${escapeHtml(sheet.name || `Sheet ${sheetIndex + 1}`)}</div>
+          <div class="mp-ocr-sheet-meta">${sheet.rows} x ${sheet.cols}</div>
+          <div class="mp-ocr-table-wrap">
+            <table class="mp-ocr-table">
+              <tbody>${rows.join('')}</tbody>
+            </table>
+          </div>
+        </section>
+      `
+    })
+    .join('')
+}
+
+export const buildOcrResultHtml = (ocrResult: OCRResult, attachmentName?: string): string => {
+  const title =
+    ocrResult.kind === 'table'
+      ? 'OCR Table View'
+      : ocrResult.kind === 'document'
+        ? 'OCR Document View'
+        : 'OCR Result View'
+  const subtitle = attachmentName || (ocrResult.kind === 'table' ? 'Structured OCR output' : null)
+  const boxCount = ocrResult.boxes?.length || 0
+
+  return `
+    <style>${OCR_RESULT_CSS}    </style>
     <div class="mp-ocr-root">
       <div class="mp-ocr-header">
         <div>

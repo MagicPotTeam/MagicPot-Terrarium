@@ -31,9 +31,17 @@ vi.mock('electron', () => ({
     defaultSession: {
       webRequest: {
         onBeforeRequest: vi.fn()
-      }
+      },
+      setPermissionRequestHandler: vi.fn(),
+      setPermissionCheckHandler: vi.fn(),
+      setDevicePermissionHandler: vi.fn()
     }
   }
+}))
+
+// The app's page as the main window loads it (mainWindow.ts pulls in the whole window stack).
+vi.mock('./mainWindow', () => ({
+  resolveMainWindowRendererUrl: () => 'file:///C:/MagicPot/out/renderer/index.html'
 }))
 
 vi.mock('@electron-toolkit/utils', () => ({
@@ -95,7 +103,7 @@ vi.mock('./testWindowRuntime', () => ({
   getTestWindowPolicy: vi.fn()
 }))
 
-import { app, net, protocol } from 'electron'
+import { app, net, protocol, session } from 'electron'
 import { flushReportBundleRegistry } from './reportBundles/reportBundleRegistry'
 import { DEFAULT_IMPORT_SOURCE_GUARD } from './llmProxy/managedMediaStore'
 import {
@@ -414,5 +422,78 @@ describe('appRuntime local-media protocol helpers', () => {
     const response = withLocalMediaCorsHeaders(new Response('image-bytes'), request)
 
     expect(response.headers.get('Access-Control-Allow-Origin')).toBeNull()
+  })
+})
+
+describe('appRuntime default session permissions', () => {
+  it('installs the permission policy on the default session when the app is ready', async () => {
+    const defaultSession = session.defaultSession
+    vi.mocked(defaultSession.setPermissionRequestHandler).mockClear()
+    vi.mocked(defaultSession.setPermissionCheckHandler).mockClear()
+    vi.mocked(defaultSession.setDevicePermissionHandler).mockClear()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      await setupReadyAppRuntime()
+
+      const request = vi.mocked(defaultSession.setPermissionRequestHandler).mock.calls.at(-1)?.[0]
+      const check = vi.mocked(defaultSession.setPermissionCheckHandler).mock.calls.at(-1)?.[0]
+      const device = vi.mocked(defaultSession.setDevicePermissionHandler).mock.calls.at(-1)?.[0]
+      expect(request).toBeTypeOf('function')
+      expect(check).toBeTypeOf('function')
+      expect(device?.({} as never)).toBe(false)
+
+      const ask = (permission: string, requestingUrl: string, isMainFrame: boolean) => {
+        const callback = vi.fn()
+        request?.({} as never, permission as never, callback, { requestingUrl, isMainFrame })
+        return callback.mock.calls[0]?.[0]
+      }
+      const page = 'file:///C:/MagicPot/out/renderer/index.html#/canvas'
+      // The app's page keeps its permissions; openExternal is never granted.
+      expect(ask('clipboard-read', page, true)).toBe(true)
+      expect(ask('openExternal', page, true)).toBe(false)
+      // The configuration is not loaded here: a frame gets nothing.
+      expect(ask('clipboard-read', 'http://127.0.0.1:8188/', false)).toBe(false)
+      expect(
+        check?.({} as never, 'clipboard-sanitized-write', 'file:///', {
+          requestingUrl: page,
+          isMainFrame: true
+        })
+      ).toBe(true)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})
+
+describe('appRuntime key handling', () => {
+  // Captures the before-input-event listener the runtime installs on new web contents.
+  const installKeyHandler = (focusedFrame: 'main' | 'sub') => {
+    vi.mocked(app.on).mockClear()
+    initializeMainProcessRuntime(() => null)
+    const created = vi
+      .mocked(app.on)
+      .mock.calls.find(([name]) => (name as string) === 'web-contents-created')?.[1] as
+      ((event: unknown, webContents: unknown) => void) | undefined
+    const listeners = new Map<string, (event: unknown, input: unknown) => void>()
+    const mainFrame = { name: 'main' }
+    created?.(
+      {},
+      {
+        on: (name: string, listener: (event: unknown, input: unknown) => void) =>
+          listeners.set(name, listener),
+        mainFrame,
+        focusedFrame: focusedFrame === 'main' ? mainFrame : { name: 'comfyui' }
+      }
+    )
+    return (key: string) => {
+      const event = { preventDefault: vi.fn() }
+      listeners.get('before-input-event')?.(event, { type: 'keyDown', control: true, key })
+      return event.preventDefault
+    }
+  }
+
+  it('keeps Ctrl+S from the app pages but lets a framed page such as ComfyUI save', () => {
+    expect(installKeyHandler('main')('s')).toHaveBeenCalled()
+    expect(installKeyHandler('sub')('s')).not.toHaveBeenCalled()
   })
 })

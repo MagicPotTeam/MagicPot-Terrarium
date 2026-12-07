@@ -4,7 +4,8 @@ import InputNumberRandom from '@renderer/components/inputs/InputNumberRandom'
 import { useConfig } from '@renderer/hooks/useConfig'
 import { getJsonPath, setJsonPath } from '@shared/utils/jsonPath'
 import { IconButton, InputAdornment } from '@mui/material'
-import { Lock, LockOpen } from '@mui/icons-material'
+import Lock from '@mui/icons-material/Lock'
+import LockOpen from '@mui/icons-material/LockOpen'
 import { useQAppInputState } from '../../components/QAppContext'
 
 const buildExeInputSeed: ExeInputBuilder<'InputSeed'> = (cfg, workflow) => {

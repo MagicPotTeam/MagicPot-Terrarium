@@ -2,11 +2,12 @@ import { QAppDesignComponent, QAppDesignProps } from './types'
 import { conditionFieldTypeIs } from './conditions'
 import buildDesignComponent from './buildDesignComponent'
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useInputLabel } from './components/InputLabel'
 import { QAppCfgInputNumber } from '@shared/qApp/cfgTypes'
 import DsnComponentLayout from './components/DsnComponentLayout'
 import InputNodeSelect from './components/InputNodeSelect'
-import { QAppCfgComponentNameMap } from '@shared/qApp/consts'
+import { getQAppComponentName } from './componentNames'
 import InputNumber from '@renderer/components/inputs/InputNumber'
 import { clsAndFieldByJsonPath } from '@shared/comfy/funcs'
 import { FieldType } from '@shared/comfy/types'
@@ -23,6 +24,7 @@ const DsnInputNumber: QAppDesignComponent<'InputNumber'> = ({
   setValue,
   onDelete
 }: QAppDesignProps<'InputNumber'>) => {
+  const { t } = useTranslation()
   const { label, InputLabel } = useInputLabel(value?.label, id, 'InputNumber', onDelete)
   const [slot, setSlot] = useState<string | null>(value?.slot || null)
   const [min, setMin] = useState<number>(value?.min || 0)
@@ -70,7 +72,9 @@ const DsnInputNumber: QAppDesignComponent<'InputNumber'> = ({
     <DsnComponentLayout>
       <InputLabel />
       <InputNodeSelect
-        label={`${QAppCfgComponentNameMap['InputNumber']}字段`}
+        label={t('qapp.design.editor.component_field', {
+          component: getQAppComponentName(t, 'InputNumber')
+        })}
         value={slot}
         onChange={setSlot}
         workflow={workflow}
@@ -78,9 +82,9 @@ const DsnInputNumber: QAppDesignComponent<'InputNumber'> = ({
         mode="field"
         allowFieldCondition={allowFieldCondition}
       />
-      <InputNumber value={min} onChange={setMin} label="最小值" />
-      <InputNumber value={max} onChange={setMax} label="最大值" />
-      <InputNumber value={step} onChange={setStep} label="步长" />
+      <InputNumber value={min} onChange={setMin} label={t('qapp.design.editor.min')} />
+      <InputNumber value={max} onChange={setMax} label={t('qapp.design.editor.max')} />
+      <InputNumber value={step} onChange={setStep} label={t('qapp.design.editor.step')} />
     </DsnComponentLayout>
   )
 }

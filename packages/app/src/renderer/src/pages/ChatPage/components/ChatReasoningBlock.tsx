@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { Box } from '@mui/material'
-import { KeyboardArrowDown, KeyboardArrowRight } from '@mui/icons-material'
+import KeyboardArrowDown from '@mui/icons-material/KeyboardArrowDown'
+import KeyboardArrowRight from '@mui/icons-material/KeyboardArrowRight'
 import { useTranslation } from 'react-i18next'
 import type { AgentColumnTokens } from '@renderer/components/agentColumnTokens'
 import { formatToolDurationMs } from '../chatToolCallDisplay'

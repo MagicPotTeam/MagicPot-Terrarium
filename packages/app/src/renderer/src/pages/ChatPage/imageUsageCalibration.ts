@@ -92,32 +92,84 @@ export const estimateChatMessageImageTokenCount = (message: ChatMessage): number
     const bytes = attachment.sizeBytes || attachment.media?.sizeBytes
     return total + (bytes ? Math.max(85, Math.ceil(bytes / 1024) * 8) : 1024)
   }, 0)
-export const estimateChatMessagesTokenBreakdown = (
-  messages: readonly ChatMessage[],
+const computeChatMessageRawTextTokenCount = (message: ChatMessage): number =>
+  10 +
+  estimateTextTokenCount(message.content) +
+  estimateTextTokenCount(message.hiddenContext) +
+  (message.attachments || [])
+    .filter((a) => a.type !== 'image')
+    .reduce(
+      (n, a) =>
+        n +
+        estimateTextTokenCount(
+          [a.type, a.fileName, a.mimeType, a.ocrResult?.text].filter(Boolean).join(' ')
+        ),
+      0
+    )
+
+/**
+ * The raw text term of a message, cached per message object because the context meter
+ * re-estimates the whole history on every streamed token. An entry is reused only when every
+ * value the term is computed from is still identical (`===`), so a message or attachment that
+ * was changed in place is estimated again. Only the text term is cached; the image term is
+ * cheap arithmetic and is always computed fresh.
+ */
+type RawTextTokenCacheEntry = { inputs: unknown[]; text: number }
+const rawTextTokenCache = new WeakMap<object, RawTextTokenCacheEntry>()
+const ATTACHMENT_TEXT_INPUT_COUNT = 4
+
+const collectRawTextTokenInputs = (message: ChatMessage): unknown[] => {
+  const inputs: unknown[] = [message.content, message.hiddenContext]
+  for (const a of message.attachments || []) {
+    inputs.push(a.type, a.fileName, a.mimeType, a.ocrResult?.text)
+  }
+  return inputs
+}
+
+const rawTextTokenInputsMatch = (message: ChatMessage, inputs: readonly unknown[]): boolean => {
+  const attachments = message.attachments || []
+  if (
+    !Array.isArray(attachments) ||
+    inputs.length !== 2 + attachments.length * ATTACHMENT_TEXT_INPUT_COUNT ||
+    inputs[0] !== message.content ||
+    inputs[1] !== message.hiddenContext
+  ) {
+    return false
+  }
+  for (let index = 0; index < attachments.length; index += 1) {
+    const a = attachments[index]
+    const offset = 2 + index * ATTACHMENT_TEXT_INPUT_COUNT
+    if (
+      inputs[offset] !== a.type ||
+      inputs[offset + 1] !== a.fileName ||
+      inputs[offset + 2] !== a.mimeType ||
+      inputs[offset + 3] !== a.ocrResult?.text
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+/** 10 + content + hidden context + non-image attachment descriptors, before calibration. */
+export const estimateChatMessageRawTextTokenCount = (message: ChatMessage): number => {
+  if (typeof message !== 'object' || message === null) {
+    return computeChatMessageRawTextTokenCount(message)
+  }
+  const cached = rawTextTokenCache.get(message)
+  if (cached && rawTextTokenInputsMatch(message, cached.inputs)) {
+    return cached.text
+  }
+  const text = computeChatMessageRawTextTokenCount(message)
+  rawTextTokenCache.set(message, { inputs: collectRawTextTokenInputs(message), text })
+  return text
+}
+
+const breakdownFromRawTokens = (
+  rawText: number,
+  rawImage: number,
   calibration?: ChatContextTokenCalibration
 ) => {
-  const rawImage = messages.reduce(
-    (sum, message) => sum + estimateChatMessageImageTokenCount(message),
-    0
-  )
-  const rawText = messages.reduce(
-    (sum, message) =>
-      sum +
-      10 +
-      estimateTextTokenCount(message.content) +
-      estimateTextTokenCount(message.hiddenContext) +
-      (message.attachments || [])
-        .filter((a) => a.type !== 'image')
-        .reduce(
-          (n, a) =>
-            n +
-            estimateTextTokenCount(
-              [a.type, a.fileName, a.mimeType, a.ocrResult?.text].filter(Boolean).join(' ')
-            ),
-          0
-        ),
-    0
-  )
   const textTokens = Math.ceil(rawText * multiplier(calibration?.textRatios))
   const imageTokens = Math.ceil(rawImage * multiplier(calibration?.imageRatios))
   return {
@@ -129,3 +181,30 @@ export const estimateChatMessagesTokenBreakdown = (
     )
   }
 }
+
+/**
+ * Same result as estimateChatMessagesTokenBreakdown(imageMessages), for callers whose
+ * imageMessages are copies of textMessages that differ only in their image attachments (the
+ * image history policy). The text term is read from the originals, so their cache entries are
+ * reused instead of re-estimating every copied message.
+ */
+export const estimateChatMessagesTokenBreakdownFromParts = (
+  textMessages: readonly ChatMessage[],
+  imageMessages: readonly ChatMessage[],
+  calibration?: ChatContextTokenCalibration
+) => {
+  const rawImage = imageMessages.reduce(
+    (sum, message) => sum + estimateChatMessageImageTokenCount(message),
+    0
+  )
+  const rawText = textMessages.reduce(
+    (sum, message) => sum + estimateChatMessageRawTextTokenCount(message),
+    0
+  )
+  return breakdownFromRawTokens(rawText, rawImage, calibration)
+}
+
+export const estimateChatMessagesTokenBreakdown = (
+  messages: readonly ChatMessage[],
+  calibration?: ChatContextTokenCalibration
+) => estimateChatMessagesTokenBreakdownFromParts(messages, messages, calibration)

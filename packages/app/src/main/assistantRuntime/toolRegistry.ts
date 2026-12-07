@@ -1,5 +1,5 @@
 import { Config } from '@shared/config/config'
-import Ajv from 'ajv'
+import { getLooseAjv, lazyValidator } from '../utils/lazyAjvValidator'
 import { TEXT_LINE_WINDOW_LIMITS } from '@shared/utils/textLineWindow'
 import { AGENT_LOCAL_FILE_LIMITS } from '@shared/api/svcAgentLocalFiles'
 import type { PolicyJsonRecord } from '../../shared/magicAgentPlatform2'
@@ -1950,13 +1950,12 @@ const baseDefinitions: AssistantToolDefinition[] = [
   }
 ]
 
-const fileMutationAjv = new Ajv({ strict: false, ownProperties: true })
 const fileMutationValidators = new Map(
   baseDefinitions
     .filter((tool) =>
       ['files.write', 'files.edit', 'files.patch', 'files.multi-edit'].includes(tool.name)
     )
-    .map((tool) => [tool.name, fileMutationAjv.compile(tool.inputSchema)])
+    .map((tool) => [tool.name, lazyValidator(() => getLooseAjv().compile(tool.inputSchema))])
 )
 
 const inspectRunRecord = async (
@@ -3531,7 +3530,7 @@ export class AssistantToolRegistry {
         const validate = fileMutationValidators.get(normalizedName)!
         if (!validate(args))
           throw new Error(
-            `Invalid input for tool "${normalizedName}": ${fileMutationAjv.errorsText(validate.errors)}`
+            `Invalid input for tool "${normalizedName}": ${getLooseAjv().errorsText(validate.errors)}`
           )
         // Detach exact edits/batches/patches before awaiting approval. The prompt must
         // show all affected paths and edits, not merely a synthetic path=".".

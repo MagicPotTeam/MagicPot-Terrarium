@@ -19,12 +19,6 @@ vi.mock('electron', () => ({ app: { isPackaged: false }, net: {} }))
 vi.mock('../config/config', () => ({ getConfig: configMock, onConfigCommitted: vi.fn() }))
 vi.mock('../assistantRuntime/runtime', () => ({ getAssistantRuntime: vi.fn() }))
 vi.mock('../mcp/runtime', () => ({ syncMcpClientManager: vi.fn() }))
-vi.mock('../llmProxy/hunyuan3dCos', () => ({
-  clearHy3dCosPrefix: vi.fn(),
-  signHy3dCosModel: vi.fn(),
-  uploadBufferedHy3dModel: vi.fn(),
-  uploadLocalHy3dModel: vi.fn()
-}))
 
 import { LLMProxySvcImpl } from './svcLLMProxyImpl'
 import { MAX_REMOTE_FETCH_RESPONSE_BYTES } from './remoteFetchPolicy'

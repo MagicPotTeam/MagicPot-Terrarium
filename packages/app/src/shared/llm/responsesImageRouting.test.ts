@@ -87,10 +87,6 @@ describe('one routing decision for OpenAI dispatch and image count preflight', (
     }
   )
 
-  it('does not infer the standard client policy for a local runtime route', () => {
-    expect(usesOpenAIResponsesImagePolicy({ ...profile, call_type: 'local' })).toBe(false)
-  })
-
   it('mirrors Zen GPT-specific Responses routing without changing other Zen providers', () => {
     const zen = { ...profile, base_url: 'https://opencode.ai/zen/v1' }
     expect(usesOpenAIResponsesImagePolicy({ ...zen, model_name: 'gpt-5.1' })).toBe(true)

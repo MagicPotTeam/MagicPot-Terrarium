@@ -1,6 +1,12 @@
-import { Add, Delete, Science } from '@mui/icons-material'
-import { Button, FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material'
+import Add from '@mui/icons-material/Add'
+import { Box, Button, FormControlLabel, Switch, TextField, Typography } from '@mui/material'
 import { useMessage } from '@renderer/hooks/useMessage'
+import { ConfirmDeleteButton } from '@renderer/pages/SettingsPage/components/SettingListItem'
+import {
+  dividedSx,
+  SETTING_DIVIDED_CLASS,
+  useSettingsPalette
+} from '@renderer/pages/SettingsPage/components/settingsStyle'
 import { api } from '@renderer/utils/windowUtils'
 import type { ComfyBatchProfile, ComfyBatchProbeResult } from '@shared/api/svcComfyBatch'
 import { useCallback, useRef } from 'react'
@@ -44,7 +50,7 @@ export function ComfyBatchProfileTestButton({
   const { t } = useTranslation()
 
   return (
-    <Button startIcon={<Science />} onClick={() => void onTest()} disabled={isProbingAll}>
+    <Button size="small" onClick={() => void onTest()} disabled={isProbingAll}>
       {t('qapp.batch.test', profileText.test)}
     </Button>
   )
@@ -60,6 +66,7 @@ export default function ComfyBatchProfileEditor({
 }: ComfyBatchProfileEditorProps) {
   const { t } = useTranslation()
   const { notifyError } = useMessage()
+  const palette = useSettingsPalette()
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const saveRevisionRef = useRef(0)
   const internalProbeState = useComfyBatchProfileProbe(profiles)
@@ -99,99 +106,116 @@ export default function ComfyBatchProfileEditor({
     [autoSaveProfiles, profiles]
   )
 
+  // A fragment, so the instance rows sit beside the other rows of a settings section.
   return (
-    <Stack spacing={1.5}>
+    <>
       {showTestButton !== false ? (
-        <Stack direction="row" justifyContent="flex-end">
+        <Box sx={{ display: 'flex', justifyContent: 'flex-end', py: 0.5 }}>
           <ComfyBatchProfileTestButton isProbingAll={displayedIsProbingAll} onTest={probeAll} />
-        </Stack>
+        </Box>
       ) : null}
       {profiles.map((profile) => {
         const probe = displayedProbeResults[profile.id]
         return (
-          <Stack key={profile.id} spacing={0.5}>
-            <Stack
-              direction={{ xs: 'column', md: 'row' }}
-              spacing={1}
-              alignItems={{ md: 'center' }}
-            >
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={profile.enabled}
-                    onChange={(_, enabled) => updateProfile(profile.id, { enabled })}
-                  />
-                }
-                label={
-                  <Typography
-                    variant="body2"
-                    color={
-                      probe?.ok
-                        ? 'success.main'
-                        : probe?.ok === false
-                          ? 'error.main'
-                          : 'text.secondary'
-                    }
-                  >
-                    {getComfyProfileStatusLabel(probe)}
-                  </Typography>
-                }
-              />
-              <Stack spacing={0.25} sx={{ flex: 1, minWidth: 240 }}>
-                <TextField
+          <Box
+            key={profile.id}
+            className={SETTING_DIVIDED_CLASS}
+            sx={{
+              ...dividedSx(palette.line),
+              py: 1,
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 1.5,
+              '@container (max-width: 600px)': { flexWrap: 'wrap' }
+            }}
+          >
+            <FormControlLabel
+              sx={{ m: 0, minWidth: 92, height: 40, flexShrink: 0 }}
+              control={
+                <Switch
                   size="small"
-                  label={t('qapp.batch.url', profileText.url)}
-                  value={profile.baseUrl}
-                  onChange={(event) => updateProfile(profile.id, { baseUrl: event.target.value })}
-                  sx={{ width: '100%' }}
+                  checked={profile.enabled}
+                  onChange={(_, enabled) => updateProfile(profile.id, { enabled })}
                 />
-                {probe && !probe.ok && probe.error ? (
-                  <Typography
-                    role="alert"
-                    variant="caption"
-                    color="error.main"
-                    sx={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}
-                  >
-                    {probe.error}
-                  </Typography>
-                ) : null}
-              </Stack>
+              }
+              label={
+                <Typography
+                  component="span"
+                  sx={{
+                    ml: 0.5,
+                    fontSize: 12.5,
+                    fontVariantNumeric: 'tabular-nums',
+                    color: probe?.ok
+                      ? 'success.main'
+                      : probe?.ok === false
+                        ? 'error.main'
+                        : 'text.secondary'
+                  }}
+                >
+                  {getComfyProfileStatusLabel(probe)}
+                </Typography>
+              }
+            />
+            <Box sx={{ flex: '1 1 240px', minWidth: 0 }}>
               <TextField
                 size="small"
-                type="number"
-                label={t('qapp.batch.concurrency', profileText.concurrency)}
-                value={profile.maxConcurrency}
-                slotProps={{ htmlInput: { min: 1, max: 32 } }}
-                onChange={(event) =>
-                  updateProfile(profile.id, {
-                    maxConcurrency: Math.max(1, Number(event.target.value) || 1)
-                  })
-                }
-                sx={{ width: 90 }}
+                fullWidth
+                label={t('qapp.batch.url', profileText.url)}
+                value={profile.baseUrl}
+                onChange={(event) => updateProfile(profile.id, { baseUrl: event.target.value })}
               />
-              <Button
-                color="error"
-                aria-label={t('qapp.batch.delete_instance', profileText.delete)}
-                onClick={() => {
+              {probe && !probe.ok && probe.error ? (
+                <Typography
+                  role="alert"
+                  component="div"
+                  sx={{
+                    mt: 0.5,
+                    fontSize: 12,
+                    color: 'error.main',
+                    overflowWrap: 'anywhere',
+                    whiteSpace: 'pre-wrap'
+                  }}
+                >
+                  {probe.error}
+                </Typography>
+              ) : null}
+            </Box>
+            <TextField
+              size="small"
+              type="number"
+              label={t('qapp.batch.concurrency', profileText.concurrency)}
+              value={profile.maxConcurrency}
+              slotProps={{ htmlInput: { min: 1, max: 32 } }}
+              onChange={(event) =>
+                updateProfile(profile.id, {
+                  maxConcurrency: Math.max(1, Number(event.target.value) || 1)
+                })
+              }
+              sx={{ width: 96, flexShrink: 0 }}
+            />
+            <Box sx={{ height: 40, display: 'flex', alignItems: 'center' }}>
+              <ConfirmDeleteButton
+                label={t('qapp.batch.delete_instance', profileText.delete)}
+                onConfirm={() => {
                   autoSaveProfiles(profiles.filter((candidate) => candidate.id !== profile.id))
                 }}
-              >
-                <Delete />
-              </Button>
-            </Stack>
-          </Stack>
+              />
+            </Box>
+          </Box>
         )
       })}
-      <Stack direction="row" spacing={1}>
+      <Box className={SETTING_DIVIDED_CLASS} sx={{ ...dividedSx(palette.line), py: 0.75 }}>
         <Button
-          startIcon={<Add />}
+          size="small"
+          startIcon={<Add sx={{ fontSize: 18 }} />}
+          sx={{ fontWeight: 600, px: 1 }}
           onClick={() => {
             autoSaveProfiles([...profiles, newProfile()])
           }}
         >
           {t('qapp.batch.add_instance', profileText.add)}
         </Button>
-      </Stack>
-    </Stack>
+      </Box>
+    </>
   )
 }

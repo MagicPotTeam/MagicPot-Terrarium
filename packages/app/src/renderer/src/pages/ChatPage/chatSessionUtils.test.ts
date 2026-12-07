@@ -61,12 +61,9 @@ describe('createChatSession', () => {
   })
 
   it('normalizes legacy composite profile ids to their base id', () => {
-    const session = createChatSession(
-      'New conversation',
-      'hunyuan3d-pro::SubmitHunyuanTo3DProJob::3.1::LowPoly'
-    )
+    const session = createChatSession('New conversation', 'legacy-profile::SubmitJob::3.1::LowPoly')
 
-    expect(session.profileId).toBe('hunyuan3d-pro')
+    expect(session.profileId).toBe('legacy-profile')
   })
 })
 

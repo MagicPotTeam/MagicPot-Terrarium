@@ -1,4 +1,4 @@
-import Ajv from 'ajv'
+import { getLooseAjv, lazyValidator } from '../utils/lazyAjvValidator'
 import type { LLMChatReq } from '@shared/api/svcLLMProxy'
 import type { ServiceInvocationContext } from '@shared/api/apiUtils/serviceInvocation'
 import { getAgentSessionKey } from '@shared/agent'
@@ -56,8 +56,12 @@ const definitions = [
     inputSchema: schema({ job_id: jobId }, ['job_id'])
   }
 ]
-const ajv = new Ajv({ ownProperties: true, strict: false })
-const validators = new Map(definitions.map((tool) => [tool.name, ajv.compile(tool.inputSchema)]))
+const validators = new Map(
+  definitions.map((tool) => [
+    tool.name,
+    lazyValidator(() => getLooseAjv().compile(tool.inputSchema))
+  ])
+)
 
 export function createAgentThreadJobTools(options: {
   request: LLMChatReq

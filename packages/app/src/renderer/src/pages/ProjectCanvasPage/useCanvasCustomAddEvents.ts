@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import type { CanvasImageItem, CanvasModel3DItem, CanvasTextItem, CanvasVideoItem } from './types'
 import { CANVAS_NEW_RESULT_HINT_EVENT, type CanvasNewResultHintDetail } from './canvasNewResultHint'
+import type { CanvasHistoryStepInput } from './canvasHistorySteps'
 
 type AddImageToCanvasFn = (
   src: string,
@@ -14,6 +15,7 @@ type AddImageToCanvasFn = (
     sourceWidthHint?: number
     sourceHeightHint?: number
     select?: boolean
+    historyStep?: CanvasHistoryStepInput
   }
 ) => Promise<CanvasImageItem | null | undefined>
 
@@ -40,9 +42,6 @@ type AddModel3DUrlToCanvasFn = (
     width?: number
     height?: number
     select?: boolean
-    hy3dQuickAppKey?: CanvasModel3DItem['hy3dQuickAppKey']
-    hy3dParams?: CanvasModel3DItem['hy3dParams']
-    hy3dMediaState?: CanvasModel3DItem['hy3dMediaState']
   }
 ) => CanvasModel3DItem | null
 
@@ -137,6 +136,13 @@ export function useCanvasCustomAddEvents({
         const sourceHeightHint = getPositiveCanvasDimensionHint(
           detail.sourceHeightHint ?? detail.sourceHeight
         )
+        // A quick app run or a generation session (agent chat, canvas target run) made this image.
+        const historyStep: CanvasHistoryStepInput | undefined =
+          detail.newResultHint === 'quickapp'
+            ? { kind: 'quick-app' }
+            : detail.generationSessionId || detail.promptId
+              ? { kind: 'ai' }
+              : undefined
         const addedItem = await addImageToCanvas(detail.src, {
           fileName: detail.fileName || detail.fileItem?.filename,
           ...(detail.teamImageLabel ? { teamImageLabel: detail.teamImageLabel } : {}),
@@ -146,7 +152,8 @@ export function useCanvasCustomAddEvents({
           sourceFile: detail.sourceFile,
           sourceWidthHint,
           sourceHeightHint,
-          select: detail.select
+          select: detail.select,
+          ...(historyStep ? { historyStep } : {})
         })
         if (!addedItem) return
         detail.onAdded?.(addedItem)
@@ -189,9 +196,6 @@ export function useCanvasCustomAddEvents({
           projectId?: string
           generationSessionId?: string
           select?: boolean
-          hy3dQuickAppKey?: CanvasModel3DItem['hy3dQuickAppKey']
-          hy3dParams?: CanvasModel3DItem['hy3dParams']
-          hy3dMediaState?: CanvasModel3DItem['hy3dMediaState']
           onAdded?: (item: CanvasModel3DItem) => void
         }>
       ).detail
@@ -211,10 +215,7 @@ export function useCanvasCustomAddEvents({
         offsetY: detail.offsetY,
         width: detail.width,
         height: detail.height,
-        select: detail.select,
-        hy3dQuickAppKey: detail.hy3dQuickAppKey,
-        hy3dParams: detail.hy3dParams,
-        hy3dMediaState: detail.hy3dMediaState
+        select: detail.select
       })
       if (!addedItem) return
       detail.onAdded?.(addedItem)

@@ -2299,7 +2299,6 @@ describe('file edit via existing thread, actual runtime/kernel/registry/host and
         expect(input.retryCapacity).toBe(false)
         expect(input.sessionUrl).toBeUndefined()
         expect(input.imageRequest).toBeUndefined()
-        expect(input.videoGenerationOptions).toBeUndefined()
         expect(input.imageGenerationOptions).toEqual({ enabled: false })
         expect(input.onDelta).toBeUndefined()
         expect(
@@ -2575,7 +2574,6 @@ describe('file edit via existing thread, actual runtime/kernel/registry/host and
         expect(input.structuredOutput).toBeUndefined()
         expect(input.imageGenerationOptions).toEqual({ enabled: false })
         expect(input.imageRequest).toBeUndefined()
-        expect(input.videoGenerationOptions).toBeUndefined()
         expect(JSON.parse(input.toolTurns!.at(-1)!.results[0].output)).toMatchObject({
           error: { code: 'MAGIC_AGENT_FILES_EDIT_FAILED' },
           report: { writeStatus: 'not-written', fileChanged: false }

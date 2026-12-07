@@ -148,9 +148,7 @@ describe('composerCommandCatalog', () => {
       'repair-images',
       'env',
       'system_prompt',
-      'plugin',
       'module',
-      'video_gen',
       'tool'
     ])
     // The remote service only keeps the commands that never need the local model or files.
@@ -159,9 +157,7 @@ describe('composerCommandCatalog', () => {
       'compact',
       'env',
       'system_prompt',
-      'plugin',
       'module',
-      'video_gen',
       'tool'
     ])
     expect(names(everything)[0]).toBe('goal')

@@ -2,12 +2,16 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import BottomPanel from './BottomPanel'
 import { LOG_FLUSH_INTERVAL_MS } from '@renderer/utils/logBuffer'
+import comfyProcessSlice, { addOutputBatch } from '@renderer/store/slices/comfyProcess'
+import * as logText from '@renderer/utils/logText'
 
 let activeTab = 'terminal'
 let visible = true
 const watchAppLogs = vi.fn()
 const clearOutput = vi.fn()
 let output: string[] = []
+let outputStart: number | undefined
+let comfyRunning = false
 
 vi.mock('../store', () => ({
   useAppDispatch: () => vi.fn(),
@@ -24,7 +28,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock('@renderer/utils/windowUtils', () => ({ api: () => ({ svcLog: { watchAppLogs } }) }))
 vi.mock('@renderer/store/hooks/comfyProcess', () => ({
   useComfyProcess: () => ({
-    state: { output, pid: 0, isRunning: false, isManaged: false },
+    state: { output, outputStart, pid: 0, isRunning: comfyRunning, isManaged: false },
     setPid: vi.fn(),
     setIsRunning: vi.fn(),
     setIsManaged: vi.fn(),
@@ -41,6 +45,8 @@ describe('BottomPanel bounded log surfaces', () => {
     watchAppLogs.mockReset().mockReturnValue(new Promise(() => undefined))
     clearOutput.mockClear()
     output = []
+    outputStart = undefined
+    comfyRunning = false
   })
   afterEach(() => {
     cleanup()
@@ -62,7 +68,7 @@ describe('BottomPanel bounded log surfaces', () => {
     response.onData({ message: 'pending', level: 'info', timestamp: '2025-01-01' })
     fireEvent.click(screen.getByRole('button', { name: 'terminal.clear' }))
     act(() => vi.advanceTimersByTime(LOG_FLUSH_INTERVAL_MS))
-    expect(screen.getByRole('log').textContent).toBe('No logs yet.')
+    expect(screen.getByRole('log').textContent).toBe('terminal.empty_log')
     view.unmount()
     expect(response.abortReceiver.isAborted()).toBe(true)
     expect(vi.getTimerCount()).toBe(0)
@@ -121,13 +127,53 @@ describe('BottomPanel bounded log surfaces', () => {
     output.push(`ERROR> ${'Ab+/'.repeat(250_000)}; final failure`)
     const view = render(<BottomPanel />)
     expect(view.container.querySelectorAll('[data-log-row]').length).toBeLessThan(30)
-    const viewport = screen.getByRole('log', { name: 'ComfyUI logs' })
+    const viewport = screen.getByRole('log', { name: 'bottom_panel.comfyui_log' })
     expect(viewport.textContent).toContain('final failure')
     expect(viewport.textContent).not.toContain('Ab+/'.repeat(64))
     expect(viewport.textContent).not.toContain('line-0')
     expect(watchAppLogs).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'terminal.clear' }))
     expect(clearOutput).toHaveBeenCalledOnce()
+  })
+
+  it('shows reducer output as it is, without normalising every row again', () => {
+    activeTab = 'comfyui'
+    const state = comfyProcessSlice.reducer(
+      undefined,
+      addOutputBatch([
+        'got prompt',
+        `preview data:image/png;base64,${'Ab+/'.repeat(200)}`,
+        'Prompt executed in 1.20 seconds'
+      ])
+    )
+    output = state.output
+    outputStart = state.outputStart
+    const normalizeLogBatch = vi.spyOn(logText, 'normalizeLogBatch')
+    try {
+      const view = render(<BottomPanel />)
+      const rows = Array.from(view.container.querySelectorAll('[data-log-row]')).map(
+        (row) => row.textContent
+      )
+      expect(rows).toEqual(state.output)
+      expect(rows[1]).toBe('preview [base64 redacted]')
+      expect(normalizeLogBatch).not.toHaveBeenCalled()
+    } finally {
+      normalizeLogBatch.mockRestore()
+    }
+  })
+
+  it('points to the Start button in the empty ComfyUI console only while ComfyUI is stopped', () => {
+    activeTab = 'comfyui'
+    const view = render(<BottomPanel />)
+    const viewport = () => screen.getByRole('log', { name: 'bottom_panel.comfyui_log' })
+    expect(viewport().textContent).toBe('bottom_panel.comfyui_offline_empty')
+    expect(screen.getByRole('button', { name: 'terminal.btn_start' })).toBeEnabled()
+
+    comfyRunning = true
+    view.rerender(<BottomPanel />)
+    expect(viewport().textContent).toBe('terminal.empty_log')
+    expect(screen.getByRole('button', { name: 'terminal.btn_start' })).toBeDisabled()
+    view.unmount()
   })
 
   it.each(['terminal', 'comfyui'])('does not mount the hidden %s log surface', (tab) => {
@@ -159,7 +205,7 @@ describe('BottomPanel bounded log surfaces', () => {
     activeTab = 'comfyui'
     view.rerender(<BottomPanel />)
     expect(second.abortReceiver.isAborted()).toBe(true)
-    expect(screen.getByRole('log', { name: 'ComfyUI logs' })).toBeTruthy()
+    expect(screen.getByRole('log', { name: 'bottom_panel.comfyui_log' })).toBeTruthy()
     // JSDOM has no ResizeObserver: only the mounted viewport's resize fallback remains.
     expect(vi.getTimerCount()).toBe(1)
     view.unmount()

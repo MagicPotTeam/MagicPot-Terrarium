@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { InputProps } from './InputProps'
 import { Button } from '@mui/material'
-import { PhotoLibraryOutlined } from '@mui/icons-material'
+import PhotoLibraryOutlined from '@mui/icons-material/PhotoLibraryOutlined'
 import { api } from '@renderer/utils/windowUtils'
 import BaseInputComfyImage from './BaseInputComfyImage'
 import { valueToFileItem } from '@shared/comfy/funcs'

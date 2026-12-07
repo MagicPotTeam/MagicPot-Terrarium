@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { QAppDesignComponent, QAppDesignProps } from './types'
 import DsnComponentLayout from './components/DsnComponentLayout'
 import { useInputLabel } from './components/InputLabel'
 import InputNodeSelect from './components/InputNodeSelect'
 import { conditionFieldTypeIs } from './conditions'
-import { QAppCfgComponentNameMap } from '@shared/qApp/consts'
+import { getQAppComponentName } from './componentNames'
 import { QAppCfgInputCamera3D } from '@shared/qApp/cfgTypes'
 
 const allowFieldCondition = conditionFieldTypeIs('INT', 'FLOAT')
@@ -17,6 +18,8 @@ const DsnInputCamera3D: QAppDesignComponent<'InputCamera3D'> = ({
   setValue,
   onDelete
 }: QAppDesignProps<'InputCamera3D'>) => {
+  const { t } = useTranslation()
+  const componentName = getQAppComponentName(t, 'InputCamera3D')
   const { label, InputLabel } = useInputLabel(value?.label, id, 'InputCamera3D', onDelete)
   const [horizontalSlot, setHorizontalSlot] = useState<string | null>(value?.horizontalSlot || null)
   const [verticalSlot, setVerticalSlot] = useState<string | null>(value?.verticalSlot || null)
@@ -39,7 +42,7 @@ const DsnInputCamera3D: QAppDesignComponent<'InputCamera3D'> = ({
     <DsnComponentLayout>
       <InputLabel />
       <InputNodeSelect
-        label={`${QAppCfgComponentNameMap['InputCamera3D']} 水平角度`}
+        label={t('qapp.design.editor.camera_horizontal', { component: componentName })}
         value={horizontalSlot}
         onChange={setHorizontalSlot}
         workflow={workflow}
@@ -48,7 +51,7 @@ const DsnInputCamera3D: QAppDesignComponent<'InputCamera3D'> = ({
         allowFieldCondition={allowFieldCondition}
       />
       <InputNodeSelect
-        label={`${QAppCfgComponentNameMap['InputCamera3D']} 垂直角度`}
+        label={t('qapp.design.editor.camera_vertical', { component: componentName })}
         value={verticalSlot}
         onChange={setVerticalSlot}
         workflow={workflow}
@@ -57,7 +60,7 @@ const DsnInputCamera3D: QAppDesignComponent<'InputCamera3D'> = ({
         allowFieldCondition={allowFieldCondition}
       />
       <InputNodeSelect
-        label={`${QAppCfgComponentNameMap['InputCamera3D']} 缩放`}
+        label={t('qapp.design.editor.camera_zoom', { component: componentName })}
         value={zoomSlot}
         onChange={setZoomSlot}
         workflow={workflow}

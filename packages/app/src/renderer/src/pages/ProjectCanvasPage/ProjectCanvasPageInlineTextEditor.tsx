@@ -1,5 +1,6 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
+import { isImeComposing } from '@renderer/utils/imeKeyEvent'
 
 import type { AttachedCaptionAnnotation } from './canvasAttachedCaptionUtils'
 import {
@@ -245,6 +246,7 @@ export default function ProjectCanvasPageInlineTextEditor({
       onBlur={handleBlur}
       onKeyDown={(event) => {
         event.stopPropagation()
+        if (isImeComposing(event)) return
         if (event.key === 'Escape') {
           event.preventDefault()
           editSession.handled = true

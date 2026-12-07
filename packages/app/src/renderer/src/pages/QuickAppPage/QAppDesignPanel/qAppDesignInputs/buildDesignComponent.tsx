@@ -3,10 +3,11 @@ import { QAppCfgAllComponentTypeMap } from '@shared/qApp/cfgTypes'
 import { HaveSlotCfgAutoType, HaveSlotCfgInputType } from '../../baseBuilderTypes'
 import { QAppDesignComponent, QAppDesignProps } from './types'
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import useInputLabel from './components/InputLabel'
 import DsnComponentLayout from './components/DsnComponentLayout'
 import InputNodeSelect from './components/InputNodeSelect'
-import { QAppCfgComponentNameMap } from '@shared/qApp/consts'
+import { getQAppComponentName } from './componentNames'
 
 type BuildDesignComponentArgs<InputType extends HaveSlotCfgInputType | HaveSlotCfgAutoType> = {
   inputType: InputType
@@ -24,6 +25,7 @@ const buildDesignComponent = <InputType extends HaveSlotCfgInputType | HaveSlotC
     workflow,
     objectInfos
   }: QAppDesignProps<InputType>) => {
+    const { t } = useTranslation()
     // 输入组件的 label
     const { label, InputLabel } = useInputLabel(value?.label, id, args.inputType, onDelete)
     // 输入组件的 slot
@@ -44,7 +46,9 @@ const buildDesignComponent = <InputType extends HaveSlotCfgInputType | HaveSlotC
       <DsnComponentLayout>
         <InputLabel />
         <InputNodeSelect
-          label={`${QAppCfgComponentNameMap[args.inputType]}字段`}
+          label={t('qapp.design.editor.component_field', {
+            component: getQAppComponentName(t, args.inputType)
+          })}
           value={slot}
           onChange={setSlot}
           workflow={workflow}

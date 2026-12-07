@@ -4,7 +4,7 @@ import {
   isConfiguredApiProfile,
   isVisionCapableApiProfile
 } from '@shared/config/apiProfileSelectors'
-import { resolveProfileModelUse, assertProfileNotRetired } from '@shared/llm'
+import { assertProfileNotRetired } from '@shared/llm'
 
 export const getQAppApiProfiles = (config: Config): LLMAPIProfile[] =>
   getSharedQAppApiProfiles(config)
@@ -22,7 +22,8 @@ export const findQAppApiProfile = (
   }
 ): LLMAPIProfile | undefined => {
   const { needVisionModel = false, profileId } = options || {}
-  const selected = profileId && getQAppApiProfiles(config).find((profile) => profile.id === profileId)
+  const selected =
+    profileId && getQAppApiProfiles(config).find((profile) => profile.id === profileId)
   if (selected) assertProfileNotRetired(selected)
   const configuredProfiles = getConfiguredQAppApiProfiles(config)
 
@@ -42,9 +43,5 @@ export const findQAppApiProfile = (
     return configuredProfiles.find(matchesNeedVision)
   }
 
-  return (
-    configuredProfiles.find(
-      (profile) => !profile.is_vision_model && resolveProfileModelUse(profile) !== 'video'
-    ) || configuredProfiles.find((profile) => resolveProfileModelUse(profile) !== 'video')
-  )
+  return configuredProfiles.find((profile) => !profile.is_vision_model) || configuredProfiles[0]
 }

@@ -7,6 +7,7 @@ vi.mock('./codexOAuth', () => ({
   forceRefreshCodexCliAuthTokens: h.refresh
 }))
 import {
+  CODEX_IMAGE_MODEL,
   CodexImageClient,
   ImageGenerationNotStarted,
   type CodexImageAuth,
@@ -72,7 +73,7 @@ describe('standalone Codex JSON Images contract (not public multipart or hosted 
     h.fetch.mockImplementation(async (_url, init) => {
       const model = JSON.parse(String(init?.body)).model
       attempts.push(model)
-      return model === 'gpt-image-2'
+      return model === CODEX_IMAGE_MODEL
         ? Response.json(
             {
               error: {
@@ -88,7 +89,7 @@ describe('standalone Codex JSON Images contract (not public multipart or hosted 
     })
     const result = await gateway().generate('static fixture')
     expect(result.attachments).toHaveLength(1)
-    expect(attempts).toEqual(['gpt-image-2', 'gpt-image-1.5'])
+    expect(attempts).toEqual([CODEX_IMAGE_MODEL, 'gpt-image-2'])
 
     for (const [status, payload] of [
       [429, { error: { code: 'model_not_found', param: 'model' } }],
@@ -226,7 +227,7 @@ describe('standalone Codex JSON Images contract (not public multipart or hosted 
         gateway({ cooldown: undefined }).generate('different storeless request')
       ).rejects.toThrow('busy')
       expect(h.fetch).toHaveBeenCalledOnce()
-      expect(body().model).toBe(skipNewest ? 'gpt-image-1.5' : 'gpt-image-2')
+      expect(body().model).toBe(skipNewest ? 'gpt-image-2' : CODEX_IMAGE_MODEL)
       await gateway({
         auth: { mode: 'api-key', baseUrl: 'https://images.fixture/v1', apiKey: 'other-account' }
       }).generate('parallel')
@@ -312,7 +313,7 @@ describe('standalone Codex JSON Images contract (not public multipart or hosted 
     client.acceptManagedResult(result)
     expect(store.succeeded).toHaveBeenCalledExactlyOnceWith(
       expect.any(String),
-      'gpt-image-1.5',
+      'gpt-image-2',
       'fixture-revision'
     )
   })
@@ -335,8 +336,8 @@ describe('standalone Codex JSON Images contract (not public multipart or hosted 
     )
     await gateway().generate('compressed refusal')
     expect(h.fetch.mock.calls.map((_, i) => body(i).model)).toEqual([
-      'gpt-image-2',
-      'gpt-image-1.5'
+      CODEX_IMAGE_MODEL,
+      'gpt-image-2'
     ])
   })
 
@@ -363,9 +364,9 @@ describe('standalone Codex JSON Images contract (not public multipart or hosted 
       'https://images.fixture/v1/images/generations',
       'https://images.fixture/v1/images/generations'
     ])
-    expect(body(0).model).toBe('gpt-image-2')
-    expect(body(1)).toEqual({ ...body(0), model: 'gpt-image-1.5' })
-    expect(store.rejected).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'gpt-image-2')
+    expect(body(0).model).toBe(CODEX_IMAGE_MODEL)
+    expect(body(1)).toEqual({ ...body(0), model: 'gpt-image-2' })
+    expect(store.rejected).toHaveBeenCalledExactlyOnceWith(expect.any(String), CODEX_IMAGE_MODEL)
   })
 
   it.each<Record<string, string>>([
@@ -489,6 +490,62 @@ describe('standalone Codex JSON Images contract (not public multipart or hosted 
     expect(h.fetch).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    [undefined, 'auto', 'auto'],
+    ['auto', 'auto', 'auto'],
+    ['1024x1024', '1024x1024', 'auto'],
+    ['1536x1024', '1536x1024', 'auto'],
+    ['3840x2160', '3840x2160', 'high'],
+    [' 3840 X 2160 ', '3840x2160', 'high'],
+    ['3841x2161', '3840x2160', 'high'],
+    ['4096x4096', '2880x2880', 'high'],
+    ['512x512', '1024x1024', 'auto']
+  ])(
+    'passes requested size %j to the newest image model as %s with %s quality',
+    async (size, wire, quality) => {
+      await oauth().generate('sized', { size })
+      expect(body()).toMatchObject({ model: CODEX_IMAGE_MODEL, size: wire, quality })
+    }
+  )
+
+  it.each(['huge', '3840', '0x0', 'x100'])(
+    'rejects malformed size %j before authentication or dispatch',
+    async (size) => {
+      await expect(oauth().generate('sized', { size })).rejects.toThrow('WIDTHxHEIGHT')
+      expect(h.ensure).not.toHaveBeenCalled()
+      expect(h.fetch).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    ['3840x2160', '1536x1024'],
+    ['1024x3072', '1024x1536'],
+    ['2048x2048', '1024x1024'],
+    ['auto', 'auto']
+  ])(
+    'maps a flexible size %s to the nearest fixed size %s on an older fallback model',
+    async (size, fixed) => {
+      const attempts: Array<{ model: string; size: string }> = []
+      h.fetch.mockImplementation(async (_url, init) => {
+        const { model, size: sent } = JSON.parse(String(init?.body))
+        attempts.push({ model, size: sent })
+        return model.startsWith('gpt-image-2')
+          ? Response.json(
+              { error: { code: 'model_not_found', type: 'invalid_request_error', param: 'model' } },
+              { status: 404 }
+            )
+          : ok()
+      })
+      await gateway().generate('older model', { size })
+      const flexible = size === 'auto' ? 'auto' : size
+      expect(attempts).toEqual([
+        { model: CODEX_IMAGE_MODEL, size: flexible },
+        { model: 'gpt-image-2', size: flexible },
+        { model: 'gpt-image-1.5', size: fixed }
+      ])
+    }
+  )
+
   it('posts generation to the pinned OAuth backend with fixed model/auto options and normal attachments', async () => {
     const result = await oauth().generate('  a frog  ', { transparentBackground: true })
     expect(h.fetch).toHaveBeenCalledOnce()
@@ -507,7 +564,7 @@ describe('standalone Codex JSON Images contract (not public multipart or hosted 
     expect(body()).toEqual({
       prompt: 'a frog',
       background: 'transparent',
-      model: 'gpt-image-2',
+      model: CODEX_IMAGE_MODEL,
       quality: 'auto',
       size: 'auto'
     })
@@ -574,7 +631,7 @@ describe('standalone Codex JSON Images contract (not public multipart or hosted 
       images: [{ image_url: 'data:image/png;base64,QUJD' }],
       prompt: 'cut out',
       background: 'transparent',
-      model: 'gpt-image-2',
+      model: CODEX_IMAGE_MODEL,
       quality: 'auto',
       size: 'auto'
     })
@@ -656,7 +713,7 @@ describe('standalone Codex JSON Images contract (not public multipart or hosted 
     expect(body()).toEqual({
       prompt: 'loop',
       background: 'opaque',
-      model: 'gpt-image-2',
+      model: CODEX_IMAGE_MODEL,
       quality: 'auto',
       size: 'auto',
       output_format: 'gif',

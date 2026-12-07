@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { isEqual } from 'es-toolkit'
 import type { GetQueueResp } from '@shared/api/svcComfy'
 import type { ComfyBatchStatus } from '@shared/api/svcComfyBatch'
 import type { QueueAnimationStates } from '@renderer/components/sidePanelQueueUtils'
@@ -40,8 +41,18 @@ let requestInFlight: Promise<ComfyBatchStatus[]> | undefined
 const listeners = new Set<() => void>()
 const dismissedJobIds = new Set<string>()
 
-const hasActiveJobs = (jobs: ComfyBatchStatus[]): boolean =>
-  jobs.some((job) => job.state === 'queued' || job.state === 'running')
+const isActiveJob = (job: ComfyBatchStatus): boolean =>
+  job.state === 'queued' || job.state === 'running'
+
+const hasActiveJobs = (jobs: ComfyBatchStatus[]): boolean => jobs.some(isActiveJob)
+
+const countActiveJobs = (jobs: ComfyBatchStatus[]): number =>
+  jobs.reduce((count, job) => count + (isActiveJob(job) ? 1 : 0), 0)
+
+const isEmptyQueue = (queue: GetQueueResp): boolean =>
+  queue.queue_running.length === 0 &&
+  queue.queue_pending.length === 0 &&
+  (queue.queue_error?.length ?? 0) === 0
 
 const hasActiveQueue = (queue: GetQueueResp): boolean =>
   queue.queue_running.length > 0 || queue.queue_pending.length > 0
@@ -100,7 +111,7 @@ const schedulePoll = (): void => {
 
   pollTimer = window.setTimeout(() => {
     pollTimer = undefined
-    void refreshComfyBatchJobs()
+    void refreshJobs(true)
   }, getPollInterval())
 }
 
@@ -117,8 +128,15 @@ const emit = (): void => {
 }
 
 const setSnapshot = (patch: Partial<ComfyBatchJobStoreSnapshot>): void => {
-  snapshot = { ...snapshot, ...patch }
-  emit()
+  // A patch that changes nothing keeps the snapshot object and notifies nobody, so a steady
+  // background poll does not re-render every subscriber. Polling is still kept in step.
+  const changed = (Object.keys(patch) as (keyof ComfyBatchJobStoreSnapshot)[]).some(
+    (key) => !Object.is(snapshot[key], patch[key])
+  )
+  if (changed) {
+    snapshot = { ...snapshot, ...patch }
+    emit()
+  }
   syncPolling()
 }
 
@@ -129,15 +147,19 @@ const mergeJob = (job: ComfyBatchStatus): void => {
   setSnapshot({ jobs: filterDismissedComfyBatchJobs(jobs, dismissedJobIds), error: undefined })
 }
 
-export const refreshComfyBatchJobs = async (): Promise<ComfyBatchStatus[]> => {
+// `background` is the poll timer. It does not show the loading bar or clear the last error before
+// the request, so an unchanged poll leaves the snapshot as it is. Explicit refreshes keep both.
+const refreshJobs = async (background: boolean): Promise<ComfyBatchStatus[]> => {
   initialized = true
   if (requestInFlight) return requestInFlight
 
   const currentRequest = (async () => {
-    setSnapshot({
-      loading: snapshot.jobs.length === 0,
-      error: undefined
-    })
+    if (!background) {
+      setSnapshot({
+        loading: snapshot.jobs.length === 0,
+        error: undefined
+      })
+    }
 
     const [batchResult, queueResult] = await Promise.allSettled([
       Promise.resolve().then(() => api().svcComfyBatch.listJobs({})),
@@ -149,16 +171,18 @@ export const refreshComfyBatchJobs = async (): Promise<ComfyBatchStatus[]> => {
     const errors: string[] = []
 
     if (batchResult.status === 'fulfilled') {
-      jobs = filterDismissedComfyBatchJobs(
+      const nextJobs = filterDismissedComfyBatchJobs(
         Array.isArray(batchResult.value.jobs) ? batchResult.value.jobs : [],
         dismissedJobIds
       )
+      // Keep the previous array when the list is the same, so the snapshot does not change.
+      jobs = isEqual(nextJobs, snapshot.jobs) ? snapshot.jobs : nextJobs
     } else {
       errors.push(errorMessage(batchResult.reason))
     }
 
     if (queueResult.status === 'fulfilled') {
-      queue = {
+      const nextQueue: GetQueueResp = {
         queue_running: Array.isArray(queueResult.value.queue_running)
           ? queueResult.value.queue_running
           : [],
@@ -169,6 +193,8 @@ export const refreshComfyBatchJobs = async (): Promise<ComfyBatchStatus[]> => {
           ? queueResult.value.queue_error
           : []
       }
+      // Only the idle case is checked: queue items carry whole prompt graphs, too big to compare.
+      queue = isEmptyQueue(nextQueue) && isEmptyQueue(snapshot.queue) ? snapshot.queue : nextQueue
     } else {
       errors.push(errorMessage(queueResult.reason))
     }
@@ -181,9 +207,12 @@ export const refreshComfyBatchJobs = async (): Promise<ComfyBatchStatus[]> => {
         String(item[1] || '')
       )
     )
-    const progressByPromptId = Object.fromEntries(
-      Object.entries(snapshot.progressByPromptId).filter(([promptId]) => queueIds.has(promptId))
-    )
+    const progressEntries = Object.entries(snapshot.progressByPromptId)
+    const keptProgressEntries = progressEntries.filter(([promptId]) => queueIds.has(promptId))
+    const progressByPromptId =
+      keptProgressEntries.length === progressEntries.length
+        ? snapshot.progressByPromptId
+        : Object.fromEntries(keptProgressEntries)
     setSnapshot({
       jobs,
       queue,
@@ -201,6 +230,8 @@ export const refreshComfyBatchJobs = async (): Promise<ComfyBatchStatus[]> => {
   requestInFlight = currentRequest
   return currentRequest
 }
+
+export const refreshComfyBatchJobs = (): Promise<ComfyBatchStatus[]> => refreshJobs(false)
 
 export const ensureComfyBatchJobStore = (): void => {
   if (!initialized) {
@@ -224,6 +255,16 @@ export const getComfyBatchJobSnapshot = (): ComfyBatchJobStoreSnapshot => snapsh
 
 export const useComfyBatchJobs = (): ComfyBatchJobStoreSnapshot =>
   useSyncExternalStore(subscribeComfyBatchJobs, getComfyBatchJobSnapshot, getComfyBatchJobSnapshot)
+
+const getActiveComfyBatchJobCount = (): number => countActiveJobs(snapshot.jobs)
+
+/** Queued plus running batch jobs. A number, so a subscriber re-renders only when it changes. */
+export const useActiveComfyBatchJobCount = (): number =>
+  useSyncExternalStore(
+    subscribeComfyBatchJobs,
+    getActiveComfyBatchJobCount,
+    getActiveComfyBatchJobCount
+  )
 
 export const upsertComfyBatchJob = (job: ComfyBatchStatus): void => {
   mergeJob(job)

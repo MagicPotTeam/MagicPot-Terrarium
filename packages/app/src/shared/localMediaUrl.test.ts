@@ -26,6 +26,19 @@ describe('shared local-media URL conversion', () => {
     expect(localMediaUrlToFilePath(url)).toBe(parsed)
   })
 
+  it.each([
+    'C:/u/.Poster #2__id/assets/b-x.png',
+    'C:/u/Shot #3/a b/%41 100%.png',
+    '/home/u/C#/sale%41 #1.png',
+    '//server/share/Poster #2/%41.png'
+  ])('round-trips a hash, spaces and percent sequences in %s', (filePath) => {
+    const url = toLocalMediaUrl(filePath)
+    expect(url).not.toBeNull()
+    expect(url).not.toMatch(/[ #]/)
+    expect(new URL(url!).hash).toBe('')
+    expect(localMediaUrlToFilePath(url!)).toBe(filePath)
+  })
+
   it('parses the unencoded producer form, drive hosts and file URLs', () => {
     expect(localMediaUrlToFilePath('local-media:///C:/a b/r.md')).toBe('C:/a b/r.md')
     expect(localMediaUrlToFilePath('local-media://c/dir/r.md')).toBe('c:/dir/r.md')

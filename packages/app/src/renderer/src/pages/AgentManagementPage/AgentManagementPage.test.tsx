@@ -20,13 +20,26 @@ vi.mock('@renderer/hooks/useConfig', () => ({
   useConfig: () => ({ config, isReady: ready, updateConfig: effects.save })
 }))
 vi.mock('@renderer/store', () => ({ useAppDispatch: () => effects.dispatch }))
-vi.mock('react-router-dom', () => ({ useNavigate: () => effects.navigate, useLocation: () => locationFixture }))
-const locationFixture = Object.freeze({ pathname: '/agent-management', search: '', hash: '', key: 'overview-fixture', state: null })
+vi.mock('react-router-dom', () => ({
+  useNavigate: () => effects.navigate,
+  useLocation: () => locationFixture
+}))
+const locationFixture = Object.freeze({
+  pathname: '/agent-management',
+  search: '',
+  hash: '',
+  key: 'overview-fixture',
+  state: null
+})
 // Management copy comes from the locale files; other keys stay raw.
 vi.mock('react-i18next', async () => {
   const { scopedLocaleTranslator } = await import('@renderer/testUtils/localeTranslator')
   return {
-    useTranslation: () => ({ i18n: { language }, t: (key: string, options?: Record<string, unknown>) => scopedLocaleTranslator(language, ['agent_management.'], (raw) => raw)(key, options) })
+    useTranslation: () => ({
+      i18n: { language },
+      t: (key: string, options?: Record<string, unknown>) =>
+        scopedLocaleTranslator(language, ['agent_management.'], (raw) => raw)(key, options)
+    })
   }
 })
 vi.mock('@renderer/utils/windowUtils', () => ({ api: effects.api }))
@@ -41,13 +54,9 @@ function fixture(): Config {
       call_type: 'text',
       base_url: sentinel,
       api_key: sentinel,
-      api_secret: sentinel,
       auth_account_email: sentinel,
       auth_connected_at: sentinel,
-      local_model_path: sentinel,
       backup_api_keys: [sentinel],
-      tencent_secret_id: sentinel,
-      tencent_secret_key: sentinel,
       tagger_endpoint: sentinel
     }
   ]
@@ -76,29 +85,47 @@ afterEach(() => vi.unstubAllGlobals())
 describe('local-config management overview', () => {
   it('mounts the explicit session-summary action without reading session or project storage automatically', () => {
     const get = vi.spyOn(Storage.prototype, 'getItem')
-    const { container } = render(<React.StrictMode><AgentManagementPage /></React.StrictMode>)
-    expect(screen.getByRole('button', { name: 'Show bundled declarations' })).toHaveAttribute('aria-expanded', 'false')
+    const { container } = render(
+      <React.StrictMode>
+        <AgentManagementPage />
+      </React.StrictMode>
+    )
+    expect(screen.getByRole('button', { name: 'Show bundled declarations' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
     expect(screen.getByText('Not shown — use Show bundled declarations')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Read installed catalog' })).toBeEnabled()
     expect(screen.getByText('Not loaded — use Read installed catalog')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Read existing conversation summaries' })).toBeEnabled()
-    expect(screen.getByText('Not loaded — use Read existing conversation summaries')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Read existing conversation summaries' })
+    ).toBeEnabled()
+    expect(
+      screen.getByText('Not loaded — use Read existing conversation summaries')
+    ).toBeInTheDocument()
     expect(get).not.toHaveBeenCalled()
     expect(container.innerHTML).not.toContain(sentinel)
     expect(effects.api).not.toHaveBeenCalled()
     get.mockRestore()
   })
   it('reveals only bundled declarations on explicit page action without triggering live catalog or session services', () => {
-    const get = vi.spyOn(Storage.prototype, 'getItem'), set = vi.spyOn(Storage.prototype, 'setItem')
+    const get = vi.spyOn(Storage.prototype, 'getItem'),
+      set = vi.spyOn(Storage.prototype, 'setItem')
     render(<AgentManagementPage />)
     fireEvent.click(screen.getByRole('button', { name: 'Show bundled declarations' }))
     const preview = screen.getByRole('region', { name: 'Bundled creative-tool declarations' })
     expect(within(preview).getAllByRole('listitem')).toHaveLength(21)
     expect(within(preview).getByText('terminal.run')).toBeInTheDocument()
     expect(screen.getByText('Not loaded — use Read installed catalog')).toBeInTheDocument()
-    expect(screen.getByText('Not loaded — use Read existing conversation summaries')).toBeInTheDocument()
-    expect(effects.api).not.toHaveBeenCalled(); expect(effects.save).not.toHaveBeenCalled(); expect(get).not.toHaveBeenCalled(); expect(set).not.toHaveBeenCalled()
-    get.mockRestore(); set.mockRestore()
+    expect(
+      screen.getByText('Not loaded — use Read existing conversation summaries')
+    ).toBeInTheDocument()
+    expect(effects.api).not.toHaveBeenCalled()
+    expect(effects.save).not.toHaveBeenCalled()
+    expect(get).not.toHaveBeenCalled()
+    expect(set).not.toHaveBeenCalled()
+    get.mockRestore()
+    set.mockRestore()
   })
   it('projects only named profile/source fields, omits credentials/paths and leaves input unchanged', () => {
     const before = structuredClone(config)
@@ -174,11 +201,7 @@ describe('local-config management overview', () => {
     expect(screen.getByText(config.llm_config.api_profiles[0].model_name)).toBeInTheDocument()
     expect(container.innerHTML).not.toContain(sentinel)
     expect(container.querySelector('img,script,input,textarea,select')).toBeNull()
-    for (const heading of [
-      'Account identity',
-      'Persistence',
-      'Runtime and deployment'
-    ]) {
+    for (const heading of ['Account identity', 'Persistence', 'Runtime and deployment']) {
       const region = screen.getByRole('region', { name: heading })
       expect(within(region).getByText('Unavailable in this local-config view')).toBeInTheDocument()
     }
@@ -228,10 +251,16 @@ describe('local-config management overview', () => {
     render(<AgentManagementPage />)
     fireEvent.click(screen.getByRole('button', { name: 'Show bundled declarations' }))
     fireEvent.click(screen.getByRole('button', { name: 'Open Studio workspace' }))
-    fireEvent.change(screen.getByLabelText('Non-secret target label'), { target: { value: 'fixture host' } })
+    fireEvent.change(screen.getByLabelText('Non-secret target label'), {
+      target: { value: 'fixture host' }
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Show preparation checklist' }))
     expect(screen.getByRole('heading', { name: 'Agent management' })).toBeInTheDocument()
-    expect(screen.getByText('Local model-profile editing is unavailable while remote LLM mode is active.')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Local model-profile editing is unavailable while remote LLM mode is active.'
+      )
+    ).toBeInTheDocument()
     expect(screen.getByText('Configured project ID: tab-project-existing')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Studio workspace (basic)' })).toBeInTheDocument()
     expect(screen.getByText('SSH configuration')).toBeInTheDocument()

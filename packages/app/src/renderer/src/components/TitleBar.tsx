@@ -12,7 +12,7 @@ import {
   TextField,
   useTheme
 } from '@mui/material'
-import { Close as CloseIcon } from '@mui/icons-material'
+import CloseIcon from '@mui/icons-material/Close'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { getPathById } from '@renderer/routes'
 import { useTranslation } from 'react-i18next'
@@ -35,6 +35,8 @@ import {
   reorderTabs,
   resolveTabRoutePath
 } from '@renderer/store/slices/layoutSlice'
+import { isImeComposing } from '@renderer/utils/imeKeyEvent'
+import { resolveRouteAfterTabClose } from './tabCloseNavigation'
 
 const ContactPage = lazy(() => import('@renderer/pages/ContactPage'))
 
@@ -127,13 +129,12 @@ const TAB_MIN_WIDTH = 72
 const titleBarLogoImg = new URL('../assets/logo-128.png', import.meta.url).href
 
 // System tab ID → i18n key mapping for dynamic label resolution
-type SystemTabTranslationKey =
-  'project.my' | 'menu.settings' | 'menu.custom_workshop' | 'menu.models'
+type SystemTabTranslationKey = 'project.my' | 'menu.settings' | 'menu.custom_app' | 'menu.models'
 
 const SYSTEM_TAB_I18N_MAP: Record<string, SystemTabTranslationKey> = {
   'tab-home': 'project.my',
   'tab-settings': 'menu.settings',
-  'tab-design': 'menu.custom_workshop',
+  'tab-design': 'menu.custom_app',
   'tab-model': 'menu.models'
 }
 
@@ -416,6 +417,7 @@ const TitleBar: React.FC = () => {
                     onChange={(e) => setEditingLabel(e.target.value)}
                     onBlur={() => commitRename(tab.id, editingLabel)}
                     onKeyDown={(e) => {
+                      if (isImeComposing(e)) return
                       if (e.key === 'Enter') commitRename(tab.id, editingLabel)
                       if (e.key === 'Escape') setEditingTabId(null)
                     }}
@@ -448,13 +450,8 @@ const TitleBar: React.FC = () => {
                     size="small"
                     onClick={(e) => {
                       e.stopPropagation()
-                      const idx = openTabs.findIndex((t) => t.id === tab.id)
-                      const remaining = openTabs.filter((t) => t.id !== tab.id)
-                      if (tab.id === activeTabId && remaining.length > 0) {
-                        const nextTab = remaining[Math.min(idx, remaining.length - 1)]
-                        const nextRoutePath = nextTab ? resolveTabRoutePath(nextTab) : ''
-                        if (nextRoutePath) navigate(nextRoutePath)
-                      }
+                      const nextRoutePath = resolveRouteAfterTabClose(openTabs, activeTabId, tab.id)
+                      if (nextRoutePath) navigate(nextRoutePath)
                       dispatch(closeTab(tab.id))
                     }}
                     sx={{

@@ -156,14 +156,12 @@ import {
 import {
   buildAutoSavedChatImageKey,
   generateUUID,
-  buildHy3dProfileId,
   getBaseProfileId,
   getDownloadFileNameFromUrl,
   hasAutoSavedChatImageKey,
   migrateLegacyChatMediaMessages,
   normalizeLocalMediaUrl,
   resolveLocalMediaPathFromUrl,
-  HUNYUAN_3D_PROFILE_ID,
   normalizeChatProfileIdForStorage,
   readScopedActiveLoadingSessionIds,
   readScopedExternalLoadingSessionIds,
@@ -252,13 +250,6 @@ import { shouldShowNoApiWarning } from './chatAvailability'
 import { inspectSkillAttachmentSupport } from './chatSkillAttachmentSupport'
 import { augmentAttachmentsWithVideoBoundaryFrames } from './chatVideoAttachmentUtils'
 import { normalizeFileMimeType } from '@renderer/utils/fileDisplay'
-import {
-  buildHy3dSubmissionContent,
-  getHy3dMissingInputMessage,
-  getHy3dParams,
-  getHy3dSubmissionConflictMessage,
-  saveHy3dParams
-} from './hy3d/types'
 import {
   buildAttachmentBatchEntries,
   buildAttachmentBatchPrompt,
@@ -591,7 +582,6 @@ type SendMessageOverrides = {
   targetSessionId?: string
   forcedSkillId?: string | null
   forcedProfileId?: string | null
-  hy3dParams?: ReturnType<typeof getHy3dParams>
   queueKey?: string
   queuedAttachmentTypes?: ChatAttachment['type'][]
   /** Renderer initiated a member request, not proof the provider received it. */
@@ -684,9 +674,10 @@ type ChatContextCompactActivityType =
 type ChatContextCompactSkipReason =
   'no_session' | 'too_short' | 'busy' | 'cooldown' | 'stale' | 'aborted' | 'failed'
 
-const HY3D_SIGNED_URL_REFRESH_BUFFER_MS = 5 * 60 * 1000
 const CHAT_INPUT_STATE_COMMIT_DELAY_MS = 80
 const CHAT_DRAFT_PERSIST_DELAY_MS = 200
+// Streamed text deltas reach sessionsRef at once; React commits them at most once per window.
+const CHAT_STREAM_DELTA_COMMIT_INTERVAL_MS = 32
 /**
  * Longest the guard's background import of one oversized inline image may take before the image
  * stays inline (no save waits for it: it runs outside the save chain).
@@ -698,14 +689,6 @@ const STORAGE_KEY_REASONING_EFFORT = 'chat.reasoningEffort'
 const CHAT_REASONING_EFFORT_SYNC_EVENT = 'chat:reasoning-effort-sync'
 const AUTO_CONTEXT_COMPRESSION_TRIGGER_PERCENT = 80
 const CHAT_CONTEXT_COMPACT_COOLDOWN_MS = 30_000
-const HY3D_POST_PROCESS_ACTIONS = new Set([
-  'SubmitHunyuan3DPartJob',
-  'SubmitReduceFaceJob',
-  'SubmitHunyuanTo3DUVJob',
-  'SubmitTextureTo3DJob',
-  'Convert3DFormat'
-])
-
 const shouldUseExplicitAttachmentBatching = (
   attachments: ChatAttachment[] | undefined,
   skillId: string | null,
@@ -771,17 +754,6 @@ function resolveTraceProjectIdFromAgentRoute(route?: AgentRouteLike): string | u
 
 function summarizeChatAttachmentKindsForTrace(attachments?: ChatAttachment[]): string[] {
   return Array.from(new Set((attachments || []).map((attachment) => attachment.type))).slice(0, 12)
-}
-
-const getFriendlyHy3dRuntimeError = (error: unknown): string => {
-  const message = error instanceof Error ? error.message : String(error || '')
-  if (
-    message.includes("No handler registered for 'svcLLMProxy.uploadHy3DModel'") ||
-    message.includes("No handler registered for 'svcLLMProxy.signHy3DModel'")
-  ) {
-    return '当前运行中的主进程还是旧版本，Hy3D 本地上传能力尚未加载。请完全退出应用后重新启动一次。'
-  }
-  return message || 'Hy3D 模型链接处理失败'
 }
 
 const resolvePreferredSessionDraft = (
@@ -1568,7 +1540,21 @@ const ChatPage: React.FC<ChatPageProps> = ({
   const memberModelChoicePendingRef = useRef(new Set<string>())
   const [memberModelChoiceRevision, setMemberModelChoiceRevision] = useState(0)
   const teamLifecycleRefreshRef = useRef(new Map<string, number>())
-  const setSessions = useCallback<React.Dispatch<React.SetStateAction<ChatSession[]>>>((value) => {
+  // A pending throttled commit of streamed deltas, and when the last such commit happened.
+  const deferredSessionsCommitRef = useRef<{
+    timer: ReturnType<typeof setTimeout> | null
+    committedAt: number | null
+  }>({ timer: null, committedAt: null })
+  const cancelDeferredSessionsCommit = useCallback(() => {
+    const deferred = deferredSessionsCommitRef.current
+    if (deferred.timer !== null) {
+      clearTimeout(deferred.timer)
+      deferred.timer = null
+    }
+  }, [])
+  // Everything a sessions write does except the React commit: the refs, the mutation epochs and
+  // the team-authority bookkeeping. Every reader of sessionsRef sees the write at once.
+  const applySessionsUpdate = useCallback((value: React.SetStateAction<ChatSession[]>) => {
     const previous = sessionsRef.current
     const next = typeof value === 'function' ? value(previous) : value
     let teamAuthorityChanged = false
@@ -1614,8 +1600,43 @@ const ChatPage: React.FC<ChatPageProps> = ({
       gatedMutationCountRef.current += 1
     }
     sessionsRef.current = next
-    setSessionsState(next)
+    return next
   }, [])
+  const setSessions = useCallback<React.Dispatch<React.SetStateAction<ChatSession[]>>>(
+    (value) => {
+      const next = applySessionsUpdate(value)
+      // This commit carries every deferred delta too: the newest sessionsRef.
+      cancelDeferredSessionsCommit()
+      setSessionsState(next)
+    },
+    [applySessionsUpdate, cancelDeferredSessionsCommit]
+  )
+  // For streamed text deltas only. The data path stays synchronous (sessionsRef, epochs); only
+  // the React commit is throttled, on both edges: a delta after a quiet window commits at once,
+  // later ones within the window commit together at its end. Any setSessions, a scope switch
+  // and unmount supersede or cancel the pending commit, which only ever commits the newest
+  // sessionsRef, so it can neither duplicate nor reorder text.
+  const setSessionsDeferred = useCallback(
+    (value: React.SetStateAction<ChatSession[]>) => {
+      const next = applySessionsUpdate(value)
+      const deferred = deferredSessionsCommitRef.current
+      if (deferred.timer !== null) return
+      const now = Date.now()
+      const elapsed = deferred.committedAt === null ? Infinity : now - deferred.committedAt
+      if (elapsed < 0 || elapsed >= CHAT_STREAM_DELTA_COMMIT_INTERVAL_MS) {
+        deferred.committedAt = now
+        setSessionsState(next)
+        return
+      }
+      deferred.timer = setTimeout(() => {
+        deferred.timer = null
+        if (!isMountedRef.current) return
+        deferred.committedAt = Date.now()
+        setSessionsState(sessionsRef.current)
+      }, CHAT_STREAM_DELTA_COMMIT_INTERVAL_MS - elapsed)
+    },
+    [applySessionsUpdate]
+  )
   useLayoutEffect(() => {
     chatSaveBaselineRef.current.setStoredForm({
       // Never waits: the user's message and the reply reach storage at once. Images imported
@@ -2095,8 +2116,14 @@ const ChatPage: React.FC<ChatPageProps> = ({
     const compactAbortControllers = contextCompactAbortControllersRef.current
     const compactingSessionIds = compactingSessionIdsRef.current
     const pendingDeleteRetryTimers = pendingDeleteRetryTimersRef.current
+    const deferredSessionsCommit = deferredSessionsCommitRef.current
     return () => {
       isMountedRef.current = false
+      // A pending delta commit is dropped, which is safe: every save reads sessionsRef.
+      if (deferredSessionsCommit.timer !== null) {
+        clearTimeout(deferredSessionsCommit.timer)
+        deferredSessionsCommit.timer = null
+      }
       attachmentDropTargetEpochRef.current += 1
       compactAbortControllers.forEach((controller) => {
         controller.abort('Chat page unmounted.')
@@ -2633,6 +2660,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
         }
         if (helperHandlesRef.current.get(id) === entry) helperHandlesRef.current.delete(id)
       }
+    // The old scope's pending delta commit is dropped: the scope load replaces the sessions, and
+    // every save of the old run reads sessionsRef, not the rendered state.
+    cancelDeferredSessionsCommit()
     activeRunIdBySessionRef.current.clear()
     lifecycleRunIdBySessionRef.current.clear()
     const controllers = [...sessionAbortControllersRef.current.values()]
@@ -2658,7 +2688,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     updateQueuedSessionSends(restoredQueues)
     for (const controller of [...controllers, ...compactControllers])
       controller.abort('Chat storage scope changed.')
-  }, [storageScope, syncSendingSessionIds, updateQueuedSessionSends])
+  }, [storageScope, syncSendingSessionIds, updateQueuedSessionSends, cancelDeferredSessionsCommit])
   useEffect(() => {
     externalLoadingSessionIdsRef.current = externalLoadingSessionIds
   }, [externalLoadingSessionIds])
@@ -3752,6 +3782,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
         sessionMutationEpochRef.current += 1
       }
       if (isMountedRef.current) {
+        cancelDeferredSessionsCommit()
         setSessionsState(nextSessions)
       }
 
@@ -3786,6 +3817,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     [
       applyDraftToComposerState,
       buildCurrentDraftSnapshot,
+      cancelDeferredSessionsCommit,
       clearDirtySessionSnapshotIfCurrent,
       getSessionStorageKey,
       persistSessionWithBaseline,
@@ -4267,16 +4299,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
   // Match the order in which the local request builder resolves explicitly named models.
   // In remote mode the destination's catalog is the only authority for that ID.
   const knownChatProfiles = useMemo(
-    () =>
-      config.use_remote_llm
-        ? remoteProfiles
-        : [...config.llm_config.api_profiles, ...(config.plugin_config?.api_profiles ?? [])],
-    [
-      config.use_remote_llm,
-      config.llm_config.api_profiles,
-      config.plugin_config?.api_profiles,
-      remoteProfiles
-    ]
+    () => (config.use_remote_llm ? remoteProfiles : config.llm_config.api_profiles),
+    [config.use_remote_llm, config.llm_config.api_profiles, remoteProfiles]
   )
   const chatProfilesUnavailableForRestore =
     !isReady ||
@@ -4520,45 +4544,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
     return resolveChatImageBatchBudget(pendingAttachmentsRef.current, incomingBytes)
   }
 
-  const refreshHy3dModelUrlIfNeeded = useCallback(
-    async (params: ReturnType<typeof getHy3dParams>) => {
-      if (!HY3D_POST_PROCESS_ACTIONS.has(params.apiAction)) {
-        return params
-      }
-
-      if (!params.modelStorageKey || !params.modelStorageBucket || !params.modelStorageRegion) {
-        return params
-      }
-
-      const expiresAtMs = Date.parse(params.modelSignedUrlExpiresAt || '')
-      if (
-        params.modelUrl &&
-        Number.isFinite(expiresAtMs) &&
-        expiresAtMs > Date.now() + HY3D_SIGNED_URL_REFRESH_BUFFER_MS
-      ) {
-        return params
-      }
-
-      const signed = await api().svcLLMProxy.signHy3DModel({
-        key: params.modelStorageKey,
-        bucket: params.modelStorageBucket,
-        region: params.modelStorageRegion
-      })
-
-      const nextParams = {
-        ...params,
-        modelUrl: signed.url,
-        modelSignedUrlExpiresAt: signed.expiresAt
-      }
-
-      saveHy3dParams(nextParams)
-      window.dispatchEvent(
-        new CustomEvent('hy3d:params-updated', { detail: { params: nextParams } })
-      )
-      return nextParams
-    },
-    []
-  )
   const currentSession = useMemo(
     () => sessions.find((s) => s.id === currentSessionId),
     [sessions, currentSessionId]
@@ -5922,6 +5907,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
         sessionPersistenceRetryTimerRef.current = setTimeout(() => {
           sessionPersistenceRetryTimerRef.current = null
           if (isSaveScopeCurrent()) {
+            cancelDeferredSessionsCommit()
             setSessionsState([...sessionsRef.current])
           }
         }, retryDelayMs)
@@ -5930,6 +5916,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     latestDebouncedSaveOptionsRef.current = { scope: storageScope, options: saveOptions }
     debouncedSaveSessions(sessionsToSave, 500, storageScope, saveOptions)
   }, [
+    cancelDeferredSessionsCommit,
     clearDirtySessionSnapshotIfCurrent,
     getDirtySessionIds,
     getSessionStorageKey,
@@ -7383,31 +7370,15 @@ const ChatPage: React.FC<ChatPageProps> = ({
         [targetSessionId]: {
           sessionId: targetSessionId,
           requestId,
-          prompt:
-            customEvent.detail?.prompt ||
-            t('chat.external_confirmation_prompt', {
-              defaultValue: '请确认是否继续执行。'
-            }),
-          confirmLabel:
-            customEvent.detail?.confirmLabel ||
-            t('chat.external_confirmation_confirm', {
-              defaultValue: '确认执行'
-            }),
-          cancelLabel:
-            customEvent.detail?.cancelLabel ||
-            t('chat.external_confirmation_cancel', {
-              defaultValue: '取消'
-            }),
+          prompt: customEvent.detail?.prompt || t('chat.external_confirmation_prompt'),
+          confirmLabel: customEvent.detail?.confirmLabel || t('chat.external_confirmation_confirm'),
+          cancelLabel: customEvent.detail?.cancelLabel || t('chat.external_confirmation_cancel'),
           confirmedUserContent:
             customEvent.detail?.confirmedUserContent ||
-            t('chat.external_confirmation_confirmed_user_content', {
-              defaultValue: '确认执行'
-            }),
+            t('chat.external_confirmation_confirmed_user_content'),
           cancelledUserContent:
             customEvent.detail?.cancelledUserContent ||
-            t('chat.external_confirmation_cancelled_user_content', {
-              defaultValue: '取消执行'
-            })
+            t('chat.external_confirmation_cancelled_user_content')
         }
       }))
       emitPreviewRefresh('preview-only')
@@ -7601,6 +7572,14 @@ const ChatPage: React.FC<ChatPageProps> = ({
     }
   }
   selectSessionRef.current = selectSession
+  // Stable handlers for the memoised sidebar rows; a click runs the latest render's handler.
+  const stableSelectSession = useCallback(
+    (sessionId: string) => selectSessionRef.current(sessionId),
+    []
+  )
+  const stableDeleteSession = useCallback((sessionId: string) => {
+    deleteSessionRef.current?.(sessionId)
+  }, [])
   useExistingConversationOpen({
     input: existingConversationOpen,
     storageScope,
@@ -7684,7 +7663,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
   const isSelectableMemberProfile = useCallback(
     (profileId: string): boolean =>
       availableProfiles.some((profile) => profile.id === profileId) &&
-      getBaseProfileId(profileId) !== HUNYUAN_3D_PROFILE_ID &&
       resolveAvailableProfileId(profileId) === profileId,
     [availableProfiles, resolveAvailableProfileId]
   )
@@ -8448,7 +8426,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
           effectiveTeamProfileId = resolveLegacyTeamProfileId(inheritedTeamSettings.profileId)
           if (
             !effectiveTeamProfileId ||
-            getBaseProfileId(effectiveTeamProfileId) === HUNYUAN_3D_PROFILE_ID ||
             !availableProfiles.some((profile) => profile.id === effectiveTeamProfileId) ||
             resolveAvailableProfileId(effectiveTeamProfileId) !== effectiveTeamProfileId
           ) {
@@ -8589,7 +8566,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
         ? inheritedTeamSettings.profileId
         : (forcedProfileId ?? inheritedSkillDefault ?? cs.profileId ?? selectedProfileId)
       const previousImageSelection = isImageOnlySelection(originalProfileId)
-      let profileId = inheritedTeamSettings
+      const profileId = inheritedTeamSettings
         ? effectiveTeamProfileId
         : forcedProfileId && !previousImageSelection
           ? forcedProfileId
@@ -8611,15 +8588,11 @@ const ChatPage: React.FC<ChatPageProps> = ({
           t('chat.no_model_status', { settings: t('menu.settings'), tab: t('settings.tabs.llm') })
         )
       }
-      const hasExplicit3DRequest =
-        Boolean(overrides?.hy3dParams) && getBaseProfileId(profileId) === HUNYUAN_3D_PROFILE_ID
       if (
         !activeExternalAgentSkill &&
         (!profileId ||
           isImageOnlySelection(profileId) ||
-          (config.use_remote_llm
-            ? !remoteRequestProfile
-            : availableProfiles.length === 0 && !hasExplicit3DRequest))
+          (config.use_remote_llm ? !remoteRequestProfile : availableProfiles.length === 0))
       ) {
         // The composer can be visible without a chat model. Do not pass a blank
         // ID to MAIN, or an opaque ID before this remote catalog qualifies it.
@@ -8710,8 +8683,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       // generation endpoint. MAIN verifies visual input support on the chat path.
       if (
         localReviewIntent &&
-        (baseProfileId === HUNYUAN_3D_PROFILE_ID ||
-          provisionalActiveProfile?.api_mode === 'images' ||
+        (provisionalActiveProfile?.api_mode === 'images' ||
           !provisionalModelUse ||
           !['agent', 'chat', 'vision', 'multimodal'].includes(provisionalModelUse))
       ) {
@@ -8880,24 +8852,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
         }
         const resolvedReportPreflight = startReportPreflight([...historyMessages, userMessage])
         if (resolvedReportPreflight !== true && !(await resolvedReportPreflight)) return
-      }
-
-      if (getBaseProfileId(profileId) === HUNYUAN_3D_PROFILE_ID) {
-        const hp = overrides?.hy3dParams
-          ? await refreshHy3dModelUrlIfNeeded(overrides.hy3dParams)
-          : await refreshHy3dModelUrlIfNeeded(getHy3dParams())
-        if (!isPreflightCurrent()) return
-        profileId = buildHy3dProfileId(hp)
-
-        if (HY3D_POST_PROCESS_ACTIONS.has(hp.apiAction) && hp.modelUrl) {
-          const urlPrefix = hp.modelUrl.trim()
-          if (urlPrefix && !requestContent.includes(urlPrefix)) {
-            requestContent = `${urlPrefix}\n${requestContent}`.trim()
-          }
-        }
-        if (hp.apiAction === 'SubmitTextureTo3DJob' && !msgContent && hp.texturePrompt) {
-          requestContent = `${hp.modelUrl || ''}\n${hp.texturePrompt}`.trim()
-        }
       }
 
       baseProfileId = getBaseProfileId(profileId)
@@ -9303,12 +9257,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
       )
       setSessions(placeholderUpdater)
       updateLoadingStatus(
-        t('chat.loading_prepare_request', {
-          defaultValue: '准备请求'
-        }),
-        t('chat.loading_prepare_request_detail', {
-          defaultValue: '正在整理消息、附件和技能上下文'
-        }),
+        t('chat.loading_prepare_request'),
+        t('chat.loading_prepare_request_detail'),
         1
       )
 
@@ -9473,20 +9423,13 @@ const ChatPage: React.FC<ChatPageProps> = ({
 
         updateLoadingStatus(
           compressionPlan.shouldCompress
-            ? t('chat.loading_compress_context', {
-                defaultValue: '压缩上下文'
-              })
-            : t('chat.loading_send_request', {
-                defaultValue: '发送请求'
-              }),
+            ? t('chat.loading_compress_context')
+            : t('chat.loading_send_request'),
           compressionPlan.shouldCompress
             ? t('chat.loading_compress_context_detail', {
-                defaultValue: '已压缩较早对话，压缩前约 {{before}} 标记',
                 before: formatCompactTokenCount(compressionPlan.estimatedInputTokens)
               })
-            : t('chat.loading_send_request_detail', {
-                defaultValue: '正在将当前消息发送给模型'
-              }),
+            : t('chat.loading_send_request_detail'),
           2
         )
 
@@ -9645,12 +9588,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
       ) => {
         const requestState = buildRequestExecutionState(requestMessage, sessionUrl)
         updateLoadingStatus(
-          t('chat.loading_wait_response', {
-            defaultValue: '等待模型响应'
-          }),
-          t('chat.loading_wait_response_detail', {
-            defaultValue: '请求已发送，正在等待模型返回结果'
-          }),
+          t('chat.loading_wait_response'),
+          t('chat.loading_wait_response_detail'),
           3
         )
         const dispatchCompletion = async (state: ReturnType<typeof buildRequestExecutionState>) => {
@@ -9759,12 +9698,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
 
         response = response.replace(/file:\/\/\//g, 'local-media:///')
         updateLoadingStatus(
-          t('chat.loading_finalize_response', {
-            defaultValue: '整理结果'
-          }),
-          t('chat.loading_finalize_response_detail', {
-            defaultValue: '正在整理回复内容和附件'
-          }),
+          t('chat.loading_finalize_response'),
+          t('chat.loading_finalize_response_detail'),
           4
         )
 
@@ -9786,12 +9721,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
         const requestState = buildRequestExecutionState(requestMessage, sessionUrl)
         streamedSessionUrl = requestState.sessionUrl
         updateLoadingStatus(
-          t('chat.loading_wait_response', {
-            defaultValue: '等待模型响应'
-          }),
-          t('chat.loading_wait_response_detail', {
-            defaultValue: '请求已发送，正在等待模型返回首个结果'
-          }),
+          t('chat.loading_wait_response'),
+          t('chat.loading_wait_response_detail'),
           3
         )
         let hasMarkedStreamingOutput = false
@@ -9961,12 +9892,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
               if (!hasMarkedStreamingOutput && event.delta) {
                 hasMarkedStreamingOutput = true
                 updateLoadingStatus(
-                  t('chat.loading_generate_answer', {
-                    defaultValue: '生成回答'
-                  }),
-                  t('chat.loading_generate_answer_detail', {
-                    defaultValue: '正在接收模型输出'
-                  }),
+                  t('chat.loading_generate_answer'),
+                  t('chat.loading_generate_answer_detail'),
                   4
                 )
               }
@@ -10003,7 +9930,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 reasoningDelta: event.reasoningDelta,
                 reasoningDurationMs
               }
-              setSessions((prev) => appendAssistantDeltaToSession(prev, update))
+              setSessionsDeferred((prev) => appendAssistantDeltaToSession(prev, update))
               return
             }
 
@@ -10015,12 +9942,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 return
               }
               updateLoadingStatus(
-                t('chat.loading_collect_attachments', {
-                  defaultValue: '整理结果'
-                }),
-                t('chat.loading_collect_attachments_detail', {
-                  defaultValue: '正在接收生成的附件'
-                }),
+                t('chat.loading_collect_attachments'),
+                t('chat.loading_collect_attachments_detail'),
                 4
               )
               rememberStreamAttachment(event.attachment)
@@ -10103,12 +10026,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
 
         if (liveToolStarted) liveToolActivity.retry(liveToolRun)
         updateLoadingStatus(
-          t('chat.loading_finalize_response', {
-            defaultValue: '整理结果'
-          }),
-          t('chat.loading_finalize_response_detail', {
-            defaultValue: '正在整理回复内容和附件'
-          }),
+          t('chat.loading_finalize_response'),
+          t('chat.loading_finalize_response_detail'),
           4
         )
 
@@ -10218,12 +10137,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
         }
         if (explicitToolCommand) {
           updateLoadingStatus(
-            t('chat.loading_execute_tool', {
-              defaultValue: '执行工具'
-            }),
-            t('chat.loading_execute_tool_detail', {
-              defaultValue: '正在调用绑定工具并等待返回结果'
-            }),
+            t('chat.loading_execute_tool'),
+            t('chat.loading_execute_tool_detail'),
             3,
             false
           )
@@ -10238,12 +10153,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
           })
           assertCurrentRun()
           updateLoadingStatus(
-            t('chat.loading_finalize_response', {
-              defaultValue: '整理结果'
-            }),
-            t('chat.loading_finalize_response_detail', {
-              defaultValue: '正在整理回复内容和附件'
-            }),
+            t('chat.loading_finalize_response'),
+            t('chat.loading_finalize_response_detail'),
             4
           )
           const responseUpdater = withLatestContextCompression((prev: ChatSession[]) =>
@@ -10732,7 +10643,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
       resolveAvailableProfileId,
       resolveLegacyTeamProfileId,
       resolveProfileIdForSkill,
-      refreshHy3dModelUrlIfNeeded,
       runtimeMcpStatus,
       buildEnv.pathMap.data,
       selectedProfileId,
@@ -10744,6 +10654,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       setPendingHiddenContext,
       setSessionLoadingStatus,
       setSessions,
+      setSessionsDeferred,
       storageScope,
       t,
       notifyError,
@@ -11931,8 +11842,18 @@ const ChatPage: React.FC<ChatPageProps> = ({
         ...teamMembers.map((member) => [member.id, member.teamMemberName ?? member.title] as const)
       ]),
       onWaiting: (ids) => {
+        // Keep the same state when nothing changed, so a repeated report does not re-render the page.
         if (approvalSurfaceRef.current === token)
-          setTeamWaitingState({ key: approvalSurfaceKey, token, host: teamApprovalHost, ids })
+          setTeamWaitingState((prev) =>
+            prev &&
+            prev.key === approvalSurfaceKey &&
+            prev.token === token &&
+            prev.host === teamApprovalHost &&
+            prev.ids.size === ids.size &&
+            [...ids].every((id) => prev.ids.has(id))
+              ? prev
+              : { key: approvalSurfaceKey, token, host: teamApprovalHost, ids }
+          )
       }
     })
     return () => {
@@ -11971,7 +11892,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
   } | null>(null)
   const [configurationView, setConfigurationView] = useState<{
     scope: string
-    kind: 'plugin' | 'module' | 'video_gen'
+    kind: 'module'
   } | null>(null)
   const [inspectionView, setInspectionView] = useState<{
     scope: string
@@ -12207,47 +12128,26 @@ const ChatPage: React.FC<ChatPageProps> = ({
     },
     [navigate]
   )
-  const configurationTailCard = (
-    kind: 'plugin' | 'module' | 'video_gen'
-  ): ChatTailCardDraft<CommandTailTarget> => ({
+  const configurationTailCard = (kind: 'module'): ChatTailCardDraft<CommandTailTarget> => ({
     kind: 'links',
     command: `/${kind}`,
     text: t(`chat.command_card.${kind}_hint`),
-    links:
-      kind === 'video_gen'
-        ? [
-            {
-              key: 'video',
-              label: t('chat.open_video_generation_workspace', {
-                defaultValue: 'Open video generation workspace'
-              }),
-              target: { path: '/qappexecute', state: { magicpotOpenVideoGeneration: true } }
-            }
-          ]
-        : kind === 'plugin'
-          ? [
-              {
-                key: 'plugins',
-                label: t('chat.open_plugin_center', { defaultValue: 'Open plugin center' }),
-                target: { path: '/workshop/plugins', state: null }
-              }
-            ]
-          : [
-              {
-                key: 'environment',
-                label: t('chat.open_tool_environment_settings', {
-                  defaultValue: 'Open tool environment settings'
-                }),
-                target: { path: '/settings?tab=environment', state: null }
-              },
-              {
-                key: 'mcp',
-                label: t('chat.open_mcp_client_settings', {
-                  defaultValue: 'Open MCP client settings'
-                }),
-                target: { path: '/settings?tab=mcp', state: null }
-              }
-            ]
+    links: [
+      {
+        key: 'environment',
+        label: t('chat.open_tool_environment_settings', {
+          defaultValue: 'Open tool environment settings'
+        }),
+        target: { path: '/settings?tab=environment', state: null }
+      },
+      {
+        key: 'mcp',
+        label: t('chat.open_mcp_client_settings', {
+          defaultValue: 'Open MCP client settings'
+        }),
+        target: { path: '/settings?tab=mcp', state: null }
+      }
+    ]
   })
   const scratchpadCommandNameRef = useRef('/scratchpad')
   const handleScratchpadResult = useCallback(
@@ -12757,9 +12657,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 if (current()) renderTopology(Boolean(leadSession.teamEnded), fallbackMembers)
               })
           }
-        } else if (command === 'video_gen') {
-          if (compact) appendTailCard(inspectionScope, configurationTailCard('video_gen'))
-          else setConfigurationView({ scope: inspectionScope, kind: 'video_gen' })
         } else if (command === 'triggers') {
           // KohakuTerrarium's /triggers: a read-only list, answered here without a model turn. Only
           // the user's own composer reaches this; model and event text never run a command.
@@ -13180,7 +13077,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
           isAgentConfigurationCommand(input)
             ? t('chat.use_configuration_command', {
                 defaultValue:
-                  'Use /plugin [configure] or /module [configure]. Change switches and parameters in the existing editor.'
+                  'Use /module [configure]. Change switches and parameters in the existing editor.'
               })
             : t('chat.use_inspection_commands', {
                 defaultValue: 'Use /env or /system_prompt without arguments.'
@@ -13652,6 +13549,56 @@ const ChatPage: React.FC<ChatPageProps> = ({
       answerTailConfirmRef.current(card, confirmed),
     []
   )
+  // The message list's regenerate button. Stable, so it does not defeat the list's memo on every
+  // render; the latest render's body runs through the ref, and the render still decides whether
+  // the button is offered at all.
+  const regenerateLatestReplyRef = useRef<() => void>(() => undefined)
+  regenerateLatestReplyRef.current = () => {
+    const id = currentSessionIdRef.current
+    const session = sessionsRef.current.find((item) => item.id === id)
+    if (
+      !id ||
+      !session ||
+      config.use_remote_llm ||
+      session.teamLeadId ||
+      loadingSessionIdsRef.current.has(id)
+    ) {
+      return
+    }
+    try {
+      const command = { kind: 'regen' as const }
+      planReplay(session.messages, command)
+      const view = {
+        scope: inspectionScope,
+        session,
+        command,
+        modelConfig: config.llm_config,
+        profileId: selectedProfileId,
+        skillId: selectedSkillId
+      }
+      if (compact) {
+        const cardId = appendTailCard(inspectionScope, {
+          kind: 'confirm',
+          command: '/regen',
+          title: t('chat.command_card.confirm_title'),
+          prompt: t('chat.command_card.regen_prompt'),
+          confirmLabel: t('chat.command_card.new_conversation'),
+          cancelLabel: t('chat.command_card.cancel')
+        })
+        if (cardId !== null) tailConfirmActionsRef.current.set(cardId, { type: 'replay', view })
+      } else {
+        setReplayView(view)
+      }
+    } catch {
+      notifyWarning(
+        t('chat.use_replay_commands', {
+          defaultValue:
+            'Use /branch, /regen or /edit <message number> <text>. Tool/attachment replay requires the existing editor and review.'
+        })
+      )
+    }
+  }
+  const handleRegenerateLatestReply = useCallback(() => regenerateLatestReplyRef.current(), [])
   // Memoised: the message list is, and must not re-render with every render of the page.
   // Cards made after the last message are the tail; the others stay with the message they followed.
   const transcriptCards = useMemo(() => {
@@ -13846,54 +13793,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
     [delegatedRowsTail, transcriptCards.tail, memberImagesTail]
   )
 
-  // ==================== Hunyuan 3D SidePanel generate event ====================
-  useEffect(() => {
-    const handleHy3dGenerate = (event: Event) => {
-      if (!active) return
-      void (async () => {
-        try {
-          const detail = (
-            event as CustomEvent<{
-              params?: ReturnType<typeof getHy3dParams>
-              attachments?: ChatAttachment[]
-            }>
-          ).detail
-          const hp = await refreshHy3dModelUrlIfNeeded(detail?.params || getHy3dParams())
-          const hy3dAttachments = detail?.attachments || []
-          const content = buildHy3dSubmissionContent(hp)
-
-          if (!content && hy3dAttachments.length === 0) {
-            console.warn('[ChatPage] hy3d:generate - no content or attachments to send')
-            notifyWarning(getHy3dMissingInputMessage(hp))
-            return
-          }
-
-          const submissionConflictMessage = getHy3dSubmissionConflictMessage(
-            hp,
-            content,
-            hy3dAttachments.length
-          )
-          if (submissionConflictMessage) {
-            notifyWarning(submissionConflictMessage)
-            return
-          }
-
-          await sendMessage({
-            content,
-            attachments: hy3dAttachments.length > 0 ? [...hy3dAttachments] : undefined,
-            forcedProfileId: HUNYUAN_3D_PROFILE_ID,
-            hy3dParams: hp
-          })
-        } catch (error) {
-          console.error('[ChatPage] hy3d:generate failed:', error)
-          notifyWarning(getFriendlyHy3dRuntimeError(error))
-        }
-      })()
-    }
-    window.addEventListener('hy3d:generate', handleHy3dGenerate)
-    return () => window.removeEventListener('hy3d:generate', handleHy3dGenerate)
-  }, [active, notifyWarning, refreshHy3dModelUrlIfNeeded, sendMessage])
-
   // ==================== 文件上传 ====================
   const pickChatAttachment = async (imagesOnly = false): Promise<ChatAttachment | undefined> => {
     const imageExtensions = ['.png', '.jpg', '.jpeg', '.gif', '.webp']
@@ -14011,9 +13910,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
     [t]
   )
 
-  const handleUploadFile = async () => {
+  const addPickedAttachment = async (imagesOnly: boolean) => {
     try {
-      const attachment = await pickChatAttachment()
+      const attachment = await pickChatAttachment(imagesOnly)
       if (!attachment) return
       const attachmentIndex = pendingAttachments.length
 
@@ -14031,6 +13930,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
       notifyError(t('chat.attachment_add_failed'))
     }
   }
+  // Both take no arguments: the composer passes them straight to onClick.
+  const handleUploadFile = () => addPickedAttachment(false)
+  // The composer's image button: the system file chooser, showing images only.
+  const handleUploadImage = () => addPickedAttachment(true)
 
   /**
    * Whether `url` is still used by something other than the composer item at `excludeIndex` of
@@ -14610,7 +14513,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
           >
             <Box sx={{ bgcolor: 'background.paper', px: 4, py: 2, borderRadius: 2, boxShadow: 3 }}>
               <Typography variant="h6" color="primary">
-                {t('chat.drop_to_add_file', '松开添加附件')}
+                {t('chat.drop_to_add_file')}
               </Typography>
             </Box>
           </Box>
@@ -14624,8 +14527,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
             searchKeyword={searchKeyword}
             onSearchChange={setSearchKeyword}
             onCreateSession={createNewSession}
-            onSelectSession={selectSession}
-            onDeleteSession={deleteSession}
+            onSelectSession={stableSelectSession}
+            onDeleteSession={stableDeleteSession}
             getDisplaySessionTitle={getDisplaySessionTitle}
           />
         )}
@@ -14863,37 +14766,16 @@ const ChatPage: React.FC<ChatPageProps> = ({
                   /{configurationView.kind} —{' '}
                   {t('chat.configuration_handoff', { defaultValue: 'configuration handoff' })}
                 </Typography>
-                {configurationView.kind === 'video_gen' ? (
-                  <>
-                    <Button
-                      onClick={() => {
-                        setConfigurationView(null)
-                        navigate('/qappexecute', { state: { magicpotOpenVideoGeneration: true } })
-                      }}
-                    >
-                      {t('chat.open_video_generation_workspace', {
-                        defaultValue: 'Open video generation workspace'
-                      })}
-                    </Button>
-                  </>
-                ) : configurationView.kind === 'plugin' ? (
-                  <Button onClick={() => navigate('/workshop/plugins', { state: null })}>
-                    {t('chat.open_plugin_center', { defaultValue: 'Open plugin center' })}
-                  </Button>
-                ) : (
-                  <>
-                    <Button onClick={() => navigate('/settings?tab=environment', { state: null })}>
-                      {t('chat.open_tool_environment_settings', {
-                        defaultValue: 'Open tool environment settings'
-                      })}
-                    </Button>
-                    <Button onClick={() => navigate('/settings?tab=mcp', { state: null })}>
-                      {t('chat.open_mcp_client_settings', {
-                        defaultValue: 'Open MCP client settings'
-                      })}
-                    </Button>
-                  </>
-                )}
+                <Button onClick={() => navigate('/settings?tab=environment', { state: null })}>
+                  {t('chat.open_tool_environment_settings', {
+                    defaultValue: 'Open tool environment settings'
+                  })}
+                </Button>
+                <Button onClick={() => navigate('/settings?tab=mcp', { state: null })}>
+                  {t('chat.open_mcp_client_settings', {
+                    defaultValue: 'Open MCP client settings'
+                  })}
+                </Button>
                 <Button onClick={() => setConfigurationView(null)}>
                   {t('chat.close_configuration_view', { defaultValue: 'Close configuration view' })}
                 </Button>
@@ -15092,52 +14974,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
                   onRegenerateLatestReply={
                     config.use_remote_llm || currentSession?.teamLeadId || isLoading
                       ? undefined
-                      : () => {
-                          const id = currentSessionIdRef.current
-                          const session = sessionsRef.current.find((item) => item.id === id)
-                          if (
-                            !id ||
-                            !session ||
-                            config.use_remote_llm ||
-                            session.teamLeadId ||
-                            loadingSessionIdsRef.current.has(id)
-                          ) {
-                            return
-                          }
-                          try {
-                            const command = { kind: 'regen' as const }
-                            planReplay(session.messages, command)
-                            const view = {
-                              scope: inspectionScope,
-                              session,
-                              command,
-                              modelConfig: config.llm_config,
-                              profileId: selectedProfileId,
-                              skillId: selectedSkillId
-                            }
-                            if (compact) {
-                              const cardId = appendTailCard(inspectionScope, {
-                                kind: 'confirm',
-                                command: '/regen',
-                                title: t('chat.command_card.confirm_title'),
-                                prompt: t('chat.command_card.regen_prompt'),
-                                confirmLabel: t('chat.command_card.new_conversation'),
-                                cancelLabel: t('chat.command_card.cancel')
-                              })
-                              if (cardId !== null)
-                                tailConfirmActionsRef.current.set(cardId, { type: 'replay', view })
-                            } else {
-                              setReplayView(view)
-                            }
-                          } catch {
-                            notifyWarning(
-                              t('chat.use_replay_commands', {
-                                defaultValue:
-                                  'Use /branch, /regen or /edit <message number> <text>. Tool/attachment replay requires the existing editor and review.'
-                              })
-                            )
-                          }
-                        }
+                      : handleRegenerateLatestReply
                   }
                   chatContainerRef={chatContainerRef}
                   messagesEndRef={messagesEndRef}
@@ -15272,8 +15109,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
                       {attachmentTypes.length > 0 ? (
                         <Box
                           aria-label={t('chat.queue_attachment_count', {
-                            count: attachmentTypes.length,
-                            defaultValue: `${attachmentTypes.length} 个附件`
+                            count: attachmentTypes.length
                           })}
                           sx={{
                             display: 'flex',
@@ -15370,16 +15206,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 inputValue={inputValue}
                 onInputChange={handleComposerInputChange}
                 onSend={handleSendCurrentMessage}
-                imageAction={
-                  managedImagePane && imageSurface && !composerRunning && !explicitImageBusy
-                    ? {
-                        key: JSON.stringify([imageSurface, imageHistory]),
-                        services: imageServices,
-                        referenceLimit: imageReferenceLimit,
-                        run: generateThreadImage
-                      }
-                    : undefined
-                }
+                onUploadImage={handleUploadImage}
                 onUploadFile={handleUploadFile}
                 pendingAttachments={composerPendingAttachments}
                 uploadProgress={uploadProgress}

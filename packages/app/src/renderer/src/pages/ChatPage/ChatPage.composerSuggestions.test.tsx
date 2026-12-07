@@ -203,9 +203,11 @@ describe('ChatPage composer suggestions', () => {
     await waitFor(() => expect(props().commands).toContain('status'))
     // The "@" member list is gone: the composer gets no member data at all.
     expect(props().hasMentionMembers).toBe(false)
+    // A local canvas thread has its own tools, so /tool is offered without a selected skill.
     expect(props().commands).toEqual([
       'goal',
       'status',
+      'team',
       'jobs',
       'triggers',
       'compact',
@@ -218,9 +220,8 @@ describe('ChatPage composer suggestions', () => {
       'repair-images',
       'env',
       'system_prompt',
-      'plugin',
       'module',
-      'video_gen'
+      'tool'
     ])
 
     fireEvent.click(await within(rowsHost).findByRole('button', { name: 'designer' }))
@@ -246,9 +247,7 @@ describe('ChatPage composer suggestions', () => {
       'repair-images',
       'env',
       'system_prompt',
-      'plugin',
-      'module',
-      'video_gen'
+      'module'
     ])
   })
 
@@ -262,7 +261,13 @@ describe('ChatPage composer suggestions', () => {
         type: 'prompt',
         description: '设计活动海报'
       },
-      { id: 'fixture-plain', category: '写作', skillName: '文案润色', prompt: 'fixture', type: 'prompt' }
+      {
+        id: 'fixture-plain',
+        category: '写作',
+        skillName: '文案润色',
+        prompt: 'fixture',
+        type: 'prompt'
+      }
     ]
     const view = renderPage(route)
     await waitFor(() => expect(screen.getByTestId('session')).toHaveTextContent('lead'))
@@ -287,14 +292,6 @@ describe('ChatPage composer suggestions', () => {
     renderPage(route)
     await waitFor(() => expect(screen.getByTestId('session')).toHaveTextContent('lead'))
     await waitFor(() => expect(props().commands).toContain('status'))
-    expect(props().commands).toEqual([
-      'status',
-      'compact',
-      'env',
-      'system_prompt',
-      'plugin',
-      'module',
-      'video_gen'
-    ])
+    expect(props().commands).toEqual(['status', 'compact', 'env', 'system_prompt', 'module'])
   })
 })

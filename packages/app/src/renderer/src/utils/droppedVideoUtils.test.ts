@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import i18n from '@renderer/i18n'
 
 const getViewMock = vi.fn()
 
@@ -24,6 +25,11 @@ const createDataTransfer = (data: Record<string, string>, files: File[] = []) =>
   }) as unknown as DataTransfer
 
 describe('droppedVideoUtils', () => {
+  // The drop errors are translated: the assertions below are the zh-CN texts.
+  beforeAll(async () => {
+    await i18n.changeLanguage('zh-CN')
+  })
+
   beforeEach(() => {
     getViewMock.mockReset()
   })

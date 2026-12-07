@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import type { ChatAttachment, FetchImpl, LLMChatResult } from '@shared/llm'
 import { validateProviderBaseUrl } from '@shared/llm/providerEndpointPolicy'
+import { normalizeOpenAIImageGenerationSize } from '@shared/llm/openaiResponses'
 import {
   OpenAIRequestControl,
   OPENAI_IMAGE_DEADLINE_MS,
@@ -36,6 +37,8 @@ export type CodexImageAuth =
 export type CodexImageOptions = {
   transparentBackground?: boolean
   gif?: { frameCount?: number; frameDurationMs?: number }
+  /** "WIDTHxHEIGHT" within the gpt-image-2+ size rules; omitted or "auto" = backend default. */
+  size?: string
   signal?: AbortSignal
   /** MAIN invocation liveness, never supplied by tool arguments. */
   assertLive?: () => void
@@ -49,6 +52,19 @@ type ClientOptions = {
   enableGif?: boolean
   fetchImpl?: FetchImpl
   timeoutMs?: number
+}
+// Above the largest fixed size (1536x1024) a requested resolution asks for high quality:
+// "auto" quality tends to under-render detail at 2K/4K, which defeats the larger size.
+const HIGH_QUALITY_MIN_PIXELS = 1536 * 1024
+/** The newest image model; every request starts on it. */
+export const CODEX_IMAGE_MODEL = 'gpt-image-2.6-sunburst'
+/** gpt-image-2 and newer take flexible sizes. Older models only take these fixed sizes or "auto";
+ * map a flexible size to the one with the nearest aspect ratio instead of failing. */
+export function imageSizeForModel(model: string, size: string): string {
+  if (model.startsWith('gpt-image-2') || size === 'auto') return size
+  const [width, height] = size.split('x').map(Number)
+  const ratio = width / height
+  return ratio >= 1.25 ? '1536x1024' : ratio <= 0.8 ? '1024x1536' : '1024x1024'
 }
 const record = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -317,14 +333,18 @@ export class CodexImageClient {
     ) {
       throw new Error('transparentBackground must be a boolean.')
     }
+    const size =
+      options.size === undefined ? 'auto' : normalizeOpenAIImageGenerationSize(options.size)
+    if (!size) throw new Error('Image size must be WIDTHxHEIGHT or auto.')
+    const [width, height] = size === 'auto' ? [0, 0] : size.split('x').map(Number)
     const auth = resolveAuth(this.options.auth, this.options.multipartEdits === true)
     const body: Record<string, unknown> = {
       ...(images ? { images: images.map((image_url) => ({ image_url })) } : {}),
       prompt: prompt.trim(),
       background: options.transparentBackground ? 'transparent' : 'opaque',
-      model: 'gpt-image-2',
-      quality: 'auto',
-      size: 'auto'
+      model: CODEX_IMAGE_MODEL,
+      quality: width * height > HIGH_QUALITY_MIN_PIXELS ? 'high' : 'auto',
+      size
     }
     if (options.gif !== undefined) {
       if (this.options.enableGif !== true) {
@@ -420,8 +440,11 @@ export class CodexImageClient {
       const account = session?.accountId
       // Installed openai/resources/images.d.ts ImageModel and ImageGenerateParams.model.
       // Exclude aliases and dated snapshots of already attempted models.
-      // Multipart/GIF approvals name gpt-image-2. No older Codex JSON contract is documented.
-      const models = store ? ['gpt-image-2', 'gpt-image-1.5', 'gpt-image-1'] : ['gpt-image-2']
+      // Newest (highest) model first: every request starts on CODEX_IMAGE_MODEL. Only a proven
+      // refusal on a native /v1 still may step down. No older Codex JSON contract is documented.
+      const models = store
+        ? [CODEX_IMAGE_MODEL, 'gpt-image-2', 'gpt-image-1.5', 'gpt-image-1']
+        : [CODEX_IMAGE_MODEL]
       return await runWithCodexRequestGovernor(
         { identity, endpoint, fingerprint: body },
         async () => {
@@ -433,11 +456,13 @@ export class CodexImageClient {
             httpStatus = undefined
             const requestId = crypto.randomUUID()
             traceId = requestId
+            const modelBody =
+              model === body.model ? body : { ...body, model, size: imageSizeForModel(model, size) }
             let wireBody: BodyInit =
-              model === body.model ? serializedBody : JSON.stringify({ ...body, model })
+              model === body.model ? serializedBody : JSON.stringify(modelBody)
             if (images && this.options.multipartEdits) {
               const form = new FormData()
-              for (const [key, value] of Object.entries(body)) {
+              for (const [key, value] of Object.entries(modelBody)) {
                 if (key !== 'images') form.append(key, String(value))
               }
               for (const [index, image] of images.entries()) {

@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { CANVAS_HISTORY_LIMIT } from './canvasHistory'
 import { createCanvasProvenCropRegistry } from './canvasProvenCropRegistry'
 import { useCanvasAssetIntake } from './useCanvasAssetIntake'
 import { useCanvasLayerRuntime } from './useCanvasLayerRuntime'
@@ -49,7 +50,12 @@ describe('history state transitions', () => {
 
     expect(result.current.items).toEqual([second])
     expect(result.current.historyCount).toBe(2)
-    expect(result.current.historySnapshots.map((entry) => entry.items)).toEqual([[first], []])
+    expect(result.current.getUndoRedoItemLists()).toEqual([[], [first]])
+    expect(result.current.historySteps.map((step) => [step.kind, step.state])).toEqual([
+      ['open', 'past'],
+      ['add-text', 'past'],
+      ['edit', 'current']
+    ])
   })
 
   it('undoes and redoes without duplicate or lost states', () => {
@@ -117,49 +123,245 @@ describe('history state transitions', () => {
       new Uint8ClampedArray([0, 0, 255, 255])
     )
 
-    act(() => result.current.restoreHistoryRevision(0))
+    act(() => result.current.jumpToHistoryStep(0))
     const historyRed = result.current.items[0] as CanvasImageItem
     expect(historyRed.src).toBe(redImage.src)
     expect(historyRed.image).toBeUndefined()
   })
+})
 
-  it('restores a valid history index without mutating the original snapshot and ignores invalid indexes', () => {
-    const { result } = renderHook(() => useProjectCanvasPageRuntimeState(), {
-      wrapper: StrictMode
-    })
-    const first = makeText('text', 'first')
-    const second = makeText('text', 'second')
-    act(() => result.current.setItemsWithHistory([first]))
-    act(() => result.current.setItemsWithHistory([second]))
-    const original = structuredClone(result.current.historySnapshots)
+describe('History panel steps (jump, step names)', () => {
+  const versions = ['v1', 'v2', 'v3', 'v4'].map((text) => makeText('text', text))
+  const states = (steps: readonly { state: string }[]) => steps.map((step) => step.state)
 
-    act(() => result.current.restoreHistoryRevision(1))
-    expect(result.current.items).toEqual([first])
-    expect(result.current.historySnapshots).toEqual(original)
-    expect(result.current.selectedHistoryRevision).toBe(1)
-    const afterValid = result.current.items
-    act(() => result.current.restoreHistoryRevision(999))
-    expect(result.current.items).toBe(afterValid)
-    expect(result.current.historyRevision).toBe(3)
+  function editFourTimes() {
+    const hook = renderHook(() => useProjectCanvasPageRuntimeState(), { wrapper: StrictMode })
+    for (const version of versions) {
+      act(() => hook.result.current.setItemsWithHistory([version]))
+    }
+    return hook
+  }
+
+  it('jumps back and forward like repeated undo and redo, in one revision each', () => {
+    const { result } = editFourTimes()
+    expect(result.current.historySteps.map((step) => step.index)).toEqual([0, 1, 2, 3, 4])
+    expect(states(result.current.historySteps)).toEqual(['past', 'past', 'past', 'past', 'current'])
+    const revision = result.current.historyRevision
+    act(() => result.current.setSelectedIds(new Set(['text'])))
+
+    act(() => result.current.jumpToHistoryStep(1))
+    expect(result.current.items).toEqual([versions[0]])
+    expect(result.current.historyCount).toBe(1)
+    expect(result.current.historyRevision).toBe(revision + 1)
+    expect(result.current.selectedIds.size).toBe(0)
+    // Undone steps stay listed after the current one until a new edit drops them.
+    expect(states(result.current.historySteps)).toEqual([
+      'past',
+      'current',
+      'future',
+      'future',
+      'future'
+    ])
+    expect(result.current.getUndoRedoItemLists()).toEqual([
+      [],
+      [versions[1]],
+      [versions[2]],
+      [versions[3]]
+    ])
+
+    act(() => result.current.jumpToHistoryStep(3))
+    expect(result.current.items).toEqual([versions[2]])
+    expect(result.current.historyCount).toBe(3)
+    expect(result.current.historyRevision).toBe(revision + 2)
+    expect(states(result.current.historySteps)).toEqual([
+      'past',
+      'past',
+      'past',
+      'current',
+      'future'
+    ])
+
+    act(() => result.current.jumpToHistoryStep(0))
+    expect(result.current.items).toEqual([])
+    act(() => result.current.handleRedo())
+    expect(result.current.items).toEqual([versions[0]])
+    act(() => result.current.jumpToHistoryStep(4))
+    expect(result.current.items).toEqual([versions[3]])
+    expect(result.current.historyCount).toBe(4)
+    expect(states(result.current.historySteps)).toEqual(['past', 'past', 'past', 'past', 'current'])
   })
 
-  it('clears the selected history node after a later edit or undo/redo', () => {
+  it('ignores the current row and rows that do not exist', () => {
+    const { result } = editFourTimes()
+    act(() => result.current.jumpToHistoryStep(2))
+    const before = result.current
+    for (const target of [2, -1, 5, 1.5, Number.NaN]) {
+      act(() => result.current.jumpToHistoryStep(target))
+      expect(result.current.items).toBe(before.items)
+      expect(result.current.historySteps).toBe(before.historySteps)
+      expect(result.current.historyRevision).toBe(before.historyRevision)
+    }
+  })
+
+  it('a new edit after going back drops the undone steps', () => {
+    const { result } = editFourTimes()
+    act(() => result.current.jumpToHistoryStep(2))
+    act(() => result.current.setItemsWithHistory([makeText('text', 'branch')]))
+
+    expect(result.current.items).toEqual([makeText('text', 'branch')])
+    expect(result.current.historySteps).toHaveLength(4)
+    expect(states(result.current.historySteps)).toEqual(['past', 'past', 'past', 'current'])
+    expect(result.current.getUndoRedoItemLists()).toEqual([[], [versions[0]], [versions[1]]])
+    act(() => result.current.handleRedo())
+    expect(result.current.items).toEqual([makeText('text', 'branch')])
+  })
+
+  it('moves each step name and time with its snapshot on undo, redo and jump', () => {
+    const now = vi.spyOn(Date, 'now')
     const { result } = renderHook(() => useProjectCanvasPageRuntimeState())
-    const first = makeText('text', 'first')
-    const second = makeText('text', 'second')
-    act(() => result.current.setItemsWithHistory([first]))
-    act(() => result.current.setItemsWithHistory([second]))
+    now.mockReturnValue(1000)
+    act(() => result.current.setItemsWithHistory([makeText('a', 'a')], { kind: 'ai' }))
+    now.mockReturnValue(2000)
+    act(() =>
+      result.current.setItemsWithHistory((prev) => [...prev, makeText('b', 'b')], {
+        kind: 'quick-app',
+        label: 'Upscale'
+      })
+    )
+    now.mockReturnValue(3000)
+    act(() =>
+      result.current.setItemsWithHistory((prev) => prev.map((item) => ({ ...item, x: 40 })))
+    )
+    now.mockRestore()
+    const named = (steps: typeof result.current.historySteps) =>
+      steps.map(({ index, kind, label, at }) => ({ index, kind, label, at }))
+    const all = named(result.current.historySteps)
+    expect(all).toEqual([
+      { index: 0, kind: 'open', label: undefined, at: undefined },
+      { index: 1, kind: 'ai', label: undefined, at: 1000 },
+      { index: 2, kind: 'quick-app', label: 'Upscale', at: 2000 },
+      { index: 3, kind: 'move', label: undefined, at: 3000 }
+    ])
 
-    act(() => result.current.restoreHistoryRevision(1))
-    expect(result.current.selectedHistoryRevision).toBe(1)
-
-    act(() => result.current.setItemsWithHistory([makeText('text', 'third')]))
-    expect(result.current.selectedHistoryRevision).toBeNull()
-
-    act(() => result.current.restoreHistoryRevision(2))
-    expect(result.current.selectedHistoryRevision).toBe(2)
     act(() => result.current.handleUndo())
-    expect(result.current.selectedHistoryRevision).toBeNull()
+    expect(named(result.current.historySteps)).toEqual(all)
+    expect(result.current.items.map((item) => item.x)).toEqual([0, 0])
+    act(() => result.current.jumpToHistoryStep(0))
+    expect(named(result.current.historySteps)).toEqual(all)
+    expect(result.current.items).toEqual([])
+    act(() => result.current.handleRedo())
+    act(() => result.current.jumpToHistoryStep(3))
+    expect(named(result.current.historySteps)).toEqual(all)
+    expect(result.current.items.map((item) => item.x)).toEqual([40, 40])
+  })
+
+  it('names unnamed steps from the change: add, move, transform, delete, clear', () => {
+    const { result } = renderHook(() => useProjectCanvasPageRuntimeState())
+    const note = makeText('note', 'n')
+    act(() => result.current.setItemsWithHistory([note]))
+    act(() => result.current.setItemsWithHistory([{ ...note, x: 10, y: 20 }]))
+    act(() => result.current.setItemsWithHistory([{ ...note, x: 10, y: 20, width: 300 }]))
+    act(() => result.current.setItemsWithHistory((prev) => [...prev, makeText('other', 'o')]))
+    act(() => result.current.setItemsWithHistory((prev) => prev.slice(1)))
+    act(() => result.current.setItemsWithHistory([]))
+    expect(result.current.historySteps.map((step) => step.kind)).toEqual([
+      'open',
+      'add-text',
+      'move',
+      'transform',
+      'add-text',
+      'delete',
+      'clear'
+    ])
+  })
+
+  it('shows earlier steps instead of the opened board once the step limit drops it', () => {
+    const { result } = renderHook(() => useProjectCanvasPageRuntimeState())
+    act(() => {
+      for (let index = 0; index < CANVAS_HISTORY_LIMIT; index += 1) {
+        result.current.setItemsWithHistory([makeText('text', `version-${index}`)])
+      }
+    })
+    expect(result.current.historySteps[0].kind).toBe('open')
+    expect(result.current.historySteps).toHaveLength(CANVAS_HISTORY_LIMIT + 1)
+
+    act(() => result.current.setItemsWithHistory([makeText('text', 'one more')]))
+    expect(result.current.historyCount).toBe(CANVAS_HISTORY_LIMIT)
+    expect(result.current.historySteps).toHaveLength(CANVAS_HISTORY_LIMIT + 1)
+    expect(result.current.historySteps[0]).toEqual({ index: 0, kind: 'earlier', state: 'past' })
+
+    // Jumping to the oldest held state and back keeps every step that is still held.
+    act(() => result.current.jumpToHistoryStep(0))
+    expect(result.current.items).toEqual([makeText('text', 'version-0')])
+    expect(result.current.historySteps[0].state).toBe('current')
+    act(() => result.current.jumpToHistoryStep(CANVAS_HISTORY_LIMIT))
+    expect(result.current.items).toEqual([makeText('text', 'one more')])
+    expect(result.current.historySteps).toHaveLength(CANVAS_HISTORY_LIMIT + 1)
+  })
+})
+
+describe('loading a board (the Opened row)', () => {
+  const stored = [makeText('stored-a', 'a'), makeText('stored-b', 'b')]
+  const pasted = makeText('pasted', 'pasted while loading')
+
+  function pasteThenLoad() {
+    const hook = renderHook(() => useProjectCanvasPageRuntimeState(), { wrapper: StrictMode })
+    // A paste while the stored board loads is a step whose snapshot is the empty board.
+    act(() => hook.result.current.setItemsWithHistory((prev) => [...prev, pasted]))
+    expect(hook.result.current.historyCount).toBe(1)
+    const revision = hook.result.current.historyRevision
+    act(() => hook.result.current.loadItems((current) => [...stored, ...current]))
+    return { ...hook, revision }
+  }
+
+  it('sets the loaded items and starts the history there in one step', () => {
+    const { result, revision } = pasteThenLoad()
+    expect(result.current.items).toEqual([...stored, pasted])
+    expect(result.current.historyCount).toBe(0)
+    expect(result.current.getUndoRedoItemLists()).toEqual([])
+    expect(result.current.historyRevision).toBe(revision + 1)
+    expect(result.current.historySteps).toEqual([{ index: 0, kind: 'open', state: 'current' }])
+  })
+
+  it('never undoes or jumps to an empty board after the load', () => {
+    const { result } = pasteThenLoad()
+    act(() => result.current.handleUndo())
+    expect(result.current.items).toEqual([...stored, pasted])
+    act(() => result.current.jumpToHistoryStep(0))
+    expect(result.current.items).toEqual([...stored, pasted])
+
+    act(() => result.current.setItemsWithHistory((prev) => prev.slice(1)))
+    act(() => result.current.handleUndo())
+    expect(result.current.items).toEqual([...stored, pasted])
+    act(() => result.current.handleRedo())
+    act(() => result.current.jumpToHistoryStep(0))
+    expect(result.current.items).toEqual([...stored, pasted])
+    expect(result.current.items).not.toEqual([])
+  })
+
+  it('drops the redo stack and a truncated history', () => {
+    const { result } = renderHook(() => useProjectCanvasPageRuntimeState())
+    act(() => {
+      for (let index = 0; index <= CANVAS_HISTORY_LIMIT; index += 1) {
+        result.current.setItemsWithHistory([makeText('text', `version-${index}`)])
+      }
+    })
+    act(() => result.current.handleUndo())
+    expect(result.current.historySteps[0].kind).toBe('earlier')
+    act(() => result.current.loadItems(stored))
+    expect(result.current.items).toEqual(stored)
+    expect(result.current.historySteps).toEqual([{ index: 0, kind: 'open', state: 'current' }])
+    act(() => result.current.handleRedo())
+    expect(result.current.items).toEqual(stored)
+  })
+
+  it('changes nothing when the board is already loaded as given', () => {
+    const { result } = renderHook(() => useProjectCanvasPageRuntimeState())
+    act(() => result.current.loadItems(stored))
+    const before = result.current
+    act(() => result.current.loadItems((current) => current))
+    expect(result.current.items).toBe(before.items)
+    expect(result.current.historyRevision).toBe(before.historyRevision)
   })
 })
 
@@ -242,7 +444,9 @@ describe('crop source records outside the undo history (F2 part 3)', () => {
     const { result } = renderHook(() => useProjectCanvasPageRuntimeState())
     act(() => result.current.setItemsWithHistory([image({ crop: { ...CROP_A, x: 11 } })]))
     act(() =>
-      result.current.setItemsWithHistory([image({ crop: CROP_A, src: 'local-media:///C:/other.png' })])
+      result.current.setItemsWithHistory([
+        image({ crop: CROP_A, src: 'local-media:///C:/other.png' })
+      ])
     )
     act(() => result.current.setItemsWithHistory([image({ crop: CROP_A })]))
     act(() => result.current.attestItems(attestCropA))
@@ -252,13 +456,14 @@ describe('crop source records outside the undo history (F2 part 3)', () => {
     expect(recordOf(result.current.items)).toBeUndefined()
   })
 
-  it('leaves the selected history revision, the history and its revision alone', () => {
+  it('leaves the history, its step names and its revision alone', () => {
     const { result } = renderHook(() => useProjectCanvasPageRuntimeState())
     act(() => result.current.setItemsWithHistory([image()]))
     act(() => result.current.setItemsWithHistory([image({ crop: CROP_A })]))
     act(() => result.current.setItemsWithHistory([image({ crop: CROP_A, x: 50 })]))
-    act(() => result.current.restoreHistoryRevision(2))
-    expect(result.current.selectedHistoryRevision).toBe(2)
+    act(() => result.current.jumpToHistoryStep(2))
+    const steps = result.current.historySteps
+    expect(steps.map((step) => step.state)).toEqual(['past', 'past', 'current', 'future'])
     const revision = result.current.historyRevision
     const count = result.current.historyCount
 
@@ -268,7 +473,7 @@ describe('crop source records outside the undo history (F2 part 3)', () => {
     expect(result.current).toBe(before)
 
     act(() => result.current.attestItems(attestCropA))
-    expect(result.current.selectedHistoryRevision).toBe(2)
+    expect(result.current.historySteps).toBe(steps)
     expect(result.current.historyRevision).toBe(revision)
     expect(result.current.historyCount).toBe(count)
     expect(recordOf(result.current.items)).toEqual(RECORD)

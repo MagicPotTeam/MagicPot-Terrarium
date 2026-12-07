@@ -48,20 +48,58 @@ export function dispatchCanvasLiveVisualBoundsChange(itemIds?: string[]) {
   )
 }
 
-function getOverlayStageRect(
-  canvasContainer: HTMLDivElement | null,
+/**
+ * Per-pass DOM measurement memo for overlay bounds. Create one per synchronous pass and never keep
+ * it across renders or awaits: overlays mount and unmount, and layout moves between passes.
+ */
+export type CanvasOverlayMeasurePass = {
+  lookupCache: CanvasDomOverlayLookupCache
+  getContainerRect: (container: HTMLElement) => CanvasViewportRect
+  getElementRect: (element: HTMLElement) => DOMRect
+}
+
+export function createCanvasOverlayMeasurePass(): CanvasOverlayMeasurePass {
+  const lookupCache = createCanvasDomOverlayLookupCache()
+  const elementRects = new Map<HTMLElement, DOMRect>()
+  let containerRectOwner: HTMLElement | null = null
+  let containerRect: CanvasViewportRect | null = null
+
+  return {
+    lookupCache,
+    getContainerRect: (container) => {
+      if (containerRectOwner !== container || !containerRect) {
+        const rect = container.getBoundingClientRect()
+        containerRectOwner = container
+        containerRect = { left: rect.left, top: rect.top }
+      }
+      return containerRect
+    },
+    getElementRect: (element) => {
+      const cached = elementRects.get(element)
+      if (cached) {
+        return cached
+      }
+      const rect = element.getBoundingClientRect()
+      elementRects.set(element, rect)
+      return rect
+    }
+  }
+}
+
+export function measureCanvasOverlayStageRect(
+  canvasContainer: HTMLElement | null,
   item: CanvasItem,
-  getContainerRect?: () => CanvasViewportRect | null,
-  lookupCache?: CanvasDomOverlayLookupCache,
-  getElementRect?: (element: HTMLElement) => DOMRect
+  pass?: CanvasOverlayMeasurePass
 ): CanvasExportBounds | null {
   if (!canvasContainer) return null
 
-  const element = findCanvasItemOverlayElement(canvasContainer, item, lookupCache)
+  const element = findCanvasItemOverlayElement(canvasContainer, item, pass?.lookupCache)
   if (!element) return null
 
-  const containerRect = getContainerRect?.() ?? canvasContainer.getBoundingClientRect()
-  const elementRect = getElementRect?.(element) ?? element.getBoundingClientRect()
+  const containerRect = pass
+    ? pass.getContainerRect(canvasContainer)
+    : canvasContainer.getBoundingClientRect()
+  const elementRect = pass ? pass.getElementRect(element) : element.getBoundingClientRect()
 
   return {
     x: elementRect.left - containerRect.left,
@@ -89,9 +127,7 @@ function getCanvasItemVisualBounds(
   item: CanvasItem,
   options: {
     canvasContainer: HTMLDivElement | null
-    getOverlayContainerRect?: () => CanvasViewportRect | null
-    getOverlayElementRect?: (element: HTMLElement) => DOMRect
-    overlayLookupCache?: CanvasDomOverlayLookupCache
+    measurePass?: CanvasOverlayMeasurePass
     stagePos: { x: number; y: number }
     stageRef: React.RefObject<StageRefLike | null>
     stageScale: number
@@ -105,13 +141,7 @@ function getCanvasItemVisualBounds(
     item.type === 'model3d' ||
     item.type === 'html'
   ) {
-    const overlayRect = getOverlayStageRect(
-      canvasContainer,
-      item,
-      options.getOverlayContainerRect,
-      options.overlayLookupCache,
-      options.getOverlayElementRect
-    )
+    const overlayRect = measureCanvasOverlayStageRect(canvasContainer, item, options.measurePass)
     if (overlayRect && overlayRect.width > 0 && overlayRect.height > 0) {
       return stageRectToCanvasBounds(overlayRect, stagePos, stageScale)
     }
@@ -143,46 +173,13 @@ function getCanvasItemsVisualBounds(
 ): CanvasExportBounds | null {
   if (items.length === 0) return null
 
-  const overlayLookupCache = createCanvasDomOverlayLookupCache()
-  const overlayElementRectCache = new Map<HTMLElement, DOMRect>()
-  const getOverlayElementRect = (element: HTMLElement) => {
-    const cached = overlayElementRectCache.get(element)
-    if (cached) {
-      return cached
-    }
-    const rect = element.getBoundingClientRect()
-    overlayElementRectCache.set(element, rect)
-    return rect
-  }
-  let overlayContainerRect: CanvasViewportRect | null | undefined
-  const getOverlayContainerRect = () => {
-    if (overlayContainerRect !== undefined) {
-      return overlayContainerRect
-    }
-
-    const canvasContainer = options.canvasContainer
-    if (!canvasContainer) {
-      overlayContainerRect = null
-      return null
-    }
-
-    const rect = canvasContainer.getBoundingClientRect()
-    overlayContainerRect = {
-      left: rect.left,
-      top: rect.top
-    }
-    return overlayContainerRect
-  }
-
   let minX = Infinity
   let minY = Infinity
   let maxX = -Infinity
   let maxY = -Infinity
   const visualBoundsOptions = {
     ...options,
-    getOverlayContainerRect,
-    getOverlayElementRect,
-    overlayLookupCache
+    measurePass: createCanvasOverlayMeasurePass()
   }
 
   for (const item of items) {

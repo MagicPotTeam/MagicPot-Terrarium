@@ -1,14 +1,14 @@
 import React from 'react'
 import { Box, Button, Paper, Stack, Typography } from '@mui/material'
-import { OpenInNew as OpenInNewIcon, AspectRatio as AspectRatioIcon } from '@mui/icons-material'
+import OpenInNewIcon from '@mui/icons-material/OpenInNew'
+import AspectRatioIcon from '@mui/icons-material/AspectRatio'
+import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import {
-  getImageEditWorkflowUnavailableLabel,
-  IMAGE_PERSPECTIVE_WORKFLOW
-} from './imageEditWorkflowTargets'
+import { IMAGE_PERSPECTIVE_WORKFLOW } from './imageEditWorkflowTargets'
 import { useImageEditWorkflowAvailability } from './useImageEditWorkflowAvailability'
 
 export const ViewplanePanel: React.FC = () => {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const { isChecking, isLaunchable } = useImageEditWorkflowAvailability(IMAGE_PERSPECTIVE_WORKFLOW)
 
@@ -35,11 +35,10 @@ export const ViewplanePanel: React.FC = () => {
           <AspectRatioIcon color="primary" />
           <Box>
             <Typography variant="subtitle1" sx={{ fontWeight: 800, lineHeight: 1.15 }}>
-              Viewplane opens the shipped image perspective workflow
+              {t('image_edit.panel.viewplane_title')}
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              This entrypoint is no longer a dead toggle. It opens the shipped image-side
-              perspective workflow in the Quick App designer so users can work from a real template.
+              {t('image_edit.panel.viewplane_desc')}
             </Typography>
           </Box>
         </Box>
@@ -57,7 +56,7 @@ export const ViewplanePanel: React.FC = () => {
           })}
         >
           <Typography variant="caption" color="text.secondary">
-            {IMAGE_PERSPECTIVE_WORKFLOW.entryLabel}
+            {t(IMAGE_PERSPECTIVE_WORKFLOW.entryLabelKey)}
           </Typography>
           <Typography variant="body2" sx={{ fontWeight: 700 }}>
             {IMAGE_PERSPECTIVE_WORKFLOW.key}
@@ -71,15 +70,17 @@ export const ViewplanePanel: React.FC = () => {
           onClick={openPerspectiveWorkflow}
           sx={{ alignSelf: 'flex-start' }}
         >
-          Open viewplane workflow
+          {t(IMAGE_PERSPECTIVE_WORKFLOW.launchLabelKey)}
         </Button>
 
         <Typography variant="caption" color="text.secondary">
           {isChecking
-            ? 'Checking shipped workflow availability...'
+            ? t('image_edit.panel.checking')
             : isLaunchable
-              ? 'Shipped Quick App template is available.'
-              : getImageEditWorkflowUnavailableLabel(IMAGE_PERSPECTIVE_WORKFLOW)}
+              ? t('image_edit.panel.available')
+              : t('image_edit.panel.unavailable', {
+                  title: t(IMAGE_PERSPECTIVE_WORKFLOW.titleKey)
+                })}
         </Typography>
       </Stack>
     </Paper>

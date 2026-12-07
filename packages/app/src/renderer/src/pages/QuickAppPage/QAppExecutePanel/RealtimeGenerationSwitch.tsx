@@ -1,4 +1,4 @@
-import { PhotoLibraryOutlined } from '@mui/icons-material'
+import PhotoLibraryOutlined from '@mui/icons-material/PhotoLibraryOutlined'
 import { Switch, FormControlLabel, Tooltip, Box } from '@mui/material'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useQAppContext } from '../components/QAppContext'
@@ -16,8 +16,7 @@ type RealtimeGenerationSwitchProps = {
   isConnected: boolean
   isDesignMode: boolean
   buildWorkflow: () =>
-    | Promise<import('@shared/comfy/types').Workflow>
-    | import('@shared/comfy/types').Workflow
+    Promise<import('@shared/comfy/types').Workflow> | import('@shared/comfy/types').Workflow
   outputNodeIds?: string[]
 }
 
@@ -121,13 +120,13 @@ const RealtimeGenerationSwitch: React.FC<RealtimeGenerationSwitchProps> = ({
       if (checked) {
         // 启动实时绘画
         if (!qAppCfg || !workflow || !outputNodeIds || outputNodeIds.length === 0) {
-          notifyError('无法启动实时绘画：缺少必要的配置')
+          notifyError(t('quickapp.realtime.missing_config'))
           return
         }
 
         const imageInputSlot = findImageInputSlot()
         if (!imageInputSlot) {
-          notifyError('无法启动实时绘画：未找到图像输入节点')
+          notifyError(t('quickapp.realtime.missing_image_input'))
           return
         }
 
@@ -143,23 +142,31 @@ const RealtimeGenerationSwitch: React.FC<RealtimeGenerationSwitchProps> = ({
 
         if (result.success) {
           setIsRunning(true)
-          notifySuccess('实时绘画已启动')
+          notifySuccess(t('quickapp.realtime.started'))
         } else {
-          notifyError(`启动实时绘画失败: ${result.error || '未知错误'}`)
+          notifyError(
+            t('quickapp.realtime.start_failed', {
+              error: result.error || t('quickapp.realtime.unknown_error')
+            })
+          )
         }
       } else {
         // 停止实时绘画
         const result = await api().svcPhotoshop.stopRealtimeGeneration({})
         if (result.success) {
           setIsRunning(false)
-          notifySuccess('实时绘画已停止')
+          notifySuccess(t('quickapp.realtime.stopped'))
         } else {
-          notifyError('停止实时绘画失败')
+          notifyError(t('quickapp.realtime.stop_failed'))
         }
       }
     } catch (error) {
       console.error('切换实时绘画失败:', error)
-      notifyError(`切换实时绘画失败: ${error instanceof Error ? error.message : String(error)}`)
+      notifyError(
+        t('quickapp.realtime.toggle_failed', {
+          error: error instanceof Error ? error.message : String(error)
+        })
+      )
     }
   }
 
@@ -182,9 +189,7 @@ const RealtimeGenerationSwitch: React.FC<RealtimeGenerationSwitchProps> = ({
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
       <Tooltip
         title={
-          isRunning
-            ? '点击停止实时绘画'
-            : '点击启动实时绘画:当队列为空时，自动从Photoshop 读取图像生成'
+          isRunning ? t('quickapp.realtime.tooltip_stop') : t('quickapp.realtime.tooltip_start')
         }
       >
         <FormControlLabel
@@ -198,7 +203,7 @@ const RealtimeGenerationSwitch: React.FC<RealtimeGenerationSwitchProps> = ({
           label={
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
               <PhotoLibraryOutlined fontSize="small" />
-              <span>实时绘画</span>
+              <span>{t('quickapp.realtime.label')}</span>
             </Box>
           }
         />

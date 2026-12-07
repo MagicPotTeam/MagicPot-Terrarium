@@ -3,6 +3,7 @@ import { findNotInstalledNodeInfo } from '@shared/comfy/funcs'
 import type { ObjectInfoMap, Workflow } from '@shared/comfy/types'
 import type { ConfigUtils } from '@shared/config/configUtils'
 import type { QAppCfg, QAppRequiredModel } from '@shared/qApp/cfgTypes'
+import { checkRequiredModelEntry } from '@shared/qApp/requiredModelPolicy'
 
 export type MissingRequiredModel = {
   model: QAppRequiredModel
@@ -32,14 +33,42 @@ export function getRequiredModelBaseDir(
   return model.baseDir ?? 'comfyui'
 }
 
+type PathApiWithResolve = typeof window.path & { resolve?: (...paths: string[]) => string }
+
+/** True when targetPath resolves to a folder strictly inside rootDir. */
+function isPathInsideRoot(rootDir: string, targetPath: string): boolean {
+  const pathApi = window.path as PathApiWithResolve
+  const resolvePath = (value: string) =>
+    typeof pathApi.resolve === 'function' ? pathApi.resolve(value) : pathApi.normalize(value)
+  const relativePath = pathApi.relative(resolvePath(rootDir), resolvePath(targetPath))
+  return (
+    relativePath !== '' &&
+    relativePath !== '..' &&
+    !/^\.\.[\\/]/.test(relativePath) &&
+    !pathApi.isAbsolute(relativePath)
+  )
+}
+
+/**
+ * Where one requiredModels entry goes, or null when the entry fails requiredModelPolicy or its
+ * folder would resolve outside the ComfyUI or portable-home root.
+ */
 export function resolveRequiredModelPaths(
   model: QAppRequiredModel,
   comfyDir: string,
   portableHomeDir: string
-): { filePath: string; dirPath: string; displayDir: string } {
+): { filePath: string; dirPath: string; displayDir: string } | null {
+  if (!checkRequiredModelEntry(model).ok) {
+    return null
+  }
+
   const baseDir = getRequiredModelBaseDir(model)
   const rootDir = baseDir === 'portableHome' ? portableHomeDir : comfyDir
   const dirPath = window.path.join(rootDir, model.dir)
+  if (!isPathInsideRoot(rootDir, dirPath)) {
+    return null
+  }
+
   const filePath = window.path.join(dirPath, model.name)
   const displayDir = baseDir === 'comfyui' ? `ComfyUI\\${model.dir.replace(/\//g, '\\')}` : dirPath
 
@@ -93,7 +122,7 @@ export async function checkRequiredModels(
   configUtils: ConfigUtils,
   _config: unknown
 ): Promise<MissingRequiredModel[]> {
-  if (!requiredModels || requiredModels.length === 0) {
+  if (!Array.isArray(requiredModels) || requiredModels.length === 0) {
     return []
   }
 
@@ -103,10 +132,16 @@ export async function checkRequiredModels(
   }
 
   const portableHomeDir = configUtils.getPortablePythonHomeDir()
-  const resolvedModels = requiredModels.map((model) => ({
-    model,
-    ...resolveRequiredModelPaths(model, comfyDir, portableHomeDir)
-  }))
+  // Entries that fail requiredModelPolicy or leave the root are skipped silently, so the
+  // callout offers no Download or Open folder button for them.
+  const resolvedModels = requiredModels.flatMap((model) => {
+    const paths = resolveRequiredModelPaths(model, comfyDir, portableHomeDir)
+    return paths ? [{ model, ...paths }] : []
+  })
+  if (resolvedModels.length === 0) {
+    return []
+  }
+
   const exists = await api().svcShell.fileExistsBatch(resolvedModels.map((model) => model.filePath))
 
   return resolvedModels.filter((_, index) => !exists[index])

@@ -4,7 +4,7 @@ import { ThemeProvider, createTheme } from '@mui/material/styles'
 import { HashRouter, MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { configureStore } from '@reduxjs/toolkit'
 import { Provider } from 'react-redux'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_BUILD_ENV } from '@shared/config/buildEnv'
 import { DEFAULT_CONFIG } from '@shared/config/config'
 import type {
@@ -29,6 +29,7 @@ import layoutSlice, {
 import { existingConversationOpenStore as sharedOpen } from '@renderer/utils/existingConversationOpenStore'
 import type { ExistingConversationWorkspaceAdapter } from '@renderer/components/existingConversationWorkspace'
 import { PROJECTS_STORAGE_KEY } from '../MainPage/projectStore'
+import { preloadLazyRoutePages } from '@renderer/testUtils/preloadLazyRoutePages'
 import {
   buildChatWorkspaceControlsPortalId,
   scopedStorageKey,
@@ -618,6 +619,11 @@ describe('actual Workspace and ChatPage combined handoff, injected Layout presen
 })
 
 describe('actual Layout → Workspace → ChatPage renderer chain, real transient coordinator/validator with stub storage only', () => {
+  // Hardening, no failure of this file seen: the real MainArea loads the management page lazily, and a cold
+  // first import can outlast findBy's 1 s (as in the AgentManagementPage integration tests). Preload it here.
+  beforeAll(async () => {
+    await preloadLazyRoutePages()
+  }, 60_000)
   const siblingScope = `${target.projectId}.agent-2`
   const paneKey = `agent.workspace.${target.projectId}`
   const row = {

@@ -20,44 +20,19 @@ import { theme } from './theme'
 import type { ErrorInfo, ReactNode } from 'react'
 import React from 'react'
 import { RootErrorFallback } from './RootErrorFallback'
+import { scheduleDevReload } from './utils/devReload'
 
 const root = createRoot(document.getElementById('root') as HTMLElement)
-let devReloadScheduled = false
-
-function getErrorText(error: unknown): string {
-  if (error instanceof Error) {
-    return `${error.message}\n${error.stack || ''}`
-  }
-
-  return String(error || '')
-}
-
-function shouldForceDevReload(error: unknown): boolean {
-  const errorText = getErrorText(error)
-  return (
-    errorText.includes('Should have a queue') ||
-    errorText.includes('Invalid hook call') ||
-    errorText.includes('Rendered more hooks than during the previous render') ||
-    errorText.includes('Rendered fewer hooks than expected')
-  )
-}
-
-function scheduleDevReload(reason: unknown): void {
-  if (!import.meta.env.DEV || devReloadScheduled || !shouldForceDevReload(reason)) return
-
-  devReloadScheduled = true
-  console.warn('[renderer] Detected unstable Fast Refresh state, reloading renderer.', reason)
-  window.setTimeout(() => {
-    window.location.reload()
-  }, 120)
-}
 
 installPerformanceMeasureGuard()
 startManagedMediaReferenceScanner()
 
 function forceStartupHomeRoute(): void {
   if (
-    !shouldForceStartupHomeRoute(store.getState().layout.startupRestorePending, window.location.hash)
+    !shouldForceStartupHomeRoute(
+      store.getState().layout.startupRestorePending,
+      window.location.hash
+    )
   ) {
     return
   }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { QAppDesignComponent, QAppDesignProps } from './types'
 import { QAppCfgInputImageSize } from '@shared/qApp/cfgTypes'
 import { useInputLabel } from './components/InputLabel'
@@ -6,7 +7,7 @@ import DsnComponentLayout from './components/DsnComponentLayout'
 import InputNodeSelect from './components/InputNodeSelect'
 import { conditionFieldTypeIs, conditionNodeImageSize } from './conditions'
 import InputSwitch from '@renderer/components/inputs/InputSwitch'
-import { QAppCfgComponentNameMap } from '@shared/qApp/consts'
+import { getQAppComponentName } from './componentNames'
 
 const allowFieldCondition = conditionFieldTypeIs('INT')
 
@@ -18,6 +19,7 @@ const DsnInputImageSize: QAppDesignComponent<'InputImageSize'> = ({
   setValue,
   onDelete
 }: QAppDesignProps<'InputImageSize'>) => {
+  const { t } = useTranslation()
   const { label, InputLabel } = useInputLabel(value?.label, id, 'InputImageSize', onDelete)
   const [seperateSlots, setSeperateSlots] = useState<boolean>(value?.seperateSlots || false)
   const [widthSlot, setWidthSlot] = useState<string | null>(
@@ -61,13 +63,13 @@ const DsnInputImageSize: QAppDesignComponent<'InputImageSize'> = ({
       <InputLabel />
       <InputSwitch
         value={seperateSlots}
-        label="是否分开设置宽度和高度的字段"
+        label={t('qapp.design.editor.image_size_separate_slots')}
         onChange={setSeperateSlots}
       />
       {seperateSlots && (
         <>
           <InputNodeSelect
-            label="宽度字段"
+            label={t('qapp.design.editor.width_field')}
             value={widthSlot}
             onChange={setWidthSlot}
             workflow={workflow}
@@ -76,7 +78,7 @@ const DsnInputImageSize: QAppDesignComponent<'InputImageSize'> = ({
             allowFieldCondition={allowFieldCondition}
           />
           <InputNodeSelect
-            label="高度字段"
+            label={t('qapp.design.editor.height_field')}
             value={heightSlot}
             onChange={setHeightSlot}
             workflow={workflow}
@@ -89,7 +91,9 @@ const DsnInputImageSize: QAppDesignComponent<'InputImageSize'> = ({
       {!seperateSlots && (
         <>
           <InputNodeSelect
-            label={`${QAppCfgComponentNameMap['InputImageSize']}节点`}
+            label={t('qapp.design.editor.component_node', {
+              component: getQAppComponentName(t, 'InputImageSize')
+            })}
             value={nodeSlot}
             onChange={setNodeSlot}
             workflow={workflow}

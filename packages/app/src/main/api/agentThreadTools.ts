@@ -11,7 +11,7 @@ import { describeThreadFileTool } from './agentThreadFileToolCatalog'
 import { describeThreadInteractionTool } from './agentThreadInteractionCatalog'
 import { HTML_APP_INPUT_SCHEMA } from '@shared/api/agentThreadHtml'
 import { AGENT_APP_DOCUMENT_SCHEMA, parseAgentAppDocument } from '@shared/api/agentThreadApp'
-import Ajv from 'ajv'
+import { getLooseAjv, lazyValidator } from '../utils/lazyAjvValidator'
 import { getAgentSessionKey, normalizeAgentRoute, type AgentRouteLike } from '@shared/agent'
 import type { ChatMessage } from '@shared/api/svcLLMProxy'
 import {
@@ -134,7 +134,8 @@ const definitions: Tool[] = [
                 type: 'string',
                 minLength: 1,
                 maxLength: AGENT_THREAD_CARD_URL_LIMIT,
-                description: 'http(s) URL; required with style link, which opens it and never returns a click.'
+                description:
+                  'http(s) URL; required with style link, which opens it and never returns a click.'
               }
             },
             ['id', 'label']
@@ -142,15 +143,20 @@ const definitions: Tool[] = [
         },
         wait_for_reply: {
           type: 'boolean',
-          description: 'Defaults true when non-link actions exist; false shows the card and returns at once.'
+          description:
+            'Defaults true when non-link actions exist; false shows the card and returns at once.'
         }
       },
       ['title']
     )
   }
 ]
-const ajv = new Ajv({ strict: false, allErrors: false, ownProperties: true })
-const validators = new Map(definitions.map((tool) => [tool.name, ajv.compile(tool.inputSchema)]))
+const validators = new Map(
+  definitions.map((tool) => [
+    tool.name,
+    lazyValidator(() => getLooseAjv().compile(tool.inputSchema))
+  ])
+)
 
 export function createAgentThreadToolProvider(options: {
   route: AgentRouteLike

@@ -136,6 +136,18 @@ describe('legacy SSE session lifecycle', () => {
     expect(mocks.servers[0].close).toHaveBeenCalledOnce()
   })
 
+  it('opens no session when the response closed while the SSE SDK was loading', async () => {
+    const req = createRequest()
+    const res = createResponse()
+    res.destroyed = true
+
+    await handleMagicPotMcpLegacySseOpenRequest({ req: req as never, res: res as never })
+
+    expect(mocks.transports).toHaveLength(0)
+    expect(mocks.servers).toHaveLength(0)
+    expect(res.setHeader).not.toHaveBeenCalled()
+  })
+
   it('rejects new sessions when the bounded session capacity is reached', async () => {
     for (let index = 0; index < LEGACY_SSE_MAX_SESSIONS; index += 1) {
       await handleMagicPotMcpLegacySseOpenRequest({

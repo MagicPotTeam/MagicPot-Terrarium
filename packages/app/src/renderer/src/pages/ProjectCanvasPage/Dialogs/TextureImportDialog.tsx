@@ -7,6 +7,7 @@ import {
   Button,
   Typography
 } from '@mui/material'
+import { useTranslation } from 'react-i18next'
 
 export const TextureImportDialog: React.FC<{
   open: boolean
@@ -14,19 +15,22 @@ export const TextureImportDialog: React.FC<{
   onSkip: () => void
   onImport: () => void
 }> = ({ open, onClose, onSkip, onImport }) => {
+  const { t } = useTranslation()
   return (
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
-      <DialogTitle sx={{ fontWeight: 700, fontSize: 16 }}>纹理文件也要导入吗？</DialogTitle>
+      <DialogTitle sx={{ fontWeight: 700, fontSize: 16 }}>
+        {t('canvas.texture_import_title')}
+      </DialogTitle>
       <DialogContent>
         <Typography variant="body2" sx={{ color: 'text.secondary', mt: 1 }}>
-          导入与此模型链接的纹理，或者加载无纹理的模型。
+          {t('canvas.texture_import_desc')}
         </Typography>
       </DialogContent>
       <DialogActions>
         <Button variant="contained" onClick={onImport}>
-          导入
+          {t('canvas.texture_import_confirm')}
         </Button>
-        <Button onClick={onSkip}>跳过</Button>
+        <Button onClick={onSkip}>{t('canvas.texture_import_skip')}</Button>
       </DialogActions>
     </Dialog>
   )

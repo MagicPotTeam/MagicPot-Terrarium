@@ -1,6 +1,6 @@
 import { ResultItem } from '@shared/qApp/resultTypes'
 import ResultIconButtonBase from './ResultIconButtonBase'
-import { DeleteOutlined } from '@mui/icons-material'
+import DeleteOutlined from '@mui/icons-material/DeleteOutlined'
 
 type ResultIconButtonDeleteProps = {
   tooltip: string

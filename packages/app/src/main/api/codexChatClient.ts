@@ -969,7 +969,7 @@ export class CodexChatGPTCli implements LLMCli {
   }
 
   get supportsToolFreeImageReview(): boolean {
-    return this.options?.modelUse !== 'image' && this.options?.modelUse !== 'video'
+    return this.options?.modelUse !== 'image'
   }
 
   get supportsNativeTools(): boolean {

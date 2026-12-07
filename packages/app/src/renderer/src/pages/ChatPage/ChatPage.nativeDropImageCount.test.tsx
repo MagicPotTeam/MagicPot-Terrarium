@@ -68,7 +68,7 @@ vi.mock('./hooks/useChatProfiles', () => ({
 vi.mock('@renderer/utils/windowUtils', () => ({
   api: () => ({
     svcFs: {},
-    svcLLMProxy: { signHy3DModel: vi.fn() },
+    svcLLMProxy: {},
     svcManagedMedia: {
       importDataUrl: f.importDataUrl,
       importBytes: f.importBytes,

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { useConfig } from '@renderer/hooks/useConfig'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useComfyStatus } from '@renderer/store/hooks/comfyStatus'
@@ -16,7 +17,11 @@ import {
   writePendingQAppRun
 } from '../utils/qAppPendingRun'
 import { buildQAppSubmitWorkflowRequest } from '../utils/qAppSubmitWorkflow'
-import { waitForQAppPromptResult } from '../utils/qAppPromptResult'
+import {
+  handleQAppPromptErrorResult,
+  summarizeQAppGeneratedResults,
+  waitForQAppPromptResult
+} from '../utils/qAppPromptResult'
 import { readPendingQAppGenerationSessionId } from '../utils/qAppTaskPackBridge'
 import { resolveQAppSessionKey } from '../utils/qAppSessionIdentity'
 import {
@@ -56,32 +61,17 @@ const readCandidateMessage = (value: unknown, depth = 0): string | null => {
   return null
 }
 
-export const formatQAppErrorMessage = (raw: unknown): string => {
+export const formatQAppErrorMessage = (raw: unknown, t?: TFunction): string => {
   const candidate = readCandidateMessage(raw)
   if (candidate) {
-    return normalizeQAppErrorMessage(candidate)
+    return normalizeQAppErrorMessage(candidate, t)
   }
 
   if (isRecord(raw) && typeof raw.status === 'number') {
-    return normalizeQAppErrorMessage(`HTTP ${raw.status}`)
+    return normalizeQAppErrorMessage(`HTTP ${raw.status}`, t)
   }
 
-  return normalizeQAppErrorMessage(String(raw))
-}
-
-const summarizeGeneratedResults = (resultItems: ResultItem[]) => {
-  let imageCount = 0
-  let videoCount = 0
-
-  for (const item of resultItems) {
-    if (item.type === 'image') imageCount += 1
-    if (item.type === 'video') videoCount += 1
-  }
-
-  const parts: string[] = []
-  if (imageCount > 0) parts.push(`${imageCount} 张图`)
-  if (videoCount > 0) parts.push(`${videoCount} 个视频`)
-  return parts.join('、')
+  return normalizeQAppErrorMessage(String(raw), t)
 }
 
 const scopeResultItemsToProject = (resultItems: ResultItem[], projectId?: string): ResultItem[] =>
@@ -113,6 +103,23 @@ const rememberHandledPromptResultKey = (key: string): void => {
   }
 }
 
+// isRunning is global state shared by every runner instance, so it is only reset once no run()
+// and no recovery of any runner is still waiting for its result.
+let activeQAppRunCount = 0
+
+/** Counts one run or recovery as active; the returned end() reports whether none is left. */
+const beginActiveQAppRun = (): (() => boolean) => {
+  activeQAppRunCount += 1
+  let ended = false
+  return () => {
+    if (!ended) {
+      ended = true
+      activeQAppRunCount -= 1
+    }
+    return activeQAppRunCount === 0
+  }
+}
+
 export const useQAppRunner = (projectId?: string) => {
   const { t } = useTranslation()
   const {
@@ -129,12 +136,13 @@ export const useQAppRunner = (projectId?: string) => {
   const { config, configUtils } = useConfig()
   const {
     state: { isConnected, isRunning, objectInfos },
+    setIsConnected,
     setIsRunning,
     setObjectInfos,
     appendResults,
     setErrorPromptStatus
   } = useComfyStatus()
-  const { notifySuccess, notifyError } = useMessage()
+  const { notifySuccess, notifyError, notifyInfo } = useMessage()
   const recoveringPromptIdsRef = useRef<Set<string>>(new Set())
 
   const processPromptResult = useCallback(
@@ -149,25 +157,14 @@ export const useQAppRunner = (projectId?: string) => {
 
       try {
         if (result.status.status_str === 'error') {
-          clearPendingQAppRun(qAppKey, projectId)
-          setErrorPromptStatus(promptId, result.status)
-
-          for (const message of result.status.messages) {
-            if (message[0] === 'prompt_error') {
-              notifyError(
-                `${t('quickapp.generate.error')}: ${formatQAppErrorMessage(message[1].error.message)}`
-              )
-            }
-
-            if (message[0] === 'execution_error') {
-              notifyError(
-                `${t('quickapp.generate.error')}: ${formatQAppErrorMessage(
-                  message[1].exception_message
-                )}`
-              )
-            }
-          }
-
+          handleQAppPromptErrorResult(promptId, result.status, {
+            clearPendingRun: () => clearPendingQAppRun(qAppKey, projectId),
+            setErrorPromptStatus,
+            notifyError,
+            notifyInfo,
+            formatError: (raw) => formatQAppErrorMessage(raw, t),
+            t
+          })
           return
         }
 
@@ -175,7 +172,7 @@ export const useQAppRunner = (projectId?: string) => {
 
         if (!resultItems || resultItems.length === 0) {
           clearPendingQAppRun(qAppKey, projectId)
-          notifyError('工作流执行完成，但没有生成任何输出。请检查工作流配置是否正确。')
+          notifyError(t('qapp.run.no_output'))
           return
         }
 
@@ -191,18 +188,17 @@ export const useQAppRunner = (projectId?: string) => {
 
         clearPendingQAppRun(qAppKey, projectId)
 
-        const summary = summarizeGeneratedResults(resultItems)
+        const summary = summarizeQAppGeneratedResults(resultItems, t)
+        const count = resultItems.length
         if (canvasDispatchCounts.totalCount > 0) {
           notifySuccess(
             summary
-              ? `跑完喽，已将 ${summary} 放进参考区。`
-              : `跑完喽，已生成 ${resultItems.length} 个结果。`
+              ? t('qapp.run.success_canvas', { summary })
+              : t('qapp.run.success_canvas_count', { count })
           )
         } else {
           notifySuccess(
-            summary
-              ? `工作流执行完成，已生成 ${summary}。`
-              : `工作流执行完成，已生成 ${resultItems.length} 个结果。`
+            summary ? t('qapp.run.success', { summary }) : t('qapp.run.success_count', { count })
           )
         }
 
@@ -216,6 +212,7 @@ export const useQAppRunner = (projectId?: string) => {
       appendResults,
       currentQAppKey,
       notifyError,
+      notifyInfo,
       notifySuccess,
       projectId,
       qAppCfg?.outputNodeIds,
@@ -232,6 +229,11 @@ export const useQAppRunner = (projectId?: string) => {
         setObjectInfos(latestObjectInfos)
       } catch (error) {
         console.warn('[qAppDependencyPreflight] failed to refresh object info:', error)
+        // Like a failed side-panel poll: ComfyUI is gone, so block this run up front and let the
+        // disconnected state (header, status bar, Submit) and its reconnect polling take over.
+        setIsConnected(false)
+        notifyError(t('qapp.run.comfy_disconnected'))
+        return false
       }
     }
 
@@ -274,10 +276,22 @@ export const useQAppRunner = (projectId?: string) => {
     notifyError,
     objectInfos,
     qAppCfg,
+    setIsConnected,
     setObjectInfos,
     t,
     workflow
   ])
+
+  // The recovery below reads these through refs, so a new identity (for example once
+  // qAppCfg.outputNodeIds loads) does not restart a wait that is already in flight.
+  const processPromptResultRef = useRef(processPromptResult)
+  const notifyErrorRef = useRef(notifyError)
+  const tRef = useRef(t)
+  useEffect(() => {
+    processPromptResultRef.current = processPromptResult
+    notifyErrorRef.current = notifyError
+    tRef.current = t
+  }, [notifyError, processPromptResult, t])
 
   useEffect(() => {
     const qAppKey = currentQAppKey?.trim()
@@ -286,51 +300,68 @@ export const useQAppRunner = (projectId?: string) => {
     const pendingRun = readPendingQAppRun(qAppKey, projectId)
     if (!pendingRun) return
 
-    const promptResultKey = buildPromptResultKey(qAppKey, projectId, pendingRun.promptId)
-    if (recoveringPromptIdsRef.current.has(pendingRun.promptId)) return
+    const { promptId } = pendingRun
+    const promptResultKey = buildPromptResultKey(qAppKey, projectId, promptId)
+    const recoveringPromptIds = recoveringPromptIdsRef.current
+    if (recoveringPromptIds.has(promptId)) return
     if (activePromptResultKeys.has(promptResultKey)) return
     if (handledPromptResultKeys.has(promptResultKey)) return
 
-    let cancelled = false
-    recoveringPromptIdsRef.current.add(pendingRun.promptId)
+    let superseded = false
+    let finished = false
+    // Aborted when the recovery is superseded, so its wait also ends main's poll for the prompt.
+    const waitAbort = new AbortController()
+    recoveringPromptIds.add(promptId)
     activePromptResultKeys.add(promptResultKey)
+    const endRun = beginActiveQAppRun()
     setIsRunning(true)
+
+    // Runs once, when the wait ends or the effect is superseded: frees the prompt so a later
+    // effect run can recover it again, and resets isRunning only if nothing else is waiting.
+    const finish = () => {
+      if (finished) return
+      finished = true
+      recoveringPromptIds.delete(promptId)
+      activePromptResultKeys.delete(promptResultKey)
+      if (endRun()) setIsRunning(false)
+    }
 
     void (async () => {
       try {
-        const result = await waitForQAppPromptResult(api().svcComfy, pendingRun.promptId)
-        if (cancelled) return
-        await processPromptResult(pendingRun.promptId, result)
+        const result = await waitForQAppPromptResult(api().svcComfy, promptId, waitAbort.signal)
+        if (superseded) return
+        await processPromptResultRef.current(promptId, result)
       } catch (error) {
-        if (!cancelled) {
-          notifyError(`${t('quickapp.generate.error')}: ${formatQAppErrorMessage(error)}`)
+        if (!superseded) {
+          const translate = tRef.current
+          notifyErrorRef.current(
+            `${translate('quickapp.generate.error')}: ${formatQAppErrorMessage(error, translate)}`
+          )
         }
       } finally {
-        recoveringPromptIdsRef.current.delete(pendingRun.promptId)
-        activePromptResultKeys.delete(promptResultKey)
-        if (!cancelled) {
-          setIsRunning(false)
-        }
+        if (!superseded) finish()
       }
     })()
 
     return () => {
-      cancelled = true
-      activePromptResultKeys.delete(promptResultKey)
+      superseded = true
+      waitAbort.abort()
+      finish()
     }
-  }, [currentQAppKey, isConnected, notifyError, processPromptResult, projectId, setIsRunning, t])
+  }, [currentQAppKey, isConnected, projectId, setIsRunning])
 
   const run = useCallback(async () => {
     if (!validate || !buildWorkflow) {
-      notifyError('快应用尚未加载完成')
+      notifyError(t('qapp.run.not_loaded'))
       return
     }
 
     if (!isConnected) {
-      notifyError('ComfyUI 未连接')
+      notifyError(t('qapp.run.comfy_disconnected'))
       return
     }
 
+    const endRun = beginActiveQAppRun()
     try {
       if (!(await runDependencyPreflight())) return
       if (!(await validate())) return
@@ -370,9 +401,9 @@ export const useQAppRunner = (projectId?: string) => {
         activePromptResultKeys.delete(promptResultKey)
       }
     } catch (error) {
-      notifyError(`${t('quickapp.generate.error')}: ${formatQAppErrorMessage(error)}`)
+      notifyError(`${t('quickapp.generate.error')}: ${formatQAppErrorMessage(error, t)}`)
     } finally {
-      setIsRunning(false)
+      if (endRun()) setIsRunning(false)
     }
   }, [
     buildWorkflow,

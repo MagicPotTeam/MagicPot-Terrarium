@@ -19,6 +19,7 @@ import type {
 } from '@shared/api/svcReportBundles'
 import type { ReportBundleManifest, ReportBundleManifestEntry } from '@shared/reportBundle'
 import { REPORT_BUNDLE_MANIFEST_VERSION, isReportBundleBinding } from '@shared/reportBundle'
+import { toLocalMediaUrl } from '@shared/localMediaUrl'
 
 import { sanitizeFilePart } from './canvasExportNamingUtils'
 import { guardCanvasTargetTextForUi } from './canvasTargetTextGuard'
@@ -833,8 +834,16 @@ function joinBundlePath(...segments: string[]): string {
   return normalizedSegments.join('/')
 }
 
-function toLocalMediaUrl(fullPath: string): string {
-  return `local-media:///${fullPath.replace(/[\\/]+/g, '/').replace(/^\/+/, '')}`
+/**
+ * The encoded local-media URL of a file written into the bundle (byte-identical to the URL MAIN
+ * builds for it). A path that has none fails like a write that failed.
+ */
+function requireBundleFileUrl(fullPath: string): string {
+  const url = toLocalMediaUrl(fullPath)
+  if (!url) {
+    throw new Error('Report bundle file has no local path')
+  }
+  return url
 }
 
 function getFileExtension(fileName: string): string {
@@ -937,7 +946,7 @@ async function buildBundleImageAttachment(options: {
     const localAttachment = attachBundleMetadata(
       {
         ...options.attachment,
-        url: toLocalMediaUrl(saved.fullPath),
+        url: requireBundleFileUrl(saved.fullPath),
         fileName,
         sizeBytes: options.attachment.sizeBytes ?? bytes.byteLength
       },
@@ -1079,6 +1088,10 @@ export async function materializeCanvasTargetAgentMessagePayload(
   const bundleImagesDir = joinBundlePath(bundleDir, 'images')
   const manifestPath = joinBundlePath(bundleDir, 'manifest.json')
   const manifestUrl = toLocalMediaUrl(manifestPath)
+  if (!manifestUrl) {
+    // No local bundle location: post the report as it is, like a payload with no bundle root.
+    return payload
+  }
   const materialization: CanvasTargetBundleMaterialization = {
     bundleId,
     manifestUrl,
@@ -1124,7 +1137,7 @@ export async function materializeCanvasTargetAgentMessagePayload(
   const primaryAttachment = attachBundleMetadata(
     {
       ...stageReportAttachment,
-      url: toLocalMediaUrl(primaryWriteResult.fullPath),
+      url: requireBundleFileUrl(primaryWriteResult.fullPath),
       sizeBytes:
         stageReportAttachment.sizeBytes || new TextEncoder().encode(stageReportContent).byteLength
     },
@@ -1177,7 +1190,7 @@ export async function materializeCanvasTargetAgentMessagePayload(
       const persistedOcrAttachment = attachBundleMetadata(
         {
           ...attachment,
-          url: toLocalMediaUrl(ocrWriteResult.fullPath),
+          url: requireBundleFileUrl(ocrWriteResult.fullPath),
           sizeBytes: attachment.sizeBytes || new TextEncoder().encode(ocrContent).byteLength
         },
         materialization,

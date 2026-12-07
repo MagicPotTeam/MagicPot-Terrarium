@@ -181,7 +181,9 @@ export class RemoteProjectComparisonClient {
     )
     const now = this.clock()
     const binding = this.binding(endpoint)
-    const profiles: LLMListProfilesResp['profiles'] = metadata.profiles.map((profile) => {
+    // Older peers may still advertise video profiles; this client no longer runs them.
+    const remoteProfiles = metadata.profiles.filter((profile) => profile.model_use !== 'video')
+    const profiles: LLMListProfilesResp['profiles'] = remoteProfiles.map((profile) => {
       let receiptId: string
       do {
         receiptId = randomBytes(32).toString('hex')
@@ -204,7 +206,11 @@ export class RemoteProjectComparisonClient {
         ...(profile.deployment
           ? { deployment: profile.deployment === 'api' ? 'cloud' : 'local' }
           : {}),
-        ...(modelUse && modelUse !== 'default' && modelUse !== 'coding' && modelUse !== 'reasoning'
+        ...(modelUse &&
+        modelUse !== 'default' &&
+        modelUse !== 'coding' &&
+        modelUse !== 'reasoning' &&
+        modelUse !== 'video'
           ? { model_use: modelUse }
           : {}),
         ...(profile.context_budget_tokens === undefined

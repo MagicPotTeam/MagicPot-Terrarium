@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { Box, Paper, Button, Stack } from '@mui/material'
-import { Terminal as TerminalIcon } from '@mui/icons-material'
+import TerminalIcon from '@mui/icons-material/Terminal'
 import { useTheme } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
 import { useAppLogs } from '@renderer/hooks/useAppLogs'
@@ -29,7 +29,7 @@ const AppLogPage: React.FC = () => {
         <Box sx={{ p: 3, borderBottom: 1, borderColor: 'divider' }}>
           <Stack direction="row" justifyContent="flex-end" alignItems="center">
             <Stack direction="row" spacing={2}>
-              <Button onClick={clear}>{t('common.clear', '清空')}</Button>
+              <Button onClick={clear}>{t('terminal.clear', 'Clear')}</Button>
               <Button
                 variant="outlined"
                 startIcon={<TerminalIcon />}

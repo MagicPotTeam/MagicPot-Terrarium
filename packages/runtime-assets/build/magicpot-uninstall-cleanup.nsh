@@ -7,6 +7,9 @@
     deleteConfig:
       RMDir /r "$APPDATA\MagicPot\aiengineelectron"
       RMDir "$APPDATA\MagicPot"
+      ; Main-process V8 compile cache (see packages/app/src/main/v8CompileCache.ts).
+      RMDir /r "$LOCALAPPDATA\MagicPot\v8-compile-cache"
+      RMDir "$LOCALAPPDATA\MagicPot"
       goto done
 
     skipDelete:

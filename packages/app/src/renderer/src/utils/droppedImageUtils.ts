@@ -1,12 +1,7 @@
+import i18next from 'i18next'
 import type { ChatAttachment } from '@shared/llm'
 import type { OCRResult } from '@shared/api/svcLLMProxy'
 import type { FileItem } from '@shared/comfy/types'
-import {
-  DEFAULT_PARAMS,
-  type Hy3dImageAttachment,
-  type Hy3dMediaState,
-  type Hy3dParams
-} from '@renderer/pages/ChatPage/hy3d/types'
 import { api } from './windowUtils'
 import {
   getDownloadFileNameFromUrl,
@@ -23,7 +18,14 @@ export const QAPP_IMAGE_DRAG_MIME = 'application/x-qapp-image'
 export const AGENT_IMAGE_DRAG_MIME = 'application/x-ai-image'
 export const INTERNAL_IMAGE_DRAG_PREFIX = 'MAGICPOT_DRAG::'
 export const CANVAS_IMAGE_CROP_SOURCE_METADATA_KEY = 'magicpotCanvasCropSource'
+// The zh-CN text of getUnsupportedInternalFileDropMessage(), kept only because
+// droppedVideoUtils.test.ts still compares against it. Code shows the getter, which follows the UI
+// language; remove this once that test uses the getter.
 export const UNSUPPORTED_INTERNAL_FILE_DROP_MESSAGE = '提交的元素含有该功能不知道格式，请重新选择。'
+
+/** The message for an in-app drag that carries a file the drop target cannot take. */
+export const getUnsupportedInternalFileDropMessage = (): string =>
+  i18next.t('qapp.execute.drop_internal_file_unsupported')
 
 /**
  * A report's MAIN binding (a bearer secret) never enters a DataTransfer: a drag of a bound
@@ -97,14 +99,19 @@ const INTERNAL_ATTACHMENT_TYPES = new Set<InternalAttachmentType>([
   'video'
 ])
 
-const INTERNAL_DRAG_ITEM_TYPE_LABELS: Record<InternalDragItemType, string> = {
-  annotation: '标注',
-  file: '文件',
-  html: 'HTML',
-  image: '图片',
-  model3d: '3D',
-  text: '文本',
-  video: '视频'
+const INTERNAL_DRAG_ITEM_TYPE_LABEL_KEYS = {
+  annotation: 'qapp.execute.drop_type_annotation',
+  file: 'qapp.execute.drop_type_file',
+  html: 'qapp.execute.drop_type_html',
+  image: 'qapp.execute.drop_type_image',
+  model3d: 'qapp.execute.drop_type_model3d',
+  text: 'qapp.execute.drop_type_text',
+  video: 'qapp.execute.drop_type_video'
+} as const satisfies Record<InternalDragItemType, string>
+
+const getInternalDragItemTypeLabel = (type: InternalDragItemType): string => {
+  const key = INTERNAL_DRAG_ITEM_TYPE_LABEL_KEYS[type]
+  return key ? i18next.t(key) : type
 }
 
 export type InternalImageDragPayload = {
@@ -120,9 +127,6 @@ export type InternalImageDragPayload = {
   hiddenTextContent?: string
   sourceWidth?: number
   sourceHeight?: number
-  hy3dQuickAppKey?: string
-  hy3dParams?: Hy3dParams
-  hy3dMediaState?: Hy3dMediaState
 }
 
 type DragDataReader = Pick<DataTransfer, 'getData'>
@@ -186,12 +190,6 @@ const parseOcrResult = (value: unknown): OCRResult | undefined => {
   return parsed
 }
 
-const isHy3dImageAttachment = (value: unknown): value is Hy3dImageAttachment =>
-  !!value &&
-  typeof value === 'object' &&
-  (value as { type?: unknown }).type === 'image' &&
-  typeof (value as { url?: unknown }).url === 'string'
-
 type CanvasImageCropSourceMetadata = {
   url: string
   fileName?: string
@@ -244,36 +242,6 @@ const parseCanvasImageCropSourceMetadata = (
       width: cropWidth,
       height: cropHeight
     }
-  }
-}
-
-const parseHy3dMediaState = (value: unknown): Hy3dMediaState | undefined => {
-  if (!value || typeof value !== 'object') {
-    return undefined
-  }
-
-  const candidate = value as Partial<Hy3dMediaState>
-  return {
-    conceptImages: Array.isArray(candidate.conceptImages)
-      ? candidate.conceptImages.filter(isHy3dImageAttachment)
-      : [],
-    textureRefImages: Array.isArray(candidate.textureRefImages)
-      ? candidate.textureRefImages.filter(isHy3dImageAttachment)
-      : [],
-    profileRefImage: isHy3dImageAttachment(candidate.profileRefImage)
-      ? candidate.profileRefImage
-      : null
-  }
-}
-
-const parseHy3dParams = (value: unknown): Hy3dParams | undefined => {
-  if (!value || typeof value !== 'object') {
-    return undefined
-  }
-
-  return {
-    ...DEFAULT_PARAMS,
-    ...(value as Partial<Hy3dParams>)
   }
 }
 
@@ -364,8 +332,6 @@ const parsePayload = (
           ]
         })
       : undefined
-    const hy3dParams = parseHy3dParams((parsed as InternalImageDragPayload).hy3dParams)
-    const hy3dMediaState = parseHy3dMediaState((parsed as InternalImageDragPayload).hy3dMediaState)
 
     return {
       objectUrl: typeof parsed.objectUrl === 'string' ? parsed.objectUrl : undefined,
@@ -398,14 +364,7 @@ const parsePayload = (
         Number.isFinite(parsed.sourceHeight) &&
         parsed.sourceHeight > 0
           ? parsed.sourceHeight
-          : undefined,
-      hy3dQuickAppKey:
-        typeof (parsed as InternalImageDragPayload).hy3dQuickAppKey === 'string' &&
-        (parsed as InternalImageDragPayload).hy3dQuickAppKey?.trim()
-          ? (parsed as InternalImageDragPayload).hy3dQuickAppKey
-          : undefined,
-      hy3dParams,
-      hy3dMediaState
+          : undefined
     }
   } catch {
     return null
@@ -435,20 +394,13 @@ const hasInternalFilePayload = (payload: InternalImageDragPayload): boolean =>
     payload.attachments?.some((attachment) => attachment.type === 'file')
   )
 
-export const hasRestorableHy3dQuickAppPayload = (payload: InternalImageDragPayload): boolean =>
-  Boolean(
-    (payload.itemTypes?.includes('model3d') ||
-      payload.attachments?.some((attachment) => attachment.type === 'model3d')) &&
-    payload.hy3dParams
-  )
-
 const describeUnsupportedInternalDragTypes = (payload: InternalImageDragPayload): string | null => {
   const unsupportedTypes = Array.from(
     new Set((payload.itemTypes || []).filter((type) => type !== 'image'))
   )
   if (unsupportedTypes.length === 0) return null
 
-  return unsupportedTypes.map((type) => INTERNAL_DRAG_ITEM_TYPE_LABELS[type] || type).join(', ')
+  return unsupportedTypes.map(getInternalDragItemTypeLabel).join(', ')
 }
 
 const describeUnsupportedWorkflowImportTypes = (
@@ -459,27 +411,23 @@ const describeUnsupportedWorkflowImportTypes = (
   )
   if (unsupportedTypes.length === 0) return null
 
-  return unsupportedTypes.map((type) => INTERNAL_DRAG_ITEM_TYPE_LABELS[type] || type).join(', ')
+  return unsupportedTypes.map(getInternalDragItemTypeLabel).join(', ')
 }
 
 export const getQuickAppWorkflowImportError = (
   payload: InternalImageDragPayload
 ): string | null => {
   if (hasInternalFilePayload(payload)) {
-    return UNSUPPORTED_INTERNAL_FILE_DROP_MESSAGE
-  }
-
-  if (hasRestorableHy3dQuickAppPayload(payload)) {
-    return null
+    return getUnsupportedInternalFileDropMessage()
   }
 
   const unsupportedTypes = describeUnsupportedWorkflowImportTypes(payload)
   if (unsupportedTypes) {
-    return `当前快应用根区域只支持拖入带工作流的图片/视频或 .mpqapp 文件，不支持 ${unsupportedTypes}。`
+    return i18next.t('qapp.execute.drop_root_internal_unsupported', { types: unsupportedTypes })
   }
 
   if (!payload.promptId && !payload.fileItem) {
-    return '该拖拽内容不包含可导入的工作流信息，请拖入快应用结果图、结果视频或 .mpqapp 文件。'
+    return i18next.t('qapp.execute.drop_root_no_workflow')
   }
 
   return null
@@ -495,17 +443,19 @@ export const getDroppedImageDropError = (
     const labels = Array.from(
       new Set(unsupportedFiles.map((file) => describeDroppedImageFile(file)))
     )
-    return `当前图片输入只支持图片文件，不能拖入 ${labels.join(', ')}。`
+    return i18next.t('qapp.execute.drop_image_files_only', { types: labels.join(', ') })
   }
 
   const internalPayload = parseInternalImageDragPayload(dataTransfer)
   if (internalPayload && !isImageOnlyInternalDragPayload(internalPayload)) {
     if (hasInternalFilePayload(internalPayload)) {
-      return '当前图片输入只支持图片内容，不能拖入文件。'
+      return i18next.t('qapp.execute.drop_image_no_files')
     }
 
-    const unsupportedTypes = describeUnsupportedInternalDragTypes(internalPayload) || '非图片内容'
-    return `当前图片输入只支持图片内容，不能拖入 ${unsupportedTypes}。`
+    const unsupportedTypes =
+      describeUnsupportedInternalDragTypes(internalPayload) ||
+      i18next.t('qapp.execute.drop_type_non_image')
+    return i18next.t('qapp.execute.drop_image_content_only', { types: unsupportedTypes })
   }
 
   return null

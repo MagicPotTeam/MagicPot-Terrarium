@@ -195,8 +195,7 @@ export const createCodexChatFingerprintPayload = (
     imageGenerationOptions: params.imageGenerationOptions,
     ...(params.readOnlyImageReview ? { readOnlyImageReview: true } : {}),
     ...(params.disableProviderTools ? { disableProviderTools: true } : {}),
-    ...(params.disableAutomaticImageGeneration ? { disableAutomaticImageGeneration: true } : {}),
-    videoGenerationOptions: params.videoGenerationOptions
+    ...(params.disableAutomaticImageGeneration ? { disableAutomaticImageGeneration: true } : {})
   }
 }
 
@@ -282,10 +281,17 @@ export function assertCodexReviewParams(params: LLMChatParams, modelName?: strin
   if (params.readOnlyImageReview !== true) return
   params.signal?.throwIfAborted()
   if (!modelName?.trim()) throw new Error('Select a model before starting image review.')
-  if (params.tools?.length || params.toolTurns?.length || params.disableProviderTools !== true ||
-      params.disableAutomaticImageGeneration !== true || params.retryCapacity || params.imageRequest ||
-      params.videoGenerationOptions || (params.imageGenerationOptions &&
-        (params.imageGenerationOptions.enabled !== false || Object.keys(params.imageGenerationOptions).some(key => key !== 'enabled')))) {
+  if (
+    params.tools?.length ||
+    params.toolTurns?.length ||
+    params.disableProviderTools !== true ||
+    params.disableAutomaticImageGeneration !== true ||
+    params.retryCapacity ||
+    params.imageRequest ||
+    (params.imageGenerationOptions &&
+      (params.imageGenerationOptions.enabled !== false ||
+        Object.keys(params.imageGenerationOptions).some((key) => key !== 'enabled')))
+  ) {
     throw new Error('Image review requires a tool-free request without generation or retries.')
   }
 }

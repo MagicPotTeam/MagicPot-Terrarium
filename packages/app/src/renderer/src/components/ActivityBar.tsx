@@ -1,15 +1,11 @@
 import React from 'react'
 import { Box, Tooltip } from '@mui/material'
 import { useTranslation } from 'react-i18next'
-import {
-  FlashOn as FlashIcon,
-  Architecture as DesignIcon,
-  Chat as ChatIcon,
-  Terminal as TerminalIcon,
-  Settings as SettingsIcon,
-  FolderOpen as ProjectIcon,
-  Extension as ModelIcon
-} from '@mui/icons-material'
+import ComfyUIIcon from './ComfyUIIcon'
+import KohakuTerrariumIcon from './KohakuTerrariumIcon'
+import TerminalIcon from '@mui/icons-material/Terminal'
+import SettingsIcon from '@mui/icons-material/Settings'
+import ProjectIcon from '@mui/icons-material/FolderOpen'
 import { useAppDispatch, useAppSelector } from '../store'
 import {
   closeSidePanel,
@@ -189,7 +185,7 @@ const ActivityBar: React.FC = () => {
                 }}
                 sx={iconSx(effectSidePanel === 'quickapp')}
               >
-                <FlashIcon sx={iconGraphicSx} />
+                <ComfyUIIcon sx={iconGraphicSx} data-testid="activity-bar-quickapp-icon" />
               </Box>
             </Tooltip>
 
@@ -214,37 +210,13 @@ const ActivityBar: React.FC = () => {
                 }}
                 sx={iconSx(effectRightPanelVisible)}
               >
-                <ChatIcon sx={iconGraphicSx} />
+                <KohakuTerrariumIcon sx={iconGraphicSx} data-testid="activity-bar-agent-icon" />
               </Box>
             </Tooltip>
           </>
         )}
 
-        <Tooltip title={t('menu.custom_workshop')} placement="right" arrow>
-          <Box
-            component="button"
-            type="button"
-            aria-label={t('menu.custom_workshop')}
-            aria-pressed={activeTabId === 'tab-design'}
-            onClick={() => toggleTab('tab-design', t('menu.custom_workshop'), '/qappdesign')}
-            sx={iconSx(activeTabId === 'tab-design')}
-          >
-            <DesignIcon sx={iconGraphicSx} />
-          </Box>
-        </Tooltip>
-
-        <Tooltip title={t('menu.models')} placement="right" arrow>
-          <Box
-            component="button"
-            type="button"
-            aria-label={t('menu.models')}
-            aria-pressed={activeTabId === 'tab-model'}
-            onClick={() => toggleTab('tab-model', t('menu.models'), '/model')}
-            sx={iconSx(activeTabId === 'tab-model')}
-          >
-            <ModelIcon sx={iconGraphicSx} />
-          </Box>
-        </Tooltip>
+        {/* Custom quick apps and models live in the project's quick-app panel. */}
       </Box>
 
       <Box sx={{ display: 'flex', flexDirection: 'column', pb: 0.5 }}>

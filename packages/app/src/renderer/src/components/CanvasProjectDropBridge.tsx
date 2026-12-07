@@ -1,8 +1,19 @@
 import { useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { importCanvasFile, saveCanvasItems } from '../pages/ProjectCanvasPage/canvasStorage'
+import { useTranslation } from 'react-i18next'
+import { useMessage } from '@renderer/hooks/useMessage'
+import {
+  importCanvasFile,
+  purgeCanvasStorage,
+  saveCanvasItems
+} from '../pages/ProjectCanvasPage/canvasStorage'
 import { toProjectCanvasRoutePath } from '../pages/ProjectCanvasPage/projectCanvasRouting'
-import { createProjectRecord, listProjects, saveProjects } from '../pages/MainPage/projectStore'
+import {
+  createProjectRecord,
+  listProjects,
+  saveProjects,
+  trySaveProjects
+} from '../pages/MainPage/projectStore'
 import { useAppDispatch } from '../store'
 import { openTab } from '../store/slices/layoutSlice'
 import { getCanvasProjectName, isCanvasSceneFile } from './canvasProjectDropUtils'
@@ -21,6 +32,8 @@ function isCanvasSurfaceDrop(event: DragEvent): boolean {
 const CanvasProjectDropBridge = () => {
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
+  const { t } = useTranslation()
+  const { notifyError } = useMessage()
 
   useEffect(() => {
     const handleDragOver = (event: DragEvent) => {
@@ -39,34 +52,47 @@ const CanvasProjectDropBridge = () => {
       event.preventDefault()
       event.stopImmediatePropagation()
 
-      const projectName = getCanvasProjectName(file.name)
+      const projectName = getCanvasProjectName(file.name, t('project.canvas_drop_default_name'))
       const projectId = `tab-project-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      let importStarted = false
+      let projectListed = false
 
       try {
-        const imported = await importCanvasFile(file, projectId)
+        // Pure, so it runs first: a name it refuses never leaves imported data behind.
         const project = createProjectRecord({
           id: projectId,
           name: projectName,
           createdAt: Date.now()
         })
-        saveProjects([...listProjects(), project])
-        try {
-          await saveCanvasItems(
-            imported.items,
-            projectId,
-            imported.groups,
-            imported.groupBranches,
-            imported.figmaBinding
-          )
-        } catch (error) {
-          saveProjects(listProjects().filter((entry) => entry.id !== projectId))
-          throw error
+        importStarted = true
+        const imported = await importCanvasFile(file, projectId)
+        // New projects go first, as on the main page.
+        if (!trySaveProjects([project, ...listProjects()])) {
+          throw new Error('The project list could not be saved.')
         }
+        projectListed = true
+        await saveCanvasItems(
+          imported.items,
+          projectId,
+          imported.groups,
+          imported.groupBranches,
+          imported.figmaBinding
+        )
+        // Opening the tab is the feedback: openTab also makes it the active tab.
         const routePath = toProjectCanvasRoutePath(projectId)
         dispatch(openTab({ id: projectId, label: projectName, routePath, closable: true }))
         navigate(routePath)
       } catch (error) {
         console.error('[Canvas Import] Failed to open dropped project:', error)
+        if (projectListed) saveProjects(listProjects().filter((entry) => entry.id !== projectId))
+        notifyError(t('project.canvas_drop_failed', { name: file.name }))
+        // Nothing stays behind for a project that was never opened. Best effort, and not
+        // awaited: storage that never answers must not hold back the notice above.
+        if (importStarted) {
+          void purgeCanvasStorage(projectId).catch((purgeError: unknown) => {
+            console.warn('[Canvas Import] Could not remove the dropped project data:', purgeError)
+          })
+        }
       }
     }
 
@@ -76,7 +102,7 @@ const CanvasProjectDropBridge = () => {
       document.removeEventListener('dragover', handleDragOver, true)
       document.removeEventListener('drop', handleDrop, true)
     }
-  }, [dispatch, navigate])
+  }, [dispatch, navigate, notifyError, t])
 
   return null
 }

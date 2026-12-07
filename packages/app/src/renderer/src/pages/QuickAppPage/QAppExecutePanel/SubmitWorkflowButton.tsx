@@ -1,4 +1,4 @@
-import { Image as ImageIcon } from '@mui/icons-material'
+import ImageIcon from '@mui/icons-material/Image'
 import { Alert, Button, CircularProgress } from '@mui/material'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useComfyStatus } from '@renderer/store/hooks/comfyStatus'
@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next'
 import { useQAppContext } from '../components/QAppContext'
 import { dispatchQAppResultsToCanvas } from '../utils/qAppCanvasDispatch'
 import { normalizeQAppErrorMessage } from '../utils/qAppErrorMessage'
+import { classifyQAppPromptError, summarizeQAppGeneratedResults } from '../utils/qAppPromptResult'
 import { buildQAppSubmitWorkflowRequest } from '../utils/qAppSubmitWorkflow'
 import { readPendingQAppGenerationSessionId } from '../utils/qAppTaskPackBridge'
 import { resolveQAppSessionKey } from '../utils/qAppSessionIdentity'
@@ -25,19 +26,10 @@ type SubmitWorkflowButtonProps = {
   buildWorkflow: () => Promise<Workflow> | Workflow
 }
 
-const summarizeGeneratedResults = (resultItems: ResultItem[]) => {
-  let imageCount = 0
-  let videoCount = 0
-
-  for (const item of resultItems) {
-    if (item.type === 'image') imageCount += 1
-    if (item.type === 'video') videoCount += 1
-  }
-
-  const parts: string[] = []
-  if (imageCount > 0) parts.push(`${imageCount} 张图片`)
-  if (videoCount > 0) parts.push(`${videoCount} 个视频`)
-  return parts.join('、')
+// Only failures are 'error' (red); every other status, including an empty output, stays 'info'.
+type SubmitWorkflowStatus = {
+  severity: 'error' | 'info'
+  text: string
 }
 
 const summarizeResultKinds = (resultItems: ResultItem[]): string[] =>
@@ -54,7 +46,7 @@ const SubmitWorkflowButton: React.FC<SubmitWorkflowButtonProps> = ({
   const { currentQAppKey, buildSubmitExtraData, submitClientId, submitSessionKey } =
     useQAppContext()
   const { notifySuccess, notifyError } = useMessage()
-  const [status, setStatus] = useState<string>('')
+  const [status, setStatus] = useState<SubmitWorkflowStatus | null>(null)
   const {
     state: { isRunning },
     setIsRunning,
@@ -94,7 +86,7 @@ const SubmitWorkflowButton: React.FC<SubmitWorkflowButtonProps> = ({
       }
 
       setIsRunning(true)
-      setStatus(t('quickapp.generate.submitting'))
+      setStatus({ severity: 'info', text: t('quickapp.generate.submitting') })
       emitQuickAppTraceEvent('info', 'Quick app workflow submission started.')
 
       const workflow = await buildWorkflow()
@@ -112,7 +104,7 @@ const SubmitWorkflowButton: React.FC<SubmitWorkflowButtonProps> = ({
           extraData: buildSubmitExtraData?.()
         })
       )
-      setStatus(t('quickapp.generate.waiting'))
+      setStatus({ severity: 'info', text: t('quickapp.generate.waiting') })
       setIsRunning(false)
 
       const result = await new Promise<ComfyHistory>((resolve, reject) => {
@@ -131,21 +123,35 @@ const SubmitWorkflowButton: React.FC<SubmitWorkflowButtonProps> = ({
       })
 
       if (result.status.status_str === 'error') {
+        // A run cancelled from the queue is not a failure: no error result, no error trace.
+        if (classifyQAppPromptError(result.status) === 'cancelled') {
+          setStatus({ severity: 'info', text: t('quickapp.generate.cancelled') })
+          emitQuickAppTraceEvent('info', 'Quick app workflow was cancelled.')
+          return
+        }
+
         setErrorPromptStatus(prompt_id, result.status)
         emitQuickAppTraceEvent('error', 'Quick app workflow returned an execution error.', {
           riskSignals: ['execution_error']
         })
+        const errorLabel = t('quickapp.generate.error')
         const messages = result.status.messages
         for (const message of messages) {
           if (message[0] === 'prompt_error') {
-            const msg = normalizeQAppErrorMessage(message[1].error.message)
-            setStatus(`失败: ${t('quickapp.generate.error')}: ${msg}`)
-            notifyError(`${t('quickapp.generate.error')}: ${msg}`)
+            const msg = normalizeQAppErrorMessage(message[1].error.message, t)
+            setStatus({
+              severity: 'error',
+              text: t('qapp.run.status_failed', { error: errorLabel, message: msg })
+            })
+            notifyError(`${errorLabel}: ${msg}`)
           }
           if (message[0] === 'execution_error') {
-            const msg = normalizeQAppErrorMessage(message[1].exception_message)
-            setStatus(`失败: ${t('quickapp.generate.error')}: ${msg}`)
-            notifyError(`${t('quickapp.generate.error')}: ${msg}`)
+            const msg = normalizeQAppErrorMessage(message[1].exception_message, t)
+            setStatus({
+              severity: 'error',
+              text: t('qapp.run.status_failed', { error: errorLabel, message: msg })
+            })
+            notifyError(`${errorLabel}: ${msg}`)
           }
         }
         return
@@ -154,8 +160,8 @@ const SubmitWorkflowButton: React.FC<SubmitWorkflowButtonProps> = ({
       const resultItems = await transformResults(prompt_id, result, outputNodeIds)
 
       if (!resultItems || resultItems.length === 0) {
-        const errorMsg = '工作流执行完成，但没有生成任何输出。请检查工作流配置是否正确。'
-        setStatus(`⚠️ ${errorMsg}`)
+        const errorMsg = t('qapp.run.no_output')
+        setStatus({ severity: 'info', text: `⚠️ ${errorMsg}` })
         notifyError(errorMsg)
         emitQuickAppTraceEvent(
           'warning',
@@ -173,20 +179,23 @@ const SubmitWorkflowButton: React.FC<SubmitWorkflowButtonProps> = ({
         entityCount: resultItems.length,
         outputKinds: summarizeResultKinds(resultItems)
       })
-      const summary = summarizeGeneratedResults(resultItems)
-      setStatus(summary ? `成功: ${summary}` : `成功: 已生成 ${resultItems.length} 个结果`)
+      const summary =
+        summarizeQAppGeneratedResults(resultItems, t) ||
+        t('qapp.run.result_count', { count: resultItems.length })
+      setStatus({ severity: 'info', text: t('qapp.run.status_succeeded', { summary }) })
       console.log(`${t('quickapp.generate.complete')} - 生成了 ${resultItems.length} 个结果`)
     } catch (error) {
       console.error('Generate image error:', error)
       const rawMessage = error instanceof Error ? error.message : String(error)
-      let errorMessage = normalizeQAppErrorMessage(rawMessage)
+      // normalizeQAppErrorMessage already maps a missing input image ('[Errno 2] ... input').
+      const errorMessage = normalizeQAppErrorMessage(rawMessage, t)
+      const errorLabel = t('quickapp.generate.error')
 
-      if (errorMessage.includes('[Errno 2]') && errorMessage.includes('input')) {
-        errorMessage = '请先加载图像后再生成'
-      }
-
-      setStatus(`失败: ${t('quickapp.generate.error')}: ${errorMessage}`)
-      notifyError(`${t('quickapp.generate.error')}: ${errorMessage}`)
+      setStatus({
+        severity: 'error',
+        text: t('qapp.run.status_failed', { error: errorLabel, message: errorMessage })
+      })
+      notifyError(`${errorLabel}: ${errorMessage}`)
       emitQuickAppTraceEvent('error', 'Quick app workflow failed before completion.', {
         riskSignals: ['runtime_error']
       })
@@ -209,7 +218,7 @@ const SubmitWorkflowButton: React.FC<SubmitWorkflowButtonProps> = ({
         {isRunning ? t('quickapp.generate.generating') : t('quickapp.generate.button')}
       </Button>
 
-      {status && <Alert severity={status.includes('失败') ? 'error' : 'info'}>{status}</Alert>}
+      {status && <Alert severity={status.severity}>{status.text}</Alert>}
     </>
   )
 }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 type SocketHandler = (() => void) | null
-type MessageHandler = ((event: { data: string }) => void) | null
+type MessageHandler = ((event: { data: string | Buffer | ArrayBuffer | Buffer[] }) => void) | null
 
 type MockSocket = {
   onopen: SocketHandler
@@ -124,6 +124,34 @@ describe('ComfyStateManager websocket lifecycle', () => {
       )
       expect(receivedLogs).toHaveLength(2)
     } finally {
+      logSpy.mockRestore()
+    }
+  })
+
+  it('drops binary preview frames without logging or forwarding them', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    const listener = vi.fn()
+    listenComfyEvent({ id: 'state-binary-frame-test-listener', onEvent: listener, onEnd: vi.fn() })
+    try {
+      initComfyStateListener()
+      const before = getComfyState().lastMessage
+      const frame = Buffer.from([0, 0, 0, 1, 0xff, 0xd8, 0xff])
+      sockets[0].onmessage?.({ data: frame })
+      sockets[0].onmessage?.({ data: new Uint8Array(frame).buffer })
+      sockets[0].onmessage?.({ data: [frame, frame] })
+
+      expect(errorSpy).not.toHaveBeenCalled()
+      expect(logSpy).not.toHaveBeenCalled()
+      expect(listener).not.toHaveBeenCalled()
+      expect(getComfyState().lastMessage).toBe(before)
+
+      // Text frames still go through.
+      const progress = { type: 'progress', data: { value: 1, max: 2, prompt_id: 'p', node: '3' } }
+      sockets[0].onmessage?.({ data: JSON.stringify(progress) })
+      expect(listener).toHaveBeenCalledWith(progress)
+    } finally {
+      errorSpy.mockRestore()
       logSpy.mockRestore()
     }
   })

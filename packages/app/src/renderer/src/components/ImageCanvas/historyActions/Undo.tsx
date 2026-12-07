@@ -1,5 +1,5 @@
 import { IconButton } from '@mui/material'
-import { Undo as UndoIcon } from '@mui/icons-material'
+import UndoIcon from '@mui/icons-material/Undo'
 import { HistoryActionProps } from '../types/history'
 import { useHistory } from '../contexts/HistoryContext'
 

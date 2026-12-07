@@ -98,8 +98,7 @@ import type {
   LLMImageHistoryPolicy,
   OpenAIImageGenerationOptions,
   ToolHistoryEntry,
-  LLMToolStatus,
-  VideoGenerationOptions
+  LLMToolStatus
 } from '@shared/llm/types'
 import type {
   LLMReasoningEffort,
@@ -284,7 +283,6 @@ export type LLMChatReq = {
   threadImageHistory?: (ThreadImageHistoryEntry | null)[]
   /** Local canvas review intent only, not permission to read an image. Never provider-facing. */
   threadImageReview?: 'last-output'
-  videoGenerationOptions?: VideoGenerationOptions
   skillRuntime?: LLMChatSkillRuntime
   route?: AgentRouteLike
   /** 指定使用的模型配置 ID，如果不指定则使用服务端默认配置 */
@@ -487,45 +485,6 @@ export type LLMCancelConversationResp = {
   cancelled: boolean
 }
 
-export type LLMUploadHy3DModelReq = {
-  filePath?: string
-  fileName?: string
-  fileDataBase64?: string
-}
-
-export type LLMUploadHy3DModelResp = {
-  url: string
-  key: string
-  bucket: string
-  region: string
-  fileName: string
-  expiresAt: string
-}
-
-export type LLMSignHy3DModelReq = {
-  key: string
-  bucket: string
-  region: string
-}
-
-export type LLMSignHy3DModelResp = {
-  url: string
-  expiresAt: string
-}
-
-export type LLMClearHy3DCosPrefixReq = {
-  profileId?: string
-}
-
-export type LLMClearHy3DCosPrefixResp = {
-  bucket: string
-  region: string
-  keyPrefix: string
-  matchedCount: number
-  deletedCount: number
-  errorCount: number
-}
-
 // ==================== 服务定义 ====================
 
 /**
@@ -659,12 +618,6 @@ export type LLMProxySvc = {
   }>
   stopAgentJob(req: AgentThreadJobReq): Promise<{ job: AgentThreadJob }>
   cancelConversation(req: LLMCancelConversationReq): Promise<LLMCancelConversationResp>
-
-  uploadHy3DModel(req: LLMUploadHy3DModelReq): Promise<LLMUploadHy3DModelResp>
-
-  signHy3DModel(req: LLMSignHy3DModelReq): Promise<LLMSignHy3DModelResp>
-
-  clearHy3DCosPrefix(req: LLMClearHy3DCosPrefixReq): Promise<LLMClearHy3DCosPrefixResp>
 }
 
 export const llmProxySvcDef: ServiceDefSheet<LLMProxySvc> = {
@@ -740,15 +693,6 @@ export const llmProxySvcDef: ServiceDefSheet<LLMProxySvc> = {
   listAgentInteractions: { type: 'unary' },
   resolveAgentInteraction: { type: 'unary' },
   cancelConversation: {
-    type: 'unary'
-  },
-  uploadHy3DModel: {
-    type: 'unary'
-  },
-  signHy3DModel: {
-    type: 'unary'
-  },
-  clearHy3DCosPrefix: {
     type: 'unary'
   }
 }

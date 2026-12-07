@@ -10,6 +10,7 @@ import { DEFAULT_CONFIG } from '@shared/config/config'
 import type { CanvasFigmaBinding } from '@shared/figma'
 import { isConfirmedIdentityCrop } from './canvasCropProvenance'
 import { serializeCanvasItem } from './canvasItemSerialization'
+import { resetCanvasSaveCoordinatorForTests } from './canvasPendingSaves'
 import { useCanvasBridgeActions } from './useCanvasBridgeActions'
 import {
   collectCanvasLegacyCropCandidates,
@@ -323,6 +324,7 @@ describe('useCanvasLegacyCropUpgrade (owner decision 2)', () => {
   let warn: Mock
 
   beforeEach(() => {
+    resetCanvasSaveCoordinatorForTests()
     mockLoadCanvasItems.mockReset()
     mockSaveCanvasItems.mockReset().mockResolvedValue(undefined)
     mockClearCanvasItems.mockReset()
@@ -785,7 +787,10 @@ describe('useCanvasLegacyCropUpgrade (owner decision 2)', () => {
     function renderRuntimeBoard(readEvidence: CanvasLegacyCropEvidenceReader) {
       return renderHook(() => {
         const runtime = useProjectCanvasPageRuntimeState()
-        const setItemsWithoutHistory = React.useMemo(() => vi.fn(runtime.setItems), [runtime.setItems])
+        const setItemsWithoutHistory = React.useMemo(
+          () => vi.fn(runtime.setItems),
+          [runtime.setItems]
+        )
         const upgrade = useCanvasLegacyCropUpgrade({
           canvasId: 'board-a',
           items: runtime.items,
@@ -798,28 +803,32 @@ describe('useCanvasLegacyCropUpgrade (owner decision 2)', () => {
       })
     }
 
-    it('keeps the reopen record through an undo of an edit made before it landed, and the selected revision', async () => {
+    it('keeps the reopen record through an undo of an edit made before it landed, and the history steps', async () => {
       const read = deferred<CanvasLegacyCropEvidence | null>()
       const readEvidence = vi.fn(() => read.promise)
       const { result } = renderRuntimeBoard(readEvidence)
       const stored = createLegacyCrop()
       act(() => result.current.runtime.setItems([stored]))
       act(() =>
-        result.current.upgrade.handleCanvasItemsLoaded({ canvasId: 'board-a', storedItems: [stored] })
+        result.current.upgrade.handleCanvasItemsLoaded({
+          canvasId: 'board-a',
+          storedItems: [stored]
+        })
       )
       await waitFor(() => expect(readEvidence).toHaveBeenCalledTimes(1))
-      // The user edits twice and picks a history node before the record lands.
+      // The user edits twice and steps back in the History panel before the record lands.
       act(() => result.current.runtime.setItemsWithHistory([{ ...stored, x: 10 }]))
       act(() => result.current.runtime.setItemsWithHistory([{ ...stored, x: 20 }]))
-      act(() => result.current.runtime.restoreHistoryRevision(1))
-      expect(result.current.runtime.selectedHistoryRevision).toBe(1)
+      act(() => result.current.runtime.jumpToHistoryStep(1))
+      const steps = result.current.runtime.historySteps
+      expect(steps.map((step) => step.state)).toEqual(['past', 'current', 'future'])
 
       await act(async () => read.resolve(MATCHING_EVIDENCE))
       await waitFor(() =>
         expect(findImage(result.current.runtime.items).cropSource?.origin).toBe('reopen')
       )
       expect(result.current.setItemsWithoutHistory).not.toHaveBeenCalled()
-      expect(result.current.runtime.selectedHistoryRevision).toBe(1)
+      expect(result.current.runtime.historySteps).toBe(steps)
 
       act(() => result.current.runtime.handleUndo())
       expect(findImage(result.current.runtime.items).cropSource?.origin).toBe('reopen')
@@ -827,6 +836,115 @@ describe('useCanvasLegacyCropUpgrade (owner decision 2)', () => {
       act(() => result.current.runtime.handleRedo())
       expect(findImage(result.current.runtime.items).x).toBe(20)
       expect(findImage(result.current.runtime.items).cropSource?.origin).toBe('reopen')
+    })
+  })
+
+  describe('with the page wiring, when the images are still hydrating', () => {
+    // Persistence (with loadItems), the runtime state and the upgrade, as the page wires them.
+    function renderPageBoard(
+      readEvidence: CanvasLegacyCropEvidenceReader,
+      hydrate: (item: CanvasImageItem) => Promise<CanvasImageItem | null>
+    ) {
+      return renderHook(() => {
+        const runtime = useProjectCanvasPageRuntimeState()
+        const [figmaBinding, setFigmaBinding] = React.useState<CanvasFigmaBinding | null>(null)
+        const setItemsWithoutHistory = React.useMemo(
+          () => vi.fn(runtime.setItems),
+          [runtime.setItems]
+        )
+        const { handleCanvasItemsLoaded } = useCanvasLegacyCropUpgrade({
+          canvasId: 'board-a',
+          items: runtime.items,
+          setItemsWithoutHistory,
+          attestItems: runtime.attestItems,
+          readEvidence,
+          waitForIdle: async () => undefined
+        })
+        useCanvasViewportPersistence({
+          config: DEFAULT_CONFIG,
+          canvasId: 'board-a',
+          items: runtime.items,
+          groups: runtime.groups,
+          groupBranches: runtime.groupBranches,
+          selectedIds: runtime.selectedIds,
+          figmaBinding,
+          stagePos: runtime.stagePos,
+          stageScale: runtime.stageScale,
+          stageSize: runtime.stageSize,
+          maxFitStageScale: 2,
+          clampStageScale: (value: number) => value,
+          getCanvasItemsVisualBounds: () => null,
+          hydrateCanvasImageItemForCanvas: hydrate,
+          nextZIndexRef: React.useRef(1),
+          setItems: runtime.setItems,
+          loadItems: runtime.loadItems,
+          setItemsWithHistory: runtime.setItemsWithHistory,
+          setGroups: runtime.setGroups,
+          setGroupBranches: runtime.setGroupBranches,
+          setSelectedIds: runtime.setSelectedIds,
+          setStagePos: runtime.setStagePos,
+          setStageScale: runtime.setStageScale,
+          setFigmaBinding,
+          handleImportFiles: vi.fn(),
+          addModel3DToCanvas: vi.fn(),
+          addVideoToCanvas: vi.fn(),
+          getUndoRedoItemLists: runtime.getUndoRedoItemLists,
+          onCanvasItemsLoaded: handleCanvasItemsLoaded
+        })
+        return { runtime, setItemsWithoutHistory }
+      })
+    }
+
+    it('skips a crop or a picture changed during hydration and still attests the unchanged crop', async () => {
+      const unchanged = createLegacyCrop()
+      const recropped = createLegacyCrop({ id: 'recropped' })
+      const replaced = createLegacyCrop({ id: 'replaced' })
+      const hydration = deferred<void>()
+      const hydrate = async (item: CanvasImageItem) => {
+        await hydration.promise
+        return item
+      }
+      const readEvidence: CanvasLegacyCropEvidenceReader = vi.fn(async () => MATCHING_EVIDENCE)
+      mockLoadCanvasItems.mockResolvedValue(boardWith([unchanged, recropped, replaced]))
+      const { result } = renderPageBoard(readEvidence, hydrate)
+      await waitFor(() => expect(result.current.runtime.items).toHaveLength(3))
+
+      // While the images hydrate: one crop is redrawn, one picture is replaced.
+      const newCrop = { x: 0, y: 0, width: 20, height: 20 }
+      act(() =>
+        result.current.runtime.setItemsWithHistory((prev) =>
+          prev.map((item) => {
+            if (item.id === recropped.id) return { ...item, crop: newCrop }
+            if (item.id !== replaced.id) return item
+            return { ...item, src: 'blob:replaced-during-hydration', sourceWidth: 64 } as CanvasItem
+          })
+        )
+      )
+      await act(async () => hydration.resolve())
+
+      await waitFor(() =>
+        expect(findImage(result.current.runtime.items).cropSource?.origin).toBe('reopen')
+      )
+      // Only the unchanged crop was measured; the changed ones keep the user's edit.
+      expect(readEvidence).toHaveBeenCalledExactlyOnceWith(SOURCE_SRC, expect.any(Function))
+      expect(findImage(result.current.runtime.items, recropped.id)).toMatchObject({
+        crop: newCrop
+      })
+      expect(findImage(result.current.runtime.items, recropped.id).cropSource).toBeUndefined()
+      expect(findImage(result.current.runtime.items, replaced.id)).toMatchObject({
+        src: 'blob:replaced-during-hydration',
+        sourceWidth: 64
+      })
+      expect(findImage(result.current.runtime.items, replaced.id).cropSource).toBeUndefined()
+      // The record is attested (present and undo states), never written as an edit.
+      expect(result.current.setItemsWithoutHistory).not.toHaveBeenCalled()
+      expect(result.current.runtime.historySteps.map((step) => step.state)).toEqual([
+        'past',
+        'current'
+      ])
+      act(() => result.current.runtime.handleUndo())
+      expect(findImage(result.current.runtime.items).cropSource?.origin).toBe('reopen')
+      expect(findImage(result.current.runtime.items, recropped.id).crop).toEqual(CROP)
     })
   })
 
@@ -848,9 +966,7 @@ describe('useCanvasLegacyCropUpgrade (owner decision 2)', () => {
 
     async function startPass() {
       const read = deferred<CanvasLegacyCropEvidence | null>()
-      const readEvidence = vi.fn(
-        (_src: string, _isCurrent: () => boolean) => read.promise
-      )
+      const readEvidence = vi.fn((_src: string, _isCurrent: () => boolean) => read.promise)
       const view = renderFenceBoard(readEvidence)
       const stored = createLegacyCrop()
       act(() => view.result.current.runtime.setItems([stored]))

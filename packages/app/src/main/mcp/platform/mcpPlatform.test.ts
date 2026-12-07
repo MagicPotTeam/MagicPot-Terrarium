@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { type McpCapabilitySource } from '@shared/agent/mcpPlatform'
 import { MagicPotMcpPlatform } from './mcpPlatform'
 import { McpCapabilityRegistry } from './capabilityRegistry'
@@ -82,6 +84,39 @@ describe('MagicPotMcpPlatform', () => {
     expect(platform.describeHealth().counts.tools).toBe(1)
     expect(platform.describeHealth().state).toBe('created')
     expect(platform.listAuditEntries()).toHaveLength(0)
+  })
+
+  it('builds the MCP server bundle only when a transport starts and registers inspection surfaces', async () => {
+    const platform = new MagicPotMcpPlatform({
+      name: 'magicpot-mcp-platform',
+      version: '1.0.0'
+    })
+
+    expect(platform.server).toBeNull()
+
+    const handle = await platform.startStreamableHttp({ host: '127.0.0.1', port: 0, path: '/mcp' })
+    const client = new Client({ name: 'platform-test', version: '1.0.0' })
+    try {
+      expect(platform.server).not.toBeNull()
+      expect(handle.endpoint).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/)
+      await client.connect(new StreamableHTTPClientTransport(new URL(handle.endpoint!)))
+      const { tools } = await client.listTools()
+      expect(tools.map((tool) => tool.name).sort()).toEqual([
+        'platform.audit.list',
+        'platform.health'
+      ])
+      const { resources } = await client.listResources()
+      expect(resources.map((resource) => resource.uri).sort()).toEqual([
+        'magicpot://mcp/platform/capabilities',
+        'magicpot://mcp/platform/health'
+      ])
+      const { prompts } = await client.listPrompts()
+      expect(prompts.map((prompt) => prompt.name)).toEqual(['platform.system'])
+    } finally {
+      await client.close().catch(() => undefined)
+      await handle.stop()
+    }
+    expect(platform.describeHealth().state).toBe('stopped')
   })
 
   it('tracks runtime-managed streamable http transport snapshots in the shared health model', () => {

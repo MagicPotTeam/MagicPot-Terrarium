@@ -9,6 +9,10 @@ import {
   ShellSvc
 } from '@shared/api/svcShell'
 import { ServerStreaming } from '@shared/api/apiUtils/streaming'
+import {
+  getRequiredModelFileExtension,
+  isAllowedRequiredModelFileName
+} from '@shared/qApp/requiredModelPolicy'
 import { spawn } from 'child_process'
 import { net, shell } from 'electron'
 import fs from 'fs'
@@ -36,6 +40,22 @@ function sanitizePathSegment(value: string): string {
     .replace(/\.+$/g, '')
     .replace(/^\.+$/g, '')
     .slice(0, 160)
+}
+
+const PYTHON_PACKAGE_DIR_NAMES = new Set(['site-packages', 'dist-packages'])
+const PYTHON_PREFIX_MARKERS = ['pyvenv.cfg', 'python.exe']
+
+/**
+ * True when Python would run a .pth file placed in dir at startup: a site-packages folder, or
+ * the root of a venv or a Windows Python install. This also catches custom-named venvs that the
+ * renderer's folder rules cannot recognise.
+ */
+function isPythonSiteDir(dir: string): boolean {
+  const segments = dir.split(/[\\/]+/).map((segment) => segment.replace(/[. ]+$/, '').toLowerCase())
+  if (segments.some((segment) => PYTHON_PACKAGE_DIR_NAMES.has(segment))) {
+    return true
+  }
+  return PYTHON_PREFIX_MARKERS.some((marker) => isLocallyAvailable(path.join(dir, marker)))
 }
 
 export const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024 * 1024
@@ -245,8 +265,16 @@ export class ShellSvcImpl implements ShellSvc {
     if (!filename) {
       throw new Error('Download filename is required')
     }
+    // The only caller is the quick-app missing-models callout: refuse anything but a model or
+    // data file type, judged on the name as it will be written.
+    if (!isAllowedRequiredModelFileName(filename)) {
+      throw new Error(`Download refused: "${filename}" is not an allowed model file type.`)
+    }
 
     const outputDir = path.resolve(req.outputDir)
+    if (getRequiredModelFileExtension(filename) === '.pth' && isPythonSiteDir(outputDir)) {
+      throw new Error(`Download refused: "${filename}" would go into a Python environment folder.`)
+    }
     await fs.promises.mkdir(outputDir, { recursive: true })
 
     const fullPath = path.join(outputDir, filename)

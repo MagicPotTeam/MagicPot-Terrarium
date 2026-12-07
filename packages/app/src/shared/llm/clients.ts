@@ -1041,7 +1041,6 @@ export class OpenAIAPICli implements LLMCli {
     return (
       !!this.modelName.trim() &&
       this.supportsNativeTools &&
-      this.options?.modelUse !== 'video' &&
       !isExplicitImagesApiBaseUrl(this.baseUrl) &&
       !this.options?.requireSingleTextResponse &&
       !this.options?.requireTextOnlyResponse

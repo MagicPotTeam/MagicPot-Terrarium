@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo } from 'react'
+import i18next from 'i18next'
 import { Stack } from '@mui/material'
 import { PanelProps } from './PanelProps'
 import { useMessage } from '@renderer/hooks/useMessage'
@@ -31,20 +32,22 @@ const QAppPanel: React.FC<QAppPanelProps> = ({ fallback, isDesignMode }) => {
 
   const panelBuild = useMemo(() => {
     if (!qAppCfg || !workflow) {
-      return { Panel: null, error: '' }
+      return { Panel: null, error: null }
     }
 
     try {
-      return { Panel: buildQApp(qAppCfg, workflow), error: '' }
+      return { Panel: buildQApp(qAppCfg, workflow), error: null }
     } catch (error) {
-      return { Panel: null, error: `构建 QApp 输入面板失败: ${error}` }
+      return { Panel: null, error: String(error) }
     }
   }, [qAppCfg, workflow])
   const Panel = panelBuild.Panel
 
   useEffect(() => {
-    if (panelBuild.error) {
-      notifyError(panelBuild.error)
+    if (panelBuild.error !== null) {
+      // Translated when the toast fires, not through the hook's t, so a later language switch
+      // does not show the same build error again.
+      notifyError(i18next.t('qapp.execute.build_panel_failed', { error: panelBuild.error }))
     }
   }, [notifyError, panelBuild.error])
 

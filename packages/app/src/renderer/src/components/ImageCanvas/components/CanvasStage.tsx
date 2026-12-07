@@ -41,7 +41,6 @@ export const CanvasStage = ({
   }))
 
   const onResize = (width: number, height: number) => {
-    console.log('onResize', width, height)
     stageRef.current?.width(width)
     stageRef.current?.height(height)
     transformHandler.resizeImageView(width, height, paintWidth, paintHeight)

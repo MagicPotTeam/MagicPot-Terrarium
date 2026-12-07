@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react'
 import { TextField, Box } from '@mui/material'
+import { useTranslation } from 'react-i18next'
 import { InputProps } from './InputProps'
 
 type ImageSize = {
@@ -18,9 +19,14 @@ const InputImageSize: React.FC<InputImageSizeProps> = ({
   value,
   label,
   onChange,
-  placeholder = { width: '宽度', height: '高度' },
+  placeholder,
   Icon
 }) => {
+  const { t } = useTranslation()
+  const resolvedPlaceholder = placeholder ?? {
+    width: t('input.image_size.width_placeholder'),
+    height: t('input.image_size.height_placeholder')
+  }
   const [internalValue, setInternalValue] = React.useState<ImageSize>(value)
 
   const handleBlur = () => {
@@ -50,10 +56,10 @@ const InputImageSize: React.FC<InputImageSizeProps> = ({
       <TextField
         type="number"
         value={internalValue.width}
-        label="宽"
+        label={t('input.image_size.width_label')}
         onChange={(e) => handleWidthChange(Number(e.target.value))}
         onBlur={handleBlur}
-        placeholder={placeholder.width}
+        placeholder={resolvedPlaceholder.width}
         sx={{ flex: 1 }}
         slotProps={
           Icon && {
@@ -68,10 +74,10 @@ const InputImageSize: React.FC<InputImageSizeProps> = ({
       <TextField
         type="number"
         value={internalValue.height}
-        label="高"
+        label={t('input.image_size.height_label')}
         onChange={(e) => handleHeightChange(Number(e.target.value))}
         onBlur={handleBlur}
-        placeholder={placeholder.height}
+        placeholder={resolvedPlaceholder.height}
         sx={{ flex: 1 }}
         slotProps={
           Icon && {

@@ -142,9 +142,17 @@ function createCapturedImageStub(resultDataUrl = 'data:image/png;base64,cropped-
   }
 }
 
+// The module registry is reset before every test: this sets the language of the fresh
+// main-text module that the fresh screenshotManager uses.
+async function pinUiLanguage(language: 'en-US' | 'zh-CN') {
+  const { setUiLanguage } = await import('../i18n/mainText')
+  setUiLanguage(language)
+}
+
 describe('screenshotManager init idempotency', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.resetModules()
+    await pinUiLanguage('zh-CN')
     registerMock.mockClear()
     unregisterMock.mockClear()
     unregisterAllMock.mockClear()
@@ -238,4 +246,41 @@ describe('screenshotManager init idempotency', () => {
 
     expect(ipcHandleMock).toHaveBeenCalledTimes(3)
   })
+
+  it.each([
+    { language: 'zh-CN', hint: '拖拽选择截图区域 · ESC 取消' },
+    { language: 'en-US', hint: 'Drag to select an area · Esc to cancel' }
+  ] as const)('writes the selection overlay hint in $language', async ({ language, hint }) => {
+    await pinUiLanguage(language)
+    const mod = await import('./screenshotManager')
+    desktopCapturerGetSourcesMock.mockResolvedValue([{ thumbnail: createCapturedImageStub() }])
+    mod.initScreenshotManager(createMainWindowStub() as never)
+
+    await ipcHandleHandlers.get('screenshot:capture')?.()
+
+    const overlayWrite = (writeFileSyncMock.mock.calls as unknown[][]).find(([filePath]) =>
+      String(filePath).endsWith('overlay.html')
+    )
+    expect(overlayWrite?.[1]).toContain(`<div id="hint">${hint}</div>`)
+  })
+
+  it.each([
+    { language: 'zh-CN', error: '快捷键注册失败，可能被其他程序占用' },
+    {
+      language: 'en-US',
+      error: 'Could not register the shortcut. Another program may be using it.'
+    }
+  ] as const)(
+    'reports a shortcut taken by another program in $language',
+    async ({ language, error }) => {
+      await pinUiLanguage(language)
+      const mod = await import('./screenshotManager')
+      mod.initScreenshotManager(createMainWindowStub() as never)
+      registerMock.mockReturnValueOnce(false)
+
+      await expect(
+        ipcHandleHandlers.get('screenshot:setShortcut')?.({}, 'Ctrl+Alt+F9', [])
+      ).resolves.toEqual({ success: false, error })
+    }
+  )
 })

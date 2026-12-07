@@ -2,7 +2,7 @@ import React from 'react'
 import { createPortal } from 'react-dom'
 import { Box, Typography } from '@mui/material'
 import type { DragEvent as ReactDragEvent } from 'react'
-import { PhotoLibrary as PhotoIcon } from '@mui/icons-material'
+import PhotoIcon from '@mui/icons-material/PhotoLibrary'
 import { useTranslation } from 'react-i18next'
 import LazyCanvas3DStage, { type Canvas3DStageViewportSync } from './components/LazyCanvas3DStage'
 import type { CanvasSyncDetail } from './components/canvasSync'
@@ -223,7 +223,28 @@ const TeamImageLabel: React.FC<{ item: CanvasImageItem }> = ({ item }) => {
       window.removeEventListener(`canvas-reset-${item.id}`, reset)
     }
   }, [item])
-  return <Box ref={ref} data-canvas-team-image-label={item.id} sx={{ position: 'absolute', pointerEvents: 'none', maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', px: 0.75, py: 0.25, borderRadius: 1, bgcolor: 'background.paper', color: 'text.primary', typography: 'caption' }}>{item.teamImageLabel}</Box>
+  return (
+    <Box
+      ref={ref}
+      data-canvas-team-image-label={item.id}
+      sx={{
+        position: 'absolute',
+        pointerEvents: 'none',
+        maxWidth: 240,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+        px: 0.75,
+        py: 0.25,
+        borderRadius: 1,
+        bgcolor: 'background.paper',
+        color: 'text.primary',
+        typography: 'caption'
+      }}
+    >
+      {item.teamImageLabel}
+    </Box>
+  )
 }
 
 const Model3DNameBadge: React.FC<{
@@ -716,7 +737,14 @@ const ProjectCanvasPageVisualOverlays: React.FC<ProjectCanvasPageVisualOverlaysP
           onViewportSyncReady={handleCanvas3DViewportSyncReady}
         />
         <div ref={registerViewportLayer} style={STAGE_VIEWPORT_LAYER_BASE_STYLE}>
-          {teamLabelImageItems.filter(item => typeof item.teamImageLabel === 'string' && item.teamImageLabel.trim().length > 0).map(item => <TeamImageLabel key={`team-image-label-${item.id}`} item={item} />)}
+          {teamLabelImageItems
+            .filter(
+              (item) =>
+                typeof item.teamImageLabel === 'string' && item.teamImageLabel.trim().length > 0
+            )
+            .map((item) => (
+              <TeamImageLabel key={`team-image-label-${item.id}`} item={item} />
+            ))}
           {renderableModel3DItems.map(({ item }) => {
             return <Model3DNameBadge key={`model3d-name-${item.id}`} item={item} />
           })}

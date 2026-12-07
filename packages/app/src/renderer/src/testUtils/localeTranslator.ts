@@ -82,6 +82,7 @@ const LOCALE_ONLY_KEYS = new Set([
   'chat.folder_drop_too_many',
   'chat.image_count_over_limit',
   'chat.loading_image_generation',
+  'chat.loading_wait_response',
   'chat.member_model_inherit',
   'chat.new_conversation_keep_original',
   'chat.queue_edit_busy',

@@ -1,4 +1,4 @@
-import { Redo as RedoIcon } from '@mui/icons-material'
+import RedoIcon from '@mui/icons-material/Redo'
 import { IconButton } from '@mui/material'
 import { HistoryActionProps } from '../types/history'
 import { useHistory } from '../contexts/HistoryContext'

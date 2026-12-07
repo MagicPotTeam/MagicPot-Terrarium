@@ -8,6 +8,7 @@ import {
   TextField,
   Typography
 } from '@mui/material'
+import { useTranslation } from 'react-i18next'
 
 export const LabelEditorDialog: React.FC<{
   open: boolean
@@ -16,19 +17,28 @@ export const LabelEditorDialog: React.FC<{
   onClose: () => void
   onConfirm: () => void
 }> = ({ open, text, onTextChange, onClose, onConfirm }) => {
+  const { t } = useTranslation()
   return (
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
-      <DialogTitle sx={{ fontWeight: 700, fontSize: 16 }}>编辑标注</DialogTitle>
+      <DialogTitle sx={{ fontWeight: 700, fontSize: 16 }}>
+        {t('canvas.label_editor_title')}
+      </DialogTitle>
       <DialogContent>
         <TextField
           fullWidth
           variant="outlined"
           size="small"
           autoFocus
-          placeholder="输入标注文字 (可留空)"
+          placeholder={t('canvas.label_editor_placeholder')}
           value={text}
           onChange={(e) => onTextChange(e.target.value)}
           onKeyDown={(e) => {
+            // The Enter or Escape that ends an IME composition belongs to the IME: it must not
+            // confirm the label or close the dialog.
+            if (e.nativeEvent.isComposing || e.keyCode === 229) {
+              if (e.key === 'Escape') e.stopPropagation()
+              return
+            }
             if (e.key === 'Enter') {
               e.preventDefault()
               onConfirm()
@@ -37,13 +47,13 @@ export const LabelEditorDialog: React.FC<{
           sx={{ mt: 1, '& input': { fontWeight: 600 } }}
         />
         <Typography variant="caption" sx={{ mt: 1, display: 'block', color: 'text.disabled' }}>
-          标签会显示在标注框上方 · 按 Enter 确认
+          {t('canvas.label_editor_hint')}
         </Typography>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>取消</Button>
+        <Button onClick={onClose}>{t('settings.common.cancel')}</Button>
         <Button variant="contained" onClick={onConfirm}>
-          确定
+          {t('canvas.label_editor_confirm')}
         </Button>
       </DialogActions>
     </Dialog>

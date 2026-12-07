@@ -130,4 +130,22 @@ describe('ProjectCanvasGroupMenu', () => {
     )
     expect(props.handleFocusGroup).not.toHaveBeenCalled()
   })
+
+  it('ignores IME composition keys in the rename field', async () => {
+    const { props } = renderMenu({ groupRenameId: 'group-1', groupRenameDraft: 'Beta' })
+
+    const input = await screen.findByDisplayValue('Beta')
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+
+    expect(props.handleCommitGroupRename).not.toHaveBeenCalled()
+    expect(props.handleCancelGroupRename).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(props.handleCommitGroupRename).toHaveBeenCalledWith('group-1', '组合 Alpha')
+
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(props.handleCancelGroupRename).toHaveBeenCalledTimes(1)
+  })
 })

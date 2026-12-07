@@ -1,11 +1,11 @@
 // packages/app/src/renderer/src/pages/SettingsPage/components/EnvironmentInfo.tsx
 
-import { Box, Button, Card, CardContent, Typography, Stack } from '@mui/material'
-import { Code as CodeIcon, Refresh as RefreshIcon, Info as InfoIcon } from '@mui/icons-material'
+import { Button } from '@mui/material'
 import { api } from '@renderer/utils/windowUtils'
 import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { TFunction } from 'i18next'
+import { SettingRow, SettingValueList } from './SettingRow'
 
 // 用“状态枚举 + 原始值”的方式避免把英文直接塞进 state
 type DetectStatus = 'idle' | 'ok' | 'failed' | 'notfound'
@@ -104,57 +104,29 @@ const EnvironmentInfo: React.FC = () => {
     }
   }
 
-  const cards = [
-    {
-      title: t('environment.python_title'),
-      value: displayValue(pythonState, t),
-      icon: <CodeIcon fontSize="small" />
-    },
-    {
-      title: t('environment.pytorch_title'),
-      value: displayValue(pytorchState, t),
-      icon: <CodeIcon fontSize="small" />
-    },
-    {
-      title: t('environment.gpu_title'),
-      value: displayValue(gpuState, t),
-      icon: <InfoIcon fontSize="small" />
-    }
-  ]
-
   return (
-    <Box sx={{ mb: 2 }}>
-      <Stack direction="row" alignItems="center" spacing={2} sx={{ mb: 2 }}>
-        <Typography variant="h6">{t('environment.detect_title')}</Typography>
-        <Button
-          variant="outlined"
-          startIcon={<RefreshIcon />}
-          onClick={detectEnvironment}
-          disabled={isDetecting}
-          size="small"
-        >
+    <>
+      <SettingRow label={t('environment.detect_title')} controlWidth="auto">
+        <Button size="small" onClick={detectEnvironment} disabled={isDetecting}>
           {isDetecting ? t('environment.action_detecting') : t('environment.action_detect')}
         </Button>
-      </Stack>
-
-      <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
-        {cards.map((item, idx) => (
-          <Card key={idx} variant="outlined" sx={{ minWidth: 200 }}>
-            <CardContent>
-              <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-                {item.icon}
-                <Typography variant="subtitle2" color="text.secondary">
-                  {item.title}
-                </Typography>
-              </Stack>
-              <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
-                {item.value}
-              </Typography>
-            </CardContent>
-          </Card>
-        ))}
-      </Stack>
-    </Box>
+      </SettingRow>
+      <SettingValueList
+        items={[
+          {
+            key: 'python',
+            label: t('environment.python_title'),
+            value: displayValue(pythonState, t)
+          },
+          {
+            key: 'pytorch',
+            label: t('environment.pytorch_title'),
+            value: displayValue(pytorchState, t)
+          },
+          { key: 'gpu', label: t('environment.gpu_title'), value: displayValue(gpuState, t) }
+        ]}
+      />
+    </>
   )
 }
 

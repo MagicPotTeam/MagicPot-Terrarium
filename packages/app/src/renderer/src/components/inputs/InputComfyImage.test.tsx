@@ -1,9 +1,10 @@
+import '@renderer/testUtils/globalLocale'
 import React from 'react'
 import { render, fireEvent, waitFor, screen } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import {
-  QAPP_IMAGE_DRAG_MIME,
-  UNSUPPORTED_INTERNAL_FILE_DROP_MESSAGE
+  getUnsupportedInternalFileDropMessage,
+  QAPP_IMAGE_DRAG_MIME
 } from '@renderer/utils/droppedImageUtils'
 
 const apiMocks = vi.hoisted(() => ({
@@ -189,7 +190,8 @@ describe('InputComfyImage', () => {
       expect(notifyErrorMock).toHaveBeenCalledTimes(1)
     })
 
-    expect(notifyErrorMock.mock.calls[0][0]).toBe(UNSUPPORTED_INTERNAL_FILE_DROP_MESSAGE)
+    expect(notifyErrorMock.mock.calls[0][0]).toBe(getUnsupportedInternalFileDropMessage())
+    expect(notifyErrorMock.mock.calls[0][0]).toBe('提交的元素含有该功能不知道格式，请重新选择。')
   })
 
   it('loads an existing nested ComfyUI image from its complete subfolder', async () => {

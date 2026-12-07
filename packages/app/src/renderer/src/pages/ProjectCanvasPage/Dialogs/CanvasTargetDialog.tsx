@@ -20,11 +20,9 @@ import {
   ToggleButtonGroup,
   Typography
 } from '@mui/material'
-import {
-  Add as AddIcon,
-  DeleteOutline as DeleteOutlineIcon,
-  ErrorOutline as ErrorOutlineIcon
-} from '@mui/icons-material'
+import AddIcon from '@mui/icons-material/Add'
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline'
 import {
   useEffect,
   useRef,
@@ -34,6 +32,7 @@ import {
   type FocusEvent,
   type ReactNode
 } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { CanvasTargetReport, CanvasTargetReportStage } from '@shared/canvasTarget'
 import { getReasoningEffortLabel, type LLMReasoningEffort } from '@shared/llm'
 import type { ProjectTraceDocumentSummary } from '@shared/projectTrace'
@@ -109,7 +108,6 @@ type CanvasTargetDialogProps = {
   onRenameHistoryTarget: (targetId: string, name: string) => void
   onSelectedTraceIdsChange?: (value: string[]) => void
   onEvidenceModeChange?: (value: CanvasTargetEvidenceMode) => void
-  onOpenSchemeManager?: () => void
   onRun: () => void
   onCancelRun?: () => void
   onClose: () => void
@@ -473,11 +471,11 @@ export default function CanvasTargetDialog({
   onRenameHistoryTarget,
   onSelectedTraceIdsChange,
   onEvidenceModeChange,
-  onOpenSchemeManager,
   onRun,
   onCancelRun,
   onClose
 }: CanvasTargetDialogProps) {
+  const { t } = useTranslation()
   const normalizedSchemes = normalizeSchemes(schemes)
   const normalizedHistoryTargets = normalizeHistoryTargets(historyTargets)
   const normalizedTraceDocuments = Array.isArray(traceDocuments)
@@ -502,9 +500,12 @@ export default function CanvasTargetDialog({
     )
   )
   const reportFindings = Array.isArray(report?.findings) ? report.findings : []
-  const enabledSchemes = normalizedSchemes.filter((scheme) => scheme.enabled)
+  // Every listed scheme is offered: the saved `enabled` flag can no longer be
+  // changed in the app, so it must not hide a scheme.
   const selectedScheme =
-    enabledSchemes.find((scheme) => scheme.id === selectedSchemeId) || enabledSchemes[0] || null
+    normalizedSchemes.find((scheme) => scheme.id === selectedSchemeId) ||
+    normalizedSchemes[0] ||
+    null
   const resolvedControlProfileId = hasProfileOption(
     normalizedControlProfileOptions,
     controlProfileId
@@ -550,9 +551,6 @@ export default function CanvasTargetDialog({
           }
         },
         checkScheme: '\u76ee\u6807\u65b9\u6848',
-        openWorkshop: '\u524d\u5f80\u5de5\u574a',
-        noScheme:
-          '\u5f53\u524d\u8fd8\u6ca1\u6709\u542f\u7528\u7684\u76ee\u6807\u65b9\u6848\uff0c\u8bf7\u5148\u5230\u81ea\u5b9a\u4e49\u5de5\u574a\u521b\u5efa\u5e76\u542f\u7528\u3002',
         noDescription: '\u6682\u65e0\u8bf4\u660e\u3002',
         schemeFiles: '\u4efd\u65b9\u6848\u6587\u4ef6',
         traceReferences: '\u8ffd\u8e2a\u5f15\u7528',
@@ -670,9 +668,6 @@ export default function CanvasTargetDialog({
           }
         },
         checkScheme: 'Target scheme',
-        openWorkshop: 'Open workshop',
-        noScheme:
-          'No enabled target scheme is available yet. Create one in the custom target workshop first.',
         noDescription: 'No description yet.',
         schemeFiles: 'scheme files',
         traceReferences: 'Trace references',
@@ -998,7 +993,7 @@ export default function CanvasTargetDialog({
             fullWidth
           />
 
-          {enabledSchemes.length > 0 ? (
+          {normalizedSchemes.length > 0 ? (
             <Stack spacing={0.75}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                 <Typography variant="caption" color="text.secondary">
@@ -1031,7 +1026,7 @@ export default function CanvasTargetDialog({
                 fullWidth
                 disabled={loading}
               >
-                {enabledSchemes.map((scheme) => (
+                {normalizedSchemes.map((scheme) => (
                   <MenuItem key={scheme.id} value={scheme.id}>
                     {scheme.name}
                   </MenuItem>
@@ -1039,18 +1034,7 @@ export default function CanvasTargetDialog({
               </TextField>
             </Stack>
           ) : (
-            <Alert
-              severity="warning"
-              action={
-                onOpenSchemeManager ? (
-                  <Button color="inherit" size="small" onClick={onOpenSchemeManager}>
-                    {copy.openWorkshop}
-                  </Button>
-                ) : undefined
-              }
-            >
-              {copy.noScheme}
-            </Alert>
+            <Alert severity="warning">{t('project_canvas.target_run.no_scheme')}</Alert>
           )}
 
           <Stack spacing={0.75}>

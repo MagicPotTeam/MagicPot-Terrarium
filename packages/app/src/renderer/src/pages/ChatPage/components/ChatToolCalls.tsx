@@ -3,15 +3,13 @@ import { Box, CircularProgress, Typography, useTheme } from '@mui/material'
 import { alpha, keyframes, type Theme } from '@mui/material/styles'
 import AgentThreadCardBody from './AgentThreadCardBody'
 import AgentThreadCardActions from './AgentThreadCardActions'
-import {
-  Check,
-  Close,
-  ExpandMore,
-  HourglassEmpty,
-  RadioButtonUnchecked,
-  Remove,
-  Settings
-} from '@mui/icons-material'
+import Check from '@mui/icons-material/Check'
+import Close from '@mui/icons-material/Close'
+import ExpandMore from '@mui/icons-material/ExpandMore'
+import HourglassEmpty from '@mui/icons-material/HourglassEmpty'
+import RadioButtonUnchecked from '@mui/icons-material/RadioButtonUnchecked'
+import Remove from '@mui/icons-material/Remove'
+import Settings from '@mui/icons-material/Settings'
 import { useTranslation } from 'react-i18next'
 import { parseAgentThreadCardDisplay } from '@shared/api/agentThreadCardDisplay'
 import type { ToolHistoryEntry } from '@shared/llm/types'

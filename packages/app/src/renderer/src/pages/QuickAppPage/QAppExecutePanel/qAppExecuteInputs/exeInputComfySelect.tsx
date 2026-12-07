@@ -1,4 +1,5 @@
 import React from 'react'
+import { useTranslation } from 'react-i18next'
 import { QAppCfgInputComfySelect } from '@shared/qApp/cfgTypes'
 import { ExeInputBuilder, ExeInputProps } from './types'
 import { getJsonPath, setJsonPath } from '@shared/utils/jsonPath'
@@ -42,6 +43,7 @@ const buildExeInputComfySelect: ExeInputBuilder<'InputComfySelect'> = (
   const id = `QAppInputComfySelect-${label}`
 
   const QAppInputComfySelect: React.FC<ExeInputProps> = ({ objectInfos, ref }) => {
+    const { t } = useTranslation()
     const options = useMemo(() => findFieldOptions(objectInfos, cls, field), [objectInfos])
     const [value, setValue] = useQAppInputState<string>(slot, defaultValue)
 
@@ -62,9 +64,9 @@ const buildExeInputComfySelect: ExeInputBuilder<'InputComfySelect'> = (
       () => ({
         id,
         modifyWorkflow: (workflow) => setJsonPath(slot, workflow, value),
-        validate: (workflow) => (value ? '' : `请选择${label}`)
+        validate: (workflow) => (value ? '' : t('qapp.execute.select_required', { label }))
       }),
-      [value]
+      [value, t]
     )
 
     return (
@@ -80,7 +82,7 @@ const buildExeInputComfySelect: ExeInputBuilder<'InputComfySelect'> = (
             label={label}
             variant="outlined"
             size="small"
-            placeholder="输入搜索或选择..."
+            placeholder={t('qapp.execute.select_placeholder')}
           />
         )}
         ListboxProps={{

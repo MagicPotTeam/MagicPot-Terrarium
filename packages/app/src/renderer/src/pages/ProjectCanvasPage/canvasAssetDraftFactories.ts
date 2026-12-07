@@ -166,9 +166,6 @@ export function createCanvasModel3DItemDraft(
     fileName: string
     sourceFile?: Blob
     textures?: Record<string, string>
-    hy3dQuickAppKey?: CanvasModel3DItem['hy3dQuickAppKey']
-    hy3dParams?: CanvasModel3DItem['hy3dParams']
-    hy3dMediaState?: CanvasModel3DItem['hy3dMediaState']
   }
 ): CanvasModel3DItem {
   return {
@@ -177,10 +174,7 @@ export function createCanvasModel3DItemDraft(
     src: options.src,
     fileName: options.fileName,
     ...(options.sourceFile ? { sourceFile: options.sourceFile } : {}),
-    ...(options.textures ? { textures: options.textures } : {}),
-    ...(options.hy3dQuickAppKey ? { hy3dQuickAppKey: options.hy3dQuickAppKey } : {}),
-    ...(options.hy3dParams ? { hy3dParams: options.hy3dParams } : {}),
-    ...(options.hy3dMediaState ? { hy3dMediaState: options.hy3dMediaState } : {})
+    ...(options.textures ? { textures: options.textures } : {})
   }
 }
 

@@ -59,7 +59,7 @@ describe('ImageViewer', () => {
     getQAppCfgMock.mockResolvedValue({ cfg: {}, workflow: {} })
   })
 
-  it('shows the shipped viewplane workflow panel when the toolbar button is selected', async () => {
+  it('shows the viewplane panel when the toolbar button is selected', async () => {
     render(
       <MemoryRouter>
         <ImageViewer imageUrl="https://example.com/test.png" />
@@ -68,10 +68,12 @@ describe('ImageViewer', () => {
 
     fireEvent.click((await screen.findByTestId('AspectRatioIcon')).closest('button')!)
 
+    // The react-i18next mock returns keys: the panel copy comes from image_edit.panel.*.
+    expect(await screen.findByText('image_edit.panel.viewplane_title')).toBeInTheDocument()
+    expect(screen.getByText('image_edit.panel.viewplane_desc')).toBeInTheDocument()
     expect(
-      await screen.findByText('Viewplane opens the shipped image perspective workflow')
+      screen.getByRole('button', { name: 'image_edit.panel.multi_angle_launch' })
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Open viewplane workflow' })).toBeInTheDocument()
   })
 
   it('ignores a stale image result after imageUrl changes', async () => {

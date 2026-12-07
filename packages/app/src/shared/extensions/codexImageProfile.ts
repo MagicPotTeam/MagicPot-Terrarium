@@ -94,13 +94,26 @@ function selectedCapability(
   if (sources.length !== 1) return undefined
   const source = sources[0]
   const use = resolveProfileModelUse(source)
-  if (
-    (explicit && retiredProfileKind(source)) ||
-    use === 'video' ||
-    use === 'ocr' ||
-    (use === 'image' && !explicit)
-  )
+  if ((explicit && retiredProfileKind(source)) || use === 'ocr' || (use === 'image' && !explicit))
     return undefined
+  if (!explicit) {
+    // Automatic image_gen backend (no settings control): a still-eligible saved link, else
+    // this profile's own backend, else the first eligible profile. Never a transitive link.
+    const route = (imageProfileId: string): ImageCapability | undefined => {
+      const targets = profiles.filter((candidate) => candidate.id === imageProfileId)
+      const backend = targets.length === 1 ? resolveCodexImageBackend(targets[0]) : undefined
+      return backend ? { sourceProfileId, imageProfileId, ...backend } : undefined
+    }
+    const saved = source.codex_image_profile_id
+    const linked =
+      typeof saved === 'string' && saved.trim() && saved === saved.trim() ? route(saved) : undefined
+    if (linked) return linked
+    for (const candidate of [source, ...profiles]) {
+      const automatic = route(candidate.id)
+      if (automatic) return automatic
+    }
+    return undefined
+  }
   // An image-only service is the user's actual selection; don't follow a stale chat binding on it.
   const selection =
     explicit && isImageOnlyChatProfile(source) ? undefined : source.codex_image_profile_id
@@ -116,7 +129,7 @@ function selectedCapability(
   return route ? { sourceProfileId, imageProfileId, ...route } : undefined
 }
 
-/** A local chat profile, with at most one user-configured link. No credential fallback. */
+/** A local chat profile's automatic image_gen backend: saved link, own backend, first eligible. */
 export function resolveCodexThreadImageCapability(
   config: ImageConfig,
   profileId: string | null | undefined

@@ -57,6 +57,12 @@ vi.mock('./ProjectCanvasPageStageScene', () => ({
   }
 }))
 
+vi.mock('./ProjectCanvasComfyUIView', () => ({
+  default: ({ active }: { active: boolean }) => (
+    <div data-testid="comfyui-view" data-active={String(active)} />
+  )
+}))
+
 vi.mock('./ProjectCanvasPageOverlayDialogAssembly', () => ({
   default: (props: OverlayAssemblyProps) => {
     latestOverlayAssemblyProps = props
@@ -153,44 +159,134 @@ describe('ProjectCanvasPageShell visual overlay routing', () => {
   })
 
   it('routes only visible non-hidden labelled images and rechecks on rerender', () => {
-    const image = { id: 'visible', type: 'image' as const, src: 'fixture', teamImageLabel: '文案·图1', x: 0, y: 0, width: 100, height: 100, rotation: 0, scaleX: 1, scaleY: 1, zIndex: 1, locked: false }
-    const outside = { ...image, id: 'outside' }, hidden = { ...image, id: 'hidden' }, ordinary = { ...image, id: 'ordinary', teamImageLabel: undefined }
-    const visible = [image, hidden, ordinary], all = [image, hidden, ordinary, outside]
-    const props = { canvasContainerRef: { current: document.createElement('div') }, stagePos: { x: 0, y: 0 }, stageScale: 1, stageSize: { width: 1280, height: 720 }, selectedIds: new Set<string>(), videoItems: [], htmlItems: [], renderedModel3DItems: [], visibleItems: visible, items: all, inlineTextEdit: null, activeOcrHover: null, tool: 'select', selectionOverlayGroups: [], lastClickedIdRef: { current: null }, isLegacySelectionToolbarEnabled: () => false, t: (key: string) => key }
+    const image = {
+      id: 'visible',
+      type: 'image' as const,
+      src: 'fixture',
+      teamImageLabel: '文案·图1',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      rotation: 0,
+      scaleX: 1,
+      scaleY: 1,
+      zIndex: 1,
+      locked: false
+    }
+    const outside = { ...image, id: 'outside' },
+      hidden = { ...image, id: 'hidden' },
+      ordinary = { ...image, id: 'ordinary', teamImageLabel: undefined }
+    const visible = [image, hidden, ordinary],
+      all = [image, hidden, ordinary, outside]
+    const props = {
+      canvasContainerRef: { current: document.createElement('div') },
+      stagePos: { x: 0, y: 0 },
+      stageScale: 1,
+      stageSize: { width: 1280, height: 720 },
+      selectedIds: new Set<string>(),
+      videoItems: [],
+      htmlItems: [],
+      renderedModel3DItems: [],
+      visibleItems: visible,
+      items: all,
+      inlineTextEdit: null,
+      activeOcrHover: null,
+      tool: 'select',
+      selectionOverlayGroups: [],
+      lastClickedIdRef: { current: null },
+      isLegacySelectionToolbarEnabled: () => false,
+      t: (key: string) => key
+    }
     hideCanvasItemsTransiently(['hidden'])
     try {
       const page = render(<ProjectCanvasPageShell {...props} />)
-      expect(latestOverlayAssemblyProps?.visualOverlaysProps.teamLabelImageItems.map(x => x.id)).toEqual(['visible'])
+      expect(
+        latestOverlayAssemblyProps?.visualOverlaysProps.teamLabelImageItems.map((x) => x.id)
+      ).toEqual(['visible'])
       expect(latestOverlayAssemblyProps?.visualOverlaysProps.items).toBe(all)
       act(() => showCanvasItemsTransiently(['hidden']))
       page.rerender(<ProjectCanvasPageShell {...props} isViewportInteracting />)
-      expect(latestOverlayAssemblyProps?.visualOverlaysProps.teamLabelImageItems.map(x => x.id)).toEqual(['visible', 'hidden'])
-    } finally { showCanvasItemsTransiently(['hidden']) }
+      expect(
+        latestOverlayAssemblyProps?.visualOverlaysProps.teamLabelImageItems.map((x) => x.id)
+      ).toEqual(['visible', 'hidden'])
+    } finally {
+      showCanvasItemsTransiently(['hidden'])
+    }
   })
 
-  it.fails('P6: updates labelled images on visibility changes without prop rerenders or duplicate notifications', () => {
-    const image = { id: 'subscription-image', type: 'image' as const, src: 'fixture', teamImageLabel: '甲·图1', x: 0, y: 0, width: 100, height: 100, rotation: 0, scaleX: 1, scaleY: 1, zIndex: 1, locked: false }
-    const props = { canvasContainerRef: { current: document.createElement('div') }, stagePos: { x: 0, y: 0 }, stageScale: 1, stageSize: { width: 1280, height: 720 }, selectedIds: new Set<string>(), videoItems: [], htmlItems: [], renderedModel3DItems: [], visibleItems: [image], items: [image], inlineTextEdit: null, activeOcrHover: null, tool: 'select', selectionOverlayGroups: [], lastClickedIdRef: { current: null }, isLegacySelectionToolbarEnabled: () => false, t: (key: string) => key }
-    const renders = vi.fn()
-    const page = render(<React.Profiler id="shell" onRender={renders}><ProjectCanvasPageShell {...props} /></React.Profiler>)
-    try {
-      expect(latestOverlayAssemblyProps?.visualOverlaysProps.teamLabelImageItems.map(item => item.id)).toEqual([image.id])
-      act(() => hideCanvasItemsTransiently([image.id, image.id]))
-      expect(latestOverlayAssemblyProps?.visualOverlaysProps.teamLabelImageItems).toEqual([])
-      const afterHide = renders.mock.calls.length
-      act(() => hideCanvasItemsTransiently([image.id]))
-      expect(renders).toHaveBeenCalledTimes(afterHide)
-      act(() => showCanvasItemsTransiently([image.id, image.id]))
-      expect(latestOverlayAssemblyProps?.visualOverlaysProps.teamLabelImageItems.map(item => item.id)).toEqual([image.id])
-      const afterShow = renders.mock.calls.length
-      act(() => showCanvasItemsTransiently([image.id]))
-      expect(renders).toHaveBeenCalledTimes(afterShow)
-      page.unmount()
-      const afterUnmount = renders.mock.calls.length
-      act(() => { hideCanvasItemsTransiently([image.id]); showCanvasItemsTransiently([image.id]) })
-      expect(renders).toHaveBeenCalledTimes(afterUnmount)
-    } finally { page.unmount(); showCanvasItemsTransiently([image.id]) }
-  })
+  it.fails(
+    'P6: updates labelled images on visibility changes without prop rerenders or duplicate notifications',
+    () => {
+      const image = {
+        id: 'subscription-image',
+        type: 'image' as const,
+        src: 'fixture',
+        teamImageLabel: '甲·图1',
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 100,
+        rotation: 0,
+        scaleX: 1,
+        scaleY: 1,
+        zIndex: 1,
+        locked: false
+      }
+      const props = {
+        canvasContainerRef: { current: document.createElement('div') },
+        stagePos: { x: 0, y: 0 },
+        stageScale: 1,
+        stageSize: { width: 1280, height: 720 },
+        selectedIds: new Set<string>(),
+        videoItems: [],
+        htmlItems: [],
+        renderedModel3DItems: [],
+        visibleItems: [image],
+        items: [image],
+        inlineTextEdit: null,
+        activeOcrHover: null,
+        tool: 'select',
+        selectionOverlayGroups: [],
+        lastClickedIdRef: { current: null },
+        isLegacySelectionToolbarEnabled: () => false,
+        t: (key: string) => key
+      }
+      const renders = vi.fn()
+      const page = render(
+        <React.Profiler id="shell" onRender={renders}>
+          <ProjectCanvasPageShell {...props} />
+        </React.Profiler>
+      )
+      try {
+        expect(
+          latestOverlayAssemblyProps?.visualOverlaysProps.teamLabelImageItems.map((item) => item.id)
+        ).toEqual([image.id])
+        act(() => hideCanvasItemsTransiently([image.id, image.id]))
+        expect(latestOverlayAssemblyProps?.visualOverlaysProps.teamLabelImageItems).toEqual([])
+        const afterHide = renders.mock.calls.length
+        act(() => hideCanvasItemsTransiently([image.id]))
+        expect(renders).toHaveBeenCalledTimes(afterHide)
+        act(() => showCanvasItemsTransiently([image.id, image.id]))
+        expect(
+          latestOverlayAssemblyProps?.visualOverlaysProps.teamLabelImageItems.map((item) => item.id)
+        ).toEqual([image.id])
+        const afterShow = renders.mock.calls.length
+        act(() => showCanvasItemsTransiently([image.id]))
+        expect(renders).toHaveBeenCalledTimes(afterShow)
+        page.unmount()
+        const afterUnmount = renders.mock.calls.length
+        act(() => {
+          hideCanvasItemsTransiently([image.id])
+          showCanvasItemsTransiently([image.id])
+        })
+        expect(renders).toHaveBeenCalledTimes(afterUnmount)
+      } finally {
+        page.unmount()
+        showCanvasItemsTransiently([image.id])
+      }
+    }
+  )
 
   it('keeps visual overlays mounted during viewport interaction and forwards the shared viewport driver', () => {
     const textItem = createTextItem('text-1')
@@ -484,5 +580,78 @@ describe('ProjectCanvasPageShell visual overlay routing', () => {
     expect(screen.getByTestId('canvas-image-batch-import-progress')).toHaveTextContent('57%')
     expect(stageSceneRenderMock).toHaveBeenCalledTimes(renderCountAfterMount)
     expect(latestStageSceneProps.current).not.toHaveProperty('imageBatchImportProgress')
+  })
+})
+
+describe('ProjectCanvasPageShell ComfyUI view mounting', () => {
+  it('mounts the ComfyUI view on the first switch and keeps it when the canvas is back', () => {
+    const shellProps = {
+      canvasContainerRef: { current: document.createElement('div') },
+      stagePos: { x: 0, y: 0 },
+      stageScale: 1,
+      stageSize: { width: 1280, height: 720 },
+      selectedIds: new Set<string>(),
+      videoItems: [],
+      htmlItems: [],
+      renderedModel3DItems: [],
+      visibleItems: [],
+      items: [],
+      inlineTextEdit: null,
+      activeOcrHover: null,
+      tool: 'select',
+      selectionOverlayGroups: [],
+      lastClickedIdRef: { current: null },
+      isLegacySelectionToolbarEnabled: () => false,
+      t: (key: string) => key
+    }
+
+    const { rerender } = render(<ProjectCanvasPageShell {...shellProps} canvasView="canvas" />)
+    expect(screen.queryByTestId('comfyui-view')).toBeNull()
+
+    rerender(<ProjectCanvasPageShell {...shellProps} canvasView="comfyui" />)
+    expect(screen.getByTestId('comfyui-view')).toHaveAttribute('data-active', 'true')
+
+    rerender(<ProjectCanvasPageShell {...shellProps} canvasView="canvas" />)
+    expect(screen.getByTestId('comfyui-view')).toHaveAttribute('data-active', 'false')
+    expect(screen.getByTestId('stage-scene')).toBeInTheDocument()
+  })
+
+  it('makes the covered stage inert while ComfyUI is in front, without remounting it', () => {
+    const shellProps = {
+      canvasContainerRef: { current: document.createElement('div') },
+      stagePos: { x: 0, y: 0 },
+      stageScale: 1,
+      stageSize: { width: 1280, height: 720 },
+      selectedIds: new Set<string>(),
+      videoItems: [],
+      htmlItems: [],
+      renderedModel3DItems: [],
+      visibleItems: [],
+      items: [],
+      inlineTextEdit: null,
+      activeOcrHover: null,
+      tool: 'select',
+      selectionOverlayGroups: [],
+      lastClickedIdRef: { current: null },
+      isLegacySelectionToolbarEnabled: () => false,
+      t: (key: string) => key
+    }
+
+    const { rerender } = render(<ProjectCanvasPageShell {...shellProps} canvasView="canvas" />)
+    const stage = screen.getByTestId('stage-scene')
+    const stageScope = screen.getByTestId('project-canvas-stage-scope')
+    expect(stageScope).toContainElement(stage)
+    expect(stageScope).not.toHaveAttribute('inert')
+    expect(stageScope).not.toHaveAttribute('aria-hidden')
+
+    rerender(<ProjectCanvasPageShell {...shellProps} canvasView="comfyui" />)
+    expect(stageScope).toHaveAttribute('inert')
+    expect(stageScope).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.getByTestId('stage-scene')).toBe(stage)
+
+    rerender(<ProjectCanvasPageShell {...shellProps} canvasView="canvas" />)
+    expect(stageScope).not.toHaveAttribute('inert')
+    expect(stageScope).not.toHaveAttribute('aria-hidden')
+    expect(screen.getByTestId('stage-scene')).toBe(stage)
   })
 })

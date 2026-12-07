@@ -39,8 +39,8 @@ import {
   assertRequestImageBytesWithinBudget,
   type ChatRequestImageByteBudgetRoute
 } from './chatRequestImageBudget'
-import { isGeneralMediaSelector, supportsGeneralChat } from '@shared/llm/generalChatProfile'
-import { generateUUID, getBaseProfileId, HUNYUAN_3D_PROFILE_ID } from './chatPageShared'
+import { supportsGeneralChat } from '@shared/llm/generalChatProfile'
+import { generateUUID, getBaseProfileId } from './chatPageShared'
 import {
   buildRemoteLlmServerErrorMessage,
   buildRemoteLlmServerHeaders,
@@ -887,10 +887,7 @@ const resolveRequestProfile = (
   // The remote destination owns its profile IDs. A same-name local profile is
   // not routing or capability evidence for it.
   if (config.use_remote_llm) return undefined
-  return [
-    ...(config.llm_config.api_profiles || []),
-    ...(config.plugin_config?.api_profiles || [])
-  ].find((profile) => profile.id === baseProfileId)
+  return (config.llm_config.api_profiles || []).find((profile) => profile.id === baseProfileId)
 }
 
 const resolveSelectedRequestProfile = (
@@ -1383,8 +1380,7 @@ const shouldSendLocalGeneralPreset = (input: RequestChatCompletionInput): boolea
     input.goalProgressToken ||
     input.imageRequest ||
     input.apiMode === 'images' ||
-    (input.imageGenerationOptions && input.imageGenerationOptions.enabled !== false) ||
-    isGeneralMediaSelector(input.profileId)
+    (input.imageGenerationOptions && input.imageGenerationOptions.enabled !== false)
   )
     return false
   const profile = resolveSelectedRequestProfile(input)
@@ -1939,7 +1935,6 @@ const prepareMessagesForRequest = async (
   messages: ChatMessage[],
   options: {
     reportInlineCharLimit?: number
-    skipAttachmentContentAugmentation?: boolean
     skipInlineAttachmentSummary?: (attachment: ChatAttachment) => boolean
     managedMediaService?: ManagedMediaSvc
     allowManagedRequestDataUrl?: boolean
@@ -1970,15 +1965,6 @@ const prepareMessagesForRequest = async (
     if (!normalizedAttachments?.length) {
       prepared.push({
         ...message,
-        content: mergeHiddenContextIntoMessageContent(message, message.content)
-      })
-      continue
-    }
-
-    if (options.skipAttachmentContentAugmentation) {
-      prepared.push({
-        ...message,
-        attachments: normalizedAttachments,
         content: mergeHiddenContextIntoMessageContent(message, message.content)
       })
       continue
@@ -2998,24 +2984,19 @@ const resolveManagedMediaRequestOptions = (input: RequestChatCompletionInput) =>
   }
 }
 
-// An image generation, edit or 3D request uses earlier images as its source: keep them as
+// An image generation or edit request uses earlier images as its source: keep them as
 // they are. When the route cannot be decided from descriptors, assume it may generate. A
 // skill runtime (tool commands, special routes) keeps today's behaviour, as for the budget.
 const mayUseHistoryImagesAsGenerationSource = (
   input: RequestChatCompletionInput,
   profile: RemoteRequestProfile | undefined
 ): boolean => {
-  if (
-    input.imageRequest ||
-    input.imageGenerationOptions?.enabled === true ||
-    input.skillRuntime ||
-    getBaseProfileId(input.profileId) === HUNYUAN_3D_PROFILE_ID
-  ) {
+  if (input.imageRequest || input.imageGenerationOptions?.enabled === true || input.skillRuntime) {
     return true
   }
   if (!profile) return false
   const modelUse = resolveProfileModelUse(profile)
-  if (modelUse === 'image' || modelUse === 'video' || isGPTImageProfile(profile, input.apiMode)) {
+  if (modelUse === 'image' || isGPTImageProfile(profile, input.apiMode)) {
     return true
   }
   return (
@@ -3294,7 +3275,6 @@ const resolveRequestImageByteBudgetRoute = (
   const modelUse = resolveProfileModelUse(profile)
   if (
     modelUse === 'image' ||
-    modelUse === 'video' ||
     modelUse === 'ocr' ||
     imageGenerationOptions?.enabled === true ||
     isGPTImageProfile(profile, input.apiMode) ||
@@ -3756,12 +3736,9 @@ const requestChatCompletionInStages = async (
           onLocalDispatch: undefined
         })
       : null
-  const skipAttachmentContentAugmentation =
-    getBaseProfileId(verifiedInput.profileId) === HUNYUAN_3D_PROFILE_ID
   const requestMessages = await prepareMessagesForRequest(preflightMessages, {
     expandedReportBundleIndexes: expandedIndexes,
     reportInlineCharLimit: reportInlineCapability?.maxInlineChars,
-    skipAttachmentContentAugmentation,
     ...resolveManagedMediaRequestOptions(verifiedInput),
     imageHistoryPolicy: verifiedInput.imageHistoryPolicy,
     signal: verifiedInput.signal,
@@ -3857,12 +3834,9 @@ const requestChatCompletionStreamInStages = async (
           onLocalDispatch: undefined
         })
       : null
-  const skipAttachmentContentAugmentation =
-    getBaseProfileId(verifiedInput.profileId) === HUNYUAN_3D_PROFILE_ID
   const requestMessages = await prepareMessagesForRequest(preflightMessages, {
     expandedReportBundleIndexes: expandedIndexes,
     reportInlineCharLimit: reportInlineCapability?.maxInlineChars,
-    skipAttachmentContentAugmentation,
     ...resolveManagedMediaRequestOptions(verifiedInput),
     imageHistoryPolicy: verifiedInput.imageHistoryPolicy,
     signal: verifiedInput.signal,

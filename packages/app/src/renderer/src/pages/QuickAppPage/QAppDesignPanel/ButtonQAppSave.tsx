@@ -181,7 +181,7 @@ export const ButtonQAppSave = ({
             {showCategoryField && (
               <Stack spacing={1}>
                 <Typography variant="body1" fontWeight={600}>
-                  {t('qapp.design.save.category_label', { defaultValue: '快应用分类' })}
+                  {t('qapp.design.save.category_label')}
                 </Typography>
                 <Select<QAppCategory>
                   size="small"

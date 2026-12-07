@@ -1,5 +1,5 @@
 import type { Config, LLMAPIProfile } from '@shared/config/config'
-import { getBaseProfileId, HUNYUAN_3D_PROFILE_ID } from '@renderer/pages/ChatPage/chatPageShared'
+import { getBaseProfileId } from '@renderer/pages/ChatPage/chatPageShared'
 import {
   isLocalBaseUrl,
   isRunnableProfile,
@@ -10,10 +10,6 @@ import {
 import { rendererHostExtensionApiV1 } from '@renderer/extensions/generatedRegistry'
 import { sharedHostExtensionApiV1 } from '@shared/extensions/generatedRegistry'
 import { isImageOnlyChatProfile } from '@shared/llm/imageOnlyChatModel'
-import {
-  isHunyuan3DCompatibleProfile,
-  isTripo3DCompatibleProfile
-} from '@shared/config/apiProfileSelectors'
 export function resolveCompositeLlmProfile<
   TListed extends { id: string; base_profile_id?: string; model_name?: string },
   TConfigured extends { id: string }
@@ -33,7 +29,6 @@ export function resolveCompositeLlmProfile<
 export const DEFAULT_REMOTE_LLM_SERVER_ORIGIN = 'http://localhost:3721'
 
 const isConfiguredLocalProfile = (profile: LLMAPIProfile): boolean =>
-  profile.call_type === 'local' ||
   profile.deployment === 'local' ||
   (isLocalBaseUrl(profile.base_url || '') && !profile.api_key?.trim())
 
@@ -67,7 +62,6 @@ export const disconnectExternalProfile = (profile: LLMAPIProfile): LLMAPIProfile
   return {
     ...stripProviderMetadataProfile(stripExternalAuthProfile(profile)),
     api_key: '',
-    api_secret: undefined,
     backup_api_keys: undefined
   }
 }
@@ -450,14 +444,13 @@ export const isImageOnlyChatSelection = (
 
 const isUsableChatFallback = (profile: ChatProfileMetadata, remote: boolean): boolean => {
   if (retiredProfileKind(profile) || isImageOnlyChatProfile(profile)) return false
-  if (!profile.model_name?.trim() || profile.id === HUNYUAN_3D_PROFILE_ID) return false
+  if (!profile.model_name?.trim()) return false
   const route = {
     ...profile,
     model_name: profile.model_name,
     base_url: profile.base_url ?? '',
     api_key: profile.api_key ?? ''
   }
-  if (isHunyuan3DCompatibleProfile(route) || isTripo3DCompatibleProfile(route)) return false
   if (!['chat', 'agent', 'vision', 'multimodal'].includes(resolveProfileModelUse(profile)))
     return false
   if (remote) return true // credentials are held and qualified by the destination
@@ -508,7 +501,7 @@ export const resolveAvailableChatProfileId = (
       return profileId || null
     }
 
-    return baseProfileId === HUNYUAN_3D_PROFILE_ID ? null : baseProfileId
+    return baseProfileId
   }
 
   if (profileId && availableProfiles.some((profile) => profile.id === profileId)) {

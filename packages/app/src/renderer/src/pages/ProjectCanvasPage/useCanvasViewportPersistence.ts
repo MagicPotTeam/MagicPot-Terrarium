@@ -11,14 +11,20 @@ import {
 import i18next from 'i18next'
 import type { Config } from '@shared/config/config'
 import type { CanvasFigmaBinding } from '@shared/figma'
-import { clearCanvasItems, loadCanvasItems, saveCanvasItems } from './canvasStorage'
-import { rememberPendingCanvasSave, waitForPendingCanvasSave } from './canvasPendingSaves'
+import { loadCanvasItems, saveCanvasItems } from './canvasStorage'
+import {
+  publishCanvasUnsavedState,
+  registerCanvasSaveParticipant,
+  rememberPendingCanvasSave,
+  retryRetainedCanvasSaveBeforeReopen,
+  waitForPendingCanvasSave
+} from './canvasPendingSaves'
 import {
   areCanvasPersistenceSignaturesEqual,
   buildCanvasPersistenceSignature,
   type CanvasPersistenceSignature
 } from './canvasItemSerialization'
-import { releaseCanvasImageObjectUrl } from './canvasImageObjectUrlRegistry'
+import { getCanvasImageSourceRevisionKey } from './canvasImageResourceLifecycle'
 import { getExactSelectedGroupBounds, resolveCanvasFitBounds } from './canvasFitBoundsUtils'
 import type { CanvasExportBounds } from './groupPlaybackUtils'
 import type { CanvasGroup, CanvasGroupBranch, CanvasImageItem, CanvasItem } from './types'
@@ -64,6 +70,11 @@ type UseCanvasViewportPersistenceOptions = {
   hydrateCanvasImageItemForCanvas: HydrateCanvasImageItemFn
   nextZIndexRef: MutableRefObject<number>
   setItems: Dispatch<SetStateAction<CanvasItem[]>>
+  /**
+   * Applies the restored board and starts its undo history there ('Opened').
+   * Without it the board is applied with setItems and the history is kept.
+   */
+  loadItems?: Dispatch<SetStateAction<CanvasItem[]>>
   setItemsWithHistory: SetItemsWithHistoryFn
   setGroups: Dispatch<SetStateAction<CanvasGroup[]>>
   setGroupBranches: Dispatch<SetStateAction<CanvasGroupBranch[]>>
@@ -127,6 +138,70 @@ function areArrayItemsSame<T>(left: readonly T[], right: readonly T[]): boolean 
   )
 }
 
+/**
+ * The stored list with the entries added while it loaded (a paste, a drop, a
+ * quick-app result) after it. Stored entries win for an id both have. Returns
+ * the stored list itself when nothing was added, or the current list when it
+ * already holds exactly the stored entries.
+ */
+function mergeEntriesAddedWhileLoading<T extends { id: string }>(
+  current: T[],
+  stored: T[],
+  lift: (added: T[]) => T[] = (added) => added
+): T[] {
+  const storedIds = new Set(stored.map((entry) => entry.id))
+  const added = current.filter((entry) => !storedIds.has(entry.id))
+  if (added.length === 0) return areArrayItemsSame(current, stored) ? current : stored
+  return [...stored, ...lift(added)]
+}
+
+function getFiniteZIndex(item: CanvasItem): number {
+  return Number.isFinite(item.zIndex) ? item.zIndex : 0
+}
+
+/** Moves items added while the board loaded above the stored ones, keeping their order. */
+function liftAboveStoredItems(added: CanvasItem[], storedMaxZIndex: number): CanvasItem[] {
+  const lowest = Math.min(...added.map(getFiniteZIndex))
+  if (lowest > storedMaxZIndex) return added
+  const offset = storedMaxZIndex + 1 - lowest
+  return added.map((item) => ({ ...item, zIndex: getFiniteZIndex(item) + offset }))
+}
+
+/**
+ * Hydration of a stored image, applied to the item as it is now. It applies
+ * only while the item still shows the stored source and has no picture yet,
+ * and then copies only the picture and the facts about that source: never the
+ * geometry, the crop or any other edit made while the board was hydrating.
+ * Returns the item itself when nothing applies.
+ */
+function applyStoredImageHydration(
+  item: CanvasItem,
+  storedSourceKey: string,
+  hydrated: CanvasImageItem
+): CanvasItem {
+  if (
+    item.type !== 'image' ||
+    item.image ||
+    getCanvasImageSourceRevisionKey(item) !== storedSourceKey
+  ) {
+    return item
+  }
+  const current: CanvasImageItem = item
+  const patch: Partial<CanvasImageItem> = {}
+  const copy = <K extends keyof CanvasImageItem>(key: K) => {
+    const value = hydrated[key]
+    if (value !== undefined && !Object.is(value, current[key])) patch[key] = value
+  }
+  copy('image')
+  copy('thumbnailSet')
+  copy('src')
+  copy('sizeBytes')
+  copy('hasAlpha')
+  copy('sourceWidth')
+  copy('sourceHeight')
+  return Object.keys(patch).length === 0 ? current : { ...current, ...patch }
+}
+
 export function useCanvasViewportPersistence({
   config,
   canvasId,
@@ -145,6 +220,7 @@ export function useCanvasViewportPersistence({
   hydrateCanvasImageItemForCanvas,
   nextZIndexRef,
   setItems,
+  loadItems,
   setItemsWithHistory,
   setGroups,
   setGroupBranches,
@@ -177,6 +253,9 @@ export function useCanvasViewportPersistence({
   const lastCanvasSaveErrorRef = useRef<unknown>(null)
   const lastPersistedCanvasSignatureRef = useRef<CanvasPersistenceSignature | null>(null)
   const isRestoringRef = useRef(true)
+  // A Clear confirmed while the stored board was restoring: the restore it waits
+  // for, and the items on the canvas when it was confirmed.
+  const clearAfterRestoreRef = useRef<{ generation: number; itemIds: Set<string> } | null>(null)
   const activeCanvasIdRef = useRef(canvasId)
   const localRestoreGenerationRef = useRef(0)
   const restoreGenerationRef = sharedRestoreGenerationRef ?? localRestoreGenerationRef
@@ -186,6 +265,10 @@ export function useCanvasViewportPersistence({
   getUndoRedoItemListsRef.current = getUndoRedoItemLists
   const onCanvasItemsLoadedRef = useRef(onCanvasItemsLoaded)
   onCanvasItemsLoadedRef.current = onCanvasItemsLoaded
+  const loadItemsRef = useRef(loadItems)
+  loadItemsRef.current = loadItems
+  const setItemsWithHistoryRef = useRef(setItemsWithHistory)
+  setItemsWithHistoryRef.current = setItemsWithHistory
   const activePointerIdsRef = useRef(new Set<number>())
   const lastViewportInteractionAtRef = useRef(0)
   const latestHydrateCanvasImageItemForCanvasRef = useRef(hydrateCanvasImageItemForCanvas)
@@ -194,23 +277,20 @@ export function useCanvasViewportPersistence({
   documentTitleRef.current = documentTitle
   const [fitTrigger, setFitTrigger] = useState(0)
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
-  const publishUnsavedState = useCallback(() => {
-    return window.win?.setUnsavedDocumentState?.({
-      dirty:
-        hasPendingCanvasChangesRef.current ||
-        canvasSaveInFlightRef.current !== null ||
-        lastCanvasSaveErrorRef.current !== null,
-      title:
-        documentTitleRef.current?.trim() ||
-        i18next.t('canvas.untitled', { defaultValue: 'Untitled canvas' }) ||
-        'Untitled canvas'
-    })
+  // Counts restores that settled: the dirty check and the autosave timer run
+  // again in the commit after, when edits made while the board loaded are in.
+  const [restoreSettledCount, setRestoreSettledCount] = useState(0)
+  // Save requests that wait for the restore to settle before they save.
+  const restoreWaitersRef = useRef<Array<() => void>>([])
+  const releaseRestoreWaiters = useCallback(() => {
+    for (const resolve of restoreWaitersRef.current.splice(0)) resolve()
   }, [])
 
   if (activeCanvasIdRef.current !== canvasId) {
     activeCanvasIdRef.current = canvasId
     restoreGenerationRef.current += 1
     isRestoringRef.current = true
+    clearAfterRestoreRef.current = null
     shouldClearCanvasBeforeRestoreRef.current = true
     hasPendingCanvasChangesRef.current = false
     saveAgainAfterInFlightRef.current = false
@@ -351,9 +431,14 @@ export function useCanvasViewportPersistence({
         lastPersistedCanvasSignatureRef.current
       )
       if (hasPendingCanvasChangesRef.current) lastCanvasSaveErrorRef.current = null
-      void publishUnsavedState()
+      publishCanvasUnsavedState()
     }
-  }, [canvasId, figmaBinding, groupBranches, groups, items, publishUnsavedState])
+  }, [canvasId, figmaBinding, groupBranches, groups, items, restoreSettledCount])
+
+  useEffect(() => {
+    // After the dirty check above: a save request that waited for the restore saves now.
+    if (restoreSettledCount > 0 && !isRestoringRef.current) releaseRestoreWaiters()
+  }, [releaseRestoreWaiters, restoreSettledCount])
 
   const clearPendingCanvasSave = useCallback(() => {
     if (pendingCanvasSaveTimerRef.current !== null) {
@@ -362,54 +447,46 @@ export function useCanvasViewportPersistence({
     }
   }, [])
 
-  const handleClear = useCallback(async () => {
+  /**
+   * Clear is an ordinary edit: Undo and the History panel bring the items back.
+   * Nothing is deleted from storage and no URL is revoked; the autosave writes
+   * the empty board and keeps the assets the history still references
+   * (getProtectedItems). Groups and branches stay: a group without live members
+   * is not shown, and Undo brings its members back.
+   *
+   * While the stored board is still restoring, the Clear waits for it: cleared
+   * before the items are applied, the stored board would never be in the undo
+   * history and the autosave would write the empty board over it; cleared while
+   * its images are still loading, Undo would bring the items back without them.
+   * Once the restore has settled, the Clear is applied as the same ordinary edit.
+   */
+  const handleClear = useCallback(() => {
     if (isCanvasSceneImporting?.()) return
-    const clearGeneration = ++restoreGenerationRef.current
-    isRestoringRef.current = true
-
-    try {
-      clearPendingCanvasSave()
-      await waitForPendingCanvasSave(canvasId)
-      if (restoreGenerationRef.current !== clearGeneration) return
-      await clearCanvasItems(canvasId)
-      if (restoreGenerationRef.current !== clearGeneration) return
-
-      for (const item of items) {
-        if (item.type === 'model3d' || item.type === 'video' || item.type === 'file') {
-          if (item.src.startsWith('blob:')) {
-            releaseCanvasImageObjectUrl(item.src)
-          }
-        }
-      }
-      lastPersistedCanvasSignatureRef.current = buildCanvasPersistenceSignature([], [], [], null)
-      setItemsWithHistory([])
-      setGroups([])
-      setGroupBranches([])
-      setSelectedIds(new Set())
-      setFigmaBinding(null)
-    } catch (error) {
-      console.error('[Canvas Storage] Clear failed:', error)
-    } finally {
-      if (restoreGenerationRef.current === clearGeneration) {
-        isRestoringRef.current = false
-      }
-      setClearConfirmOpen(false)
+    setClearConfirmOpen(false)
+    if (isRestoringRef.current) {
+      const generation = restoreGenerationRef.current
+      const pending = clearAfterRestoreRef.current
+      const itemIds = pending?.generation === generation ? pending.itemIds : new Set<string>()
+      for (const item of latestPersistedCanvasStateRef.current.items) itemIds.add(item.id)
+      clearAfterRestoreRef.current = { generation, itemIds }
+      return
     }
+    // A scene import still running belongs to the board before the Clear: the new
+    // generation discards its result.
+    restoreGenerationRef.current += 1
+    setItemsWithHistory((currentItems) => (currentItems.length === 0 ? currentItems : []))
+    setSelectedIds(new Set())
+    setFigmaBinding(null)
   }, [
-    canvasId,
     isCanvasSceneImporting,
     restoreGenerationRef,
-    clearPendingCanvasSave,
-    items,
     setFigmaBinding,
-    setGroupBranches,
-    setGroups,
     setItemsWithHistory,
     setSelectedIds
   ])
 
   const handleConfirmClearDialog = useCallback(() => {
-    void handleClear()
+    handleClear()
   }, [handleClear])
 
   const isCanvasGestureActive = useCallback(
@@ -426,111 +503,142 @@ export function useCanvasViewportPersistence({
    * byte has to move and otherwise leaves the board to the autosave timer.
    * 'metadata-first' tries the same and falls back to a full save at once.
    */
-  const persistLatestCanvasState = useCallback((mode: CanvasSaveMode = 'full') => {
-    if (isRestoringRef.current) return Promise.resolve()
+  const persistLatestCanvasState = useCallback(
+    (mode: CanvasSaveMode = 'full') => {
+      if (isRestoringRef.current) return Promise.resolve()
 
-    // A metadata-only flush keeps the timer: it is the fallback when bytes are needed.
-    if (mode !== 'metadata-only') clearPendingCanvasSave()
+      // A metadata-only flush keeps the timer: it is the fallback when bytes are needed.
+      if (mode !== 'metadata-only') clearPendingCanvasSave()
 
-    const saveInFlight = canvasSaveInFlightRef.current
-    if (saveInFlight?.canvasId === canvasId) {
-      if (hasPendingCanvasChangesRef.current) saveAgainAfterInFlightRef.current = true
-      // The run in flight may be a metadata-only flush. A caller that needs the
-      // board saved (close, page hide, unmount) makes it fall back to a full save.
-      if (mode !== 'metadata-only') {
-        joinedCanvasSaveModeRef.current = strongerCanvasSaveMode(
-          joinedCanvasSaveModeRef.current,
-          mode
-        )
+      const saveInFlight = canvasSaveInFlightRef.current
+      if (saveInFlight?.canvasId === canvasId) {
+        if (hasPendingCanvasChangesRef.current) saveAgainAfterInFlightRef.current = true
+        // The run in flight may be a metadata-only flush. A caller that needs the
+        // board saved (close, page hide, unmount) makes it fall back to a full save.
+        if (mode !== 'metadata-only') {
+          joinedCanvasSaveModeRef.current = strongerCanvasSaveMode(
+            joinedCanvasSaveModeRef.current,
+            mode
+          )
+        }
+        return saveInFlight.promise
       }
-      return saveInFlight.promise
-    }
 
-    if (!hasPendingCanvasChangesRef.current && lastCanvasSaveErrorRef.current === null) {
-      return Promise.resolve()
-    }
+      if (!hasPendingCanvasChangesRef.current && lastCanvasSaveErrorRef.current === null) {
+        return Promise.resolve()
+      }
 
-    const saveCanvasId = canvasId
-    let savePromise: Promise<void> | null = null
-    let runMode = mode
-    let metadataOnly = mode !== 'full'
-    let needsTimer = false
-    joinedCanvasSaveModeRef.current = null
-    const absorbJoinedSaveMode = () => {
-      const joinedMode = joinedCanvasSaveModeRef.current
+      const saveCanvasId = canvasId
+      let savePromise: Promise<void> | null = null
+      let runMode = mode
+      let metadataOnly = mode !== 'full'
+      let needsTimer = false
       joinedCanvasSaveModeRef.current = null
-      if (joinedMode === null) return
-      runMode = strongerCanvasSaveMode(runMode, joinedMode)
-      if (runMode === 'full') metadataOnly = false
-    }
-    const drainCanvasSaves = async () => {
-      try {
-        do {
-          absorbJoinedSaveMode()
-          saveAgainAfterInFlightRef.current = false
-          hasPendingCanvasChangesRef.current = false
-          const snapshot = latestPersistedCanvasStateRef.current
-          if (snapshot.canvasId !== saveCanvasId) {
-            break
-          }
-          const outcome = await saveCanvasItems(
-            snapshot.items,
-            saveCanvasId,
-            snapshot.groups,
-            snapshot.groupBranches,
-            snapshot.figmaBinding,
-            {
-              // Assets that the live items (they may be newer than this
-              // snapshot), an undo or a redo can still bring back are kept.
-              getProtectedItems: () => {
-                const latest = latestPersistedCanvasStateRef.current
-                return [
-                  ...(latest.canvasId === saveCanvasId ? [latest.items] : []),
-                  ...(getUndoRedoItemListsRef.current?.() ?? [])
-                ]
-              },
-              ...(metadataOnly ? { metadataOnly: true } : {})
-            }
-          )
-          if (outcome === 'needs-bytes') {
-            // Nothing was written. The board stays dirty for a save that may move bytes.
-            hasPendingCanvasChangesRef.current = true
-            absorbJoinedSaveMode()
-            if (runMode !== 'metadata-only') {
-              metadataOnly = false
-              continue
-            }
-            needsTimer = true
-            break
-          }
-          lastPersistedCanvasSignatureRef.current = buildCanvasPersistenceSignature(
-            snapshot.items,
-            snapshot.groups,
-            snapshot.groupBranches,
-            snapshot.figmaBinding
-          )
-          lastCanvasSaveErrorRef.current = null
-        } while (saveAgainAfterInFlightRef.current || hasPendingCanvasChangesRef.current)
-      } catch (error) {
-        hasPendingCanvasChangesRef.current = true
-        lastCanvasSaveErrorRef.current = error
-        throw error
-      } finally {
-        if (savePromise && canvasSaveInFlightRef.current?.promise === savePromise) {
-          canvasSaveInFlightRef.current = null
-        }
-        if (needsTimer && pendingCanvasSaveTimerRef.current === null) {
-          armCanvasSaveTimerRef.current()
-        }
-        void publishUnsavedState()
+      const absorbJoinedSaveMode = () => {
+        const joinedMode = joinedCanvasSaveModeRef.current
+        joinedCanvasSaveModeRef.current = null
+        if (joinedMode === null) return
+        runMode = strongerCanvasSaveMode(runMode, joinedMode)
+        if (runMode === 'full') metadataOnly = false
       }
-    }
+      const drainCanvasSaves = async () => {
+        try {
+          do {
+            absorbJoinedSaveMode()
+            saveAgainAfterInFlightRef.current = false
+            hasPendingCanvasChangesRef.current = false
+            const snapshot = latestPersistedCanvasStateRef.current
+            if (snapshot.canvasId !== saveCanvasId) {
+              break
+            }
+            const outcome = await saveCanvasItems(
+              snapshot.items,
+              saveCanvasId,
+              snapshot.groups,
+              snapshot.groupBranches,
+              snapshot.figmaBinding,
+              {
+                // Assets that the live items (they may be newer than this
+                // snapshot), an undo or a redo can still bring back are kept.
+                getProtectedItems: () => {
+                  const latest = latestPersistedCanvasStateRef.current
+                  return [
+                    ...(latest.canvasId === saveCanvasId ? [latest.items] : []),
+                    ...(getUndoRedoItemListsRef.current?.() ?? [])
+                  ]
+                },
+                ...(metadataOnly ? { metadataOnly: true } : {})
+              }
+            )
+            if (outcome === 'needs-bytes') {
+              // Nothing was written. The board stays dirty for a save that may move bytes.
+              hasPendingCanvasChangesRef.current = true
+              absorbJoinedSaveMode()
+              if (runMode !== 'metadata-only') {
+                metadataOnly = false
+                continue
+              }
+              needsTimer = true
+              break
+            }
+            lastPersistedCanvasSignatureRef.current = buildCanvasPersistenceSignature(
+              snapshot.items,
+              snapshot.groups,
+              snapshot.groupBranches,
+              snapshot.figmaBinding
+            )
+            lastCanvasSaveErrorRef.current = null
+          } while (saveAgainAfterInFlightRef.current || hasPendingCanvasChangesRef.current)
+        } catch (error) {
+          hasPendingCanvasChangesRef.current = true
+          lastCanvasSaveErrorRef.current = error
+          throw error
+        } finally {
+          if (savePromise && canvasSaveInFlightRef.current?.promise === savePromise) {
+            canvasSaveInFlightRef.current = null
+          }
+          if (needsTimer && pendingCanvasSaveTimerRef.current === null) {
+            armCanvasSaveTimerRef.current()
+          }
+          publishCanvasUnsavedState()
+        }
+      }
 
-    savePromise = drainCanvasSaves()
-    canvasSaveInFlightRef.current = { canvasId: saveCanvasId, promise: savePromise }
-    rememberPendingCanvasSave(saveCanvasId, savePromise)
-    return savePromise
-  }, [canvasId, clearPendingCanvasSave, publishUnsavedState])
+      savePromise = drainCanvasSaves()
+      canvasSaveInFlightRef.current = { canvasId: saveCanvasId, promise: savePromise }
+      rememberPendingCanvasSave(saveCanvasId, savePromise)
+      return savePromise
+    },
+    [canvasId, clearPendingCanvasSave]
+  )
+  const persistLatestCanvasStateRef = useRef(persistLatestCanvasState)
+  persistLatestCanvasStateRef.current = persistLatestCanvasState
+
+  useEffect(() => {
+    // The save coordinator (canvasPendingSaves) publishes the unsaved state of
+    // every board and answers the save request before the window closes. A
+    // board that leaves the page unsaved stays there, with this save function
+    // (these refs hold its last snapshot), until a save of it succeeds.
+    const save = () => persistLatestCanvasStateRef.current('full')
+    return registerCanvasSaveParticipant({
+      canvasId,
+      getTitle: () =>
+        documentTitleRef.current?.trim() ||
+        i18next.t('canvas.untitled', { defaultValue: 'Untitled canvas' }) ||
+        'Untitled canvas',
+      isDirty: () =>
+        hasPendingCanvasChangesRef.current ||
+        canvasSaveInFlightRef.current !== null ||
+        lastCanvasSaveErrorRef.current !== null,
+      canRetain: () => !isRestoringRef.current,
+      // While the board loads, edits made meanwhile are not known yet: wait for
+      // the restore to settle and for the dirty check after it.
+      save: () =>
+        isRestoringRef.current
+          ? new Promise<void>((resolve) => restoreWaitersRef.current.push(resolve)).then(save)
+          : save()
+    })
+  }, [canvasId])
 
   useEffect(() => {
     let cancelled = false
@@ -539,6 +647,7 @@ export function useCanvasViewportPersistence({
     const restore = async () => {
       isRestoringRef.current = true
       let loadedItems: readonly CanvasItem[] | null = null
+      let storedItemIds: ReadonlySet<string> = new Set()
       try {
         clearPendingCanvasSave()
         hasPendingCanvasChangesRef.current = false
@@ -559,6 +668,9 @@ export function useCanvasViewportPersistence({
           latestNextZIndexRefRef.current.current = 1
         }
 
+        // A board that left the page with a failed save is saved again first,
+        // so the wait below covers it and the restore reads what it wrote.
+        retryRetainedCanvasSaveBeforeReopen(canvasId)
         await waitForPendingCanvasSave(canvasId)
         if (cancelled || restoreGenerationRef.current !== restoreGeneration) {
           return
@@ -575,27 +687,39 @@ export function useCanvasViewportPersistence({
           maxZ = Math.max(maxZ, item.zIndex)
           restored.push(item)
         }
+        const savedGroups = saved.groups
+        const savedBranches = saved.groupBranches || []
 
-        setItems((currentItems) =>
-          areArrayItemsSame(currentItems, restored) ? currentItems : restored
-        )
-        setGroups((currentGroups) =>
-          areArrayItemsSame(currentGroups, saved.groups) ? currentGroups : saved.groups
-        )
-        setGroupBranches((currentBranches) => {
-          const savedBranches = saved.groupBranches || []
-          return areArrayItemsSame(currentBranches, savedBranches) ? currentBranches : savedBranches
+        // Items, groups and branches added while the board loaded (a paste, a
+        // drop, a quick-app result) are kept after the stored ones; the dirty
+        // check once the restore settles has them saved.
+        const zIndexRef = latestNextZIndexRefRef.current
+        zIndexRef.current = maxZ + 1
+        storedItemIds = new Set(restored.map((item) => item.id))
+        const applyStoredItems = loadItemsRef.current ?? setItems
+        applyStoredItems((currentItems) => {
+          const merged = mergeEntriesAddedWhileLoading(currentItems, restored, (added) =>
+            liftAboveStoredItems(added, maxZ)
+          )
+          if (merged.length > restored.length) {
+            const highest = Math.max(...merged.map(getFiniteZIndex))
+            zIndexRef.current = Math.max(zIndexRef.current, highest + 1)
+          }
+          return merged
         })
+        setGroups((currentGroups) => mergeEntriesAddedWhileLoading(currentGroups, savedGroups))
+        setGroupBranches((currentBranches) =>
+          mergeEntriesAddedWhileLoading(currentBranches, savedBranches)
+        )
         setFigmaBinding((currentBinding) =>
           Object.is(currentBinding, saved.figmaBinding) ? currentBinding : saved.figmaBinding
         )
         lastPersistedCanvasSignatureRef.current = buildCanvasPersistenceSignature(
           restored,
-          saved.groups,
-          saved.groupBranches || [],
+          savedGroups,
+          savedBranches,
           saved.figmaBinding
         )
-        latestNextZIndexRefRef.current.current = maxZ + 1
         if (restored.length > 0) {
           window.setTimeout(() => {
             if (!cancelled) {
@@ -620,27 +744,31 @@ export function useCanvasViewportPersistence({
               return null
             }
 
-            return [item.id, hydratedItem] as const
+            const sourceKey = getCanvasImageSourceRevisionKey(item)
+            return [item.id, { sourceKey, hydratedItem }] as const
           })
         )
 
         if (!cancelled && restoreGenerationRef.current === restoreGeneration) {
           const hydratedImageItems = new Map(
-            imageHydrationEntries.filter(
-              (entry): entry is readonly [string, CanvasImageItem] => entry !== null
-            )
+            imageHydrationEntries.filter((entry) => entry !== null)
           )
 
           if (hydratedImageItems.size > 0) {
+            // Applied to each item as it is now: a move, crop or replacement
+            // made while the images hydrated stays.
             setItems((currentItems) => {
               let changed = false
               const nextItems = currentItems.map((item) => {
-                const hydratedItem = hydratedImageItems.get(item.id)
-                if (!hydratedItem || hydratedItem === item) {
-                  return item
-                }
-                changed = true
-                return hydratedItem
+                const hydration = hydratedImageItems.get(item.id)
+                if (!hydration) return item
+                const next = applyStoredImageHydration(
+                  item,
+                  hydration.sourceKey,
+                  hydration.hydratedItem
+                )
+                if (next !== item) changed = true
+                return next
               })
               return changed ? nextItems : currentItems
             })
@@ -652,6 +780,30 @@ export function useCanvasViewportPersistence({
       } finally {
         if (restoreGenerationRef.current === restoreGeneration) {
           isRestoringRef.current = false
+          const pendingClear = clearAfterRestoreRef.current
+          if (pendingClear?.generation === restoreGeneration) {
+            clearAfterRestoreRef.current = null
+            // The Clear confirmed while the board loaded, as an edit after the
+            // restored board: Undo brings that board back. It clears the stored
+            // items and those on the canvas when it was confirmed; items added
+            // after that stay.
+            const clearedIds = new Set([...storedItemIds, ...pendingClear.itemIds])
+            setItemsWithHistoryRef.current((currentItems) => {
+              const kept = currentItems.filter((item) => !clearedIds.has(item.id))
+              return kept.length === currentItems.length ? currentItems : kept
+            })
+            setSelectedIds(new Set())
+            setFigmaBinding(null)
+          }
+          if (lastPersistedCanvasSignatureRef.current !== null) {
+            // The dirty check and the autosave timer run again once this is
+            // committed, so edits made while the board loaded are saved too.
+            setRestoreSettledCount((count) => count + 1)
+          } else {
+            // Nothing was restored (the load failed): never save over the
+            // stored board on that account.
+            releaseRestoreWaiters()
+          }
         }
       }
       if (loadedItems && !cancelled && restoreGenerationRef.current === restoreGeneration) {
@@ -664,11 +816,13 @@ export function useCanvasViewportPersistence({
     return () => {
       cancelled = true
       restoreGenerationRef.current += 1
+      releaseRestoreWaiters()
     }
   }, [
     canvasId,
     restoreGenerationRef,
     clearPendingCanvasSave,
+    releaseRestoreWaiters,
     setFigmaBinding,
     setGroupBranches,
     setGroups,
@@ -684,7 +838,8 @@ export function useCanvasViewportPersistence({
         const now = Date.now()
         if (
           isCanvasGestureActive() &&
-          (postponedSince === null || now - postponedSince < CANVAS_AUTOSAVE_GESTURE_MAX_POSTPONE_MS)
+          (postponedSince === null ||
+            now - postponedSince < CANVAS_AUTOSAVE_GESTURE_MAX_POSTPONE_MS)
         ) {
           // Not in the middle of a drag, a pan or a zoom; look again shortly.
           schedule(CANVAS_AUTOSAVE_GESTURE_RECHECK_MS, postponedSince ?? now)
@@ -752,6 +907,7 @@ export function useCanvasViewportPersistence({
     groupBranches,
     groups,
     items,
+    restoreSettledCount,
     suspendAutoSave
   ])
 
@@ -786,42 +942,9 @@ export function useCanvasViewportPersistence({
   }, [persistLatestCanvasState])
 
   useEffect(() => {
-    void publishUnsavedState()
-  }, [documentTitle, publishUnsavedState])
-
-  useEffect(() => {
-    const winBridge = window.win
-    if (!winBridge?.onRequestUnsavedSave || !winBridge.reportUnsavedSaveResult) return
-    const removeSaveListener = winBridge.onRequestUnsavedSave((requestId) => {
-      void persistLatestCanvasState()
-        .then(() => {
-          const success =
-            !hasPendingCanvasChangesRef.current &&
-            canvasSaveInFlightRef.current === null &&
-            lastCanvasSaveErrorRef.current === null
-          return winBridge.reportUnsavedSaveResult({
-            requestId,
-            success,
-            ...(!success && { error: i18next.t('canvas.save_changed_retry') })
-          })
-        })
-        .catch((error: unknown) =>
-          winBridge.reportUnsavedSaveResult({
-            requestId,
-            success: false,
-            error: error instanceof Error ? error.message : String(error)
-          })
-        )
-    })
-
-    return () => {
-      removeSaveListener()
-      void winBridge.setUnsavedDocumentState?.({
-        dirty: false,
-        title: documentTitleRef.current || ''
-      })
-    }
-  }, [persistLatestCanvasState])
+    // The close prompt names the board by its current title.
+    publishCanvasUnsavedState()
+  }, [documentTitle])
 
   useEffect(
     () => () => {

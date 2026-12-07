@@ -1,15 +1,13 @@
 import React from 'react'
-import {
-  Home as HomeIcon,
-  Folder as FolderIcon,
-  Settings as SettingsIcon,
-  Terminal as TerminalIcon,
-  ContactSupport as ContactIcon,
-  FlashOn as FlashIcon,
-  Architecture as ArchitectureIcon,
-  Chat as ChatIcon,
-  Dvr as ComfyIcon
-} from '@mui/icons-material'
+import HomeIcon from '@mui/icons-material/Home'
+import FolderIcon from '@mui/icons-material/Folder'
+import SettingsIcon from '@mui/icons-material/Settings'
+import TerminalIcon from '@mui/icons-material/Terminal'
+import ContactIcon from '@mui/icons-material/ContactSupport'
+import FlashIcon from '@mui/icons-material/FlashOn'
+import ArchitectureIcon from '@mui/icons-material/Architecture'
+import ChatIcon from '@mui/icons-material/Chat'
+import ComfyIcon from '@mui/icons-material/Dvr'
 import MainPage from './pages/MainPage/MainPage'
 import LegacyProjectWebglRedirectPage from './pages/ProjectCanvasPage/LegacyProjectWebglRedirectPage'
 import { AGENT_MANAGEMENT_ROUTE_PATH } from './utils/agentManagementRouting'
@@ -30,11 +28,6 @@ const ContactPage = lazyWithRetry(() => import('./pages/ContactPage'))
 const QAppExecutePage = lazyWithRetry(() => import('./pages/QuickAppPage/QAppExecutePage'))
 const QAppDesignPage = lazyWithRetry(() => import('./pages/QuickAppPage/QAppDesignPage'))
 const QAppWorkshopPage = lazyWithRetry(() => import('./pages/QuickAppPage/QAppWorkshopPage'))
-const WorkshopPluginsPage = lazyWithRetry(() => import('./pages/QuickAppPage/WorkshopPluginsPage'))
-const TargetManagerPage = lazyWithRetry(() => import('./pages/QuickAppPage/TargetManagerPage'))
-const CustomSkillManagerPage = lazyWithRetry(
-  () => import('./pages/QuickAppPage/CustomSkillManagerPage')
-)
 const ChatPage = lazyWithRetry(() => import('./pages/ChatPage/ChatPage'))
 const AppLogPage = lazyWithRetry(() => import('./pages/AppLogPage'))
 
@@ -48,10 +41,7 @@ export type PageType =
   | 'contact'
   | 'qappexecute'
   | 'workshop'
-  | 'workshop_plugins'
   | 'qappdesign'
-  | 'target_manager'
-  | 'custom_skill_manager'
   | 'project_canvas'
   | 'project_webgl_legacy'
   | 'chat'
@@ -103,19 +93,10 @@ export const routes: RouteConfig[] = [
   {
     id: 'workshop',
     path: '/workshop',
-    label: 'Workshop',
-    labelKey: 'menu.custom_workshop',
+    label: 'Custom App',
+    labelKey: 'menu.custom_app',
     Icon: ArchitectureIcon,
     Page: QAppWorkshopPage,
-    showInSidebar: false
-  },
-  {
-    id: 'workshop_plugins',
-    path: '/workshop/plugins',
-    label: 'Plugins',
-    labelKey: 'figplugin.center.title',
-    Icon: ArchitectureIcon,
-    Page: WorkshopPluginsPage,
     showInSidebar: false
   },
   {
@@ -125,24 +106,6 @@ export const routes: RouteConfig[] = [
     labelKey: 'menu.custom_app',
     Icon: ArchitectureIcon,
     Page: QAppDesignPage,
-    showInSidebar: false
-  },
-  {
-    id: 'target_manager',
-    path: '/target-manager',
-    label: 'Target',
-    labelKey: 'custom_workshop.target',
-    Icon: ArchitectureIcon,
-    Page: TargetManagerPage,
-    showInSidebar: false
-  },
-  {
-    id: 'custom_skill_manager',
-    path: '/custom-skill-manager',
-    label: 'Custom Skill',
-    labelKey: 'custom_workshop.custom_skill',
-    Icon: ArchitectureIcon,
-    Page: CustomSkillManagerPage,
     showInSidebar: false
   },
   {

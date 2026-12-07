@@ -11,11 +11,6 @@ import React, {
 } from 'react'
 import {
   Box,
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   TextField,
   Typography,
   IconButton,
@@ -31,23 +26,21 @@ import {
 } from '@mui/material'
 import type { InputBaseComponentProps } from '@mui/material/InputBase'
 import { alpha } from '@mui/material/styles'
-import {
-  Send as SendIcon,
-  Add as AddIcon,
-  Close as CloseIcon,
-  Stop as StopIcon,
-  AttachFileOutlined as AttachFileIcon,
-  ArticleOutlined as TextFileIcon,
-  DescriptionOutlined as WordFileIcon,
-  FolderZipOutlined as ArchiveFileIcon,
-  PictureAsPdfOutlined as PdfFileIcon,
-  Videocam as VideoIcon,
-  ViewInAr as Model3DIcon,
-  InsertDriveFile as FileIcon,
-  LightbulbOutlined as SkillIcon,
-  SlideshowOutlined as PowerPointFileIcon,
-  ImageOutlined as ImageActionIcon
-} from '@mui/icons-material'
+import SendIcon from '@mui/icons-material/Send'
+import AddIcon from '@mui/icons-material/Add'
+import CloseIcon from '@mui/icons-material/Close'
+import StopIcon from '@mui/icons-material/Stop'
+import AttachFileIcon from '@mui/icons-material/AttachFileOutlined'
+import TextFileIcon from '@mui/icons-material/ArticleOutlined'
+import WordFileIcon from '@mui/icons-material/DescriptionOutlined'
+import ArchiveFileIcon from '@mui/icons-material/FolderZipOutlined'
+import PdfFileIcon from '@mui/icons-material/PictureAsPdfOutlined'
+import VideoIcon from '@mui/icons-material/Videocam'
+import Model3DIcon from '@mui/icons-material/ViewInAr'
+import FileIcon from '@mui/icons-material/InsertDriveFile'
+import SkillIcon from '@mui/icons-material/LightbulbOutlined'
+import PowerPointFileIcon from '@mui/icons-material/SlideshowOutlined'
+import AddImageIcon from '@mui/icons-material/ImageOutlined'
 import { useTranslation } from 'react-i18next'
 import { ChatAttachment } from '../../QuickAppPage/QAppExecutePanel/qAppExecuteInputs/api/LLM'
 import { normalizeLocalMediaUrl } from '../chatPageShared'
@@ -99,12 +92,8 @@ interface ChatComposerProps {
   inputValue: string
   onInputChange: (value: string) => void
   onSend: () => void
-  imageAction?: {
-    key: string
-    services: { id: string; number: number }[]
-    referenceLimit: number
-    run: (profileId: string, prompt: string, referenceCount?: number) => Promise<void>
-  }
+  /** Opens the system file chooser for images only. Without it there is no image button. */
+  onUploadImage?: () => void
   onUploadFile: () => void
   pendingAttachments: ChatAttachment[]
   uploadProgress: { [key: number]: number }
@@ -152,187 +141,50 @@ interface ChatComposerProps {
   workbench?: boolean
 }
 
-function ThreadImageAction({
-  action,
-  prompt,
+/** Opens the system file chooser for images only; the picked image joins the draft. */
+function ComposerImageButton({
+  onClick,
+  disabled,
   isColumn = false
 }: {
-  action: NonNullable<ChatComposerProps['imageAction']>
-  prompt: string
+  onClick: () => void
+  disabled: boolean
   isColumn?: boolean
 }) {
   const { t } = useTranslation()
   const theme = useTheme()
   const columnTokens = useMemo(() => getAgentColumnTokens(theme), [theme])
-  const [open, setOpen] = useState(false)
-  const [service, setService] = useState('')
-  const [count, setCount] = useState(1)
-  const selected = action.services.length === 1 ? action.services[0].id : service
-  const canSubmit =
-    action.services.some((item) => item.id === selected) &&
-    !!prompt.trim() &&
-    prompt.trim().length <= 16000
-  const submit = (edit: boolean) => {
-    if (!canSubmit || (edit && (!count || count > action.referenceLimit))) return
-    setOpen(false)
-    void action.run(selected, prompt.trim(), edit ? count : undefined)
-  }
-  const columnFieldSx = isColumn
-    ? {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 0.5,
-        mt: 1,
-        fontSize: '0.78rem',
-        color: columnTokens.muted,
-        '& select': {
-          padding: '6px 8px',
-          borderRadius: `${columnTokens.radius.control}px`,
-          border: `1px solid ${columnTokens.border}`,
-          backgroundColor: columnTokens.surface,
-          color: theme.palette.text.primary,
-          fontSize: '0.82rem'
-        }
-      }
-    : { display: 'block', mt: 1 }
   return (
-    <>
-      <IconButton
-        size="small"
-        aria-label={t('chat.thread_image_action')}
-        title={t('chat.thread_image_action')}
-        onClick={() => {
-          setService('')
-          setCount(1)
-          setOpen(true)
-        }}
-        sx={
-          isColumn
-            ? {
-                width: COLUMN_CONTROL_SIZE,
-                height: COLUMN_CONTROL_SIZE,
-                borderRadius: `${columnTokens.radius.control}px`,
-                color: columnTokens.muted,
-                '&:hover': {
-                  bgcolor: alpha(
-                    theme.palette.text.primary,
-                    theme.palette.mode === 'dark' ? 0.08 : 0.05
-                  ),
-                  color: theme.palette.text.primary
-                }
+    <IconButton
+      size="small"
+      data-testid="chat-composer-image-button"
+      aria-label={t('chat.add_image')}
+      title={t('chat.add_image')}
+      disabled={disabled}
+      onClick={onClick}
+      sx={
+        isColumn
+          ? {
+              width: COLUMN_CONTROL_SIZE,
+              height: COLUMN_CONTROL_SIZE,
+              borderRadius: `${columnTokens.radius.control}px`,
+              color: columnTokens.muted,
+              '&:hover': {
+                bgcolor: alpha(
+                  theme.palette.text.primary,
+                  theme.palette.mode === 'dark' ? 0.08 : 0.05
+                ),
+                color: theme.palette.text.primary
               }
-            : undefined
-        }
-      >
-        <ImageActionIcon
-          sx={{ fontSize: isColumn ? 16 : undefined }}
-          fontSize={isColumn ? undefined : 'small'}
-        />
-      </IconButton>
-      <Dialog
-        open={open}
-        onClose={() => setOpen(false)}
-        aria-label={t('chat.thread_image_action')}
-        PaperProps={
-          isColumn
-            ? {
-                sx: {
-                  bgcolor: getAgentColumnRaisedSurface(theme),
-                  border: `1px solid ${columnTokens.border}`,
-                  borderRadius: `${columnTokens.radius.content}px`,
-                  minWidth: 320,
-                  maxWidth: 420
-                }
-              }
-            : undefined
-        }
-      >
-        <DialogTitle sx={isColumn ? { fontSize: '0.95rem', fontWeight: 600, pb: 1 } : undefined}>
-          {t('chat.thread_image_action')}
-        </DialogTitle>
-        <DialogContent
-          sx={
-            isColumn
-              ? {
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 0.75,
-                  pt: '4px !important'
-                }
-              : undefined
-          }
-        >
-          <Typography
-            sx={
-              isColumn
-                ? {
-                    p: 1,
-                    borderRadius: `${columnTokens.radius.control}px`,
-                    bgcolor: columnTokens.surface,
-                    border: `1px solid ${columnTokens.border}`,
-                    fontSize: '0.84rem',
-                    lineHeight: 1.5
-                  }
-                : undefined
             }
-          >
-            {prompt.trim() || t('chat.thread_image_prompt')}
-          </Typography>
-          <Typography
-            variant="body2"
-            sx={isColumn ? { color: columnTokens.muted, fontSize: '0.78rem' } : undefined}
-          >
-            {t('chat.thread_image_hint')}
-          </Typography>
-          {action.services.length > 1 && (
-            <Box component="label" sx={columnFieldSx}>
-              {t('chat.thread_image_service')}{' '}
-              <select value={service} onChange={(event) => setService(event.target.value)}>
-                <option value="">—</option>
-                {action.services.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {t('chat.thread_image_service')} #{item.number}
-                  </option>
-                ))}
-              </select>
-            </Box>
-          )}
-          {action.referenceLimit > 0 && (
-            <Box component="label" sx={columnFieldSx}>
-              {t('chat.thread_image_recent_count')}{' '}
-              <select value={count} onChange={(event) => setCount(Number(event.target.value))}>
-                {Array.from({ length: action.referenceLimit }, (_, index) => (
-                  <option key={index} value={index + 1}>
-                    {index + 1}
-                  </option>
-                ))}
-              </select>
-            </Box>
-          )}
-        </DialogContent>
-        <DialogActions sx={isColumn ? { px: 2.5, pb: 2, pt: 1 } : undefined}>
-          <Button size={isColumn ? 'small' : undefined} onClick={() => setOpen(false)}>
-            {t('chat.cancel')}
-          </Button>
-          <Button
-            size={isColumn ? 'small' : undefined}
-            variant={isColumn ? 'outlined' : undefined}
-            disabled={!canSubmit || action.referenceLimit < 1}
-            onClick={() => submit(true)}
-          >
-            {t('chat.thread_image_edit')}
-          </Button>
-          <Button
-            size={isColumn ? 'small' : undefined}
-            variant={isColumn ? 'contained' : undefined}
-            disabled={!canSubmit}
-            onClick={() => submit(false)}
-          >
-            {t('chat.thread_image_generate')}
-          </Button>
-        </DialogActions>
-      </Dialog>
-    </>
+          : undefined
+      }
+    >
+      <AddImageIcon
+        sx={{ fontSize: isColumn ? 16 : undefined }}
+        fontSize={isColumn ? undefined : 'small'}
+      />
+    </IconButton>
   )
 }
 
@@ -778,7 +630,7 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
   inputValue,
   onInputChange,
   onSend,
-  imageAction,
+  onUploadImage,
   onUploadFile,
   pendingAttachments,
   uploadProgress,
@@ -1586,15 +1438,13 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
       </Box>
     ) : null
 
-  const imageActionButton =
-    imageAction && active && !disabled && !conversationBusy ? (
-      <ThreadImageAction
-        key={imageAction.key}
-        action={imageAction}
-        prompt={localInputValue}
-        isColumn={isColumn}
-      />
-    ) : null
+  const imageButton = onUploadImage ? (
+    <ComposerImageButton
+      onClick={onUploadImage}
+      disabled={disabled || !active}
+      isColumn={isColumn}
+    />
+  ) : null
   const addMenuOpen = active && Boolean(addMenuAnchorEl)
   const addMenu = (
     <Menu
@@ -1856,7 +1706,7 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
               '&[data-active="true"], &:has(textarea:focus)': { borderColor: columnTokens.accent }
             }}
           >
-            {imageActionButton}
+            {imageButton}
             {workbench ? (
               <IconButton
                 data-testid="chat-composer-upload-button"
@@ -2258,7 +2108,7 @@ const ChatComposer: React.FC<ChatComposerProps> = ({
               data-testid="chat-composer-left-controls"
               sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}
             >
-              {imageActionButton}
+              {imageButton}
               <IconButton
                 data-testid="chat-composer-add-menu-button"
                 onClick={(event) => setAddMenuAnchorEl(event.currentTarget)}

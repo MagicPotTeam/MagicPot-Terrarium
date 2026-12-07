@@ -473,6 +473,11 @@ export type FsSvc = {
   listImagesInFolder(req: ListImagesInFolderReq): Promise<ListImagesInFolderResp>
   listFilesInFolder(req: ListFilesInFolderReq): Promise<ListFilesInFolderResp>
   pruneAutoSaveProjects(req: PruneAutoSaveProjectsReq): Promise<PruneAutoSaveProjectsResp>
+  /**
+   * Writes the whole file through a temp file in the same folder and a rename, so an existing
+   * file is either replaced completely or left as it was (like writeTextFile). The payload is
+   * limited to MAX_FULL_FILE_BYTES.
+   */
   saveImageToPath(req: SaveImageToPathReq): Promise<SaveImageToPathResp>
   saveQAppInputImage(req: SaveQAppInputImageReq): Promise<SaveQAppInputImageResp>
   readImageFromPath(req: ReadImageFromPathReq): Promise<ReadImageFromPathResp>

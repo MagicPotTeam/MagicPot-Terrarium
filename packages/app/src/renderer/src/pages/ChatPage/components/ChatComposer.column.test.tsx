@@ -650,6 +650,28 @@ describe('workbench upload', () => {
       expect(screen.queryByRole('menu')).toBeNull()
     })
 
+    it('the image button calls onUploadImage directly and opens no dialog', () => {
+      const onUploadImage = vi.fn()
+      const onUploadFile = vi.fn()
+      render(<ColumnComposer workbench onUploadImage={onUploadImage} onUploadFile={onUploadFile} />)
+
+      fireEvent.click(screen.getByTestId('chat-composer-image-button'))
+      expect(onUploadImage).toHaveBeenCalledTimes(1)
+      expect(onUploadFile).not.toHaveBeenCalled()
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('shows no image button without onUploadImage, and a disabled one while disabled', () => {
+      const { rerender } = render(<ColumnComposer workbench />)
+      expect(screen.queryByTestId('chat-composer-image-button')).toBeNull()
+
+      const onUploadImage = vi.fn()
+      rerender(<ColumnComposer workbench disabled onUploadImage={onUploadImage} />)
+      expect(screen.getByTestId('chat-composer-image-button')).toBeDisabled()
+      fireEvent.click(screen.getByTestId('chat-composer-image-button'))
+      expect(onUploadImage).not.toHaveBeenCalled()
+    })
+
     it('keeps the workbench invariant: no add menu and nothing with aria-haspopup="menu"', () => {
       render(<ColumnComposer workbench />)
 

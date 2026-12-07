@@ -10,24 +10,66 @@ import {
   IconButton,
   Stack,
   TextField,
-  InputAdornment
+  InputAdornment,
+  CircularProgress,
+  Tooltip
 } from '@mui/material'
-import {
-  ContentCopy as ContentCopyIcon,
-  FolderOpen as FolderOpenIcon,
-  Storage as StorageIcon,
-  Search as SearchIcon
-} from '@mui/icons-material'
+import ContentCopyIcon from '@mui/icons-material/ContentCopy'
+import FolderOpenIcon from '@mui/icons-material/FolderOpen'
+import StorageIcon from '@mui/icons-material/Storage'
+import SearchIcon from '@mui/icons-material/Search'
 import { useTheme } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router-dom'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { api } from '@renderer/utils/windowUtils'
 import type { FileInfo, ListComfyFilesResp } from '@shared/api/svcHyper'
 import { newAbortHandler } from '@shared/api/apiUtils/abortHandler'
-import { MESSAGE_COMFYUI_DIR_NOT_SET } from '@shared/config/messageConst'
 
 // 与 MainPage 一致的 3D 阴影
 const CARD_3D_SHADOW = '8px 0 16px rgba(0,0,0,0.04), 0 8px 16px rgba(0,0,0,0.04)'
+
+/** Centred icon and message used by the not-set, empty-folder and no-match states. */
+const PanelMessage: React.FC<{ dense: boolean; message: string; children?: React.ReactNode }> = ({
+  dense,
+  message,
+  children
+}) => (
+  <Box sx={{ p: dense ? 3 : 4, textAlign: 'center' }}>
+    <Box sx={{ fontSize: dense ? 32 : 64, mb: dense ? 1 : 2 }}>
+      <StorageIcon />
+    </Box>
+    <Typography
+      variant={dense ? 'body2' : 'h6'}
+      color="text.secondary"
+      sx={{ mb: dense ? 0 : 2, overflowWrap: 'anywhere' }}
+    >
+      {message}
+    </Typography>
+    {children}
+  </Box>
+)
+
+/**
+ * Rendered only while no model directory is configured, so the router hook runs only where the
+ * Settings shortcut is shown.
+ */
+const DirNotSetMessage: React.FC<{ dense: boolean }> = ({ dense }) => {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  return (
+    <PanelMessage dense={dense} message={t('model.dir_not_set')}>
+      <Button
+        size="small"
+        variant="outlined"
+        sx={{ mt: dense ? 1.5 : 0 }}
+        onClick={() => navigate('/settings', { state: { tab: 'environment' } })}
+      >
+        {t('model.open_settings')}
+      </Button>
+    </PanelMessage>
+  )
+}
 
 export type FileBrowserPannelProps = {
   label: string
@@ -38,6 +80,8 @@ export type FileBrowserPannelProps = {
   itemMinHeight?: number
   /** 是否显示底部统计与“打开文件夹”按钮（默认：true） */
   showFooter?: boolean
+  /** Compact rows for a narrow side panel instead of large cards. */
+  dense?: boolean
 }
 
 type FileOrDir = FileInfo & { isDir?: boolean }
@@ -77,7 +121,8 @@ const FileBrowserPannel: React.FC<FileBrowserPannelProps> = ({
   exts,
   requestScopeKey,
   itemMinHeight = 36,
-  showFooter = true
+  showFooter = true,
+  dense = false
 }) => {
   const theme = useTheme()
   const isLight = theme.palette.mode === 'light'
@@ -266,11 +311,21 @@ const FileBrowserPannel: React.FC<FileBrowserPannelProps> = ({
     return list
   }, [files, searchText, dirPath])
 
-  const isEmpty = !loading && visible.length === 0
+  // Ordered: an unset directory, then the first rows still streaming, an empty folder, and last a
+  // search that filters every listed file out.
+  const listState: 'not-set' | 'loading' | 'empty' | 'no-match' | 'rows' = !dirPath
+    ? 'not-set'
+    : files.length === 0
+      ? loading
+        ? 'loading'
+        : 'empty'
+      : visible.length === 0
+        ? 'no-match'
+        : 'rows'
 
   const handleOpenFolder = () => {
     if (!dirPath) {
-      notifyErrorRef.current(MESSAGE_COMFYUI_DIR_NOT_SET)
+      notifyErrorRef.current(tRef.current('model.dir_not_set'))
       return
     }
     runScopedAction(
@@ -308,11 +363,11 @@ const FileBrowserPannel: React.FC<FileBrowserPannelProps> = ({
 
   return (
     <>
-      <Box sx={{ px: 2, pt: 2, pb: 1 }}>
+      <Box sx={{ px: dense ? 1.5 : 2, pt: dense ? 1 : 2, pb: 1 }}>
         <TextField
           fullWidth
           size="small"
-          placeholder="搜索并过滤模型 (可输入文件夹名) ..."
+          placeholder={t('model.search_placeholder')}
           variant="outlined"
           value={searchText}
           onChange={(event) => setSearchText(event.target.value)}
@@ -341,32 +396,33 @@ const FileBrowserPannel: React.FC<FileBrowserPannelProps> = ({
           mr: '5px'
         }}
       >
-        {isEmpty ? (
-          <Box sx={{ p: 4, textAlign: 'center' }}>
-            <Box sx={{ fontSize: 64, mb: 2 }}>
-              <StorageIcon />
-            </Box>
-            <Typography variant="h6" color="text.secondary" sx={{ mb: 2 }}>
-              暂无{label}
-            </Typography>
+        {listState === 'not-set' ? (
+          <DirNotSetMessage dense={dense} />
+        ) : listState === 'loading' ? (
+          <Box sx={{ p: dense ? 3 : 4, display: 'flex', justifyContent: 'center' }}>
+            <CircularProgress size={dense ? 20 : 28} aria-label={t('model.loading')} />
           </Box>
+        ) : listState === 'empty' ? (
+          <PanelMessage dense={dense} message={t('model.empty_folder', { label })} />
+        ) : listState === 'no-match' ? (
+          <PanelMessage dense={dense} message={t('model.no_match', { query: searchText })} />
         ) : (
           <List dense sx={{ p: 0, pt: 1 }}>
             {visible.map((file) => {
               const revealKey = file.path ? `reveal:${file.path}` : ''
               const copyKey = file.path ? `copy:${file.path}` : ''
               return (
-                <ListItem key={file.uid} dense sx={{ px: 2, py: 0.6 }}>
+                <ListItem key={file.uid} dense sx={{ px: dense ? 1.5 : 2, py: dense ? 0.25 : 0.6 }}>
                   <Box
                     sx={{
                       position: 'relative',
                       display: 'flex',
                       alignItems: 'center',
                       gap: 1,
-                      px: 3,
-                      py: 3,
-                      minHeight: itemMinHeight,
-                      borderRadius: 3,
+                      px: dense ? 1.5 : 3,
+                      py: dense ? 0.75 : 3,
+                      minHeight: dense ? 0 : itemMinHeight,
+                      borderRadius: dense ? 1.5 : 3,
                       width: '100%',
                       bgcolor: isLight ? '#e7e9f5' : 'rgba(255,255,255,0.06)',
                       border: 1,
@@ -382,9 +438,9 @@ const FileBrowserPannel: React.FC<FileBrowserPannelProps> = ({
                       sx={{ minWidth: 0 }}
                       slotProps={{
                         primary: {
-                          variant: 'subtitle1',
+                          variant: dense ? 'body2' : 'subtitle1',
                           sx: {
-                            fontWeight: 600,
+                            fontWeight: dense ? 500 : 600,
                             lineHeight: 1.2,
                             color: isLight ? '#333' : '#fff',
                             wordBreak: 'break-all'
@@ -393,22 +449,30 @@ const FileBrowserPannel: React.FC<FileBrowserPannelProps> = ({
                       }}
                     />
                     <Stack direction="row" spacing={0.5} flexShrink={0}>
-                      <IconButton
-                        size="small"
-                        aria-label={`${t('model.copy_path')}: ${file.relPath}`}
-                        disabled={!file.path || pendingKeys.has(copyKey)}
-                        onClick={() => handleCopy(file)}
-                      >
-                        <ContentCopyIcon fontSize="small" />
-                      </IconButton>
-                      <IconButton
-                        size="small"
-                        aria-label={`${t('model.open_folder')}: ${file.relPath}`}
-                        disabled={!file.path || pendingKeys.has(revealKey)}
-                        onClick={() => handleReveal(file)}
-                      >
-                        <FolderOpenIcon fontSize="small" />
-                      </IconButton>
+                      <Tooltip title={t('model.copy_path')}>
+                        <span>
+                          <IconButton
+                            size="small"
+                            aria-label={`${t('model.copy_path')}: ${file.relPath}`}
+                            disabled={!file.path || pendingKeys.has(copyKey)}
+                            onClick={() => handleCopy(file)}
+                          >
+                            <ContentCopyIcon fontSize="small" />
+                          </IconButton>
+                        </span>
+                      </Tooltip>
+                      <Tooltip title={t('model.open_folder')}>
+                        <span>
+                          <IconButton
+                            size="small"
+                            aria-label={`${t('model.open_folder')}: ${file.relPath}`}
+                            disabled={!file.path || pendingKeys.has(revealKey)}
+                            onClick={() => handleReveal(file)}
+                          >
+                            <FolderOpenIcon fontSize="small" />
+                          </IconButton>
+                        </span>
+                      </Tooltip>
                     </Stack>
                   </Box>
                 </ListItem>
@@ -422,7 +486,7 @@ const FileBrowserPannel: React.FC<FileBrowserPannelProps> = ({
         <Box sx={{ p: 2, borderTop: 1, borderColor: 'divider' }}>
           <Stack direction="row" justifyContent="space-between" alignItems="center">
             <Typography variant="body2" color="text.secondary">
-              共 {visible.length} 个{label}
+              {t('model.count', { count: visible.length, label })}
             </Typography>
             <Button
               variant="contained"

@@ -2,7 +2,23 @@
 import React from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
+import en from '@shared/locales/en-US/renderer.json'
+import zh from '@shared/locales/zh-CN/renderer.json'
 import ResultCardImage from './ResultCardImage'
+
+// A private i18next instance passed through the provider only, so the other cases keep seeing keys.
+const renderInLocale = async (language: 'en-US' | 'zh-CN', ui: React.ReactElement) => {
+  const i18n = createInstance()
+  await i18n.init({
+    lng: language,
+    fallbackLng: 'en-US',
+    resources: { 'en-US': { translation: en }, 'zh-CN': { translation: zh } },
+    interpolation: { escapeValue: false }
+  })
+  return render(<I18nextProvider i18n={i18n}>{ui}</I18nextProvider>)
+}
 
 const {
   extractWorkflowFromImageMock,
@@ -518,5 +534,94 @@ describe('ResultCardImage', () => {
       sourceWidth: 3136,
       sourceHeight: 2624
     })
+  })
+
+  const localeImageResult = {
+    type: 'image',
+    id: 'image-locale',
+    promptId: 'prompt-locale',
+    objectUrl: 'blob:image-locale',
+    fileItem: {
+      filename: 'image-locale.png',
+      subfolder: 'outputs',
+      type: 'output'
+    }
+  } as any
+
+  it('shows English menu items, dialogs and Photoshop toasts in en-US', async () => {
+    sendImageToPhotoshopMock
+      .mockResolvedValueOnce({ success: true })
+      .mockResolvedValueOnce({ success: false })
+    showOpenDialogMock.mockResolvedValueOnce({ canceled: true, filePaths: [] })
+
+    await renderInLocale(
+      'en-US',
+      <ResultCardImage
+        result={localeImageResult}
+        index={0}
+        config={{ download_dir: '' } as any}
+        buildEnv={{} as any}
+        autoSave={false}
+      />
+    )
+
+    fireEvent.click(screen.getByTestId('Send to current Photoshop document'))
+    await waitFor(() =>
+      expect(notifySuccessMock).toHaveBeenCalledWith('Image sent to the current Photoshop document')
+    )
+    fireEvent.click(screen.getByTestId('Send to current Photoshop document'))
+    await waitFor(() =>
+      expect(notifyErrorMock).toHaveBeenCalledWith(
+        'Failed to send to the current Photoshop document: Unknown error'
+      )
+    )
+
+    fireEvent.click(screen.getByTestId('Download image'))
+    await waitFor(() =>
+      expect(showOpenDialogMock).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Select image save directory' })
+      )
+    )
+
+    fireEvent.contextMenu(screen.getByRole('img'))
+    const items = await screen.findAllByRole('menuitem')
+    expect(items.map((item) => item.textContent)).toEqual([
+      'Copy image',
+      'Send to current Photoshop document',
+      'Load Quick App'
+    ])
+    expect(document.body.textContent).not.toMatch(/[\u3400-\u9fff]/)
+  })
+
+  it('keeps the zh-CN menu items and toasts unchanged', async () => {
+    sendImageToPhotoshopMock.mockResolvedValueOnce({ success: false })
+    saveImageToDirMock.mockRejectedValueOnce(new Error('boom'))
+
+    await renderInLocale(
+      'zh-CN',
+      <ResultCardImage
+        result={localeImageResult}
+        index={0}
+        config={{ download_dir: 'C:/MagicPot/Projects' } as any}
+        buildEnv={{} as any}
+        autoSave={false}
+      />
+    )
+
+    fireEvent.click(screen.getByTestId('发送到当前 Photoshop 文档'))
+    await waitFor(() =>
+      expect(notifyErrorMock).toHaveBeenCalledWith('发送到当前 Photoshop 文档失败: 未知错误')
+    )
+
+    fireEvent.click(screen.getByTestId('下载图片'))
+    await waitFor(() => expect(notifyErrorMock).toHaveBeenCalledWith('保存失败: boom'))
+
+    fireEvent.contextMenu(screen.getByRole('img'))
+    const items = await screen.findAllByRole('menuitem')
+    expect(items.map((item) => item.textContent)).toEqual([
+      '复制图片',
+      '发送到当前 Photoshop 文档',
+      '加载快应用'
+    ])
   })
 })

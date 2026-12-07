@@ -1,9 +1,16 @@
 import React from 'react'
-import { Box, Button, Typography, Container, Paper } from '@mui/material'
-import { ErrorOutline as ErrorIcon } from '@mui/icons-material'
+import { Box, Button, Typography } from '@mui/material'
+import ErrorIcon from '@mui/icons-material/ErrorOutline'
+import { useTranslation } from 'react-i18next'
+import { scheduleDevReload } from '../utils/devReload'
 
 interface ErrorBoundaryProps {
   children: React.ReactNode
+  /**
+   * When this value changes while the fallback is shown, the boundary clears the error and
+   * renders its children again (MainArea passes the route's pathname + search).
+   */
+  resetKey?: string
 }
 
 interface ErrorBoundaryState {
@@ -12,9 +19,110 @@ interface ErrorBoundaryState {
   errorInfo: React.ErrorInfo | null
 }
 
+interface ErrorBoundaryFallbackProps {
+  error: Error | null
+  componentStack: string | null | undefined
+  onRetry: () => void
+  onReload: () => void
+}
+
+const detailsTextSx = {
+  m: 0,
+  mt: 1,
+  p: 1.5,
+  maxHeight: 240,
+  overflow: 'auto',
+  borderRadius: 1,
+  bgcolor: 'action.hover',
+  color: 'text.secondary',
+  fontFamily: 'monospace',
+  fontSize: '0.75rem',
+  whiteSpace: 'pre-wrap',
+  wordBreak: 'break-word'
+} as const
+
+function ErrorBoundaryFallback({
+  error,
+  componentStack,
+  onRetry,
+  onReload
+}: ErrorBoundaryFallbackProps): React.JSX.Element {
+  const { t } = useTranslation()
+  const details = [error?.stack || error?.message, componentStack?.trim()]
+    .filter(Boolean)
+    .join('\n\n')
+
+  return (
+    <Box
+      role="alert"
+      sx={{
+        flex: 1,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: 0,
+        overflow: 'auto',
+        p: 3,
+        bgcolor: 'background.default'
+      }}
+    >
+      <Box
+        sx={{
+          width: '100%',
+          maxWidth: 560,
+          p: 3,
+          textAlign: 'center',
+          bgcolor: 'background.paper',
+          border: 1,
+          borderColor: 'divider',
+          borderRadius: 2
+        }}
+      >
+        <ErrorIcon sx={{ fontSize: 48, color: 'error.main', mb: 1 }} />
+        <Typography variant="h6" component="h2" gutterBottom sx={{ fontWeight: 700 }}>
+          {t('app_shell.route_error.title')}
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          {t('app_shell.route_error.body')}
+        </Typography>
+        {error?.message ? (
+          <Typography
+            variant="body2"
+            sx={{ mb: 2, fontFamily: 'monospace', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
+          >
+            {error.message}
+          </Typography>
+        ) : null}
+        <Box sx={{ display: 'flex', gap: 1.5, justifyContent: 'center', flexWrap: 'wrap' }}>
+          <Button variant="contained" onClick={onRetry}>
+            {t('app_shell.route_error.try_again')}
+          </Button>
+          <Button variant="outlined" onClick={onReload}>
+            {t('app_shell.route_error.reload')}
+          </Button>
+        </Box>
+        {details ? (
+          <Box component="details" sx={{ mt: 2, textAlign: 'left' }}>
+            <Box
+              component="summary"
+              sx={{ cursor: 'pointer', color: 'text.secondary', typography: 'body2' }}
+            >
+              {t('app_shell.route_error.details')}
+            </Box>
+            <Box component="pre" sx={detailsTextSx}>
+              {details}
+            </Box>
+          </Box>
+        ) : null}
+      </Box>
+    </Box>
+  )
+}
+
 /**
- * Error Boundary component to catch and display React rendering errors
- * Prevents the entire app from crashing when a component throws an error
+ * Catches render errors below it and shows a translated fallback in their place, so one failing
+ * page does not take down the rest of the window. 'Try again' re-renders the children; 'Reload
+ * app' reloads the renderer (the only way out of a failed lazy chunk, which React.lazy caches).
  */
 class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
@@ -32,15 +140,25 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
-    // Log the error to console for debugging
-    console.error('[ErrorBoundary] Caught error:', error)
+    // Before this boundary a page crash reached the root 'Renderer crashed' screen. The startup
+    // smoke test and the canvas benchmarks also watch console errors for that text, so keep it
+    // here so that they still fail on a contained page crash.
+    console.error('[ErrorBoundary] Renderer crashed in a page (contained):', error)
     console.error('[ErrorBoundary] Component stack:', errorInfo.componentStack)
+    scheduleDevReload(error)
 
     this.setState({ errorInfo })
   }
 
-  handleReload = (): void => {
-    // Reset error state and try to reload
+  componentDidUpdate(prevProps: ErrorBoundaryProps, prevState: ErrorBoundaryState): void {
+    // Only clear an error that was already on screen before the key changed: an error thrown by
+    // the children rendered for the new key belongs to that key and must stay.
+    if (prevState.hasError && this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.handleRetry()
+    }
+  }
+
+  handleRetry = (): void => {
     this.setState({
       hasError: false,
       error: null,
@@ -48,120 +166,19 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
     })
   }
 
-  handleHardReload = (): void => {
+  handleReloadApp = (): void => {
     window.location.reload()
   }
 
   render(): React.ReactNode {
     if (this.state.hasError) {
       return (
-        <Container maxWidth="md" sx={{ py: 8 }}>
-          <Paper
-            elevation={3}
-            sx={{
-              p: 4,
-              textAlign: 'center',
-              borderRadius: 2,
-              background: (theme) =>
-                theme.palette.mode === 'dark'
-                  ? 'linear-gradient(135deg, #1a1a2e 0%, #16213e 100%)'
-                  : 'linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%)'
-            }}
-          >
-            <ErrorIcon
-              sx={{
-                fontSize: 64,
-                color: 'error.main',
-                mb: 2
-              }}
-            />
-
-            <Typography variant="h4" gutterBottom sx={{ fontWeight: 700 }}>
-              出错了
-            </Typography>
-
-            <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
-              应用遇到了一个错误。请尝试重新加载或刷新页面。
-            </Typography>
-
-            {this.state.error && (
-              <Paper
-                variant="outlined"
-                sx={{
-                  p: 2,
-                  mb: 3,
-                  textAlign: 'left',
-                  bgcolor: 'action.hover',
-                  maxHeight: 200,
-                  overflow: 'auto'
-                }}
-              >
-                <Typography
-                  variant="body2"
-                  component="pre"
-                  sx={{
-                    fontFamily: 'monospace',
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-word',
-                    m: 0
-                  }}
-                >
-                  {this.state.error.message}
-                </Typography>
-              </Paper>
-            )}
-
-            <Box sx={{ display: 'flex', gap: 2, justifyContent: 'center' }}>
-              <Button variant="contained" color="primary" onClick={this.handleReload} size="large">
-                重试
-              </Button>
-              <Button
-                variant="outlined"
-                color="secondary"
-                onClick={this.handleHardReload}
-                size="large"
-              >
-                刷新页面
-              </Button>
-            </Box>
-
-            {/* Show component stack in development */}
-            {process.env.NODE_ENV === 'development' && this.state.errorInfo && (
-              <Paper
-                variant="outlined"
-                sx={{
-                  p: 2,
-                  mt: 3,
-                  textAlign: 'left',
-                  bgcolor: 'action.hover',
-                  maxHeight: 300,
-                  overflow: 'auto'
-                }}
-              >
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ mb: 1, display: 'block' }}
-                >
-                  组件堆栈 (仅开发模式可见):
-                </Typography>
-                <Typography
-                  variant="body2"
-                  component="pre"
-                  sx={{
-                    fontFamily: 'monospace',
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-word',
-                    m: 0,
-                    fontSize: '0.75rem'
-                  }}
-                >
-                  {this.state.errorInfo.componentStack}
-                </Typography>
-              </Paper>
-            )}
-          </Paper>
-        </Container>
+        <ErrorBoundaryFallback
+          error={this.state.error}
+          componentStack={this.state.errorInfo?.componentStack}
+          onRetry={this.handleRetry}
+          onReload={this.handleReloadApp}
+        />
       )
     }
 

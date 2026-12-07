@@ -1,7 +1,8 @@
+import i18next from 'i18next'
 import {
   type InternalImageDragPayload,
-  parseInternalImageDragPayload,
-  UNSUPPORTED_INTERNAL_FILE_DROP_MESSAGE
+  getUnsupportedInternalFileDropMessage,
+  parseInternalImageDragPayload
 } from './droppedImageUtils'
 import { guessMimeTypeFromFileName } from './fileDisplay'
 import { api } from './windowUtils'
@@ -115,18 +116,18 @@ export const getDroppedVideoDropError = (dataTransfer: VideoDropReader): string 
     const labels = Array.from(
       new Set(unsupportedFiles.map((file) => describeDroppedVideoFile(file)))
     )
-    return `当前视频输入只支持视频文件，不能拖入 ${labels.join(', ')}。`
+    return i18next.t('qapp.execute.drop_video_files_only', { types: labels.join(', ') })
   }
 
   const internalPayload = parseInternalImageDragPayload(dataTransfer)
   if (internalPayload && !isVideoOnlyInternalDragPayload(internalPayload)) {
     if (hasInternalFilePayload(internalPayload)) {
-      return UNSUPPORTED_INTERNAL_FILE_DROP_MESSAGE
+      return getUnsupportedInternalFileDropMessage()
     }
 
     const unsupportedTypes =
       describeUnsupportedInternalDragTypes(internalPayload) || 'non-video content'
-    return `当前视频输入只支持视频内容，不能拖入 ${unsupportedTypes}。`
+    return i18next.t('qapp.execute.drop_video_content_only', { types: unsupportedTypes })
   }
 
   return null

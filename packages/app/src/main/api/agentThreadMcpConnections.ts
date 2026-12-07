@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import Ajv from 'ajv'
+import { getLooseAjv, lazyValidator } from '../utils/lazyAjvValidator'
 import { getAgentSessionKey, normalizeAgentRoute, type AgentRouteLike } from '@shared/agent'
 import { cloneBoundedMcpJson } from '@shared/api/agentThreadMcp'
 import type { Config } from '@shared/config/config'
@@ -24,7 +24,7 @@ const definitions = ['mcp_connect', 'mcp_disconnect'].map((name) => ({
     required: ['server']
   }
 }))
-const validate = new Ajv({ strict: false, ownProperties: true }).compile(definitions[0].inputSchema)
+const validate = lazyValidator(() => getLooseAjv().compile(definitions[0].inputSchema))
 type ApprovalInput = {
   route: AgentRouteLike
   conversationId: string

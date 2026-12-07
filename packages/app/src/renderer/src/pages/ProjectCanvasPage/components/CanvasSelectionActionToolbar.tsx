@@ -10,10 +10,11 @@ import LayersOutlinedIcon from '@mui/icons-material/LayersOutlined'
 import type { CanvasTranslate, CanvasTranslationKey } from '../canvasTranslation'
 import type { CanvasItem } from '../types'
 
-const GROUP_LABEL = '\u7ec4\u5408'
-const DRAG_TOOLTIP = '\u62d6\u62fd\u6240\u9009\u5143\u7d20'
-const COPY_TOOLTIP = '\u590d\u5236\u6240\u9009\u5143\u7d20'
-const DOWNLOAD_TOOLTIP = '\u4e0b\u8f7d\u6240\u9009\u5143\u7d20'
+// English fallbacks for labels whose locale keys are missing; the locale files hold the real text.
+const GROUP_LABEL = 'Group'
+const DRAG_TOOLTIP = 'Drag selected items'
+const COPY_TOOLTIP = 'Copy selected items'
+const DOWNLOAD_TOOLTIP = 'Download selected items'
 
 type ExactSelectedGroup = {
   id: string
@@ -139,12 +140,15 @@ export default function CanvasSelectionActionToolbar({
   onCreateGroupFromSelection
 }: CanvasSelectionActionToolbarProps) {
   const t = providedT
-  const sendLabel = getLabel(t, 'canvas.action_send', '\u53d1\u9001')
-  const chatLabel = getLabel(t, 'canvas.action_send_agent', '\u53d1\u9001\u8d44\u6599\u5230 Agent')
+  const dragLabel = getLabel(t, 'canvas.selection_drag_selected', DRAG_TOOLTIP)
+  const copyLabel = getLabel(t, 'canvas.selection_copy_selected', COPY_TOOLTIP)
+  const downloadLabel = getLabel(t, 'canvas.selection_download_selected', DOWNLOAD_TOOLTIP)
+  const sendLabel = getLabel(t, 'canvas.action_send', 'Send')
+  const chatLabel = getLabel(t, 'canvas.action_send_agent', 'Send selected items to Agent')
   const generateLabel = getLabel(
     t,
     'canvas.action_generate_from_selection',
-    '\u6309\u9700\u6c42\u751f\u6210'
+    'Generate from selection'
   )
   const groupLabel = groupCreateLabel || getLabel(t, 'canvas.group_create_button', GROUP_LABEL)
 
@@ -162,7 +166,7 @@ export default function CanvasSelectionActionToolbar({
     >
       <ToolbarActionButton
         className="drag-action-button"
-        title={DRAG_TOOLTIP}
+        title={dragLabel}
         draggable
         onDragStart={(event) => {
           if (onDragSelectedItems(toolbarItems, event.dataTransfer) === false) {
@@ -173,7 +177,7 @@ export default function CanvasSelectionActionToolbar({
       />
       <ToolbarActionButton
         className="copy-action-button"
-        title={COPY_TOOLTIP}
+        title={copyLabel}
         onClick={(event) => {
           event.stopPropagation()
           onCopySelectedItems(toolbarItems)
@@ -182,7 +186,7 @@ export default function CanvasSelectionActionToolbar({
       />
       <ToolbarActionButton
         className="download-action-button"
-        title={DOWNLOAD_TOOLTIP}
+        title={downloadLabel}
         onClick={(event) => {
           event.stopPropagation()
           onDownloadSelectedItems(toolbarItems, toolbarFileName)

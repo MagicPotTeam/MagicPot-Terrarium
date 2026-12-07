@@ -48,7 +48,9 @@ export {
 } from './imageUsageCalibration'
 import {
   estimateChatMessageImageTokenCount,
+  estimateChatMessageRawTextTokenCount,
   estimateChatMessagesTokenBreakdown,
+  estimateChatMessagesTokenBreakdownFromParts,
   type ChatContextTokenCalibration
 } from './imageUsageCalibration'
 
@@ -114,37 +116,31 @@ const clipText = (value: string, limit: number): string => {
   return normalized.length > limit ? `${normalized.slice(0, Math.max(0, limit - 1))}…` : normalized
 }
 
+// Only ever used with String.prototype.match, which resets lastIndex; never call .test/.exec on it.
+const WIDE_GLYPH_PATTERN =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu
+
 export const estimateTextTokenCount = (text: string | undefined | null): number => {
   const normalized = String(text || '')
   if (!normalized.trim()) {
     return 0
   }
 
-  const glyphs = [...normalized]
-  let wideGlyphCount = 0
-  for (const glyph of glyphs) {
-    if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(glyph)) {
-      wideGlyphCount += 1
+  // Count code points (a lone surrogate counts as one), as spreading the string would.
+  let glyphCount = 0
+  for (let index = 0; index < normalized.length; index += 1) {
+    const code = normalized.charCodeAt(index)
+    if (code >= 0xd800 && code <= 0xdbff && index + 1 < normalized.length) {
+      const next = normalized.charCodeAt(index + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) index += 1
     }
+    glyphCount += 1
   }
+  const wideGlyphCount = normalized.match(WIDE_GLYPH_PATTERN)?.length ?? 0
 
-  const narrowGlyphCount = Math.max(0, glyphs.length - wideGlyphCount)
+  const narrowGlyphCount = Math.max(0, glyphCount - wideGlyphCount)
   return Math.max(1, Math.ceil(wideGlyphCount * 1.05 + narrowGlyphCount / 4))
 }
-
-const estimateNonImageAttachmentTokenCount = (message: ChatMessage): number =>
-  (message.attachments || []).reduce((total, attachment) => {
-    if (attachment.type === 'image') return total
-    const descriptor = [
-      attachment.type,
-      attachment.fileName,
-      attachment.mimeType,
-      attachment.ocrResult?.text
-    ]
-      .filter(Boolean)
-      .join(' ')
-    return total + estimateTextTokenCount(descriptor)
-  }, 0)
 
 export {
   estimateChatMessageImageTokenCount,
@@ -152,11 +148,7 @@ export {
 } from './imageUsageCalibration'
 
 export const estimateChatMessageTokenCount = (message: ChatMessage): number =>
-  10 +
-  estimateTextTokenCount(message.content) +
-  estimateTextTokenCount(message.hiddenContext) +
-  estimateNonImageAttachmentTokenCount(message) +
-  estimateChatMessageImageTokenCount(message)
+  estimateChatMessageRawTextTokenCount(message) + estimateChatMessageImageTokenCount(message)
 
 export const estimateChatMessagesTokenCount = (messages: readonly ChatMessage[]): number =>
   messages.reduce((total, message) => total + estimateChatMessageTokenCount(message), 0)
@@ -554,16 +546,12 @@ export const buildExtractiveContextSummary = (
 
 const resolveCompressionCount = (
   historyMessages: readonly ChatMessage[],
+  historyTokens: number,
   requestTokens: number,
   contextBudgetTokens: number,
-  force = false,
-  calibration?: ChatContextTokenCalibration
+  force = false
 ): number => {
-  if (
-    !force &&
-    requestTokens + estimateChatMessagesTokenBreakdown(historyMessages, calibration).totalTokens <
-      contextBudgetTokens
-  ) {
+  if (!force && requestTokens + historyTokens < contextBudgetTokens) {
     return 0
   }
 
@@ -601,11 +589,15 @@ export const buildChatContextCompressionPlan = (input: {
     cachedReplayImageMessages,
     input.calibration
   ).totalTokens
+  // The policy copies differ from the originals only in image attachments, so the text term
+  // comes from the originals (cached per message) and only the image term from the copies.
+  const historyTokens = estimateChatMessagesTokenBreakdownFromParts(
+    input.historyMessages,
+    budgetHistoryMessages,
+    input.calibration
+  ).totalTokens
   const estimatedInputTokens =
-    cachedSummaryTokens +
-    cachedReplayImageTokens +
-    estimateChatMessagesTokenBreakdown(budgetHistoryMessages, input.calibration).totalTokens +
-    requestTokens
+    cachedSummaryTokens + cachedReplayImageTokens + historyTokens + requestTokens
   const usageRatio = contextBudgetTokens
     ? Math.min(1, estimatedInputTokens / contextBudgetTokens)
     : null
@@ -627,10 +619,10 @@ export const buildChatContextCompressionPlan = (input: {
   const effectiveBudgetTokens = contextBudgetTokens || Number.MAX_SAFE_INTEGER
   const compressionCount = resolveCompressionCount(
     budgetHistoryMessages,
+    historyTokens,
     requestTokens + cachedSummaryTokens + cachedReplayImageTokens,
     effectiveBudgetTokens,
-    input.force,
-    input.calibration
+    input.force
   )
   if (compressionCount === 0) {
     return {
@@ -719,7 +711,8 @@ export const buildChatContextCompressionPlan = (input: {
       compressionSummary.estimatedSummaryTokens +
       estimateChatMessagesTokenBreakdown(requestReplayImageMessages, input.calibration)
         .totalTokens +
-      estimateChatMessagesTokenBreakdown(
+      estimateChatMessagesTokenBreakdownFromParts(
+        requestHistoryMessages,
         selectMessagesForImageHistoryPolicy(
           [...requestHistoryMessages, input.requestMessage],
           input.imageHistoryPolicy

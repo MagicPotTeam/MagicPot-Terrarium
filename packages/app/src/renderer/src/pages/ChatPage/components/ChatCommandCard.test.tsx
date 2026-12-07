@@ -126,7 +126,9 @@ describe('ChatCommandResultCard', () => {
       </ChatCommandResultCard>
     )
     const rows = within(screen.getByRole('list')).getAllByRole('listitem')
-    expect(within(rows[0]).getByTestId('chat-command-card-item-actions')).toHaveStyle({ flexWrap: 'wrap' })
+    expect(within(rows[0]).getByTestId('chat-command-card-item-actions')).toHaveStyle({
+      flexWrap: 'wrap'
+    })
     expect(within(rows[1]).getByText(/done · b1/)).toHaveStyle({ whiteSpace: 'pre-line' })
     fireEvent.click(within(rows[0]).getByRole('button', { name: 'Stop' }))
     expect(stop).toHaveBeenCalledTimes(1)
@@ -139,14 +141,14 @@ describe('ChatCommandResultCard', () => {
   it('offers where a command hands over as text buttons in a wrapping row', async () => {
     const open = vi.fn()
     show(
-      <ChatCommandResultCard command="/plugin">
+      <ChatCommandResultCard command="/module">
         <CommandCardActions
-          actions={[{ key: 'open', label: 'Open plugin center', onClick: open }]}
+          actions={[{ key: 'open', label: 'Open MCP client settings', onClick: open }]}
         />
       </ChatCommandResultCard>
     )
     expect(screen.getByTestId('chat-command-card-actions')).toHaveStyle({ flexWrap: 'wrap' })
-    const button = screen.getByRole('button', { name: 'Open plugin center' })
+    const button = screen.getByRole('button', { name: 'Open MCP client settings' })
     expect(getComputedStyle(button).borderTopWidth).toMatch(/^0(px)?$/)
     button.focus()
     await userEvent.keyboard('{Enter}')

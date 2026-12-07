@@ -51,7 +51,6 @@ export class QAppSvcImpl implements QAppSvc {
   }
   renameQAppCfg = async (req: RenameQAppCfgReq): Promise<RenameQAppCfgResp> => {
     const qAppFSCli = new QAppFSCli()
-    await qAppFSCli.renameQApp(req.key, req.name)
-    return {}
+    return { key: await qAppFSCli.renameQApp(req.key, req.name) }
   }
 }

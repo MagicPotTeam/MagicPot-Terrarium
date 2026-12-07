@@ -9,26 +9,28 @@ import {
   MenuItem,
   Divider,
   ListItemIcon,
-  ListItemText
+  ListItemText,
+  IconButton,
+  Select,
+  Stack,
+  Tooltip
 } from '@mui/material'
-import {
-  Storage as StorageIcon,
-  Extension as ExtensionIcon,
-  ControlCamera as ControlCameraIcon,
-  Palette as PaletteIcon,
-  Description as DescriptionIcon,
-  ExpandMore,
-  ChevronRight,
-  Folder as FolderIcon,
-  FolderOpen as FolderOpenIcon,
-  InsertDriveFile as FileIcon,
-  ContentCopy as CopyIcon,
-  OpenInNew as OpenInNewIcon,
-  FindInPage as RevealIcon,
-  Delete as DeleteIcon,
-  Refresh as RefreshIcon,
-  Terminal as TerminalIcon
-} from '@mui/icons-material'
+import StorageIcon from '@mui/icons-material/Storage'
+import ExtensionIcon from '@mui/icons-material/Extension'
+import ControlCameraIcon from '@mui/icons-material/ControlCamera'
+import PaletteIcon from '@mui/icons-material/Palette'
+import DescriptionIcon from '@mui/icons-material/Description'
+import ExpandMore from '@mui/icons-material/ExpandMore'
+import ChevronRight from '@mui/icons-material/ChevronRight'
+import FolderIcon from '@mui/icons-material/Folder'
+import FolderOpenIcon from '@mui/icons-material/FolderOpen'
+import FileIcon from '@mui/icons-material/InsertDriveFile'
+import CopyIcon from '@mui/icons-material/ContentCopy'
+import OpenInNewIcon from '@mui/icons-material/OpenInNew'
+import RevealIcon from '@mui/icons-material/FindInPage'
+import DeleteIcon from '@mui/icons-material/Delete'
+import RefreshIcon from '@mui/icons-material/Refresh'
+import TerminalIcon from '@mui/icons-material/Terminal'
 import { useTheme } from '@mui/material/styles'
 import FileBrowserPannel from './FileBrowserPannel'
 import { useConfig } from '@renderer/hooks/useConfig'
@@ -43,6 +45,11 @@ type ExtendedFileType = FileType | 'clip' | 'diffusion_models' | 'unet' | 'upsca
 
 interface ModelPageProps {
   compact?: boolean
+  /**
+   * 'page' (default) is the full model page. 'panel' fits the quick-app side panel: a type
+   * chooser and an open-folder button above a compact list.
+   */
+  variant?: 'page' | 'panel'
 }
 
 // ─── 右键菜单样式 ───
@@ -68,6 +75,7 @@ const contextMenuSx = {
 
 // ─── 递归文件树节点（compact 模式用） ───
 const TreeNode: React.FC<{ entry: DirEntry; depth: number }> = ({ entry, depth }) => {
+  const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const [children, setChildren] = useState<DirEntry[]>([])
   const [loading, setLoading] = useState(false)
@@ -253,7 +261,7 @@ const TreeNode: React.FC<{ entry: DirEntry; depth: number }> = ({ entry, depth }
           <ListItemIcon>
             <RevealIcon sx={{ fontSize: 16 }} />
           </ListItemIcon>
-          <ListItemText>在文件资源管理器中显示</ListItemText>
+          <ListItemText>{t('model.tree.reveal_in_explorer')}</ListItemText>
         </MenuItem>
 
         {/* 打开所在文件夹 (文件时) */}
@@ -262,7 +270,7 @@ const TreeNode: React.FC<{ entry: DirEntry; depth: number }> = ({ entry, depth }
             <ListItemIcon>
               <FolderOpenIcon sx={{ fontSize: 16 }} />
             </ListItemIcon>
-            <ListItemText>打开所在文件夹</ListItemText>
+            <ListItemText>{t('model.tree.open_containing_folder')}</ListItemText>
           </MenuItem>
         )}
 
@@ -273,7 +281,7 @@ const TreeNode: React.FC<{ entry: DirEntry; depth: number }> = ({ entry, depth }
           <ListItemIcon>
             <CopyIcon sx={{ fontSize: 16 }} />
           </ListItemIcon>
-          <ListItemText>复制路径</ListItemText>
+          <ListItemText>{t('model.copy_path')}</ListItemText>
         </MenuItem>
 
         {/* 复制文件名 */}
@@ -281,7 +289,7 @@ const TreeNode: React.FC<{ entry: DirEntry; depth: number }> = ({ entry, depth }
           <ListItemIcon>
             <CopyIcon sx={{ fontSize: 16 }} />
           </ListItemIcon>
-          <ListItemText>复制文件名</ListItemText>
+          <ListItemText>{t('model.tree.copy_name')}</ListItemText>
         </MenuItem>
 
         {/* 目录专属：刷新 */}
@@ -292,7 +300,7 @@ const TreeNode: React.FC<{ entry: DirEntry; depth: number }> = ({ entry, depth }
               <ListItemIcon>
                 <RefreshIcon sx={{ fontSize: 16 }} />
               </ListItemIcon>
-              <ListItemText>刷新</ListItemText>
+              <ListItemText>{t('model.tree.refresh')}</ListItemText>
             </MenuItem>
           </>
         )}
@@ -400,7 +408,7 @@ export const FileTreeRoot: React.FC<{ rootDir: string; rootLabel: string }> = ({
 }
 
 // ─── 主组件 ───
-const ModelPage: React.FC<ModelPageProps> = ({ compact = false }) => {
+const ModelPage: React.FC<ModelPageProps> = ({ compact = false, variant = 'page' }) => {
   const theme = useTheme()
   const isLight = theme.palette.mode === 'light'
   const { t } = useTranslation()
@@ -497,15 +505,24 @@ const ModelPage: React.FC<ModelPageProps> = ({ compact = false }) => {
   }, [])
 
   const handleOpenCurrentRoot = () => {
-    if (!currentDirPath || rootActionRef.current?.scope === rootScope) return
+    if (!currentDirPath) {
+      // The open buttons are disabled in this state; this only guards other callers.
+      notifyErrorRef.current(tRef.current('model.dir_not_set'))
+      return
+    }
+    if (rootActionRef.current?.scope === rootScope) return
     const lock = { scope: rootScope, id: Symbol('model-root-open') }
     rootActionRef.current = lock
     setPendingRootScope(rootScope)
     void (async () => {
       try {
+        // A model folder ComfyUI has not created yet (an empty category) cannot be opened;
+        // create it first, as the missing-model callout does.
+        await api().svcShell.ensureDirectory({ path: currentDirPath })
         const result = await api().svcShell.openPath(currentDirPath)
         if (result !== '') throw new Error('The shell rejected the directory.')
       } catch {
+        // The shell's own text can carry local paths: it is not shown.
         if (
           mountedRef.current &&
           rootScopeRef.current === lock.scope &&
@@ -543,10 +560,56 @@ const ModelPage: React.FC<ModelPageProps> = ({ compact = false }) => {
             <FileTreeRoot rootDir={comfyDir} rootLabel={dirName} />
           ) : (
             <Typography variant="caption" sx={{ p: 2, opacity: 0.5, display: 'block' }}>
-              ComfyUI 目录未设置
+              {t('model.tree.dir_not_set')}
             </Typography>
           )}
         </Box>
+      </Box>
+    )
+  }
+
+  // ─── panel 模式：快应用侧栏里的模型列表 ───
+  if (variant === 'panel') {
+    return (
+      <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ px: 1.5, pt: 1.5 }}>
+          <Select
+            size="small"
+            fullWidth
+            value={currentTab}
+            onChange={(event) => setCurrentTab(event.target.value as ExtendedFileType)}
+            inputProps={{ 'aria-label': t('menu.models') }}
+            sx={{ fontSize: 13 }}
+          >
+            {sections.map((section) => (
+              <MenuItem key={section.value} value={section.value} sx={{ fontSize: 13 }}>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  {section.icon}
+                  <span>{section.label}</span>
+                </Stack>
+              </MenuItem>
+            ))}
+          </Select>
+          <Tooltip title={currentDirPath ? t('model.open_folder') : t('model.dir_not_set')}>
+            <span>
+              <IconButton
+                aria-label={t('model.open_folder')}
+                disabled={!currentDirPath || pendingRootScope === rootScope}
+                onClick={handleOpenCurrentRoot}
+              >
+                <FolderOpenIcon fontSize="small" />
+              </IconButton>
+            </span>
+          </Tooltip>
+        </Stack>
+        <FileBrowserPannel
+          label={currentTabInfo?.label ?? ''}
+          dirPath={currentDirPath}
+          exts={currentTabInfo?.exts}
+          requestScopeKey={currentTab}
+          showFooter={false}
+          dense
+        />
       </Box>
     )
   }
@@ -650,7 +713,7 @@ const ModelPage: React.FC<ModelPageProps> = ({ compact = false }) => {
           variant="contained"
           color="inherit"
           size="large"
-          disabled={pendingRootScope === rootScope}
+          disabled={!currentDirPath || pendingRootScope === rootScope}
           onClick={handleOpenCurrentRoot}
           sx={{
             position: 'relative',

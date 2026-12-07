@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import fs, { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -14,7 +14,8 @@ import {
   importCodexCliAuthLogin,
   inspectCodexCliAuthStatus,
   logoutCodexCliAuth,
-  performCodexOAuthLogin
+  performCodexOAuthLogin,
+  runCodexRequestWithTimeout
 } from './codexOAuth'
 
 function encodeBase64Url(value: Buffer | string): string {
@@ -38,14 +39,21 @@ describe('codexOAuth', () => {
   it('reads an existing review session without refreshing, writing, or joining login', async () => {
     const dir = await createAuthTestDir('review-session')
     const authFilePath = path.join(dir, 'auth.json')
-    const network = vi.fn(() => { throw new Error('network not allowed') })
+    const network = vi.fn(() => {
+      throw new Error('network not allowed')
+    })
     vi.stubGlobal('fetch', network)
     try {
       const read = () => readExistingCodexReviewSession({ authFilePath })
       await expect(read()).rejects.toThrow(/fresh Codex session/i)
       const fresh = createIdToken({ exp: Math.floor(Date.now() / 1000) + 3600 })
       const expired = createIdToken({ exp: 1 })
-      const tokens = { access_token: fresh, id_token: fresh, refresh_token: 'must-not-be-used', account_id: 'fixture' }
+      const tokens = {
+        access_token: fresh,
+        id_token: fresh,
+        refresh_token: 'must-not-be-used',
+        account_id: 'fixture'
+      }
       const saved = { auth_mode: 'chatgpt', last_refresh: new Date().toISOString(), tokens }
       await mkdir(dir, { recursive: true })
       await writeFile(authFilePath, JSON.stringify(saved))
@@ -55,7 +63,11 @@ describe('codexOAuth', () => {
         { ...saved, tokens: { ...tokens, access_token: '' } },
         { ...saved, tokens: { ...tokens, id_token: expired } },
         { ...saved, tokens: { ...tokens, access_token: expired } },
-        { ...saved, tokens: { ...tokens, access_token: 'opaque' }, last_refresh: '1970-01-01T00:00:00Z' },
+        {
+          ...saved,
+          tokens: { ...tokens, access_token: 'opaque' },
+          last_refresh: '1970-01-01T00:00:00Z'
+        },
         { ...saved, tokens: { ...tokens, access_token: 'opaque' }, last_refresh: undefined }
       ]) {
         await writeFile(authFilePath, JSON.stringify(rejected))
@@ -858,7 +870,8 @@ describe('codexOAuth', () => {
           Authorization: 'Bearer oauth-access',
           'ChatGPT-Account-Id': 'acct-123',
           'User-Agent': 'codex-cli'
-        }
+        },
+        signal: expect.any(AbortSignal)
       })
       expect(result).toEqual(
         expect.objectContaining({
@@ -993,5 +1006,426 @@ describe('codexOAuth', () => {
     } finally {
       await rm(tempDir, { recursive: true, force: true })
     }
+  })
+
+  describe('shared auth.json safety', () => {
+    const freshIdToken = (): string =>
+      createIdToken({ email: 'coder@example.com', exp: Math.floor(Date.now() / 1000) + 3600 })
+    const jsonResponse = (body: unknown, status = 200): Response =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    const refreshedTokens = () =>
+      jsonResponse({
+        access_token: 'oauth-access-new',
+        refresh_token: 'oauth-refresh-new',
+        id_token: freshIdToken()
+      })
+    const tempFilesIn = async (dir: string): Promise<string[]> =>
+      (await readdir(dir)).filter((name) => name.endsWith('.tmp'))
+    const saveAuthFile = async (
+      authFilePath: string,
+      tokens: Record<string, string>,
+      lastRefresh = new Date().toISOString()
+    ): Promise<string> => {
+      const text = JSON.stringify(
+        { auth_mode: 'chatgpt', tokens, last_refresh: lastRefresh },
+        null,
+        2
+      )
+      await writeFile(authFilePath, text, 'utf8')
+      return text
+    }
+    const withAuthDir = async (
+      label: string,
+      run: (dir: string, authFilePath: string) => Promise<void>
+    ): Promise<void> => {
+      const dir = await createAuthTestDir(label)
+      await mkdir(dir, { recursive: true })
+      try {
+        await run(dir, path.join(dir, 'auth.json'))
+      } finally {
+        vi.restoreAllMocks()
+        await rm(dir, { recursive: true, force: true })
+      }
+    }
+
+    it.each(['rename', 'flush'] as const)(
+      'keeps auth.json byte-identical with no temp file left when the %s step fails',
+      async (failingStep) => {
+        await withAuthDir(`atomic-${failingStep}`, async (dir, authFilePath) => {
+          const original = await saveAuthFile(authFilePath, {
+            id_token: freshIdToken(),
+            access_token: 'oauth-access-old',
+            refresh_token: 'oauth-refresh-old'
+          })
+          const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => refreshedTokens())
+          if (failingStep === 'rename') {
+            vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('synthetic rename failure'))
+          } else {
+            const originalOpen = fs.open.bind(fs)
+            vi.spyOn(fs, 'open').mockImplementationOnce(async (...args) => {
+              const handle = await originalOpen(...args)
+              return new Proxy(handle, {
+                get(target, property) {
+                  if (property === 'sync')
+                    return async () => Promise.reject(new Error('synthetic flush failure'))
+                  const value = Reflect.get(target, property)
+                  return typeof value === 'function' ? value.bind(target) : value
+                }
+              })
+            })
+          }
+
+          const adapter = createCodexBetterAuthAdapter({ authFilePath, fetchFn: fetchMock })
+          await expect(adapter.getSession({ forceRefresh: true })).rejects.toThrow(
+            `synthetic ${failingStep} failure`
+          )
+
+          expect(fetchMock).toHaveBeenCalledTimes(1)
+          expect(await readFile(authFilePath, 'utf8')).toBe(original)
+          expect(await tempFilesIn(dir)).toEqual([])
+        })
+      }
+    )
+
+    it('keeps the rotated tokens when another process holds auth.json open past the retries', async () => {
+      // The fallback is Windows-only; the file system here is memfs, so any host can act as win32.
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor
+      Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+      try {
+        await withAuthDir('held-open', async (dir, authFilePath) => {
+          await saveAuthFile(authFilePath, {
+            id_token: freshIdToken(),
+            access_token: 'oauth-access-old',
+            refresh_token: 'oauth-refresh-old'
+          })
+          const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => refreshedTokens())
+          const locked = Object.assign(new Error('EPERM: operation not permitted'), {
+            code: 'EPERM'
+          })
+          vi.spyOn(fs, 'rename').mockRejectedValue(locked)
+
+          const adapter = createCodexBetterAuthAdapter({ authFilePath, fetchFn: fetchMock })
+          await adapter.getSession({ forceRefresh: true })
+
+          const saved = JSON.parse(await readFile(authFilePath, 'utf8'))
+          expect(saved.tokens).toMatchObject({
+            access_token: 'oauth-access-new',
+            refresh_token: 'oauth-refresh-new'
+          })
+          expect(await tempFilesIn(dir)).toEqual([])
+        })
+      } finally {
+        Object.defineProperty(process, 'platform', platform)
+      }
+    })
+
+    it('signs in when the auth.json folder does not exist yet', async () => {
+      await withAuthDir('missing-folder-login', async (dir) => {
+        const authFilePath = path.join(dir, 'not-created', '.codex', 'auth.json')
+        const idToken = freshIdToken()
+        const fetchMock = vi
+          .fn<typeof fetch>()
+          .mockResolvedValueOnce(
+            jsonResponse({
+              device_auth_id: 'device-auth-123',
+              user_code: 'ABCD-EFGH',
+              interval: 0,
+              expires_in: 60
+            })
+          )
+          .mockResolvedValueOnce(
+            jsonResponse({
+              authorization_code: 'authorization-code-123',
+              code_verifier: 'verifier-123'
+            })
+          )
+          .mockResolvedValueOnce(
+            jsonResponse({
+              id_token: idToken,
+              access_token: 'oauth-access',
+              refresh_token: 'oauth-refresh'
+            })
+          )
+
+        const result = await performCodexOAuthLogin({
+          authFilePath,
+          enableBrowserFlow: false,
+          enableDeviceCodeFlow: true,
+          fetchFn: fetchMock,
+          onDeviceCode: vi.fn(),
+          openExternal: vi.fn(async () => {}),
+          timeoutMs: 2_000
+        })
+
+        expect(result.email).toBe('coder@example.com')
+        const persisted = JSON.parse(await readFile(authFilePath, 'utf8'))
+        expect(persisted.tokens).toMatchObject({
+          access_token: 'oauth-access',
+          refresh_token: 'oauth-refresh'
+        })
+        expect(await tempFilesIn(path.dirname(authFilePath))).toEqual([])
+        if (process.platform !== 'win32') {
+          expect((await stat(authFilePath)).mode & 0o777).toBe(0o600)
+          expect((await stat(path.dirname(authFilePath))).mode & 0o777).toBe(0o700)
+        }
+      })
+    })
+
+    it('uses the fresh tokens another writer saved when the token endpoint rejects the refresh token', async () => {
+      await withAuthDir('invalid-grant-disk', async (_dir, authFilePath) => {
+        await saveAuthFile(authFilePath, {
+          id_token: freshIdToken(),
+          access_token: 'oauth-access-old',
+          refresh_token: 'oauth-refresh-old',
+          account_id: 'acct-123'
+        })
+        const cliIdToken = freshIdToken()
+        let cliText = ''
+        const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => {
+          // The Codex CLI rotated the refresh token while this request was in flight.
+          cliText = await saveAuthFile(authFilePath, {
+            id_token: cliIdToken,
+            access_token: 'cli-access',
+            refresh_token: 'cli-refresh',
+            account_id: 'acct-123'
+          })
+          return jsonResponse(
+            {
+              error: {
+                message: 'Your refresh token has already been used to generate a new access token.',
+                type: 'invalid_request_error',
+                code: 'refresh_token_reused'
+              }
+            },
+            401
+          )
+        })
+        const renameSpy = vi.spyOn(fs, 'rename')
+
+        const session = await createCodexBetterAuthAdapter({
+          authFilePath,
+          fetchFn: fetchMock
+        }).getSession({ forceRefresh: true })
+
+        expect(session).toMatchObject({
+          accessToken: 'cli-access',
+          refreshToken: 'cli-refresh',
+          idToken: cliIdToken,
+          accountId: 'acct-123'
+        })
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        expect(renameSpy).not.toHaveBeenCalled()
+        expect(await readFile(authFilePath, 'utf8')).toBe(cliText)
+      })
+    })
+
+    it('rethrows the rejection when auth.json still holds the refresh token that was sent', async () => {
+      await withAuthDir('invalid-grant-same', async (_dir, authFilePath) => {
+        const original = await saveAuthFile(authFilePath, {
+          id_token: freshIdToken(),
+          access_token: 'oauth-access-old',
+          refresh_token: 'oauth-refresh-old'
+        })
+        const fetchMock = vi
+          .fn<typeof fetch>()
+          .mockImplementation(async () =>
+            jsonResponse(
+              { error: 'invalid_grant', error_description: 'Refresh token is invalid.' },
+              400
+            )
+          )
+
+        await expect(
+          createCodexBetterAuthAdapter({ authFilePath, fetchFn: fetchMock }).getSession({
+            forceRefresh: true
+          })
+        ).rejects.toThrow('Codex OAuth refresh failed (400): Refresh token is invalid.')
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        expect(await readFile(authFilePath, 'utf8')).toBe(original)
+      })
+    })
+
+    it('refreshes once with a newer but stale refresh token found on disk', async () => {
+      await withAuthDir('invalid-grant-stale', async (_dir, authFilePath) => {
+        await saveAuthFile(authFilePath, {
+          id_token: freshIdToken(),
+          access_token: 'oauth-access-old',
+          refresh_token: 'oauth-refresh-old'
+        })
+        const rejected = () =>
+          jsonResponse(
+            { error: 'invalid_grant', error_description: 'Refresh token was used.' },
+            400
+          )
+        const fetchMock = vi
+          .fn<typeof fetch>()
+          .mockImplementationOnce(async () => {
+            await saveAuthFile(
+              authFilePath,
+              {
+                id_token: freshIdToken(),
+                access_token: 'cli-access-stale',
+                refresh_token: 'cli-refresh'
+              },
+              '2020-01-01T00:00:00.000Z'
+            )
+            return rejected()
+          })
+          .mockImplementationOnce(async () => refreshedTokens())
+          .mockImplementation(async () => rejected())
+        const adapter = createCodexBetterAuthAdapter({ authFilePath, fetchFn: fetchMock })
+
+        const session = await adapter.getSession({ forceRefresh: true })
+
+        expect(session.accessToken).toBe('oauth-access-new')
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+        expect(String(fetchMock.mock.calls[1]?.[1]?.body)).toContain('refresh_token=cli-refresh')
+        const persisted = JSON.parse(await readFile(authFilePath, 'utf8'))
+        expect(persisted.tokens.refresh_token).toBe('oauth-refresh-new')
+
+        // At most one refresh with the disk token: a second rejection is final.
+        await saveAuthFile(
+          authFilePath,
+          { id_token: freshIdToken(), access_token: 'a', refresh_token: 'r1' },
+          '2020-01-01T00:00:00.000Z'
+        )
+        fetchMock.mockReset().mockImplementation(async () => {
+          await saveAuthFile(
+            authFilePath,
+            { id_token: freshIdToken(), access_token: 'b', refresh_token: `r${Date.now()}` },
+            '2020-01-01T00:00:00.000Z'
+          )
+          return rejected()
+        })
+        await expect(adapter.getSession({ forceRefresh: true })).rejects.toThrow(
+          'Codex OAuth refresh failed (400)'
+        )
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+      })
+    })
+
+    it('makes one token request when two adapters force a refresh at the same time', async () => {
+      await withAuthDir('shared-refresh', async (_dir, authFilePath) => {
+        await saveAuthFile(authFilePath, {
+          id_token: freshIdToken(),
+          access_token: 'oauth-access-old',
+          refresh_token: 'oauth-refresh-old'
+        })
+        const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => refreshedTokens())
+        const first = createCodexBetterAuthAdapter({ authFilePath, fetchFn: fetchMock })
+        const second = createCodexBetterAuthAdapter({ authFilePath, fetchFn: fetchMock })
+
+        const sessions = await Promise.all([
+          first.getSession({ forceRefresh: true }),
+          second.getSession({ forceRefresh: true })
+        ])
+
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        expect(sessions.map((session) => session.refreshToken)).toEqual([
+          'oauth-refresh-new',
+          'oauth-refresh-new'
+        ])
+      })
+    })
+
+    it('times out a stalled refresh for every waiter, clears it and does not retry it', async () => {
+      await withAuthDir('refresh-timeout', async (_dir, authFilePath) => {
+        // Stale tokens: loading the session for usage needs a refresh first.
+        await saveAuthFile(
+          authFilePath,
+          { id_token: freshIdToken(), access_token: 'oauth-access-old', refresh_token: 'r-old' },
+          '2020-01-01T00:00:00.000Z'
+        )
+        const fetchMock = vi
+          .fn<typeof fetch>()
+          // A stalled proxy that never answers and ignores the abort signal.
+          .mockImplementationOnce(() => new Promise<Response>(() => undefined))
+          .mockImplementation(async () => refreshedTokens())
+        const options = { authFilePath, fetchFn: fetchMock, requestTimeoutMs: 50 }
+        const first = createCodexBetterAuthAdapter(options)
+        const second = createCodexBetterAuthAdapter(options)
+
+        const [usage, forced] = await Promise.allSettled([
+          first.getUsage(),
+          second.getSession({ forceRefresh: true })
+        ])
+
+        const timedOut = { message: 'Codex sign-in renewal timed out after 50 ms.' }
+        expect(usage).toMatchObject({ status: 'rejected', reason: timedOut })
+        expect(forced).toMatchObject({ status: 'rejected', reason: timedOut })
+        // One token request: no forced second refresh after the timeout, no usage request.
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+
+        // The stalled refresh is no longer shared: the next one sends a new request.
+        await expect(second.getSession({ forceRefresh: true })).resolves.toMatchObject({
+          accessToken: 'oauth-access-new'
+        })
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+      })
+    })
+
+    it('times out a stalled usage request without forcing a refresh', async () => {
+      await withAuthDir('usage-timeout', async (_dir, authFilePath) => {
+        await saveAuthFile(authFilePath, {
+          id_token: freshIdToken(),
+          access_token: 'oauth-access',
+          refresh_token: 'oauth-refresh'
+        })
+        const fetchMock = vi
+          .fn<typeof fetch>()
+          .mockImplementation(() => new Promise<Response>(() => undefined))
+
+        await expect(
+          createCodexBetterAuthAdapter({
+            authFilePath,
+            fetchFn: fetchMock,
+            requestTimeoutMs: 50
+          }).getUsage()
+        ).rejects.toThrow('Codex usage request timed out after 50 ms.')
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        expect(fetchMock.mock.calls[0]?.[0]).toBe('https://chatgpt.com/backend-api/wham/usage')
+      })
+    })
+
+    it('stops sharing an in-flight refresh after logout', async () => {
+      await withAuthDir('logout-clears-refresh', async (_dir, authFilePath) => {
+        await saveAuthFile(authFilePath, {
+          id_token: freshIdToken(),
+          access_token: 'oauth-access-old',
+          refresh_token: 'oauth-refresh-old'
+        })
+        const fetchMock = vi
+          .fn<typeof fetch>()
+          .mockImplementation(() => new Promise<Response>(() => undefined))
+        const options = { authFilePath, fetchFn: fetchMock, requestTimeoutMs: 200 }
+        const stalled = createCodexBetterAuthAdapter(options)
+          .getSession({ forceRefresh: true })
+          .catch((error: unknown) => error)
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+
+        const other = createCodexBetterAuthAdapter(options)
+        await expect(other.logout()).resolves.toMatchObject({ cleared: true })
+        // A new refresh reads the logged-out file instead of joining the stalled request.
+        await expect(other.getSession({ forceRefresh: true })).rejects.toThrow(
+          'has no refresh token to renew it'
+        )
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        await expect(stalled).resolves.toMatchObject({ name: 'TimeoutError' })
+      })
+    })
+
+    it('rejects with the caller cancellation, not the timeout, when the caller aborts', async () => {
+      const controller = new AbortController()
+      const pending = runCodexRequestWithTimeout(() => new Promise<never>(() => undefined), {
+        description: 'Fixture request',
+        timeoutMs: 1_000,
+        signal: controller.signal
+      })
+      controller.abort(new Error('caller cancelled'))
+      await expect(pending).rejects.toThrow('caller cancelled')
+    })
   })
 })

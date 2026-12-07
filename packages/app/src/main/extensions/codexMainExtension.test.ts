@@ -1,6 +1,6 @@
 import os from 'node:os'
 import path from 'node:path'
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Config, LLMAPIProfile } from '@shared/config/config'
 import { buildCodexModelProfileId } from '@shared/extensions/codexModelCatalog'
 
@@ -31,8 +31,44 @@ vi.mock('../api/codexChatClient', () => ({
 
 import { DEFAULT_CONFIG } from '@shared/config/config'
 import { getConfig } from '../config/config'
-import { codexMainLlmProxyExtension } from './codexMainExtension'
+import { buildCodexDeviceCodeDialogOptions, codexMainLlmProxyExtension } from './codexMainExtension'
 import { __resetCodexRequestGovernorForTests } from '../api/codexRequestGovernor'
+import { CODEX_IMAGE_MODEL } from '../api/codexImageClient'
+import { resetUiLanguageForTests, setUiLanguage } from '../i18n/mainText'
+
+// Main-process dialog text follows the UI language: pin it (the electron mock has no getLocale).
+beforeEach(() => {
+  setUiLanguage('en-US')
+})
+afterEach(() => {
+  resetUiLanguageForTests()
+})
+
+describe('Codex device-login dialog', () => {
+  it('keeps its English text for an en-US UI', () => {
+    expect(buildCodexDeviceCodeDialogOptions('ABCD-1234')).toEqual({
+      type: 'info',
+      title: 'Codex device login',
+      message: 'Codex device code: ABCD-1234',
+      detail:
+        'The code has been copied to your clipboard. Paste it into the browser page to finish signing in.',
+      buttons: ['OK'],
+      noLink: true
+    })
+  })
+
+  it('is in Chinese for a zh-CN UI, read when the dialog is built', () => {
+    setUiLanguage('zh-CN')
+    expect(buildCodexDeviceCodeDialogOptions('ABCD-1234')).toEqual({
+      type: 'info',
+      title: 'Codex 设备登录',
+      message: 'Codex 设备码：ABCD-1234',
+      detail: '设备码已复制到剪贴板。请将其粘贴到浏览器页面中完成登录。',
+      buttons: ['确定'],
+      noLink: true
+    })
+  })
+})
 
 const profile: LLMAPIProfile = {
   id: 'cli-proxy',
@@ -195,15 +231,13 @@ describe('codexMainLlmProxyExtension CLIProxy model selection', () => {
     async (discover) => {
       const image =
         'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
-      const fetchImpl = vi
-        .fn<typeof fetch>()
-        .mockImplementation(async (url) =>
-          String(url).endsWith('/models')
-            ? Response.json({ data: [{ id: 'review-model' }] })
-            : Response.json({
-                output: [{ type: 'message', content: [{ type: 'output_text', text: 'review' }] }]
-              })
-        )
+      const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (url) =>
+        String(url).endsWith('/models')
+          ? Response.json({ data: [{ id: 'review-model' }] })
+          : Response.json({
+              output: [{ type: 'message', content: [{ type: 'output_text', text: 'review' }] }]
+            })
+      )
       const cli = codexMainLlmProxyExtension.createCli?.(
         { ...profile, model_name: discover ? '' : 'review-model' },
         context(profile.id, fetchImpl)
@@ -647,7 +681,7 @@ describe('existing private registry supplies an explicitly selected ordinary-thr
       `${profile.base_url}/images/generations`,
       expect.objectContaining({ method: 'POST' })
     )
-    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body)).model).toBe('gpt-image-2')
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body)).model).toBe(CODEX_IMAGE_MODEL)
     expect(await fs.readdir(data)).toContain('codex-image-cooldown-v1.sqlite')
   })
 })

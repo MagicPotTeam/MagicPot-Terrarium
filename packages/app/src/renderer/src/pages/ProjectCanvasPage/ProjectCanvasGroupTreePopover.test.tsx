@@ -219,6 +219,152 @@ describe('ProjectCanvasGroupTreePopover', () => {
     anchorEl.remove()
   })
 
+  it('ignores IME composition keys while renaming a branch', async () => {
+    const anchorEl = document.createElement('button')
+    document.body.appendChild(anchorEl)
+
+    const handleRenameGroupBranch = vi.fn()
+
+    render(
+      <ThemeProvider theme={theme}>
+        <ProjectCanvasGroupTreePopover
+          anchorEl={anchorEl}
+          open
+          onClose={vi.fn()}
+          t={createTranslate()}
+          groupSummaries={[]}
+          groupBranches={[
+            {
+              id: 'branch-1',
+              name: '123',
+              createdAt: '2026-04-22T00:00:00.000Z'
+            }
+          ]}
+          exactSelectedGroup={null}
+          groupPlayback={null}
+          canPlayGroupSummary={() => false}
+          startGroupPlayback={vi.fn()}
+          pauseGroupPlayback={vi.fn()}
+          resumeGroupPlayback={vi.fn()}
+          handleAutoArrangeGroup={vi.fn()}
+          handleDeleteGroup={vi.fn()}
+          handleFocusGroup={vi.fn()}
+          handleCreateGroupBranch={vi.fn(() => ({
+            id: 'branch-2',
+            name: '2D',
+            createdAt: '2026-04-22T00:00:00.000Z'
+          }))}
+          handleDeleteGroupBranch={vi.fn()}
+          handleFocusGroupBranch={vi.fn()}
+          handleMoveGroupToBranch={vi.fn()}
+          handleRenameGroup={vi.fn()}
+          handleRenameGroupBranch={handleRenameGroupBranch}
+        />
+      </ThemeProvider>
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename 123' }))
+
+    const branchNameInput = screen.getByDisplayValue('123')
+    fireEvent.change(branchNameInput, { target: { value: '分支' } })
+
+    fireEvent.keyDown(branchNameInput, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(branchNameInput, { key: 'Enter', keyCode: 229 })
+    fireEvent.keyDown(branchNameInput, { key: 'Escape', isComposing: true })
+    fireEvent.keyDown(branchNameInput, { key: 'Escape', keyCode: 229 })
+
+    expect(handleRenameGroupBranch).not.toHaveBeenCalled()
+    expect(branchNameInput).toBeInTheDocument()
+    expect(branchNameInput).toHaveValue('分支')
+
+    fireEvent.keyDown(branchNameInput, { key: 'Enter' })
+
+    expect(handleRenameGroupBranch).toHaveBeenCalledTimes(1)
+    expect(handleRenameGroupBranch).toHaveBeenCalledWith('branch-1', '分支')
+    expect(branchNameInput).not.toBeInTheDocument()
+
+    anchorEl.remove()
+  })
+
+  it('ignores IME composition keys while renaming a group or naming a new branch', async () => {
+    const anchorEl = document.createElement('button')
+    document.body.appendChild(anchorEl)
+
+    const handleRenameGroup = vi.fn()
+    const handleCreateGroupBranch = vi.fn(() => ({
+      id: 'branch-1',
+      name: '2D',
+      createdAt: '2026-04-22T00:00:00.000Z'
+    }))
+    const group = {
+      id: 'group-1',
+      name: 'Group 1',
+      itemIds: ['item-1'],
+      createdAt: '2026-04-22T00:00:00.000Z',
+      validItems: [],
+      validCount: 1,
+      totalCount: 1,
+      branchId: null
+    }
+
+    render(
+      <ThemeProvider theme={theme}>
+        <ProjectCanvasGroupTreePopover
+          anchorEl={anchorEl}
+          open
+          onClose={vi.fn()}
+          t={createTranslate()}
+          groupSummaries={[group]}
+          groupBranches={[]}
+          exactSelectedGroup={null}
+          groupPlayback={null}
+          canPlayGroupSummary={() => true}
+          startGroupPlayback={vi.fn()}
+          pauseGroupPlayback={vi.fn()}
+          resumeGroupPlayback={vi.fn()}
+          handleAutoArrangeGroup={vi.fn()}
+          handleDeleteGroup={vi.fn()}
+          handleFocusGroup={vi.fn()}
+          handleCreateGroupBranch={handleCreateGroupBranch}
+          handleDeleteGroupBranch={vi.fn()}
+          handleFocusGroupBranch={vi.fn()}
+          handleMoveGroupToBranch={vi.fn()}
+          handleRenameGroup={handleRenameGroup}
+          handleRenameGroupBranch={vi.fn()}
+        />
+      </ThemeProvider>
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename Group 1' }))
+    const groupNameInput = screen.getByDisplayValue('Group 1')
+    fireEvent.change(groupNameInput, { target: { value: '分组' } })
+
+    fireEvent.keyDown(groupNameInput, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(groupNameInput, { key: 'Enter', keyCode: 229 })
+    fireEvent.keyDown(groupNameInput, { key: 'Escape', isComposing: true })
+
+    expect(handleRenameGroup).not.toHaveBeenCalled()
+    expect(groupNameInput).toBeInTheDocument()
+
+    fireEvent.keyDown(groupNameInput, { key: 'Enter' })
+    expect(handleRenameGroup).toHaveBeenCalledWith('group-1', '分组')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Branch' }))
+    const branchDraftInput = await screen.findByPlaceholderText('Branch name')
+    fireEvent.change(branchDraftInput, { target: { value: '2D' } })
+
+    fireEvent.keyDown(branchDraftInput, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(branchDraftInput, { key: 'Escape', keyCode: 229 })
+
+    expect(handleCreateGroupBranch).not.toHaveBeenCalled()
+    expect(branchDraftInput).toBeInTheDocument()
+
+    fireEvent.keyDown(branchDraftInput, { key: 'Enter' })
+    expect(handleCreateGroupBranch).toHaveBeenCalledWith('2D')
+
+    anchorEl.remove()
+  })
+
   it('renames groups from the inline rename action with the caret at the end', async () => {
     const anchorEl = document.createElement('button')
     document.body.appendChild(anchorEl)

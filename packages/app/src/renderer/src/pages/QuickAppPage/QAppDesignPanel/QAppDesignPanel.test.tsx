@@ -79,6 +79,10 @@ vi.mock('react-i18next', async () => ({
           'qapp.design.save.category_video': 'Video',
           'qapp.design.save.category_model3d': '3D',
           'qapp.design.save.category_inspection': 'Inspection',
+          'qapp.design.list.search_placeholder': 'Search quick apps...',
+          'qapp.design.list.qapp_folder_hint_label': 'How quick app categories work',
+          'qapp.design.list.search_empty': 'No matching quick apps found',
+          'qapp.design.list.category_empty': 'Uncategorized',
           'project.delete_title': 'Confirm Delete',
           'qapp.design.delete_desc': 'Delete this quick app?',
           'project.cancel': 'Cancel',
@@ -92,12 +96,6 @@ vi.mock('react-i18next', async () => ({
 }))
 
 const workflowJson = JSON.stringify({ '1': { class_type: 'TestNode', inputs: {} } })
-vi.mock('@renderer/components/LoadFileButton', () => ({
-  __esModule: true,
-  default: (props: { children: React.ReactNode; onLoad: (text: string) => void }) => (
-    <button onClick={() => props.onLoad(workflowJson)}>{props.children}</button>
-  )
-}))
 
 const qAppCfg = {
   inputs: [],
@@ -130,13 +128,6 @@ const saveQAppCfgMock = vi.fn(() => ({}))
 const renameQAppCfgMock = vi.fn(() => ({}))
 const openPathMock = vi.fn()
 const navigateMock = vi.fn()
-vi.mock('@renderer/pages/QuickAppPage/QAppDesignPanel/ButtonQAppLoad', () => ({
-  __esModule: true,
-  ButtonQAppLoad: (props: {
-    children: React.ReactNode
-    onLoaded: (key: string) => Promise<void>
-  }) => <button onClick={async () => await props.onLoaded('test')}>{props.children}</button>
-}))
 vi.mock('@renderer/utils/windowUtils', () => ({
   api: () => ({
     svcQApp: {
@@ -397,6 +388,28 @@ describe('QAppDesignPanel', () => {
     ).toBeTruthy()
   })
 
+  it('shows the list texts from the qapp.design.list keys', async () => {
+    const { default: Tested } = await import('./QAppDesignPanel')
+
+    render(
+      <Provider store={createMockStore()}>
+        <ThemeProvider theme={theme}>
+          <QAppContextProvider>
+            <Tested />
+          </QAppContextProvider>
+        </ThemeProvider>
+      </Provider>
+    )
+
+    expect(await screen.findByText('Uncategorized')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'How quick app categories work' })).toBeTruthy()
+
+    const search = screen.getByPlaceholderText('Search quick apps...')
+    fireEvent.change(search, { target: { value: 'no-such-quick-app' } })
+
+    expect(await screen.findByText('No matching quick apps found')).toBeTruthy()
+  })
+
   it('opens the unified user qApps folder from the toolbar action', async () => {
     const { default: Tested } = await import('./QAppDesignPanel')
 
@@ -444,7 +457,7 @@ describe('QAppDesignPanel', () => {
     const card = entry.closest('.MuiCard-root') as HTMLElement
     expect(card).toBeTruthy()
 
-    fireEvent.click(within(card).getByRole('button', { name: 'Edit quick app' }))
+    fireEvent.click(within(card).getByRole('button', { name: 'Edit Quick App' }))
 
     const dialog = await screen.findByRole('dialog', { name: 'Edit Quick App' })
     fireEvent.change(within(dialog).getByLabelText('Quick app name'), {

@@ -7,11 +7,22 @@ import {
   measureProjectTraceCanvasRuleMetrics,
   summarizeProjectTraceCanvasChange,
   summarizeProjectTraceCanvasItemTypes,
+  type ProjectTraceCanvasItemMetric,
   type ProjectTraceCanvasSnapshot
 } from './projectTraceCanvasMetrics'
 import type { CanvasItem } from './types'
 
 export type ProjectTraceCanvasRuntimeEventInput = Parameters<typeof emitProjectTraceRuntimeEvent>[0]
+
+// Everything derived only from the items array. Items are immutable state, so the same array
+// reference (a selection-only change) yields the same values.
+type ProjectTraceCanvasItemsDerivation = {
+  items: CanvasItem[]
+  itemMetrics: Record<string, ProjectTraceCanvasItemMetric>
+  signature: string
+  itemTypeSummary?: string
+  outputKinds?: string[]
+}
 
 export type UseProjectTraceCanvasEventsOptions = {
   canvasId: string
@@ -40,6 +51,7 @@ export function useProjectTraceCanvasEvents({
     input: ProjectTraceCanvasRuntimeEventInput
     emit: (input: ProjectTraceCanvasRuntimeEventInput) => void
   } | null>(null)
+  const itemsDerivationRef = useRef<ProjectTraceCanvasItemsDerivation | null>(null)
 
   const flushPendingEvent = useCallback(() => {
     if (projectTraceCanvasEventTimerRef.current !== null) {
@@ -56,8 +68,17 @@ export function useProjectTraceCanvasEvents({
   useEffect(() => () => flushPendingEvent(), [canvasId, flushPendingEvent])
 
   useEffect(() => {
-    const itemMetrics = buildProjectTraceCanvasItemMetrics(items)
-    const signature = buildProjectTraceCanvasItemSignature(itemMetrics)
+    let derivation = itemsDerivationRef.current
+    if (!derivation || derivation.items !== items) {
+      const nextItemMetrics = buildProjectTraceCanvasItemMetrics(items)
+      derivation = {
+        items,
+        itemMetrics: nextItemMetrics,
+        signature: buildProjectTraceCanvasItemSignature(nextItemMetrics)
+      }
+      itemsDerivationRef.current = derivation
+    }
+    const { itemMetrics, signature } = derivation
     const nextSnapshot = {
       signature,
       itemCount: items.length,
@@ -89,9 +110,10 @@ export function useProjectTraceCanvasEvents({
       previous.signature === signature &&
       previous.itemCount === items.length &&
       previous.selectionCount === selectedIds.size &&
-      Object.values(itemMetrics).every(
-        (item) => previous.items[item.id]?.committedText === item.committedText
-      )
+      (previous.items === itemMetrics ||
+        Object.values(itemMetrics).every(
+          (item) => previous.items[item.id]?.committedText === item.committedText
+        ))
     ) {
       return
     }
@@ -108,9 +130,10 @@ export function useProjectTraceCanvasEvents({
     if (
       baseline.signature === signature &&
       baseline.selectionCount === selectedIds.size &&
-      Object.values(itemMetrics).every(
-        (item) => baseline.items[item.id]?.committedText === item.committedText
-      )
+      (baseline.items === itemMetrics ||
+        Object.values(itemMetrics).every(
+          (item) => baseline.items[item.id]?.committedText === item.committedText
+        ))
     ) {
       projectTraceCanvasEventTimerRef.current = null
       projectTraceCanvasPendingBaselineRef.current = null
@@ -118,12 +141,17 @@ export function useProjectTraceCanvasEvents({
       return
     }
     // Count identities, not net length: additions and deletions can share a debounce window.
-    const createdItemCount = Object.keys(itemMetrics).filter(
-      (id) => !Object.prototype.hasOwnProperty.call(baseline.items, id)
-    ).length
-    const removedItemCount = Object.keys(baseline.items).filter(
-      (id) => !Object.prototype.hasOwnProperty.call(itemMetrics, id)
-    ).length
+    const sameItemsAsBaseline = baseline.items === itemMetrics
+    const createdItemCount = sameItemsAsBaseline
+      ? 0
+      : Object.keys(itemMetrics).filter(
+          (id) => !Object.prototype.hasOwnProperty.call(baseline.items, id)
+        ).length
+    const removedItemCount = sameItemsAsBaseline
+      ? 0
+      : Object.keys(baseline.items).filter(
+          (id) => !Object.prototype.hasOwnProperty.call(itemMetrics, id)
+        ).length
     const selectionChanged = baseline.selectionCount !== selectedIds.size
     const canvasChange = summarizeProjectTraceCanvasChange(
       baseline.items,
@@ -145,8 +173,11 @@ export function useProjectTraceCanvasEvents({
               : selectionChanged
                 ? 'canvas_selection_changed'
                 : 'canvas_items_changed'
-    const itemTypeSummary = summarizeProjectTraceCanvasItemTypes(items)
-    const outputKinds = Array.from(new Set(items.map((item) => item.type))).slice(0, 12)
+    derivation.itemTypeSummary ??= summarizeProjectTraceCanvasItemTypes(items)
+    derivation.outputKinds ??= Array.from(new Set(items.map((item) => item.type))).slice(0, 12)
+    const itemTypeSummary = derivation.itemTypeSummary
+    // Each event gets its own array, as before.
+    const outputKinds = derivation.outputKinds.slice()
 
     // Capture the original project and computed metrics, never a later render's props.
     pendingEventRef.current = {

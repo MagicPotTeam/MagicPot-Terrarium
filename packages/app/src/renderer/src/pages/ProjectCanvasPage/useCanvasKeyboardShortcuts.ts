@@ -1,7 +1,7 @@
 import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import { api } from '../../utils/windowUtils'
+import { isCanvasComfyViewActive } from './canvasComfyViewState'
 import { removeCanvasItemsWithAttachedCaptions } from './canvasAttachedCaptionUtils'
-import { releaseCanvasImageObjectUrl } from './canvasImageObjectUrlRegistry'
 import type {
   CanvasSaveOptions,
   CanvasTool,
@@ -92,6 +92,49 @@ function isInputTarget(target: Element | null): boolean {
     target.tagName === 'TEXTAREA' ||
     (target as HTMLElement).isContentEditable
   )
+}
+
+// Input types without a text caret: Delete/Backspace has nothing to edit in them.
+const NON_TEXT_INPUT_TYPES = new Set([
+  'file',
+  'checkbox',
+  'radio',
+  'range',
+  'button',
+  'submit',
+  'reset',
+  'image',
+  'color',
+  'hidden'
+])
+
+// Whether Delete/Backspace belongs to the focused field instead of the canvas selection.
+// The canvas paste proxy is a hidden textarea that only receives clipboard pastes, so it
+// never counts as a text field.
+function isTextEditingTarget(target: Element | null): boolean {
+  if (!target) return false
+  if (target.matches('[data-canvas-paste-proxy="true"]')) return false
+  if (target.tagName === 'TEXTAREA') return true
+  if (target.tagName === 'INPUT') {
+    const type = ((target as HTMLInputElement).type || 'text').toLowerCase()
+    return !NON_TEXT_INPUT_TYPES.has(type)
+  }
+  return Boolean((target as HTMLElement).isContentEditable)
+}
+
+// An open modal dialog owns the keys typed in it: a MUI Dialog, a plain MUI Modal (the
+// quick-app image preview deletes its picture on Delete) or any element marked as a modal
+// dialog. Popovers and menus are MUI modals too and are left out: the canvas keys keep
+// working while one is open (Undo in the History panel, for one).
+const MODAL_DIALOG_SELECTOR = [
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[aria-modal="true"]',
+  '.MuiModal-root:not(.MuiPopover-root)'
+].join(', ')
+
+function isInsideModalDialog(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(MODAL_DIALOG_SELECTOR) !== null
 }
 
 function hasDocumentTextSelection(): boolean {
@@ -243,6 +286,8 @@ export function useCanvasKeyboardShortcuts({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      // ComfyUI covers the canvas: its keys belong to the ComfyUI page, never to the hidden canvas.
+      if (isCanvasComfyViewActive()) return
       const {
         toolShortcuts: latestToolShortcuts,
         handleSaveCanvas: latestHandleSaveCanvas,
@@ -263,6 +308,8 @@ export function useCanvasKeyboardShortcuts({
 
       const active = document.activeElement
       const isInInput = isInputTarget(active)
+      // The shortcuts that change the board (Delete, Undo, Redo) never act behind a dialog.
+      const isInModalDialog = isInsideModalDialog(event.target) || isInsideModalDialog(active)
 
       if (matchesShortcut(event, latestToolShortcuts.export)) {
         if (isInInput) return
@@ -337,7 +384,7 @@ export function useCanvasKeyboardShortcuts({
         eventMatchesShortcutKey(event, 'Z') &&
         !event.shiftKey
       ) {
-        if (isInInput) return
+        if (isInInput || isInModalDialog) return
         event.preventDefault()
         latestHandleUndo()
         return
@@ -348,7 +395,7 @@ export function useCanvasKeyboardShortcuts({
         (eventMatchesShortcutKey(event, 'Y') ||
           (eventMatchesShortcutKey(event, 'Z') && event.shiftKey))
       ) {
-        if (isInInput) return
+        if (isInInput || isInModalDialog) return
         event.preventDefault()
         latestHandleRedo()
         return
@@ -399,27 +446,15 @@ export function useCanvasKeyboardShortcuts({
       }
 
       if ((isDeleteKey(event) || event.key === 'Backspace') && latestSelectedIds.size > 0) {
-        if (event.key === 'Backspace' && isInInput) return
+        if (isTextEditingTarget(active) || isInModalDialog) return
 
         event.preventDefault()
 
-        latestSetItemsWithHistory((prev) => {
-          const { deletedIds, nextItems } = removeCanvasItemsWithAttachedCaptions(
-            prev,
-            latestSelectedIds
-          )
-          for (const item of prev) {
-            if (
-              deletedIds.has(item.id) &&
-              (item.type === 'model3d' || item.type === 'video' || item.type === 'file')
-            ) {
-              if (item.src.startsWith('blob:')) {
-                releaseCanvasImageObjectUrl(item.src)
-              }
-            }
-          }
-          return nextItems
-        })
+        // Deleted media keeps its blob: URL: Undo restores the same item, so revoking it here
+        // would leave the restored item with a dead src.
+        latestSetItemsWithHistory(
+          (prev) => removeCanvasItemsWithAttachedCaptions(prev, latestSelectedIds).nextItems
+        )
         latestSetSelectedIds(new Set())
         return
       }
@@ -475,7 +510,7 @@ export function useCanvasKeyboardShortcuts({
     const handleKeyUp = (event: KeyboardEvent) => {
       const { toolShortcuts: latestToolShortcuts, setTool: latestSetTool } = latestRef.current
 
-      if (!canvasActiveRef.current) return
+      if (!canvasActiveRef.current || isCanvasComfyViewActive()) return
 
       const handParts = latestToolShortcuts.hand.split('+')
       const handKey = handParts.filter((part) => !['Ctrl', 'Alt', 'Shift'].includes(part))[0] || ''

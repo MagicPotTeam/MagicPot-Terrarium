@@ -91,6 +91,9 @@ const ORIGINAL_ENV = {
 
 async function loadModule() {
   vi.resetModules()
+  // Pin the UI language of the fresh main-text module (this electron mock has no getLocale).
+  const { setUiLanguage } = await import('../i18n/mainText')
+  setUiLanguage('zh-CN')
   return import('./screenshotManager')
 }
 

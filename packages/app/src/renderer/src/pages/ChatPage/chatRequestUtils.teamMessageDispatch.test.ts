@@ -87,10 +87,9 @@ describe.each([false, true])('local team dispatch callbacks, stream=%s', (stream
     await request(streaming, { ...general, ...team })
     await request(streaming, { ...general, skillRuntime: { skillId: 'chosen' } })
     await request(streaming, { ...general, apiMode: 'images' })
-    await request(streaming, { ...general, profileId: 'tripo3d-pro' })
     expect(ipc.mock.calls[0][0]).toMatchObject({ assistantPreset: 'general' })
     for (const [sent] of ipc.mock.calls.slice(1)) expect(sent).not.toHaveProperty('assistantPreset')
-    expect(ipc).toHaveBeenCalledTimes(5)
+    expect(ipc).toHaveBeenCalledTimes(4)
   })
 
   it('forwards an opaque profile revision only to the local IPC', async () => {

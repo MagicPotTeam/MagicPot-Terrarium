@@ -12,7 +12,6 @@ import { normalizeAssistantRoute, type AssistantRoute } from '../../assistantRun
 import { getConfig } from '../../config/config'
 import { getAgentKernel } from '../../agentKernel/agentKernel'
 import { normalizeLocalFilePath } from '../../utils/localFileUrl'
-import { handleManagedMagicPotMcpHttpBridgeRequest } from './managedHttpBridge'
 import { MagicPotMcpPlatform } from './mcpPlatform'
 
 type AssistantToolCatalogEntry = {
@@ -542,6 +541,8 @@ class MagicPotMcpPlatformRuntime {
       })
     }
 
+    // Loaded on the first bridged request so the MCP server SDK stays off the startup path.
+    const { handleManagedMagicPotMcpHttpBridgeRequest } = await import('./managedHttpBridge')
     await handleManagedMagicPotMcpHttpBridgeRequest({
       ...options,
       configProvider: () => getConfig()

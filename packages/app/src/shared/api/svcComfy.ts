@@ -87,6 +87,15 @@ export type ImportOutputImageResp = {
   fileName: string
 }
 
+export type ViewLoraMetadataReq = {
+  /** LoRA file name relative to ComfyUI's loras folder, e.g. 'style/anime.safetensors'. */
+  filename: string
+}
+export type ViewLoraMetadataResp = {
+  /** Safetensors metadata from ComfyUI /view_metadata/loras; null when unavailable. */
+  metadata: JsonDict | null
+}
+
 export type ConnectWsReq = {
   /**
    * `*` means subscribe to the unfiltered shared event stream.
@@ -202,6 +211,11 @@ export type ComfySvc = {
   getView(req: GetViewReq): Promise<GetViewResp>
   importOutputImage(req: ImportOutputImageReq): Promise<ImportOutputImageResp>
   /**
+   * Read a LoRA's safetensors metadata through main (folder fixed to 'loras'),
+   * so the renderer never fetches ComfyUI directly.
+   */
+  viewLoraMetadata(req: ViewLoraMetadataReq): Promise<ViewLoraMetadataResp>
+  /**
    * 获取 ComfyUI WebSocket 连接
    */
   connectWs(req: ConnectWsReq, resp: ServerStreaming<ConnectWsResp>): Promise<void>
@@ -265,6 +279,9 @@ export const comfySvcDef: ServiceDefSheet<ComfySvc> = {
     type: 'unary'
   },
   importOutputImage: {
+    type: 'unary'
+  },
+  viewLoraMetadata: {
     type: 'unary'
   },
   connectWs: {

@@ -1,7 +1,7 @@
 import React, { useCallback, forwardRef, useImperativeHandle } from 'react'
 import { IconButton, InputAdornment, TextField } from '@mui/material'
 import { InputProps } from './InputProps'
-import { Refresh } from '@mui/icons-material'
+import Refresh from '@mui/icons-material/Refresh'
 
 type InputNumberRandomProps = InputProps<number> & {
   placeholder: string

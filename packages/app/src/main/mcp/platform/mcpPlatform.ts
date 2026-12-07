@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod/v4'
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import {
   type McpAuditEntry,
   type McpCapabilitySource,
@@ -11,7 +12,8 @@ import {
 } from '@shared/agent/mcpPlatform'
 import { McpCapabilityRegistry } from './capabilityRegistry'
 import { McpPlatformLifecycle } from './lifecycle'
-import { createMagicPotMcpServerBundle } from './transports'
+// Type-only: the MCP server SDK is loaded when a transport starts (see ensureBundle).
+import type { MagicPotMcpServerBundle } from './transports'
 
 export type MagicPotMcpPlatformOptions = {
   name: string
@@ -28,13 +30,13 @@ export class MagicPotMcpPlatform {
   readonly registry: McpCapabilityRegistry
   readonly lifecycle: McpPlatformLifecycle
 
-  private readonly bundle = createMagicPotMcpServerBundle('magicpot-mcp-platform', '0.0.0')
+  private bundle: MagicPotMcpServerBundle | null = null
+  private bundlePromise: Promise<MagicPotMcpServerBundle> | null = null
   private readonly transports: McpTransportSnapshot[] = []
   private readonly auditTrail: McpAuditEntry[] = []
-  private stdioHandle: Awaited<ReturnType<MagicPotMcpPlatform['bundle']['connectStdio']>> | null =
-    null
+  private stdioHandle: Awaited<ReturnType<MagicPotMcpServerBundle['connectStdio']>> | null = null
   private streamableHttpHandle: Awaited<
-    ReturnType<MagicPotMcpPlatform['bundle']['connectStreamableHttp']>
+    ReturnType<MagicPotMcpServerBundle['connectStreamableHttp']>
   > | null = null
 
   constructor(
@@ -50,7 +52,25 @@ export class MagicPotMcpPlatform {
       kind: 'stdio',
       status: 'idle'
     })
-    this.registerInspectionSurfaces()
+  }
+
+  /**
+   * Builds the MCP server bundle on first transport start, so the MCP server SDK stays off the
+   * main-process startup path. Memoised; a failed load is not cached.
+   */
+  private ensureBundle(): Promise<MagicPotMcpServerBundle> {
+    this.bundlePromise ??= import('./transports')
+      .then(({ createMagicPotMcpServerBundle }) => {
+        const bundle = createMagicPotMcpServerBundle('magicpot-mcp-platform', '0.0.0')
+        this.registerInspectionSurfaces(bundle.server)
+        this.bundle = bundle
+        return bundle
+      })
+      .catch((error: unknown) => {
+        this.bundlePromise = null
+        throw error
+      })
+    return this.bundlePromise
   }
 
   registerSource(source: McpCapabilitySource): void {
@@ -73,8 +93,9 @@ export class MagicPotMcpPlatform {
     return [...this.auditTrail]
   }
 
-  get server() {
-    return this.bundle.server
+  /** The MCP server, or null until a transport has started. */
+  get server(): McpServer | null {
+    return this.bundle?.server ?? null
   }
 
   appendAudit(entry: McpAuditEntry): void {
@@ -114,7 +135,8 @@ export class MagicPotMcpPlatform {
       kind: 'stdio',
       status: 'starting'
     })
-    this.stdioHandle = await this.bundle.connectStdio()
+    const bundle = await this.ensureBundle()
+    this.stdioHandle = await bundle.connectStdio()
     this.updateTransportSnapshot(this.stdioHandle.snapshot)
     this.lifecycle.transition('ready', 'stdio transport connected')
   }
@@ -124,7 +146,8 @@ export class MagicPotMcpPlatform {
     endpoint?: string
   }> {
     this.lifecycle.transition('initializing', 'streamable http transport requested')
-    const handle = await this.bundle.connectStreamableHttp({
+    const bundle = await this.ensureBundle()
+    const handle = await bundle.connectStreamableHttp({
       ...options,
       sessionIdGenerator: randomUUID
     })
@@ -173,8 +196,8 @@ export class MagicPotMcpPlatform {
     this.lifecycle.transition('stopped', 'all MCP platform transports stopped')
   }
 
-  private registerInspectionSurfaces(): void {
-    this.server.registerTool(
+  private registerInspectionSurfaces(server: McpServer): void {
+    server.registerTool(
       'platform.health',
       {
         description: 'Return the platform lifecycle, transport, and capability health snapshot.',
@@ -196,7 +219,7 @@ export class MagicPotMcpPlatform {
       })
     )
 
-    this.server.registerTool(
+    server.registerTool(
       'platform.audit.list',
       {
         description: 'List the in-memory MCP audit trail.',
@@ -220,7 +243,7 @@ export class MagicPotMcpPlatform {
       })
     )
 
-    this.server.registerResource(
+    server.registerResource(
       'platform.capabilities',
       'magicpot://mcp/platform/capabilities',
       {
@@ -238,7 +261,7 @@ export class MagicPotMcpPlatform {
       })
     )
 
-    this.server.registerResource(
+    server.registerResource(
       'platform.health',
       'magicpot://mcp/platform/health',
       {
@@ -256,7 +279,7 @@ export class MagicPotMcpPlatform {
       })
     )
 
-    this.server.registerPrompt(
+    server.registerPrompt(
       'platform.system',
       {
         description: 'Summarize the MagicPot MCP platform for an operator or downstream agent.',

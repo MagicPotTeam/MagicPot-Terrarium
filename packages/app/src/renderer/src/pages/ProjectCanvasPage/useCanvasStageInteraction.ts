@@ -1,5 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { startTransition, useCallback, useEffect, useMemo, useRef } from 'react'
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  createCanvasDrawingDraftStore,
+  type CanvasDrawingDraft,
+  type CanvasDrawingDraftStore
+} from './canvasDrawingDraftStore'
 import { isCanvasAdditiveSelectionModifier } from './canvasSelectionModifiers'
 import { createProjectCanvasRuntime } from './projectCanvasRuntime'
 import type { CanvasAnnotationItem, CanvasItem } from './types'
@@ -93,7 +98,7 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
     clampStageScale,
     cropOverlayRef,
     dragContextRef,
-    drawingState,
+    drawingDraftStore: providedDrawingDraftStore,
     getCanvasItemBounds,
     isChineseUi,
     isFillableAnnotationShape,
@@ -130,6 +135,21 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
     onSelectionMarqueeActiveChange
   } = options
 
+  // The annotation being drawn lives here while the pointer moves: only the drawing preview
+  // subscribes to it. Page state (setDrawingState) is set when a drawing starts and cleared when it
+  // ends, so a stroke does not re-render the page on every move. The page passes the store it hands
+  // to the stage scene; without one the hook keeps its own.
+  const [ownDrawingDraftStore] = useState(createCanvasDrawingDraftStore)
+  const drawingDraftStore: CanvasDrawingDraftStore =
+    providedDrawingDraftStore ?? ownDrawingDraftStore
+  const startDrawing = useCallback(
+    (draft: CanvasDrawingDraft) => {
+      // The store owns its own freehand points array: moves append to it.
+      drawingDraftStore.set(draft.points ? { ...draft, points: [...draft.points] } : draft)
+      setDrawingState(draft)
+    },
+    [drawingDraftStore, setDrawingState]
+  )
   const isPanningRef = useRef(isPanning)
   const viewportCommitFrameRef = useRef<number | null>(null)
   const zoomCommitFrameRef = useRef<number | null>(null)
@@ -712,7 +732,7 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
         updateCanvasInteractionDebug('drawing-start')
 
         if (annoTool === 'arrow' || annoTool === 'line') {
-          setDrawingState({
+          startDrawing({
             shape: annoTool,
             startX: canvasX,
             startY: canvasY,
@@ -727,7 +747,7 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
         }
 
         if (annoTool === 'freedraw') {
-          setDrawingState({
+          startDrawing({
             shape: 'freedraw',
             startX: canvasX,
             startY: canvasY,
@@ -740,7 +760,7 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
           return
         }
 
-        setDrawingState({
+        startDrawing({
           shape: annoTool,
           startX: canvasX,
           startY: canvasY,
@@ -804,8 +824,8 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
       lastPanPosRef,
       scheduleViewportCommit,
       selectedIds,
-      setDrawingState,
       setIsPanning,
+      startDrawing,
       stagePosRef,
       stageScaleRef,
       tool,
@@ -822,7 +842,8 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
         return
       }
 
-      if (drawingState) {
+      const drawingDraft = drawingDraftStore.get()
+      if (drawingDraft) {
         const pointerViewportRect = getPointerCanvasViewportRect()
         const pointer = getCanvasPointFromViewportEvent({
           canvasContainerRef,
@@ -837,23 +858,19 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
         const canvasY = pointer.y
         updateCanvasInteractionDebug('drawing-move')
 
-        if (drawingState.shape === 'arrow' || drawingState.shape === 'line') {
-          setDrawingState((prev: any) => (prev ? { ...prev, endX: canvasX, endY: canvasY } : null))
-        } else if (drawingState.shape === 'freedraw') {
-          setDrawingState((prev: any) =>
-            prev
-              ? {
-                  ...prev,
-                  points: [...(prev.points || []), canvasX, canvasY]
-                }
-              : null
-          )
+        if (drawingDraft.shape === 'arrow' || drawingDraft.shape === 'line') {
+          drawingDraftStore.set({ ...drawingDraft, endX: canvasX, endY: canvasY })
+        } else if (drawingDraft.shape === 'freedraw') {
+          // Appends in place instead of copying the whole stroke on every move.
+          const points = drawingDraft.points ?? []
+          points.push(canvasX, canvasY)
+          drawingDraftStore.set({ ...drawingDraft, points })
         } else {
-          const x = Math.min(drawingState.startX, canvasX)
-          const y = Math.min(drawingState.startY, canvasY)
-          const w = Math.abs(canvasX - drawingState.startX)
-          const h = Math.abs(canvasY - drawingState.startY)
-          setDrawingState((prev: any) => (prev ? { ...prev, x, y, w, h } : null))
+          const x = Math.min(drawingDraft.startX, canvasX)
+          const y = Math.min(drawingDraft.startY, canvasY)
+          const w = Math.abs(canvasX - drawingDraft.startX)
+          const h = Math.abs(canvasY - drawingDraft.startY)
+          drawingDraftStore.set({ ...drawingDraft, x, y, w, h })
         }
         return
       }
@@ -902,13 +919,12 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
     [
       cancelPendingSelectionRectCommit,
       canvasContainerRef,
-      drawingState,
+      drawingDraftStore,
       getPointerCanvasViewportRect,
       onSelectionRectChangeRef,
       applyPanViewportDelta,
       scheduleSelectionRectCommit,
       scheduleViewportCommit,
-      setDrawingState,
       setSelectionMarqueeActive,
       stagePosRef,
       stageScaleRef,
@@ -995,49 +1011,50 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
       }
       setIsPanning(false)
 
-      if (drawingState) {
+      const drawingDraft = drawingDraftStore.get()
+      if (drawingDraft) {
         const base = {
           id: `anno-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           type: 'annotation' as const,
-          shape: drawingState.shape,
+          shape: drawingDraft.shape,
           rotation: 0,
           scaleX: 1,
           scaleY: 1,
           zIndex: nextZIndex.current++,
           locked: false,
           stroke: annotationColor,
-          fillOpacity: isFillableAnnotationShape(drawingState.shape) ? annotationFillOpacity : 0,
+          fillOpacity: isFillableAnnotationShape(drawingDraft.shape) ? annotationFillOpacity : 0,
           strokeWidth: annotationStrokeWidth,
           label: ''
         }
 
         if (
-          (drawingState.shape === 'arrow' || drawingState.shape === 'line') &&
-          drawingState.endX != null &&
-          drawingState.endY != null
+          (drawingDraft.shape === 'arrow' || drawingDraft.shape === 'line') &&
+          drawingDraft.endX != null &&
+          drawingDraft.endY != null
         ) {
-          const dx = drawingState.endX - drawingState.startX
-          const dy = drawingState.endY - drawingState.startY
+          const dx = drawingDraft.endX - drawingDraft.startX
+          const dy = drawingDraft.endY - drawingDraft.startY
           if (Math.sqrt(dx * dx + dy * dy) > 10) {
             const newItem: CanvasAnnotationItem = {
               ...base,
-              x: drawingState.startX,
-              y: drawingState.startY,
+              x: drawingDraft.startX,
+              y: drawingDraft.startY,
               width: 0,
               height: 0,
-              endX: drawingState.endX,
-              endY: drawingState.endY
+              endX: drawingDraft.endX,
+              endY: drawingDraft.endY
             }
             setItemsWithHistory((prev: CanvasItem[]) => [...prev, newItem])
             setSelectedIds(new Set([newItem.id]))
           }
         } else if (
-          drawingState.shape === 'freedraw' &&
-          drawingState.points &&
-          drawingState.points.length > 4
+          drawingDraft.shape === 'freedraw' &&
+          drawingDraft.points &&
+          drawingDraft.points.length > 4
         ) {
-          const xs = drawingState.points.filter((_: unknown, index: number) => index % 2 === 0)
-          const ys = drawingState.points.filter((_: unknown, index: number) => index % 2 === 1)
+          const xs = drawingDraft.points.filter((_: unknown, index: number) => index % 2 === 0)
+          const ys = drawingDraft.points.filter((_: unknown, index: number) => index % 2 === 1)
           const minX = Math.min(...xs)
           const maxX = Math.max(...xs)
           const minY = Math.min(...ys)
@@ -1048,7 +1065,7 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
             y: minY,
             width: maxX - minX || 1,
             height: maxY - minY || 1,
-            points: drawingState.points
+            points: drawingDraft.points.slice()
           }
           setItemsWithHistory((prev: CanvasItem[]) => [...prev, newItem])
           setSelectedIds(new Set([newItem.id]))
@@ -1064,17 +1081,17 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
             'document',
             'cylinder',
             'rounded-rect'
-          ].includes(drawingState.shape)
+          ].includes(drawingDraft.shape)
         ) {
-          if (drawingState.shape === 'text-anno') {
-            const isClick = drawingState.w < 10 && drawingState.h < 10
-            const initialWidth = isClick ? 200 / Math.abs(stageScale || 1) : drawingState.w
-            const initialHeight = isClick ? 60 / Math.abs(stageScale || 1) : drawingState.h
+          if (drawingDraft.shape === 'text-anno') {
+            const isClick = drawingDraft.w < 10 && drawingDraft.h < 10
+            const initialWidth = isClick ? 200 / Math.abs(stageScale || 1) : drawingDraft.w
+            const initialHeight = isClick ? 60 / Math.abs(stageScale || 1) : drawingDraft.h
 
             setInlineTextEdit({
               id: `anno-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-              x: drawingState.x,
-              y: drawingState.y,
+              x: drawingDraft.x,
+              y: drawingDraft.y,
               w: initialWidth,
               h: initialHeight,
               text: '',
@@ -1082,13 +1099,13 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
               fontSize: initialHeight,
               _createdAt: Date.now()
             } as any)
-          } else if (drawingState.w > 10 && drawingState.h > 10) {
+          } else if (drawingDraft.w > 10 && drawingDraft.h > 10) {
             const newItem: CanvasAnnotationItem = {
               ...base,
-              x: drawingState.x,
-              y: drawingState.y,
-              width: drawingState.w,
-              height: drawingState.h
+              x: drawingDraft.x,
+              y: drawingDraft.y,
+              width: drawingDraft.w,
+              height: drawingDraft.h
             }
             setItemsWithHistory((prev: CanvasItem[]) => [...prev, newItem])
             setSelectedIds(new Set([newItem.id]))
@@ -1096,6 +1113,7 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
         }
       }
 
+      drawingDraftStore.set(null)
       setDrawingState(null)
       flushPendingSelectionRectCommit()
       const activeSelectionRect = selectionRectDraftRef.current ?? selectionRectRef.current
@@ -1257,7 +1275,7 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
       annotationFillOpacity,
       annotationStrokeWidth,
       dragContextRef,
-      drawingState,
+      drawingDraftStore,
       handleOpenCanvasTargetDialog,
       isChineseUi,
       isFillableAnnotationShape,
@@ -1289,6 +1307,7 @@ export function useCanvasStageInteraction(options: UseCanvasStageInteractionOpti
     handleStageMouseMove,
     handleStageMouseUp,
     handleStageWheel,
-    zoomStageAtPointer: applyWheelZoom
+    zoomStageAtPointer: applyWheelZoom,
+    drawingDraftStore
   }
 }

@@ -116,6 +116,63 @@ const pathExists = async (targetPath: string): Promise<boolean> => {
   }
 }
 
+// On Windows a rename onto a file that another process (an antivirus scanner, the search
+// indexer, a sync client) holds open without FILE_SHARE_DELETE fails for a short while.
+const RETRYABLE_RENAME_ERROR_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
+const RENAME_RETRY_DELAYS_MS = [50, 100, 200, 400]
+
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+const renameWithRetry = async (fromPath: string, toPath: string): Promise<void> => {
+  let firstError: unknown
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await fs.rename(fromPath, toPath)
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code
+      if (!code || !RETRYABLE_RENAME_ERROR_CODES.has(code)) throw error
+      firstError ??= error
+      // Still locked after about a second: report the error the first attempt got.
+      if (attempt >= RENAME_RETRY_DELAYS_MS.length) throw firstError
+      await wait(RENAME_RETRY_DELAYS_MS[attempt])
+    }
+  }
+}
+
+let atomicWriteSequence = 0
+
+/**
+ * Replaces fullPath without ever leaving it half written: the bytes go to a temp file in the same
+ * folder, are flushed, then renamed over the target. The temp file is removed whatever happens,
+ * except when the process is killed mid-write, which can leave a `<target>.tmp-*` file.
+ */
+const writeFileAtomically = async (
+  fullPath: string,
+  content: string | Uint8Array
+): Promise<void> => {
+  // The sequence number keeps two writes to one target in the same millisecond apart.
+  const tempPath = `${fullPath}.tmp-${process.pid}-${Date.now()}-${++atomicWriteSequence}`
+  try {
+    // Flushed before the rename: callers delete what the previous version
+    // of the file referenced once this write is acknowledged.
+    const handle = await fs.open(tempPath, 'w')
+    try {
+      if (typeof content === 'string') {
+        await handle.writeFile(content, 'utf8')
+      } else {
+        await handle.writeFile(content)
+      }
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    await renameWithRetry(tempPath, fullPath)
+  } finally {
+    await fs.rm(tempPath, { force: true }).catch(() => undefined)
+  }
+}
+
 const getLoraTriggerSidecarCandidates = (): string[] => {
   const appPath = typeof app?.getAppPath === 'function' ? app.getAppPath() : process.cwd()
   const resourcesPath = process.resourcesPath || process.cwd()
@@ -1004,7 +1061,8 @@ export class FsSvcImpl implements FsSvc {
       await runBoundedFsOp(() => fs.mkdir(outputPath, { recursive: true }))
     }
 
-    await runBoundedFsOp(() => fs.writeFile(fullPath, Buffer.from(image)))
+    // Saving over an existing file (an explicit .mpcanvas save) must never truncate it.
+    await runBoundedFsOp(() => writeFileAtomically(fullPath, Buffer.from(image)))
 
     return { success: true, fullPath }
   }
@@ -1191,23 +1249,7 @@ export class FsSvcImpl implements FsSvc {
       await runBoundedFsOp(() => fs.mkdir(outputPath, { recursive: true }))
     }
 
-    await runBoundedFsOp(async () => {
-      const tempPath = `${fullPath}.tmp-${process.pid}-${Date.now()}`
-      try {
-        // Flushed before the rename: callers delete what the previous version
-        // of the file referenced once this write is acknowledged.
-        const handle = await fs.open(tempPath, 'w')
-        try {
-          await handle.writeFile(content, 'utf8')
-          await handle.sync()
-        } finally {
-          await handle.close()
-        }
-        await fs.rename(tempPath, fullPath)
-      } finally {
-        await fs.rm(tempPath, { force: true }).catch(() => undefined)
-      }
-    })
+    await runBoundedFsOp(() => writeFileAtomically(fullPath, content))
 
     return {
       success: true,

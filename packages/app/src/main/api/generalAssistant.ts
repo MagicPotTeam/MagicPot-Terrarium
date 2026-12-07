@@ -182,5 +182,4 @@ export const isOrdinaryGeneralTurn = (req: LLMChatReq): boolean =>
   !req.structuredOutput &&
   !req.imageRequest &&
   (!req.imageGenerationOptions || req.imageGenerationOptions.enabled === false) &&
-  !req.videoGenerationOptions &&
   req.apiMode !== 'images'

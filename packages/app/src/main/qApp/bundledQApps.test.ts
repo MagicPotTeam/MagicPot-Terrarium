@@ -3,6 +3,13 @@ import { describe, expect, it } from 'vitest'
 import { convertGuiWorkflowToPrompt, isGuiWorkflow } from '@shared/comfy/guiWorkflowToPrompt'
 import { isWorkflow } from '@shared/comfy/typeGuards'
 import type { Workflow } from '@shared/comfy/types'
+import type { QAppCfg } from '@shared/qApp/cfgTypes'
+import {
+  buildDefaultQAppManifest,
+  createQAppPackagePayload,
+  parseQAppPackage
+} from '@shared/qApp/packageBundle'
+import { checkRequiredModelEntry } from '@shared/qApp/requiredModelPolicy'
 
 const promptSuffix = '.prompt.json'
 const cfgSuffix = '.qacfg.json'
@@ -40,8 +47,7 @@ function getControlNetModelName(node: {
   inputs?: unknown
 }): string | undefined {
   const inputs = node.inputs as
-    | { control_net_name?: unknown; cnet?: unknown; name?: unknown }
-    | undefined
+    { control_net_name?: unknown; cnet?: unknown; name?: unknown } | undefined
   const name =
     node.class_type === 'ControlNetLoader'
       ? inputs?.control_net_name
@@ -172,6 +178,48 @@ describe('bundled qApp fixtures', () => {
         expect(typeof model?.url, key).toBe('string')
         expect(model?.url, key).not.toBe('')
       }
+    }
+  })
+
+  it('keeps every bundled required model inside the model folders', async () => {
+    let checkedModels = 0
+
+    for (const [path, text] of Object.entries(bundledQApps)) {
+      if (!path.endsWith(cfgSuffix)) continue
+
+      const key = getBundledQAppKey(path, cfgSuffix)
+      const cfg = parseJson(text) as { requiredModels?: unknown }
+      const requiredModels = Array.isArray(cfg.requiredModels) ? cfg.requiredModels : []
+      for (const model of requiredModels) {
+        checkedModels += 1
+        expect(checkRequiredModelEntry(model), `${key}: ${JSON.stringify(model)}`).toEqual({
+          ok: true
+        })
+      }
+    }
+
+    expect(checkedModels).toBeGreaterThan(0)
+  })
+
+  it('keeps every bundled quick app importable as a package', async () => {
+    for (const [path, text] of Object.entries(bundledQApps)) {
+      if (!path.endsWith(cfgSuffix)) continue
+
+      const key = getBundledQAppKey(path, cfgSuffix)
+      const cfg = parseJson(text) as QAppCfg
+      expect(
+        () =>
+          parseQAppPackage(
+            createQAppPackagePayload({
+              cfg,
+              workflow: {},
+              manifest: buildDefaultQAppManifest(key, '1.0.0')
+            }),
+            '1.0.0',
+            key
+          ),
+        key
+      ).not.toThrow()
     }
   })
 })

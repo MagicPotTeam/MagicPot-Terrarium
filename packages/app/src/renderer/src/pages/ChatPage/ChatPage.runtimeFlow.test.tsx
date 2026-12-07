@@ -236,9 +236,6 @@ const createConfig = (): Config => ({
       ...DEFAULT_CONFIG.mcp_config?.client,
       servers: []
     }
-  },
-  aigc3d_config: {
-    ...DEFAULT_CONFIG.aigc3d_config!
   }
 })
 
@@ -321,7 +318,6 @@ vi.mock('@renderer/utils/windowUtils', () => ({
       ...(hoisted.fileErrorLocale ? { writeTextFile: hoisted.writeFailureArchiveMock } : {})
     },
     svcLLMProxy: {
-      signHy3DModel: vi.fn(),
       listAgentInteractions: hoisted.listAgentInteractionsMock,
       listAgentTeamMessages: hoisted.listAgentTeamMessagesMock,
       claimAgentTeamMessage: hoisted.claimAgentTeamMessageMock,
@@ -840,8 +836,8 @@ vi.mock('./components/ChatPrimarySelection', () => ({
             </span>
             <button
               type="button"
-              data-testid="forge-member-3d-model"
-              onClick={() => memberModel.onSelectProfile?.('hunyuan3d-pro')}
+              data-testid="forge-member-unlisted-model"
+              onClick={() => memberModel.onSelectProfile?.('unlisted-profile')}
             >
               Attempt unsupported member model
             </button>
@@ -4925,12 +4921,12 @@ describe('ChatPage runtime workflow integration', () => {
     }
   })
 
-  it('shows plugin/module configuration handoffs without changing settings or sending parent requests', async () => {
+  it('shows the module configuration handoff without changing settings or sending parent requests', async () => {
     const view = renderWithProviders(<ChatPage compact storageScope="runtime-flow" />)
     try {
       await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
       const before = JSON.stringify(readCurrentSessionState()?.messages)
-      for (const command of ['/plugin', '/module configure']) {
+      for (const command of ['/module configure']) {
         fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
           target: { value: command }
         })
@@ -4942,14 +4938,8 @@ describe('ChatPage runtime workflow integration', () => {
           )
         )
         expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue('')
-        if (command === '/plugin')
-          expect(screen.getByRole('button', { name: 'Open plugin center' })).toBeVisible()
-        else {
-          expect(
-            screen.getByRole('button', { name: 'Open tool environment settings' })
-          ).toBeVisible()
-          expect(screen.getByRole('button', { name: 'Open MCP client settings' })).toBeVisible()
-        }
+        expect(screen.getByRole('button', { name: 'Open tool environment settings' })).toBeVisible()
+        expect(screen.getByRole('button', { name: 'Open MCP client settings' })).toBeVisible()
       }
       expect(screen.queryByTestId('agent-configuration-view')).toBeNull()
       fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
@@ -4957,7 +4947,7 @@ describe('ChatPage runtime workflow integration', () => {
       })
       fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
       expect(hoisted.notifyWarningMock).toHaveBeenLastCalledWith(
-        'Use /plugin [configure] or /module [configure]. Change switches and parameters in the existing editor.'
+        'Use /module [configure]. Change switches and parameters in the existing editor.'
       )
       expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue('/module enable bash')
       expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
@@ -7310,7 +7300,6 @@ describe('ChatPage runtime workflow integration', () => {
     hoisted.storedSessions.value = [lead, member]
     hoisted.availableProfiles.value = [
       { id: 'base-model', model_name: 'Lead', model_use: 'chat' },
-      { id: 'hunyuan3d-pro', model_name: '3D fixture', model_use: 'chat' },
       { id: 'vision-model', model_name: 'Member', model_use: 'vision', is_vision_model: true }
     ]
     localStorage.setItem(
@@ -7323,7 +7312,7 @@ describe('ChatPage runtime workflow integration', () => {
       expect(
         JSON.parse(screen.getByTestId('selectable-member-profile-ids').textContent || 'null')
       ).toEqual(['base-model', 'vision-model'])
-      fireEvent.click(screen.getByTestId('forge-member-3d-model'))
+      fireEvent.click(screen.getByTestId('forge-member-unlisted-model'))
       await act(async () => {
         await Promise.resolve()
       })
@@ -11285,10 +11274,10 @@ describe('ChatPage runtime workflow integration', () => {
       }
     }
   )
-  it.each(['missing', 'unrunnable', '3d'] as const)(
+  it.each(['missing', 'unrunnable'] as const)(
     'fails closed when the confirmed member model is %s',
     async (reason) => {
-      const profileId = reason === '3d' ? 'hunyuan3d-pro' : 'vision-model'
+      const profileId = 'vision-model'
       const lead: ChatSession = {
         id: 'team-lead',
         title: 'Lead',
@@ -11338,15 +11327,14 @@ describe('ChatPage runtime workflow integration', () => {
       expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
     }
   )
-  it.each(['unset', 'archived-lead', 'archived-member', 'missing', 'nested', 'hunyuan'] as const)(
+  it.each(['unset', 'archived-lead', 'archived-member', 'missing', 'nested'] as const)(
     'denies a member request when team owner is %s',
     async (reason) => {
       const lead: ChatSession = {
         id: 'team-lead',
         title: 'Lead',
         messages: [],
-        profileId:
-          reason === 'unset' ? undefined : reason === 'hunyuan' ? 'hunyuan3d-pro' : 'base-model',
+        profileId: reason === 'unset' ? undefined : 'base-model',
         archived: reason === 'archived-lead',
         teamLeadId: reason === 'nested' ? 'other' : undefined
       }
@@ -11896,18 +11884,6 @@ describe('ChatPage runtime workflow integration', () => {
     expect(readCurrentSessionState()?.sessionProfileId).toBeUndefined()
   })
 
-  it('offers video workspace handoff without a model or generation request', async () => {
-    renderChatPage()
-    await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
-    fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
-      target: { value: '/video_gen' }
-    })
-    fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Open video generation workspace' })).toBeVisible()
-    )
-    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
-  })
   it('runs slash compaction at once in the Agent column, like the compact button of the composer', async () => {
     const session: ChatSession = {
       id: 'slash-compact-column',

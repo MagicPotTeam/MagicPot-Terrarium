@@ -1,12 +1,11 @@
-import {
-  ArrowOutward,
-  DownloadOutlined,
-  PlayArrowOutlined,
-  QueuePlayNextOutlined
-} from '@mui/icons-material'
+import ArrowOutward from '@mui/icons-material/ArrowOutward'
+import DownloadOutlined from '@mui/icons-material/DownloadOutlined'
+import PlayArrowOutlined from '@mui/icons-material/PlayArrowOutlined'
+import QueuePlayNextOutlined from '@mui/icons-material/QueuePlayNextOutlined'
 import { Box } from '@mui/material'
 import { ConfigUtils } from '@shared/config/configUtils'
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import ModalLayout from '@renderer/components/ModalLayout'
 import { downloadFile, extractWorkflowFromImage } from '@renderer/utils/fileUtils'
 import { api } from '@renderer/utils/windowUtils'
@@ -30,6 +29,7 @@ const ResultCardVideo: ResultCardComponent<'video'> = ({
   autoSave = true,
   resultListMethods
 }: ResultCardProps<'video'>) => {
+  const { t } = useTranslation()
   const [previewOpen, setPreviewOpen] = useState(false)
   const { notifySuccess, notifyError } = useMessage()
   const { setWorkflow, setQAppCfg } = useQAppContext()
@@ -71,19 +71,18 @@ const ResultCardVideo: ResultCardComponent<'video'> = ({
     try {
       const workflowData = await extractWorkflowFromImage(result.objectUrl, result.promptId)
       if (!workflowData) {
-        notifyError('无法从视频结果中提取工作流信息')
+        notifyError(t('quickapp.results.extract_video_workflow_failed'))
         return
       }
 
       const resolved = await resolveImportedWorkflow(workflowData.workflow)
       if (!resolved.workflow) {
-        notifyError('提取到的工作流格式无效')
+        notifyError(t('quickapp.results.invalid_video_workflow'))
         return
       }
 
       const embeddedQAppKey = (resolved.workflow as Record<string, unknown>).__qAppKey__ as
-        | string
-        | undefined
+        string | undefined
       if (embeddedQAppKey) {
         window.dispatchEvent(
           new CustomEvent('qapp:switch', {
@@ -138,8 +137,12 @@ const ResultCardVideo: ResultCardComponent<'video'> = ({
         setQAppCfg(resolved.cfg)
       }
     } catch (error) {
-      console.error('加载快应用失败:', error)
-      notifyError(`加载快应用失败: ${error instanceof Error ? error.message : String(error)}`)
+      console.error('Failed to load quick app:', error)
+      notifyError(
+        t('quickapp.results.load_qapp_failed', {
+          error: error instanceof Error ? error.message : String(error)
+        })
+      )
     }
   }
 
@@ -147,11 +150,11 @@ const ResultCardVideo: ResultCardComponent<'video'> = ({
     <ResultCardLayout
       result={result}
       resultListMethods={resultListMethods}
-      deleteButtonTooltip="删除视频"
+      deleteButtonTooltip={t('quickapp.results.delete_video')}
       tr={[
         <ResultIconButtonBase
           key="download"
-          tooltip="下载视频"
+          tooltip={t('quickapp.results.download_video')}
           onClick={() => downloadFile(result.objectUrl, fileName)}
           Icon={DownloadOutlined}
         />
@@ -159,14 +162,14 @@ const ResultCardVideo: ResultCardComponent<'video'> = ({
       br={[
         <ResultIconButtonBase
           key="preview"
-          tooltip="预览视频"
+          tooltip={t('quickapp.results.preview_video')}
           onClick={() => setPreviewOpen(true)}
           Icon={PlayArrowOutlined}
         />,
         outputDir && result.fileItem.filename ? (
           <ResultIconButtonBase
             key="open"
-            tooltip="打开所在位置"
+            tooltip={t('quickapp.results.open_file_location')}
             onClick={() =>
               api().svcShell.showItemInFolder(
                 window.path.join(
@@ -181,7 +184,7 @@ const ResultCardVideo: ResultCardComponent<'video'> = ({
         ) : null,
         <ResultIconButtonBase
           key="load-qapp"
-          tooltip="加载快应用"
+          tooltip={t('quickapp.results.load_qapp')}
           onClick={() => {
             void handleLoadQApp()
           }}

@@ -1,4 +1,4 @@
-import Ajv from 'ajv'
+import { getStrictAjv, lazyValidator } from '../utils/lazyAjvValidator'
 import { createHash } from 'node:crypto'
 import { getAgentSessionKey, normalizeAgentRoute } from '@shared/agent'
 import type { AgentThreadInteractionScope } from '@shared/api/agentThreadInteraction'
@@ -26,7 +26,7 @@ const definition = {
     }
   }
 }
-const validate = new Ajv({ strict: true, ownProperties: true }).compile(definition.inputSchema)
+const validate = lazyValidator(() => getStrictAjv().compile(definition.inputSchema))
 
 /** Main-only ownership and callbacks. No serializable argument grants invocation admission. */
 export function createAgentThreadScratchpadTools(options: {

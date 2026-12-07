@@ -37,11 +37,5 @@
   "refresh_quota": "刷新额度",
   "plan": "套餐",
   "credits": "积分",
-  "unlimited": "不限量",
-  "disconnect_codex_login": "断开 Codex 登录",
-  "image_backend_label": "image_gen 图片后端",
-  "image_backend_own": "使用当前文本配置自己的 Codex 后端",
-  "image_backend_none": "未配置（不提供 image_gen）",
-  "image_backend_unavailable": "后端不可用",
-  "image_backend_hint": "只用选定的图片服务，型号自动选择。纯文字出静图直接执行（可能消耗额度）；上传图片做编辑或输出 GIF，每次都须正式审批。"
+  "unlimited": "不限量"
 }

@@ -11,11 +11,7 @@ import * as configModule from '../config/config'
 import { AssistantToolResultError } from '../assistantRuntime/toolFailure'
 import type { AssistantRuntime } from '../assistantRuntime/runtime'
 import { mainHostExtensionApiV1 } from '../extensions/generatedRegistry'
-import { tripoMainLlmProxyExtension } from '../extensions/tripoMainExtension'
-import {
-  clearTrustedLocalFileSelectionsForTest,
-  rememberTrustedLocalFileSelections
-} from './trustedFileSelection'
+import { clearTrustedLocalFileSelectionsForTest } from './trustedFileSelection'
 import {
   createElectronRequestFetch,
   type ElectronClientRequestLike,
@@ -25,31 +21,13 @@ import {
 } from './svcLLMProxyImpl'
 
 const {
-  generateFromMessagesMock,
-  tripoGenerateFromMessagesMock,
-  Hunyuan3DClientMock,
-  Tripo3DClientMock,
-  clearHy3dCosPrefixMock,
-  uploadLocalHy3dModelMock,
-  uploadBufferedHy3dModelMock,
-  signHy3dCosModelMock,
   fetchMock,
-  useActualHunyuan3DClient,
   listToolsMock,
   callToolMock,
   webContentsFromIdMock,
   browserWindowFromWebContentsMock
 } = vi.hoisted(() => ({
-  generateFromMessagesMock: vi.fn(),
-  tripoGenerateFromMessagesMock: vi.fn(),
-  Hunyuan3DClientMock: vi.fn(),
-  Tripo3DClientMock: vi.fn(),
-  clearHy3dCosPrefixMock: vi.fn(),
-  uploadLocalHy3dModelMock: vi.fn(),
-  uploadBufferedHy3dModelMock: vi.fn(),
-  signHy3dCosModelMock: vi.fn(),
   fetchMock: vi.fn(),
-  useActualHunyuan3DClient: { current: false },
   listToolsMock: vi.fn(),
   callToolMock: vi.fn(),
   webContentsFromIdMock: vi.fn(),
@@ -69,41 +47,6 @@ vi.mock(import('@shared/llm'), async (importOriginal) => {
     cliFromProfile: vi.fn()
   }
 })
-
-vi.mock(import('../llmProxy/hunyuan3dClient'), async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../llmProxy/hunyuan3dClient')>()
-  return {
-    Hunyuan3DClient: Hunyuan3DClientMock.mockImplementation(function MockHunyuan3DClient(
-      ...args: ConstructorParameters<typeof actual.Hunyuan3DClient>
-    ) {
-      if (useActualHunyuan3DClient.current) {
-        return new actual.Hunyuan3DClient(...args)
-      }
-      return {
-        generateFromMessages: generateFromMessagesMock
-      }
-    })
-  }
-})
-
-vi.mock(import('../llmProxy/tripo3dClient'), async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../llmProxy/tripo3dClient')>()
-  return {
-    ...actual,
-    Tripo3DClient: Tripo3DClientMock.mockImplementation(function MockTripo3DClient() {
-      return {
-        generateFromMessages: tripoGenerateFromMessagesMock
-      }
-    })
-  }
-})
-
-vi.mock(import('../llmProxy/hunyuan3dCos'), () => ({
-  signHy3dCosModel: signHy3dCosModelMock,
-  uploadBufferedHy3dModel: uploadBufferedHy3dModelMock,
-  uploadLocalHy3dModel: uploadLocalHy3dModelMock,
-  clearHy3dCosPrefix: clearHy3dCosPrefixMock
-}))
 
 vi.mock(import('../assistantRuntime/runtime'), () => ({
   getAssistantRuntime: vi.fn(
@@ -166,21 +109,6 @@ const mockAgentProfile = (): void => {
           api_key: 'agent-key'
         }
       ]
-    }
-  })
-}
-
-const mockHunyuanCredentials = (
-  overrides: Partial<NonNullable<Config['aigc3d_config']>> = {}
-): void => {
-  mockConfig({
-    aigc3d_config: {
-      ...DEFAULT_CONFIG.aigc3d_config!,
-      tencent_secret_id: 'secret-id',
-      tencent_secret_key: 'secret-key',
-      api_region: 'ap-shanghai',
-      cos_region: 'ap-guangzhou',
-      ...overrides
     }
   })
 }
@@ -609,13 +537,8 @@ describe('LLMProxySvcImpl', () => {
 
   afterEach(() => {
     mainHostExtensionApiV1.apiServices.splice(0)
-    mainHostExtensionApiV1.llmProxy.splice(
-      0,
-      mainHostExtensionApiV1.llmProxy.length,
-      tripoMainLlmProxyExtension
-    )
+    mainHostExtensionApiV1.llmProxy.splice(0)
     clearTrustedLocalFileSelectionsForTest()
-    useActualHunyuan3DClient.current = false
     fetchMock.mockReset()
     listToolsMock.mockReset()
     callToolMock.mockReset()
@@ -693,8 +616,7 @@ describe('LLMProxySvcImpl', () => {
         sessionUrl: undefined,
         signal: undefined,
         systemPrompt: 'system prompt',
-        temperature: undefined,
-        videoGenerationOptions: undefined
+        temperature: undefined
       })
     )
     expect(agentChat.mock.calls[0]?.[0]?.correlationId).toMatch(
@@ -703,7 +625,7 @@ describe('LLMProxySvcImpl', () => {
     expect(resp.content).toBe('agent response')
   })
 
-  it('uses Quick App API profiles when the request asks for qapp profile scope', async () => {
+  it('resolves qapp profile scope from the Agent thread profiles, not stored plugin profiles', async () => {
     const quickChat = vi.fn().mockResolvedValue('quick response')
     vi.mocked(cliFromProfile).mockReturnValue({ chat: quickChat } as never)
 
@@ -716,12 +638,7 @@ describe('LLMProxySvcImpl', () => {
             model_name: 'Agent Model',
             base_url: 'https://agent.example/v1',
             api_key: 'agent-key'
-          }
-        ]
-      },
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: [
+          },
           {
             id: 'quick-profile',
             model_name: 'Quick Model',
@@ -729,10 +646,28 @@ describe('LLMProxySvcImpl', () => {
             api_key: 'quick-key'
           }
         ]
+      },
+      plugin_config: {
+        ...DEFAULT_CONFIG.plugin_config!,
+        api_profiles: [
+          {
+            id: 'stored-plugin-profile',
+            model_name: 'Stored Plugin Model',
+            base_url: 'https://plugin.example/v1',
+            api_key: 'plugin-key'
+          }
+        ]
       }
     })
 
     const svc = new LLMProxySvcImpl()
+    await expect(
+      svc.chat({
+        profileScope: 'qapp',
+        profileId: 'stored-plugin-profile',
+        messages: [{ role: 'user', content: 'hello' }]
+      })
+    ).rejects.toThrow('Requested LLM profile "stored-plugin-profile" not found')
     const resp = await svc.chat({
       profileScope: 'qapp',
       profileId: 'quick-profile',
@@ -764,86 +699,13 @@ describe('LLMProxySvcImpl', () => {
         sessionUrl: undefined,
         signal: undefined,
         systemPrompt: undefined,
-        temperature: undefined,
-        videoGenerationOptions: undefined
+        temperature: undefined
       })
     )
     expect(quickChat.mock.calls[0]?.[0]?.correlationId).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
     )
     expect(resp.content).toBe('quick response')
-  })
-
-  it('skips video-only Quick App profiles for default qapp text routing', async () => {
-    const quickChat = vi.fn().mockResolvedValue('quick response')
-    vi.mocked(cliFromProfile).mockReturnValue({ chat: quickChat } as never)
-
-    mockConfig({
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: [
-          {
-            id: 'quick-video',
-            model_name: 'kling-v3',
-            base_url: 'https://api-beijing.klingai.com',
-            api_key: 'access-id',
-            api_secret: 'secret-key',
-            provider: 'kling',
-            model_use: 'video'
-          },
-          {
-            id: 'quick-text',
-            model_name: 'Quick Text Model',
-            base_url: 'https://quick.example/v1',
-            api_key: 'quick-key'
-          }
-        ]
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    const resp = await svc.chat({
-      profileScope: 'qapp',
-      messages: [{ role: 'user', content: 'hello' }]
-    })
-
-    expect(cliFromProfile).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: 'quick-text',
-        model_name: 'Quick Text Model'
-      }),
-      expect.objectContaining({
-        fetchImpl: expect.any(Function)
-      })
-    )
-    expect(resp.content).toBe('quick response')
-  })
-
-  it('rejects default qapp text routing when only video Quick App profiles are configured', async () => {
-    mockConfig({
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: [
-          {
-            id: 'quick-video',
-            model_name: 'kling-v3',
-            base_url: 'https://api-beijing.klingai.com',
-            api_key: 'access-id',
-            api_secret: 'secret-key',
-            provider: 'kling',
-            model_use: 'video'
-          }
-        ]
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    await expect(
-      svc.chat({
-        profileScope: 'qapp',
-        messages: [{ role: 'user', content: 'hello' }]
-      })
-    ).rejects.toThrow('No suitable LLM profile available')
   })
 
   it('preserves video attachments from API profile clients', async () => {
@@ -865,13 +727,10 @@ describe('LLMProxySvcImpl', () => {
         ...DEFAULT_CONFIG.llm_config,
         api_profiles: [
           {
-            id: 'video-profile',
-            model_name: 'kling-v3',
-            base_url: 'https://api-beijing.klingai.com',
-            api_key: 'access-id',
-            api_secret: 'secret-key',
-            provider: 'kling',
-            model_use: 'video'
+            id: 'media-profile',
+            model_name: 'media-model',
+            base_url: 'https://media.example/v1',
+            api_key: 'media-key'
           }
         ]
       }
@@ -879,7 +738,7 @@ describe('LLMProxySvcImpl', () => {
 
     const svc = new LLMProxySvcImpl()
     const resp = await svc.chat({
-      profileId: 'video-profile',
+      profileId: 'media-profile',
       messages: [{ role: 'user', content: 'make a video' }]
     })
 
@@ -892,80 +751,6 @@ describe('LLMProxySvcImpl', () => {
         fileName: 'video.mp4'
       }
     ])
-  })
-
-  it('forwards videoGenerationOptions exactly to the selected video client', async () => {
-    const videoChat = vi.fn().mockResolvedValue({
-      content: '',
-      attachments: [
-        {
-          type: 'video',
-          url: 'https://cdn.example/video.mp4',
-          mimeType: 'video/mp4',
-          fileName: 'video.mp4'
-        }
-      ]
-    })
-    vi.mocked(cliFromProfile).mockReturnValue({ chat: videoChat } as never)
-
-    mockConfig({
-      llm_config: {
-        ...DEFAULT_CONFIG.llm_config,
-        api_profiles: [
-          {
-            id: 'video-profile',
-            model_name: 'kling-v3',
-            base_url: 'https://api-beijing.klingai.com',
-            api_key: 'access-id',
-            api_secret: 'secret-key',
-            provider: 'kling',
-            model_use: 'video'
-          }
-        ]
-      }
-    })
-
-    const videoGenerationOptions = {
-      duration: 5,
-      callbackUrl: 'https://webhook.example/kling',
-      externalTaskId: 'external-123',
-      cameraSimpleControls: { horizontal: 3 },
-      advancedJson: {
-        shot_type: 'multi',
-        multi_shot: true
-      },
-      requestOverride: {
-        mode: 'pro'
-      }
-    }
-
-    const svc = new LLMProxySvcImpl()
-    await svc.chat({
-      profileId: 'video-profile',
-      messages: [{ role: 'user', content: 'make a video' }],
-      videoGenerationOptions
-    })
-
-    expect(videoChat).toHaveBeenCalledWith(
-      expect.objectContaining({
-        conversationId: undefined,
-        imageGenerationOptions: undefined,
-        imageHistoryPolicy: undefined,
-        imageRequest: undefined,
-        maxOutputTokens: undefined,
-        messages: [{ role: 'user', content: 'make a video' }],
-        onDelta: expect.any(Function),
-        reasoningEffort: undefined,
-        sessionUrl: undefined,
-        signal: undefined,
-        systemPrompt: undefined,
-        temperature: undefined,
-        videoGenerationOptions
-      })
-    )
-    expect(videoChat.mock.calls[0]?.[0]?.correlationId).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-    )
   })
 
   it('passes AbortSignal through to the selected LLM client', async () => {
@@ -2456,7 +2241,7 @@ describe('LLMProxySvcImpl', () => {
     }
   )
 
-  it.each(['oauth', 'image', 'ocr', 'video', 'skill', 'remote'])(
+  it.each(['oauth', 'image', 'ocr', 'skill', 'remote'])(
     'does not expose children on %s requests',
     async (kind) => {
       const trusted = await import('../magicAgentRuntime/trustedRouteBinding')
@@ -2486,8 +2271,7 @@ describe('LLMProxySvcImpl', () => {
         const config = configModule.getConfig()
         const profile = config.llm_config.api_profiles[0]
         if (kind === 'oauth') profile.auth_mode = 'codex_oauth'
-        if (['image', 'ocr', 'video'].includes(kind))
-          profile.model_use = kind as 'image' | 'ocr' | 'video'
+        if (['image', 'ocr'].includes(kind)) profile.model_use = kind as 'image' | 'ocr'
         if (kind === 'remote') config.use_remote_llm = true
         listToolsMock.mockReturnValue([])
         const response = await new LLMProxySvcImpl().chat(
@@ -3386,6 +3170,12 @@ describe('LLMProxySvcImpl', () => {
     }
   )
 
+  // The next two groups spawn a real Node MCP child process (scripts/mcp/*.cjs), which can take
+  // longer than vi.waitFor's 1 s default under load. 10 s stays above the manager's 8 s startup
+  // deadline (DEFAULT_STARTUP_TIMEOUT_MS in mcp/clientManager.ts), so a real hang still fails.
+  const REAL_MCP_FIXTURE_WAIT = { timeout: 10_000, interval: 25 }
+  const REAL_MCP_FIXTURE_TEST_TIMEOUT = 30_000
+
   it.each([
     ['chat', false],
     ['chat', true],
@@ -3513,7 +3303,10 @@ describe('LLMProxySvcImpl', () => {
             : service.chatStream(req, { onData }, invoke(method))
         ).catch((error) => error)
         for (const action of ['mcp_connect', 'mcp_disconnect']) {
-          await vi.waitFor(() => expect(policy.listPendingTerminalApprovals()).toHaveLength(1))
+          await vi.waitFor(
+            () => expect(policy.listPendingTerminalApprovals()).toHaveLength(1),
+            REAL_MCP_FIXTURE_WAIT
+          )
           const approval = policy.listPendingTerminalApprovals()[0]
           expect(approval.request.request.target.id).toBe(action)
           expect(manager.connectionIdentity('manual').status).toBe(
@@ -3524,10 +3317,12 @@ describe('LLMProxySvcImpl', () => {
             expectedRevision: approval.revision,
             approved: true
           })
-          await vi.waitFor(() =>
-            expect(manager.connectionIdentity('manual').status).toBe(
-              action === 'mcp_connect' ? 'connected' : 'disconnected'
-            )
+          await vi.waitFor(
+            () =>
+              expect(manager.connectionIdentity('manual').status).toBe(
+                action === 'mcp_connect' ? 'connected' : 'disconnected'
+              ),
+            REAL_MCP_FIXTURE_WAIT
           )
         }
         const result = await pending
@@ -3553,7 +3348,8 @@ describe('LLMProxySvcImpl', () => {
         trusted.clearMagicAgentTrustedRouteBindingsForTest()
         Object.values(threadMcpManagerMock).forEach((mock) => mock.mockReset())
       }
-    }
+    },
+    REAL_MCP_FIXTURE_TEST_TIMEOUT
   )
 
   it.each([
@@ -3764,7 +3560,10 @@ describe('LLMProxySvcImpl', () => {
             : service.chatStream(request, { onData }, invoke(method))
         ).catch((error) => error)
         for (const action of ['mcp_connect', 'mcp_call', 'mcp_disconnect']) {
-          await vi.waitFor(() => expect(policy.listPendingTerminalApprovals()).toHaveLength(1))
+          await vi.waitFor(
+            () => expect(policy.listPendingTerminalApprovals()).toHaveLength(1),
+            REAL_MCP_FIXTURE_WAIT
+          )
           const approval = policy.listPendingTerminalApprovals()[0]
           expect(approval.request.request.target.id).toBe(action)
           if (action === 'mcp_connect') {
@@ -3782,12 +3581,14 @@ describe('LLMProxySvcImpl', () => {
             approved: true
           })
           if (action === 'mcp_connect')
-            await vi.waitFor(() =>
-              expect(manager.connectionIdentity('paged').status).toBe('connected')
+            await vi.waitFor(
+              () => expect(manager.connectionIdentity('paged').status).toBe('connected'),
+              REAL_MCP_FIXTURE_WAIT
             )
           if (action === 'mcp_call')
-            await vi.waitFor(() =>
-              expect(threadMcpManagerMock.callPinnedTool).toHaveBeenCalledOnce()
+            await vi.waitFor(
+              () => expect(threadMcpManagerMock.callPinnedTool).toHaveBeenCalledOnce(),
+              REAL_MCP_FIXTURE_WAIT
             )
         }
         const result = await pending
@@ -3823,7 +3624,8 @@ describe('LLMProxySvcImpl', () => {
         trusted.clearMagicAgentTrustedRouteBindingsForTest()
         Object.values(threadMcpManagerMock).forEach((mock) => mock.mockReset())
       }
-    }
+    },
+    REAL_MCP_FIXTURE_TEST_TIMEOUT
   )
 
   it('thread Notebook tools connect the local request without widening independent shell permissions', async () => {
@@ -5624,8 +5426,7 @@ describe('LLMProxySvcImpl', () => {
         sessionUrl: undefined,
         signal: undefined,
         systemPrompt: 'system prompt',
-        temperature: undefined,
-        videoGenerationOptions: undefined
+        temperature: undefined
       })
     )
     expect(agentChat.mock.calls[0]?.[0]?.correlationId).toMatch(
@@ -5669,8 +5470,7 @@ describe('LLMProxySvcImpl', () => {
         sessionUrl: undefined,
         signal: undefined,
         systemPrompt: undefined,
-        temperature: undefined,
-        videoGenerationOptions: undefined
+        temperature: undefined
       })
     )
     expect(agentChat.mock.calls[0]?.[0]?.correlationId).toMatch(
@@ -6372,8 +6172,8 @@ describe('LLMProxySvcImpl', () => {
     const providerChat = vi.fn().mockResolvedValue('image accepted')
     vi.mocked(cliFromProfile).mockReturnValue({ chat: providerChat } as never)
     mockConfig({
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
+      llm_config: {
+        ...DEFAULT_CONFIG.llm_config,
         api_profiles: [
           {
             id: 'quick-ollama',
@@ -6423,50 +6223,6 @@ describe('LLMProxySvcImpl', () => {
     )
   })
 
-  it.each([
-    ['gemini', 'Gemini Video'],
-    ['claude', 'Claude Video'],
-    ['ollama', 'Ollama Video']
-  ] as const)(
-    'preserves qapp %s video URL image attachments for provider chat',
-    async (provider, modelName) => {
-      const providerChat = vi.fn().mockResolvedValue('video queued')
-      vi.mocked(cliFromProfile).mockReturnValue({ chat: providerChat } as never)
-      mockConfig({
-        plugin_config: {
-          ...DEFAULT_CONFIG.plugin_config!,
-          api_profiles: [
-            {
-              id: `quick-${provider}-video`,
-              model_name: modelName,
-              base_url: 'https://video.example',
-              api_key: provider === 'ollama' ? '' : 'key',
-              provider,
-              model_use: 'video'
-            }
-          ]
-        }
-      })
-      const attachment = {
-        type: 'image' as const,
-        url: 'https://cdn.example/input.png?signature=keep'
-      }
-
-      await expect(
-        new LLMProxySvcImpl().chat({
-          profileScope: 'qapp',
-          profileId: `quick-${provider}-video`,
-          messages: [{ role: 'user', content: 'animate', attachments: [attachment] }]
-        })
-      ).resolves.toMatchObject({ content: 'video queued' })
-      expect(providerChat).toHaveBeenCalledWith(
-        expect.objectContaining({
-          messages: [expect.objectContaining({ attachments: [attachment] })]
-        })
-      )
-    }
-  )
-
   it('enforces a finite per-image request limit without allocating an oversized buffer', () => {
     const limits = {
       maxImages: 4,
@@ -6488,8 +6244,8 @@ describe('LLMProxySvcImpl', () => {
     const providerChat = vi.fn().mockResolvedValue('should not run')
     vi.mocked(cliFromProfile).mockReturnValue({ chat: providerChat } as never)
     mockConfig({
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
+      llm_config: {
+        ...DEFAULT_CONFIG.llm_config,
         api_profiles: [
           {
             id: 'quick-ollama',
@@ -6529,8 +6285,8 @@ describe('LLMProxySvcImpl', () => {
     const providerChat = vi.fn().mockResolvedValue('should not run')
     vi.mocked(cliFromProfile).mockReturnValue({ chat: providerChat } as never)
     mockConfig({
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
+      llm_config: {
+        ...DEFAULT_CONFIG.llm_config,
         api_profiles: [
           {
             id: 'quick-ollama',
@@ -6690,90 +6446,6 @@ describe('LLMProxySvcImpl', () => {
         ]
       })
     ).rejects.toThrow(/canonical base64|malformed image base64|non-canonical image base64/)
-    expect(providerChat).not.toHaveBeenCalled()
-  })
-
-  it('passes every public HTTPS video image URL to the provider unchanged', async () => {
-    const providerChat = vi.fn().mockResolvedValue('queued')
-    vi.mocked(cliFromProfile).mockReturnValue({ chat: providerChat } as never)
-    mockConfig({
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: [
-          {
-            id: 'quick-video',
-            model_name: 'kling-v3',
-            base_url: 'https://api-beijing.klingai.com',
-            api_key: 'access-id',
-            api_secret: 'secret-key',
-            provider: 'kling',
-            model_use: 'video'
-          }
-        ]
-      }
-    })
-    const messages = [
-      {
-        role: 'user' as const,
-        content: 'animate',
-        attachments: [
-          { type: 'image' as const, url: 'https://cdn.example/one.png?signature=keep' },
-          { type: 'image' as const, url: 'https://media.example/two.jpg' }
-        ]
-      }
-    ]
-
-    await new LLMProxySvcImpl().chat({
-      profileScope: 'qapp',
-      profileId: 'quick-video',
-      messages
-    })
-
-    expect(providerChat).toHaveBeenCalledWith(expect.objectContaining({ messages }))
-  })
-
-  it.each([
-    'data:image/png;base64,iVBORw0KGgo=',
-    'blob:https://app.example/image',
-    'file:///tmp/image.png',
-    'local-media://asset/image.png',
-    'https://user:secret@cdn.example/image.png',
-    'https://localhost/image.png',
-    'https://127.0.0.1/image.png',
-    'https://10.0.0.8/image.png',
-    'http://cdn.example/image.png'
-  ])('rejects unsafe video image URL %s before provider chat', async (url) => {
-    const providerChat = vi.fn().mockResolvedValue('should not run')
-    vi.mocked(cliFromProfile).mockReturnValue({ chat: providerChat } as never)
-    mockConfig({
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: [
-          {
-            id: 'quick-video',
-            model_name: 'seedance',
-            base_url: 'https://ark.cn-beijing.volces.com',
-            api_key: 'key',
-            provider: 'volcengine',
-            model_use: 'video'
-          }
-        ]
-      }
-    })
-
-    await expect(
-      new LLMProxySvcImpl().chat({
-        profileScope: 'qapp',
-        profileId: 'quick-video',
-        messages: [
-          {
-            role: 'user',
-            content: 'animate',
-            attachments: [{ type: 'image', url }]
-          }
-        ]
-      })
-    ).rejects.toThrow(/public HTTPS image URLs/)
     expect(providerChat).not.toHaveBeenCalled()
   })
 
@@ -7303,1044 +6975,6 @@ describe('LLMProxySvcImpl', () => {
 
     expect(readFileSpy).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
-  })
-
-  it('passes the configured Tencent region into Hunyuan3D requests', async () => {
-    generateFromMessagesMock.mockResolvedValue('[Generated 3D Model](https://example.com/cup.glb)')
-
-    mockHunyuanCredentials()
-
-    const svc = new LLMProxySvcImpl()
-    const resp = await svc.chat({
-      profileId: 'hunyuan3d-pro::SubmitHunyuanTo3DRapidJob',
-      messages: [{ role: 'user', content: '一个简约风格的白色马克杯' }]
-    })
-
-    expect(Hunyuan3DClientMock).toHaveBeenCalledWith(
-      '',
-      '',
-      'secret-id',
-      'secret-key',
-      'ap-shanghai'
-    )
-    expect(generateFromMessagesMock).toHaveBeenCalledWith(
-      [{ role: 'user', content: '一个简约风格的白色马克杯' }],
-      'SubmitHunyuanTo3DRapidJob',
-      expect.objectContaining({
-        EnablePBR: false,
-        FaceLevel: 'low',
-        PolygonType: 'triangle',
-        ProfileTemplate: 'DEFAULT'
-      })
-    )
-    expect(resp.content).toBe('[Generated 3D Model](https://example.com/cup.glb)')
-  })
-
-  it('applies the caller structured-output contract to Hunyuan3D responses', async () => {
-    generateFromMessagesMock.mockResolvedValue('{"modelUrl":"https://example.com/cup.glb"}')
-
-    mockHunyuanCredentials()
-
-    const svc = new LLMProxySvcImpl()
-    const resp = await svc.chat({
-      profileId: 'hunyuan3d-pro::SubmitHunyuanTo3DRapidJob',
-      messages: [{ role: 'user', content: 'return a structured model result' }],
-      structuredOutput: {
-        name: 'hunyuan_result',
-        schema: {
-          type: 'object',
-          required: ['modelUrl'],
-          properties: { modelUrl: { type: 'string', format: 'uri' } }
-        }
-      }
-    })
-
-    expect(resp.content).toBe('{"modelUrl":"https://example.com/cup.glb"}')
-  })
-
-  it('rejects Hunyuan3D responses that violate the caller structured-output contract', async () => {
-    generateFromMessagesMock.mockResolvedValue('[Generated 3D Model](https://example.com/cup.glb)')
-
-    mockHunyuanCredentials()
-
-    const svc = new LLMProxySvcImpl()
-    await expect(
-      svc.chat({
-        profileId: 'hunyuan3d-pro::SubmitHunyuanTo3DRapidJob',
-        messages: [{ role: 'user', content: 'return a structured model result' }],
-        structuredOutput: {
-          name: 'hunyuan_result',
-          schema: {
-            type: 'object',
-            required: ['modelUrl'],
-            properties: { modelUrl: { type: 'string', format: 'uri' } }
-          }
-        }
-      })
-    ).rejects.toThrow('Provider returned invalid structured output JSON.')
-  })
-
-  it('trims configured Tencent credentials before constructing the Hunyuan3D client', async () => {
-    generateFromMessagesMock.mockResolvedValue('[Generated 3D Model](https://example.com/cup.glb)')
-
-    mockHunyuanCredentials({
-      tencent_secret_id: '  secret-id  ',
-      tencent_secret_key: '\nsecret-key\t'
-    })
-
-    const svc = new LLMProxySvcImpl()
-    await svc.chat({
-      profileId: 'hunyuan3d-pro::SubmitHunyuanTo3DRapidJob',
-      messages: [{ role: 'user', content: 'trim secrets before use' }]
-    })
-
-    expect(Hunyuan3DClientMock).toHaveBeenCalledWith(
-      '',
-      '',
-      'secret-id',
-      'secret-key',
-      'ap-shanghai'
-    )
-  })
-
-  it('passes legacy encoded model source file name hints into Hunyuan3D post-process requests', async () => {
-    generateFromMessagesMock.mockResolvedValue(
-      '[Generated OBJ Package.zip](https://example.com/cup.zip)'
-    )
-
-    mockHunyuanCredentials()
-
-    const svc = new LLMProxySvcImpl()
-    await svc.chat({
-      profileId:
-        'hunyuan3d-pro::SubmitTextureTo3DJob::3.1::Normal::500000::DEFAULT::triangle::triangle::0::DEFAULT::Generated%20OBJ%20Package.zip',
-      messages: [
-        { role: 'user', content: 'https://example.com/download?id=obj-1\nadd bronze texture' }
-      ]
-    })
-
-    expect(generateFromMessagesMock).toHaveBeenCalledWith(
-      [{ role: 'user', content: 'https://example.com/download?id=obj-1\nadd bronze texture' }],
-      'SubmitTextureTo3DJob',
-      expect.objectContaining({
-        SourceFileName: 'Generated OBJ Package.zip'
-      })
-    )
-  })
-
-  it('parses keyed model source file name hints for Hunyuan3D fallback requests', async () => {
-    generateFromMessagesMock.mockResolvedValue(
-      '[Generated OBJ Package.zip](https://example.com/cup.zip)'
-    )
-
-    mockHunyuanCredentials()
-
-    const svc = new LLMProxySvcImpl()
-    await svc.chat({
-      profileId:
-        'hunyuan3d-pro::SubmitTextureTo3DJob::3.1::Normal::500000::DEFAULT::triangle::triangle::0::DEFAULT::source=Generated%20OBJ%20Package.zip::task=tripo-task-1',
-      messages: [
-        { role: 'user', content: 'https://example.com/download?id=obj-1\nadd bronze texture' }
-      ]
-    })
-
-    expect(generateFromMessagesMock).toHaveBeenCalledWith(
-      [{ role: 'user', content: 'https://example.com/download?id=obj-1\nadd bronze texture' }],
-      'SubmitTextureTo3DJob',
-      expect.objectContaining({
-        SourceFileName: 'Generated OBJ Package.zip'
-      })
-    )
-  })
-
-  it('uses ap-guangzhou when neither Tencent API region nor COS region is configured', async () => {
-    generateFromMessagesMock.mockResolvedValue('[Generated 3D Model](https://example.com/cup.glb)')
-
-    mockHunyuanCredentials({ api_region: '', cos_region: '' })
-
-    const svc = new LLMProxySvcImpl()
-    await svc.chat({
-      profileId: 'hunyuan3d-pro::SubmitHunyuanTo3DRapidJob',
-      messages: [{ role: 'user', content: 'missing region' }]
-    })
-
-    expect(Hunyuan3DClientMock).toHaveBeenCalledWith(
-      '',
-      '',
-      'secret-id',
-      'secret-key',
-      'ap-guangzhou'
-    )
-  })
-
-  it('does not reuse the COS region when a dedicated Tencent API region is not configured', async () => {
-    generateFromMessagesMock.mockResolvedValue('[Generated 3D Model](https://example.com/cup.glb)')
-
-    mockHunyuanCredentials({ api_region: '', cos_region: 'ap-singapore' })
-
-    const svc = new LLMProxySvcImpl()
-    await svc.chat({
-      profileId: 'hunyuan3d-pro::SubmitHunyuanTo3DRapidJob',
-      messages: [{ role: 'user', content: 'default api region' }]
-    })
-
-    expect(Hunyuan3DClientMock).toHaveBeenCalledWith(
-      '',
-      '',
-      'secret-id',
-      'secret-key',
-      'ap-guangzhou'
-    )
-  })
-
-  it('allows the Pro REST path to run with a Hunyuan API profile even when Tencent secrets are absent', async () => {
-    generateFromMessagesMock.mockResolvedValue('[Generated 3D Model](https://example.com/cup.glb)')
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: '',
-        tencent_secret_key: '',
-        api_region: '',
-        cos_region: ''
-      },
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: [
-          {
-            id: 'plugin-hunyuan',
-            model_name: 'Hunyuan3D Pro',
-            base_url: 'https://proxy.example',
-            api_key: 'hy-token'
-          }
-        ]
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    const resp = await svc.chat({
-      profileId: 'hunyuan3d-pro::SubmitHunyuanTo3DProJob',
-      messages: [{ role: 'user', content: 'api token pro path' }]
-    })
-
-    expect(Hunyuan3DClientMock).toHaveBeenCalledWith(
-      'hy-token',
-      'https://proxy.example',
-      '',
-      '',
-      'ap-guangzhou'
-    )
-    expect(generateFromMessagesMock).toHaveBeenCalledWith(
-      [{ role: 'user', content: 'api token pro path' }],
-      'SubmitHunyuanTo3DProJob',
-      expect.any(Object)
-    )
-    expect(resp.content).toBe('[Generated 3D Model](https://example.com/cup.glb)')
-  })
-
-  it('routes explicit Tripo3D quick app requests to Tripo regardless of Hunyuan preference', async () => {
-    tripoGenerateFromMessagesMock.mockResolvedValue(
-      '[Generated 3D Model](https://example.com/tripo.glb)'
-    )
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: '',
-        tencent_secret_key: '',
-        api_region: '',
-        cos_region: ''
-      },
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: [
-          {
-            id: 'plugin-hunyuan',
-            model_name: 'Hunyuan3D Pro',
-            base_url: 'https://proxy.example',
-            api_key: 'hy-token'
-          },
-          {
-            id: 'plugin-tripo',
-            model_name: 'Tripo v3.1',
-            base_url: 'https://api.tripo3d.ai/v2/openapi',
-            api_key: 'tripo-token'
-          }
-        ]
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    const resp = await svc.chat({
-      profileId:
-        'tripo3d-pro::SubmitHunyuanTo3DProJob::3.1::Normal::500000::DEFAULT::triangle::triangle::1',
-      messages: [{ role: 'user', content: 'a small robot' }]
-    })
-
-    expect(Tripo3DClientMock).toHaveBeenCalledWith(
-      'tripo-token',
-      'https://api.tripo3d.ai/v2/openapi',
-      expect.objectContaining({
-        fetchImpl: expect.any(Function)
-      })
-    )
-    expect(Hunyuan3DClientMock).not.toHaveBeenCalled()
-    expect(tripoGenerateFromMessagesMock).toHaveBeenCalledWith(
-      [{ role: 'user', content: 'a small robot' }],
-      'SubmitHunyuanTo3DProJob',
-      expect.objectContaining({
-        Model: '3.1',
-        GenerateType: 'Normal',
-        FaceCount: 500000,
-        EnablePBR: true
-      })
-    )
-    expect(resp.content).toBe('[Generated 3D Model](https://example.com/tripo.glb)')
-  })
-
-  it('routes legacy Hunyuan3D quick app requests to Tripo when Tripo is preferred', async () => {
-    tripoGenerateFromMessagesMock.mockResolvedValue(
-      '[Generated 3D Model](https://example.com/tripo-legacy.glb)'
-    )
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: '',
-        tencent_secret_key: '',
-        api_region: '',
-        cos_region: ''
-      },
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: [
-          {
-            id: 'plugin-tripo',
-            model_name: 'Tripo v3.1',
-            base_url: 'https://api.tripo3d.ai/v2/openapi',
-            api_key: 'tripo-token'
-          },
-          {
-            id: 'plugin-hunyuan',
-            model_name: 'Hunyuan3D Pro',
-            base_url: 'https://proxy.example',
-            api_key: 'hy-token'
-          }
-        ]
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    const resp = await svc.chat({
-      profileId:
-        'hunyuan3d-pro::SubmitHunyuanTo3DProJob::3.1::Normal::500000::DEFAULT::triangle::triangle::1',
-      messages: [{ role: 'user', content: 'legacy tripo route' }]
-    })
-
-    expect(Tripo3DClientMock).toHaveBeenCalledWith(
-      'tripo-token',
-      'https://api.tripo3d.ai/v2/openapi',
-      expect.objectContaining({
-        fetchImpl: expect.any(Function)
-      })
-    )
-    expect(Hunyuan3DClientMock).not.toHaveBeenCalled()
-    expect(tripoGenerateFromMessagesMock).toHaveBeenCalledWith(
-      [{ role: 'user', content: 'legacy tripo route' }],
-      'SubmitHunyuanTo3DProJob',
-      expect.objectContaining({
-        Model: '3.1',
-        GenerateType: 'Normal',
-        FaceCount: 500000,
-        EnablePBR: true
-      })
-    )
-    expect(resp.content).toBe('[Generated 3D Model](https://example.com/tripo-legacy.glb)')
-  })
-
-  it('lets legacy Hunyuan3D requests fall through when Hunyuan is preferred', async () => {
-    generateFromMessagesMock.mockResolvedValue('[Generated 3D Model](https://example.com/hy.glb)')
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: '',
-        tencent_secret_key: '',
-        api_region: '',
-        cos_region: ''
-      },
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: [
-          {
-            id: 'plugin-hunyuan',
-            model_name: 'Hunyuan3D Pro',
-            base_url: 'https://proxy.example',
-            api_key: 'hy-token'
-          },
-          {
-            id: 'plugin-tripo',
-            model_name: 'Tripo v3.1',
-            base_url: 'https://api.tripo3d.ai/v2/openapi',
-            api_key: 'tripo-token'
-          }
-        ]
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    const resp = await svc.chat({
-      profileId: 'hunyuan3d-pro::SubmitHunyuanTo3DProJob',
-      messages: [{ role: 'user', content: 'hunyuan route' }]
-    })
-
-    expect(Tripo3DClientMock).not.toHaveBeenCalled()
-    expect(Hunyuan3DClientMock).toHaveBeenCalledWith(
-      'hy-token',
-      'https://proxy.example',
-      '',
-      '',
-      'ap-guangzhou'
-    )
-    expect(generateFromMessagesMock).toHaveBeenCalledWith(
-      [{ role: 'user', content: 'hunyuan route' }],
-      'SubmitHunyuanTo3DProJob',
-      expect.any(Object)
-    )
-    expect(resp.content).toBe('[Generated 3D Model](https://example.com/hy.glb)')
-  })
-
-  it('passes Tripo profile extras through to the Tripo client', async () => {
-    tripoGenerateFromMessagesMock.mockResolvedValue(
-      '[Generated 3D Model](https://example.com/rigged.glb)'
-    )
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: '',
-        tencent_secret_key: '',
-        api_region: '',
-        cos_region: ''
-      },
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: [
-          {
-            id: 'plugin-tripo',
-            model_name: 'Tripo v3.1',
-            base_url: 'https://api.tripo3d.ai/v2/openapi',
-            api_key: 'tripo-token'
-          }
-        ]
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    await svc.chat({
-      profileId:
-        'hunyuan3d-pro::TripoRig::3.1::Normal::500000::DEFAULT::triangle::triangle::0::DEFAULT::task=task-rig-1::rigType=quadruped::rigSpec=mixamo::imageModel=flux-dev::template=toy::editView=left::animation=preset%3Arun',
-      messages: [{ role: 'user', content: 'task-rig-1' }]
-    })
-
-    expect(tripoGenerateFromMessagesMock).toHaveBeenCalledWith(
-      [{ role: 'user', content: 'task-rig-1' }],
-      'TripoRig',
-      expect.objectContaining({
-        OriginalTaskId: 'task-rig-1',
-        RigType: 'quadruped',
-        RigSpec: 'mixamo',
-        ImageModelVersion: 'flux-dev',
-        ImageTemplate: 'toy',
-        EditView: 'left',
-        Animation: 'preset:run'
-      })
-    )
-  })
-
-  it('verifies the Pro API-key submit and poll flow end-to-end through the service layer', async () => {
-    useActualHunyuan3DClient.current = true
-    vi.useFakeTimers()
-    vi.stubGlobal('fetch', fetchMock)
-
-    fetchMock
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        statusText: 'OK',
-        json: async () => ({
-          Response: {
-            JobId: 'job-pro-1'
-          }
-        }),
-        text: async () => ''
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        statusText: 'OK',
-        json: async () => ({
-          Response: {
-            Status: 'DONE',
-            ResultFile3Ds: [
-              {
-                Type: 'GLB',
-                Url: 'https://example.com/download?id=mesh-1'
-              }
-            ]
-          }
-        }),
-        text: async () => ''
-      })
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: '',
-        tencent_secret_key: '',
-        api_region: '',
-        cos_region: ''
-      },
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: [
-          {
-            id: 'plugin-hunyuan',
-            model_name: 'Hunyuan3D Pro',
-            base_url: 'https://proxy.example/v1',
-            api_key: 'hy-token'
-          }
-        ]
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    const resultPromise = svc.chat({
-      profileId: 'hunyuan3d-pro::SubmitHunyuanTo3DProJob',
-      messages: [{ role: 'user', content: 'a bronze dragon statue' }]
-    })
-    const expectation = expect(resultPromise).resolves.toEqual({
-      content: '[Generated 3D Model](https://example.com/download?id=mesh-1)'
-    })
-
-    await vi.advanceTimersByTimeAsync(5000)
-    await expectation
-
-    expect(Hunyuan3DClientMock).toHaveBeenCalledWith(
-      'hy-token',
-      'https://proxy.example/v1',
-      '',
-      '',
-      'ap-guangzhou'
-    )
-
-    const [submitUrl, submitInit] = fetchMock.mock.calls[0]
-    expect(submitUrl).toBe('https://proxy.example/v1/ai3d/submit')
-    expect(submitInit).toMatchObject({
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer hy-token',
-        'Content-Type': 'application/json'
-      }
-    })
-    expect(JSON.parse(String(submitInit?.body))).toMatchObject({
-      Prompt: 'a bronze dragon statue',
-      GenerateType: 'Normal',
-      EnablePBR: false
-    })
-
-    const [queryUrl, queryInit] = fetchMock.mock.calls[1]
-    expect(queryUrl).toBe('https://proxy.example/v1/ai3d/query')
-    expect(JSON.parse(String(queryInit?.body))).toEqual({ JobId: 'job-pro-1' })
-  })
-
-  it('preserves Tencent RequestId when the Pro API-key poll path fails through the service layer', async () => {
-    useActualHunyuan3DClient.current = true
-    vi.useFakeTimers()
-    vi.stubGlobal('fetch', fetchMock)
-
-    fetchMock
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        statusText: 'OK',
-        json: async () => ({
-          Response: {
-            JobId: 'job-pro-fail-1'
-          }
-        }),
-        text: async () => ''
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        statusText: 'OK',
-        json: async () => ({
-          Response: {
-            Status: 'FAIL',
-            ErrorCode: 'InvalidParameter',
-            ErrorMessage: 'bad prompt',
-            RequestId: 'req-pro-fail-1'
-          }
-        }),
-        text: async () => ''
-      })
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: '',
-        tencent_secret_key: '',
-        api_region: '',
-        cos_region: ''
-      },
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: [
-          {
-            id: 'plugin-hunyuan',
-            model_name: 'Hunyuan3D Pro',
-            base_url: 'https://proxy.example/v1',
-            api_key: 'hy-token'
-          }
-        ]
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    const resultPromise = svc.chat({
-      profileId: 'hunyuan3d-pro::SubmitHunyuanTo3DProJob',
-      messages: [{ role: 'user', content: 'bad request' }]
-    })
-    const expectation = expect(resultPromise).rejects.toThrow('RequestId=req-pro-fail-1')
-
-    await vi.advanceTimersByTimeAsync(5000)
-    await expectation
-  })
-
-  it('clears the configured Hunyuan3D COS prefix', async () => {
-    clearHy3dCosPrefixMock.mockResolvedValue({
-      bucket: 'magicpot-1314265479',
-      region: 'ap-guangzhou',
-      keyPrefix: 'magicpot/hunyuan3d',
-      matchedCount: 3,
-      deletedCount: 3,
-      errorCount: 0
-    })
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: 'secret-id',
-        tencent_secret_key: 'secret-key',
-        cos_bucket: 'magicpot-1314265479',
-        cos_region: 'ap-guangzhou',
-        cos_key_prefix: 'magicpot/hunyuan3d'
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    const resp = await svc.clearHy3DCosPrefix({})
-
-    expect(clearHy3dCosPrefixMock).toHaveBeenCalledWith(
-      { secretId: 'secret-id', secretKey: 'secret-key' },
-      {
-        bucket: 'magicpot-1314265479',
-        region: 'ap-guangzhou',
-        keyPrefix: 'magicpot/hunyuan3d'
-      }
-    )
-    expect(resp).toEqual({
-      bucket: 'magicpot-1314265479',
-      region: 'ap-guangzhou',
-      keyPrefix: 'magicpot/hunyuan3d',
-      matchedCount: 3,
-      deletedCount: 3,
-      errorCount: 0
-    })
-  })
-
-  it('clears the selected Hunyuan3D quick app profile COS prefix', async () => {
-    clearHy3dCosPrefixMock.mockResolvedValue({
-      bucket: 'profile-bucket-1250000000',
-      region: 'ap-shanghai',
-      keyPrefix: 'profiles/hy3d',
-      matchedCount: 1,
-      deletedCount: 1,
-      errorCount: 0
-    })
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: 'legacy-secret-id',
-        tencent_secret_key: 'legacy-secret-key',
-        cos_bucket: 'legacy-bucket-1250000000',
-        cos_region: 'ap-guangzhou',
-        cos_key_prefix: 'legacy/hy3d'
-      },
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: [
-          {
-            id: 'plugin-hunyuan',
-            model_name: 'Hunyuan3D Pro',
-            base_url: 'https://api.ai3d.cloud.tencent.com',
-            api_key: '',
-            tencent_secret_id: 'profile-secret-id',
-            tencent_secret_key: 'profile-secret-key',
-            cos_bucket: 'profile-bucket-1250000000',
-            cos_region: 'ap-shanghai',
-            cos_key_prefix: 'profiles/hy3d'
-          }
-        ]
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    await svc.clearHy3DCosPrefix({ profileId: 'plugin-hunyuan' })
-
-    expect(clearHy3dCosPrefixMock).toHaveBeenCalledWith(
-      { secretId: 'profile-secret-id', secretKey: 'profile-secret-key' },
-      {
-        bucket: 'profile-bucket-1250000000',
-        region: 'ap-shanghai',
-        keyPrefix: 'profiles/hy3d'
-      }
-    )
-  })
-
-  it('uploads a local model file via uploadHy3DModel', async () => {
-    uploadLocalHy3dModelMock.mockResolvedValue({
-      url: 'https://cos.example/signed-url',
-      key: 'magicpot/hunyuan3d/2026/04/04/model.glb',
-      bucket: 'magicpot-1314265479',
-      region: 'ap-guangzhou',
-      fileName: 'model.glb',
-      expiresAt: '2026-04-05T00:00:00Z'
-    })
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: 'secret-id',
-        tencent_secret_key: 'secret-key',
-        cos_bucket: 'magicpot-1314265479',
-        cos_region: 'ap-guangzhou',
-        cos_key_prefix: 'magicpot/hunyuan3d'
-      }
-    })
-
-    rememberTrustedLocalFileSelections(['C:/models/model.glb'])
-
-    const svc = new LLMProxySvcImpl()
-    const resp = await svc.uploadHy3DModel({ filePath: 'C:/models/model.glb' })
-
-    expect(uploadLocalHy3dModelMock).toHaveBeenCalledWith(
-      { secretId: 'secret-id', secretKey: 'secret-key' },
-      { bucket: 'magicpot-1314265479', region: 'ap-guangzhou', keyPrefix: 'magicpot/hunyuan3d' },
-      'C:/models/model.glb'
-    )
-    expect(resp.key).toBe('magicpot/hunyuan3d/2026/04/04/model.glb')
-    expect(resp.fileName).toBe('model.glb')
-  })
-
-  it('rejects renderer-supplied local model paths that were not selected through the trusted dialog', async () => {
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: 'secret-id',
-        tencent_secret_key: 'secret-key',
-        cos_bucket: 'magicpot-1314265479',
-        cos_region: 'ap-guangzhou',
-        cos_key_prefix: 'magicpot/hunyuan3d'
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    await expect(svc.uploadHy3DModel({ filePath: 'C:/models/secret.glb' })).rejects.toThrow(
-      'trusted dialog'
-    )
-    expect(uploadLocalHy3dModelMock).not.toHaveBeenCalled()
-  })
-
-  it('uploads a buffered model via uploadHy3DModel', async () => {
-    uploadBufferedHy3dModelMock.mockResolvedValue({
-      url: 'https://cos.example/signed-url',
-      key: 'magicpot/hunyuan3d/2026/04/04/cube.obj',
-      bucket: 'magicpot-1314265479',
-      region: 'ap-guangzhou',
-      fileName: 'cube.obj',
-      expiresAt: '2026-04-05T00:00:00Z'
-    })
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: 'secret-id',
-        tencent_secret_key: 'secret-key',
-        cos_bucket: 'magicpot-1314265479',
-        cos_region: 'ap-guangzhou',
-        cos_key_prefix: 'magicpot/hunyuan3d'
-      }
-    })
-
-    const base64Data = Buffer.from('cube-data').toString('base64')
-    const svc = new LLMProxySvcImpl()
-    const resp = await svc.uploadHy3DModel({ fileName: 'cube.obj', fileDataBase64: base64Data })
-
-    expect(uploadBufferedHy3dModelMock).toHaveBeenCalledWith(
-      { secretId: 'secret-id', secretKey: 'secret-key' },
-      { bucket: 'magicpot-1314265479', region: 'ap-guangzhou', keyPrefix: 'magicpot/hunyuan3d' },
-      'cube.obj',
-      expect.any(Buffer)
-    )
-    expect(resp.fileName).toBe('cube.obj')
-  })
-
-  it('signs an existing COS model key via signHy3DModel', async () => {
-    signHy3dCosModelMock.mockReturnValue({
-      url: 'https://cos.example/signed-url?sign=abc',
-      expiresAt: '2026-04-05T00:00:00Z'
-    })
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: 'secret-id',
-        tencent_secret_key: 'secret-key',
-        cos_bucket: 'magicpot-1314265479',
-        cos_region: 'ap-guangzhou'
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    const resp = await svc.signHy3DModel({
-      key: 'magicpot/hunyuan3d/model.glb',
-      bucket: 'magicpot-1314265479',
-      region: 'ap-guangzhou'
-    })
-
-    expect(signHy3dCosModelMock).toHaveBeenCalledWith(
-      { secretId: 'secret-id', secretKey: 'secret-key' },
-      {
-        bucket: 'magicpot-1314265479',
-        region: 'ap-guangzhou',
-        keyPrefix: 'magicpot/hunyuan3d'
-      },
-      'magicpot/hunyuan3d/model.glb'
-    )
-    expect(resp.url).toContain('signed-url')
-  })
-
-  it('refuses to sign a COS model outside the configured bucket or region', async () => {
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: 'secret-id',
-        tencent_secret_key: 'secret-key',
-        cos_bucket: 'magicpot-1314265479',
-        cos_region: 'ap-guangzhou',
-        cos_key_prefix: 'magicpot/hunyuan3d'
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-
-    await expect(
-      svc.signHy3DModel({
-        key: 'magicpot/hunyuan3d/model.glb',
-        bucket: 'other-bucket',
-        region: 'ap-guangzhou'
-      })
-    ).rejects.toThrow('outside the configured bucket and region')
-
-    await expect(
-      svc.signHy3DModel({
-        key: 'magicpot/hunyuan3d/model.glb',
-        bucket: 'magicpot-1314265479',
-        region: 'ap-shanghai'
-      })
-    ).rejects.toThrow('outside the configured bucket and region')
-
-    expect(signHy3dCosModelMock).not.toHaveBeenCalled()
-  })
-
-  it('throws a field-specific error when only SecretId is missing', async () => {
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: '',
-        tencent_secret_key: 'secret-key',
-        cos_bucket: 'magicpot-1314265479',
-        cos_region: 'ap-guangzhou'
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    await expect(svc.clearHy3DCosPrefix({})).rejects.toThrow('SecretId')
-    await expect(svc.clearHy3DCosPrefix({})).rejects.not.toThrow('SecretKey')
-  })
-
-  it('throws a field-specific error when only COS Bucket is missing', async () => {
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: 'secret-id',
-        tencent_secret_key: 'secret-key',
-        cos_bucket: '',
-        cos_region: 'ap-guangzhou'
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    await expect(svc.clearHy3DCosPrefix({})).rejects.toThrow('COS Bucket')
-    await expect(svc.clearHy3DCosPrefix({})).rejects.not.toThrow('COS Region')
-  })
-
-  it('surfaces a clearer message when COS rejects the configured SecretId', async () => {
-    clearHy3dCosPrefixMock.mockRejectedValue(
-      new Error(
-        'InvalidAccessKeyId: The Access Key Id you provided does not exist in our records. requestId:req-cos-123 traceId:trace-cos-456'
-      )
-    )
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: 'secret-id',
-        tencent_secret_key: 'secret-key',
-        cos_bucket: 'magicpot-1314265479',
-        cos_region: 'ap-guangzhou',
-        cos_key_prefix: 'magicpot/hunyuan3d'
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    await expect(svc.clearHy3DCosPrefix({})).rejects.toThrow(
-      'The configured Tencent Cloud SecretId is invalid or has expired'
-    )
-  })
-
-  it('throws when Hunyuan3D chat is attempted without Tencent credentials', async () => {
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: '',
-        tencent_secret_key: ''
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    await expect(
-      svc.chat({
-        profileId: 'hunyuan3d-pro::SubmitHunyuanTo3DRapidJob',
-        messages: [{ role: 'user', content: 'test' }]
-      })
-    ).rejects.toThrow('SecretId')
-  })
-
-  it('surfaces a clearer message when Tencent rejects the configured SecretId', async () => {
-    generateFromMessagesMock.mockRejectedValue(
-      new Error(
-        'The SecretId is not found, please ensure that your SecretId is correct. requestId:req-123 traceId:trace-456'
-      )
-    )
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: 'secret-id',
-        tencent_secret_key: 'secret-key',
-        api_region: 'ap-guangzhou',
-        cos_region: 'ap-guangzhou'
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    await expect(
-      svc.chat({
-        profileId: 'hunyuan3d-pro::SubmitHunyuanTo3DRapidJob',
-        messages: [{ role: 'user', content: 'test' }]
-      })
-    ).rejects.toThrow('The configured Tencent Cloud SecretId is invalid or has expired')
-  })
-
-  it('preserves Hunyuan3D client errors that are already normalized', async () => {
-    generateFromMessagesMock.mockRejectedValue(
-      new Error(
-        '[Hunyuan3D] UV 展开提交在 5 次尝试后仍失败，请稍后重试。当前输入是 GLB；如果持续失败，可先用“格式转换”输出 FBX，再重新执行 UV 展开。 requestId:req-uv-123 traceId:trace-uv-456'
-      )
-    )
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: 'secret-id',
-        tencent_secret_key: 'secret-key',
-        api_region: 'ap-guangzhou',
-        cos_region: 'ap-guangzhou'
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    await expect(
-      svc.chat({
-        profileId: 'hunyuan3d-pro::SubmitHunyuanTo3DUVJob',
-        messages: [{ role: 'user', content: 'https://example.com/models/robot.glb' }]
-      })
-    ).rejects.toThrow('UV 展开提交在 5 次尝试后仍失败')
-  })
-
-  it('rewrites generic Hunyuan3D internal job failures into actionable UV guidance', async () => {
-    generateFromMessagesMock.mockRejectedValue(
-      new Error(
-        '[Hunyuan3D] Job failed: FailedOperation.InnerError 服务内部错误，请重试。 RequestId=req-uv-inner-123'
-      )
-    )
-
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: 'secret-id',
-        tencent_secret_key: 'secret-key',
-        api_region: 'ap-guangzhou',
-        cos_region: 'ap-guangzhou'
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    const error = await svc
-      .chat({
-        profileId:
-          'hunyuan3d-pro::SubmitHunyuanTo3DUVJob::3.1::Normal::500000::DEFAULT::quadrilateral::quadrilateral::0::DEFAULT::robot.glb',
-        messages: [{ role: 'user', content: 'https://example.com/models/robot.glb' }]
-      })
-      .catch((caught: unknown) => caught)
-
-    expect(error).toBeInstanceOf(Error)
-    expect((error as Error).message).toContain(
-      'Tencent 3D service is temporarily unavailable and the job failed'
-    )
-    expect((error as Error).message).toContain('Current input is GLB')
-    expect((error as Error).message).toContain('requestId:req-uv-inner-123')
-  })
-
-  it('throws when uploadHy3DModel is called without file path or buffer', async () => {
-    mockConfig({
-      aigc3d_config: {
-        ...DEFAULT_CONFIG.aigc3d_config!,
-        tencent_secret_id: 'secret-id',
-        tencent_secret_key: 'secret-key',
-        cos_bucket: 'magicpot-1314265479',
-        cos_region: 'ap-guangzhou'
-      }
-    })
-
-    const svc = new LLMProxySvcImpl()
-    await expect(svc.uploadHy3DModel({})).rejects.toThrow(
-      '[Hunyuan3D] Missing model file to upload.'
-    )
   })
 })
 

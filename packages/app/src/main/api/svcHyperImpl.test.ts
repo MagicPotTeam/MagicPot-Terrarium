@@ -1,7 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { dialog } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ComfyFSCli } from '../comfy/fs'
+import { resetUiLanguageForTests, setUiLanguage } from '../i18n/mainText'
 
 const {
   getBuildEnvMock,
@@ -165,6 +167,63 @@ describe('HyperSvcImpl.startComfyUI', () => {
   })
 })
 
+describe('HyperSvcImpl.startComfyUI VC++ runtime prompt', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    getConfigMock.mockReturnValue(baseConfig)
+    getBuildEnvMock.mockReturnValue(windowsBuildEnv)
+    vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    ensureVcRedistInstalledMock.mockReset()
+    resetUiLanguageForTests()
+  })
+
+  it.each([
+    {
+      language: 'zh-CN',
+      title: '需要安装 VC++ 运行库',
+      message: '内置 ComfyUI 需要 Microsoft Visual C++ Redistributable x64',
+      detail:
+        '检测到系统缺少该运行库。缺失时 ComfyUI 可能会直接崩溃并显示 0xC0000005。是否现在安装随包附带的 Microsoft 官方运行库？',
+      buttons: ['安装并继续', '取消']
+    },
+    {
+      language: 'en-US',
+      title: 'VC++ Runtime Required',
+      message: 'The built-in ComfyUI needs the Microsoft Visual C++ Redistributable x64',
+      detail: expect.stringContaining('0xC0000005'),
+      buttons: ['Install and Continue', 'Cancel']
+    }
+  ])('asks in $language with Install as the default', async ({ language, ...text }) => {
+    setUiLanguage(language)
+    vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 1, checkboxChecked: false })
+    let confirmed: boolean | undefined
+    ensureVcRedistInstalledMock.mockImplementation(
+      async (_root: string, _log: unknown, options: { confirmInstall: () => Promise<boolean> }) => {
+        confirmed = await options.confirmInstall()
+        return 'declined'
+      }
+    )
+    const svc = new HyperSvcImpl()
+    vi.spyOn(svc, 'comfyPortDetect').mockResolvedValue({ pid: 0 })
+
+    await svc.startComfyUI({}, { onData: vi.fn() })
+
+    expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith({
+      type: 'warning',
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+      ...text
+    })
+    expect(confirmed).toBe(false)
+    expect(spawnSubProcessMock).not.toHaveBeenCalled()
+  })
+})
+
 describe('HyperSvcImpl.comfyPortDetect', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -285,9 +344,12 @@ describe('HyperSvcImpl.saveImageToDir', () => {
     fs.mkdirSync(testRoot, { recursive: true })
     getConfigMock.mockReturnValue(baseConfig)
     getBuildEnvMock.mockReturnValue(windowsBuildEnv)
+    // The save dialog title asserted below is the Chinese one.
+    setUiLanguage('zh-CN')
   })
 
   afterEach(() => {
+    resetUiLanguageForTests()
     if (testRoot) {
       fs.rmSync(testRoot, { recursive: true, force: true })
     }
@@ -335,6 +397,18 @@ describe('HyperSvcImpl.saveImageToDir', () => {
       })
     )
     expect(writeFileSpy).not.toHaveBeenCalled()
+  })
+
+  it('titles the save dialog in the UI language', async () => {
+    setUiLanguage('en-US')
+    showSaveDialogMock.mockResolvedValue({ canceled: true })
+    const svc = new HyperSvcImpl()
+
+    await svc.saveImageToDir({ data: new Uint8Array([1]), fileName: 'image.png' })
+
+    expect(showSaveDialogMock).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Save Image' })
+    )
   })
 
   it('uses exclusive writes and suffixes conflicting filenames', async () => {

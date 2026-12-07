@@ -1,6 +1,8 @@
 import type { ModelCatalogOption } from '@shared/llm/modelCatalog'
 import {
   createCodexBetterAuthAdapter,
+  isCodexRequestTimeoutError,
+  runCodexRequestWithTimeout,
   type CodexBetterAuthAdapter,
   type CodexResolvedTokens
 } from './codexOAuth'
@@ -27,6 +29,8 @@ type CreateCodexBackendModelDiscoveryProviderOptions = {
   authLifecycle?: CodexBetterAuthAdapter
   clientVersion?: string
   fetchFn?: FetchFn
+  /** Deadline for one model-list request. Default 30 s; tests pass a short one. */
+  requestTimeoutMs?: number
 }
 
 const normalizeString = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
@@ -129,29 +133,42 @@ async function fetchCodexBackendModels(options: {
   clientVersion: string
   fetchFn: FetchFn
   session: CodexResolvedTokens
+  timeoutMs?: number
 }): Promise<CodexModelDiscoveryResult> {
-  const response = await options.fetchFn(buildCodexModelsUrl(options.clientVersion), {
-    method: 'GET',
-    headers: buildCodexModelsHeaders(options.session)
-  })
-  const body = await readJsonOrText(response)
+  return await runCodexRequestWithTimeout(
+    async (signal) => {
+      const response = await options.fetchFn(buildCodexModelsUrl(options.clientVersion), {
+        method: 'GET',
+        headers: buildCodexModelsHeaders(options.session),
+        signal
+      })
+      const body = await readJsonOrText(response)
 
-  if (!response.ok) {
-    throw new Error(`Codex model discovery failed (${response.status}): ${parseErrorMessage(body)}`)
-  }
+      if (!response.ok) {
+        throw new Error(
+          `Codex model discovery failed (${response.status}): ${parseErrorMessage(body)}`
+        )
+      }
 
-  const models = normalizeCodexBackendModels(body)
-  if (models.length === 0) {
-    throw new Error('Codex model discovery returned an empty model list.')
-  }
+      const models = normalizeCodexBackendModels(body)
+      if (models.length === 0) {
+        throw new Error('Codex model discovery returned an empty model list.')
+      }
 
-  return {
-    models,
-    fetchedAt: new Date().toISOString()
-  }
+      return {
+        models,
+        fetchedAt: new Date().toISOString()
+      }
+    },
+    { description: 'Codex model list request', timeoutMs: options.timeoutMs }
+  )
 }
 
 const shouldRefreshAfterError = (error: unknown): boolean => {
+  // A timeout is not an expired sign-in: a forced refresh would only wait a second time.
+  if (isCodexRequestTimeoutError(error)) {
+    return false
+  }
   const message = error instanceof Error ? error.message : String(error)
   return /401|unauthorized|token expired|refresh/i.test(message)
 }
@@ -162,6 +179,7 @@ export function createCodexBackendModelDiscoveryProvider(
   const authLifecycle = options.authLifecycle ?? createCodexBetterAuthAdapter()
   const fetchFn = options.fetchFn ?? globalThis.fetch
   const clientVersion = normalizeClientVersion(options.clientVersion)
+  const timeoutMs = options.requestTimeoutMs
 
   return async () => {
     if (typeof fetchFn !== 'function') {
@@ -172,7 +190,8 @@ export function createCodexBackendModelDiscoveryProvider(
       return await fetchCodexBackendModels({
         clientVersion,
         fetchFn,
-        session: await authLifecycle.getSession()
+        session: await authLifecycle.getSession(),
+        timeoutMs
       })
     } catch (error) {
       if (!shouldRefreshAfterError(error)) {
@@ -182,7 +201,8 @@ export function createCodexBackendModelDiscoveryProvider(
       return await fetchCodexBackendModels({
         clientVersion,
         fetchFn,
-        session: await authLifecycle.getSession({ forceRefresh: true })
+        session: await authLifecycle.getSession({ forceRefresh: true }),
+        timeoutMs
       })
     }
   }

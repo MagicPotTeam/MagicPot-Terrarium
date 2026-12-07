@@ -1,17 +1,17 @@
 ﻿/* eslint-disable react-refresh/only-export-components */
 import React, { useEffect, useMemo, useRef } from 'react'
 import { Box, Button, Typography } from '@mui/material'
-import {
-  Close as CloseIcon,
-  Image as ImageIcon,
-  PauseCircleFilled as PauseVideoIcon,
-  PlayArrow as PlayArrowIcon,
-  ViewInAr as Model3DIcon,
-  Videocam as VideoIcon,
-  GifBox as GifIcon
-} from '@mui/icons-material'
+import { useTranslation } from 'react-i18next'
+import CloseIcon from '@mui/icons-material/Close'
+import ImageIcon from '@mui/icons-material/Image'
+import PauseVideoIcon from '@mui/icons-material/PauseCircleFilled'
+import PlayArrowIcon from '@mui/icons-material/PlayArrow'
+import Model3DIcon from '@mui/icons-material/ViewInAr'
+import VideoIcon from '@mui/icons-material/Videocam'
+import GifIcon from '@mui/icons-material/GifBox'
 import LazyCanvas3DStage from './LazyCanvas3DStage'
 import { getCanvasImageAssetSize } from '../canvasImageAssetUtils'
+import { shouldRepairNormalizedDefaultGroupName } from '../canvasGroupNameUtils'
 import type { CanvasImageItem, CanvasModel3DItem, CanvasVideoItem } from '../types'
 
 type GroupPlaybackItem = CanvasImageItem | CanvasVideoItem | CanvasModel3DItem
@@ -44,18 +44,11 @@ const MIN_SURFACE_HEIGHT = 160
 const GROUP_PLAYBACK_VIEWPORT_SIDE_MARGIN = 48
 const GROUP_PLAYBACK_VIEWPORT_TOP_MARGIN = 40
 const GROUP_PLAYBACK_VIEWPORT_BOTTOM_MARGIN = 120
-const CORRUPTED_DEFAULT_GROUP_NAME_PREFIX = '缂傚倸鍊搁崐鎼佸磹'
-const GROUP_PLAYBACK_IMAGE_LABEL = '图片帧'
-const GROUP_PLAYBACK_VIDEO_LABEL = '视频帧'
-const GROUP_PLAYBACK_MODEL_LABEL = '3D 预览'
-const GROUP_PLAYBACK_RESUME_LABEL = '继续播放'
-const GROUP_PLAYBACK_PAUSE_LABEL = '暂停播放'
-const GROUP_PLAYBACK_CLOSE_LABEL = '关闭'
-const GROUP_PLAYBACK_EXPORT_GIF_LABEL = '导出 GIF'
 const EMPTY_GROUP_PLAYBACK_SELECTED_IDS = new Set<string>()
 
-function sanitizePlaybackGroupName(name: string): string {
-  return name.includes(CORRUPTED_DEFAULT_GROUP_NAME_PREFIX) ? '组合' : name
+// Legacy default group names can carry a mojibake prefix; show the localized default name instead.
+function sanitizePlaybackGroupName(name: string, defaultGroupName: string): string {
+  return shouldRepairNormalizedDefaultGroupName(name) ? defaultGroupName : name
 }
 
 export function shouldShowGroupPlaybackTransportControl(
@@ -273,6 +266,7 @@ const GroupPlaybackOverlay: React.FC<{
   onVideoEnded,
   onExportGif
 }) => {
+  const { t } = useTranslation()
   if (
     !item ||
     !bounds ||
@@ -310,10 +304,10 @@ const GroupPlaybackOverlay: React.FC<{
 
   const itemLabel =
     item.type === 'image'
-      ? GROUP_PLAYBACK_IMAGE_LABEL
+      ? t('canvas.group_playback_image_frame')
       : item.type === 'video'
-        ? GROUP_PLAYBACK_VIDEO_LABEL
-        : GROUP_PLAYBACK_MODEL_LABEL
+        ? t('canvas.group_playback_video_frame')
+        : t('canvas.group_playback_model_preview')
   const itemIcon =
     item.type === 'image' ? (
       <ImageIcon sx={{ fontSize: 14 }} />
@@ -322,7 +316,7 @@ const GroupPlaybackOverlay: React.FC<{
     ) : (
       <Model3DIcon sx={{ fontSize: 14 }} />
     )
-  const displayGroupName = sanitizePlaybackGroupName(groupName)
+  const displayGroupName = sanitizePlaybackGroupName(groupName, t('canvas.group_default_name'))
   const showTransportControl = shouldShowGroupPlaybackTransportControl(item, totalCount)
 
   return (
@@ -431,7 +425,7 @@ const GroupPlaybackOverlay: React.FC<{
               backdropFilter: 'blur(8px)'
             }}
           >
-            {GROUP_PLAYBACK_EXPORT_GIF_LABEL}
+            {t('canvas.group_playback_export_gif')}
           </Button>
         ) : null}
         <Button
@@ -449,7 +443,7 @@ const GroupPlaybackOverlay: React.FC<{
             display: showTransportControl ? 'inline-flex' : 'none'
           }}
         >
-          {paused ? GROUP_PLAYBACK_RESUME_LABEL : GROUP_PLAYBACK_PAUSE_LABEL}
+          {paused ? t('canvas.group_playback_resume') : t('canvas.group_playback_pause')}
         </Button>
         <Button
           variant="contained"
@@ -462,7 +456,7 @@ const GroupPlaybackOverlay: React.FC<{
             boxShadow: '0 10px 24px rgba(239,68,68,0.28)'
           }}
         >
-          {GROUP_PLAYBACK_CLOSE_LABEL}
+          {t('general.close')}
         </Button>
       </Box>
     </Box>

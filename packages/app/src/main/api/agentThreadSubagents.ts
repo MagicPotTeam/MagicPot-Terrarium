@@ -6,6 +6,7 @@ import {
   SUBAGENT_WORKER_WRITE_TOOLS
 } from './agentThreadSubagentCatalog'
 import Ajv from 'ajv'
+import { getLooseAjv, lazyValidator } from '../utils/lazyAjvValidator'
 import { randomUUID } from 'node:crypto'
 import { getAgentSessionKey, normalizeAgentRoute, type AgentRouteLike } from '@shared/agent'
 import type { ChatMessage } from '@shared/api/svcLLMProxy'
@@ -44,8 +45,9 @@ const foregroundSchema = {
     timeout_seconds: inputSchema.properties.timeout_seconds
   }
 }
-const ajv = new Ajv({ strict: false, allErrors: false, ownProperties: true })
-const validateInput = ajv.compile(inputSchema)
+// Per-run tool schemas compile on this module's own instance, never the shared one.
+let toolAjv: Ajv | undefined
+const validateInput = lazyValidator(() => getLooseAjv().compile(inputSchema))
 const definitions = Object.entries(descriptions).map(([name, description]) => ({
   name,
   description,
@@ -232,6 +234,7 @@ export function createAgentThreadSubagents(options: {
             return true
           })
         )
+        const ajv = (toolAjv ??= new Ajv({ strict: false, allErrors: false, ownProperties: true }))
         const validators = new Map(tools.map((tool) => [tool.name, ajv.compile(tool.inputSchema)]))
         const toolNames = new Set(tools.map((tool) => tool.name))
         const messages: ChatMessage[] = [

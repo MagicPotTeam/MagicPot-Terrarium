@@ -1,19 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import {
-  Alert,
-  Box,
-  Button,
-  Card,
-  CardContent,
-  Chip,
-  CircularProgress,
-  Stack,
-  Typography
-} from '@mui/material'
-import { Folder as FolderIcon, RestartAlt as RestartAltIcon } from '@mui/icons-material'
+import { Alert, Box, Button, Chip, CircularProgress, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
 import { api } from '@renderer/utils/windowUtils'
 import type { UserDataDirectoryState as UserDataDirectorySnapshot } from '@shared/api/svcState'
+import { SettingRow, SettingValueList } from './SettingRow'
 
 export default function DataStorageInfo() {
   const { t } = useTranslation()
@@ -99,12 +89,12 @@ export default function DataStorageInfo() {
 
   if (loading) {
     return (
-      <Stack direction="row" spacing={1.5} alignItems="center">
-        <CircularProgress size={18} />
-        <Typography variant="body2" color="text.secondary">
+      <Box sx={{ py: 1.5, display: 'flex', alignItems: 'center', gap: 1.5 }}>
+        <CircularProgress size={16} />
+        <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
           {t('environment.data_directory.loading')}
         </Typography>
-      </Stack>
+      </Box>
     )
   }
 
@@ -124,12 +114,16 @@ export default function DataStorageInfo() {
     [t('environment.data_directory.current_directory'), directoryState.storageRoot],
     [t('environment.data_directory.data_subdirectory'), directoryState.currentPath],
     [t('environment.data_directory.projects_subdirectory'), directoryState.projectRoot],
-    [t('environment.data_directory.autosave_subdirectory'), directoryState.autoSaveRoot]
+    [t('environment.data_directory.autosave_subdirectory'), directoryState.autoSaveRoot],
+    ...(directoryState.isCustom || directoryState.source === 'env'
+      ? [[t('environment.data_directory.default_directory'), directoryState.defaultStorageRoot]]
+      : [])
   ] as const
 
+  const chipSx = { height: 20, fontSize: 11.5, fontWeight: 600 }
+
   return (
-    <Stack spacing={2}>
-      <Alert severity="info">{t('environment.data_directory.info')}</Alert>
+    <>
       {directoryState.source === 'env' ? (
         <Alert severity="warning">{t('environment.data_directory.env_override')}</Alert>
       ) : null}
@@ -138,89 +132,55 @@ export default function DataStorageInfo() {
       ) : null}
       {error ? <Alert severity="error">{error}</Alert> : null}
 
-      <Card variant="outlined">
-        <CardContent>
-          <Stack spacing={2}>
-            <Box>
-              <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-                {t('environment.data_directory.card_title')}
-              </Typography>
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
-                <Chip size="small" color="primary" label={statusLabel} />
-                {busy ? (
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    label={t('environment.data_directory.status_applying')}
-                  />
-                ) : null}
-              </Stack>
-            </Box>
-
-            {locations.map(([label, value]) => (
-              <Box key={label}>
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                  {label}
-                </Typography>
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ wordBreak: 'break-all' }}
-                >
-                  {value}
-                </Typography>
-              </Box>
-            ))}
-
-            {directoryState.isCustom || directoryState.source === 'env' ? (
-              <Box>
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                  {t('environment.data_directory.default_directory')}
-                </Typography>
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ wordBreak: 'break-all' }}
-                >
-                  {directoryState.defaultStorageRoot}
-                </Typography>
-              </Box>
+      <SettingRow
+        label={
+          <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
+            {t('environment.data_directory.card_title')}
+            <Chip size="small" color="primary" label={statusLabel} sx={chipSx} />
+            {busy ? (
+              <Chip
+                size="small"
+                variant="outlined"
+                label={t('environment.data_directory.status_applying')}
+                sx={chipSx}
+              />
             ) : null}
-
-            <Typography variant="body2" color="text.secondary">
-              {t('environment.data_directory.restart_hint')}
-            </Typography>
-
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} flexWrap="wrap">
-              <Button
-                variant="contained"
-                startIcon={<FolderIcon />}
-                onClick={() => void handleChooseDirectory()}
-                disabled={controlsLocked}
-              >
-                {t('environment.data_directory.choose')}
-              </Button>
-              <Button
-                variant="outlined"
-                startIcon={<FolderIcon />}
-                onClick={() => void api().svcShell.openPath(directoryState.storageRoot)}
-                disabled={busy}
-              >
-                {t('environment.data_directory.open_current')}
-              </Button>
-              <Button
-                variant="outlined"
-                color="inherit"
-                startIcon={<RestartAltIcon />}
-                onClick={() => void confirmAndApply(null)}
-                disabled={controlsLocked || !directoryState.isCustom}
-              >
-                {t('environment.data_directory.use_default')}
-              </Button>
-            </Stack>
-          </Stack>
-        </CardContent>
-      </Card>
-    </Stack>
+          </Box>
+        }
+        hint={t('environment.data_directory.restart_hint')}
+        controlWidth="auto"
+      >
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 0.5 }}>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => void api().svcShell.openPath(directoryState.storageRoot)}
+            disabled={busy}
+          >
+            {t('environment.data_directory.open_current')}
+          </Button>
+          {directoryState.isCustom ? (
+            <Button
+              size="small"
+              color="inherit"
+              onClick={() => void confirmAndApply(null)}
+              disabled={controlsLocked}
+            >
+              {t('environment.data_directory.use_default')}
+            </Button>
+          ) : null}
+          <Button
+            size="small"
+            variant="contained"
+            disableElevation
+            onClick={() => void handleChooseDirectory()}
+            disabled={controlsLocked}
+          >
+            {t('environment.data_directory.choose')}
+          </Button>
+        </Box>
+      </SettingRow>
+      <SettingValueList items={locations.map(([label, value]) => ({ key: label, label, value }))} />
+    </>
   )
 }

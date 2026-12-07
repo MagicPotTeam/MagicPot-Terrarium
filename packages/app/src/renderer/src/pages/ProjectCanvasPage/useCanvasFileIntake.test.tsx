@@ -10,6 +10,7 @@ import {
 import { useCanvasFileIntake } from './useCanvasFileIntake'
 import { useCanvasAssetIntake } from './useCanvasAssetIntake'
 import { canvasImageObjectUrlRegistry } from './canvasImageObjectUrlRegistry'
+import { setCanvasComfyViewActive } from './canvasComfyViewState'
 
 type TestAddImageToCanvas = Parameters<typeof useCanvasFileIntake>[0]['addImageToCanvas']
 type TestAddImagesToCanvas = Parameters<typeof useCanvasFileIntake>[0]['addImagesToCanvas']
@@ -895,6 +896,66 @@ describe('useCanvasFileIntake', () => {
         value: originalElementsFromPoint
       })
       agentRoot.remove()
+    }
+  })
+
+  it('takes no external file drag or drop while the ComfyUI view covers the canvas', async () => {
+    const addTextToCanvas = vi.fn()
+    const addImageToCanvas = vi.fn<TestAddImageToCanvas>().mockResolvedValue(undefined)
+    const addImagesToCanvas = vi.fn<TestAddImagesToCanvas>().mockResolvedValue(undefined)
+    const imageFile = new File([buildPngHeader(64, 64, 6)], 'workflow.png', { type: 'image/png' })
+    // The ComfyUI toolbar strip: outside the ComfyUI view, so it carries no drop-bypass marker.
+    const toolbarStrip = document.createElement('div')
+    toolbarStrip.dataset.workbenchToolbar = 'canvas'
+    document.body.appendChild(toolbarStrip)
+
+    render(
+      <FileIntakeHarness
+        addTextToCanvas={addTextToCanvas}
+        addImageToCanvas={addImageToCanvas}
+        addImagesToCanvas={addImagesToCanvas}
+      />
+    )
+    setCanvasComfyViewActive(true)
+
+    try {
+      const dragOverEvent = buildFileDragEvent('dragover', [imageFile])
+      const dropEvent = buildFileDragEvent('drop', [imageFile])
+      toolbarStrip.dispatchEvent(dragOverEvent)
+      toolbarStrip.dispatchEvent(dropEvent)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+
+      expect(dragOverEvent.defaultPrevented).toBe(false)
+      expect(dropEvent.defaultPrevented).toBe(false)
+      expect(addImageToCanvas).not.toHaveBeenCalled()
+      expect(addImagesToCanvas).not.toHaveBeenCalled()
+    } finally {
+      setCanvasComfyViewActive(false)
+      toolbarStrip.remove()
+    }
+  })
+
+  it('takes no internal drop on the canvas surface while the ComfyUI view covers it', async () => {
+    vi.useFakeTimers()
+    const addTextToCanvas = vi.fn()
+    const addImageToCanvas = vi.fn<TestAddImageToCanvas>().mockResolvedValue(undefined)
+
+    render(
+      <FileIntakeHarness addTextToCanvas={addTextToCanvas} addImageToCanvas={addImageToCanvas} />
+    )
+    setCanvasComfyViewActive(true)
+
+    try {
+      const dropEvent = buildAgentAttachmentDropEvent('/tmp/agent-reference.png', 320, 240)
+      screen.getByTestId('canvas-paste-surface').dispatchEvent(dropEvent)
+      await vi.advanceTimersByTimeAsync(200)
+
+      expect(dropEvent.defaultPrevented).toBe(false)
+      expect(addImageToCanvas).not.toHaveBeenCalled()
+    } finally {
+      setCanvasComfyViewActive(false)
+      await vi.runOnlyPendingTimersAsync()
+      vi.useRealTimers()
     }
   })
 

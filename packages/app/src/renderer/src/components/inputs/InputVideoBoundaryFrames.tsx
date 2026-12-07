@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Box, IconButton, Stack, Typography } from '@mui/material'
-import { MovieCreationOutlined, UploadOutlined } from '@mui/icons-material'
+import { useTranslation } from 'react-i18next'
+import MovieCreationOutlined from '@mui/icons-material/MovieCreationOutlined'
+import UploadOutlined from '@mui/icons-material/UploadOutlined'
 import { InputProps } from './InputProps'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { api } from '@renderer/utils/windowUtils'
@@ -28,43 +30,46 @@ const framePreviewStyle: React.CSSProperties = {
 const PreviewPanel: React.FC<{
   title: string
   previewUrl: string | null
-}> = ({ title, previewUrl }) => (
-  <Box
-    sx={{
-      flex: 1,
-      minWidth: 0,
-      minHeight: 0,
-      borderRadius: 1,
-      border: '1px solid',
-      borderColor: 'divider',
-      bgcolor: 'background.paper',
-      overflow: 'hidden',
-      display: 'flex',
-      flexDirection: 'column'
-    }}
-  >
-    <Typography variant="caption" color="text.secondary" sx={{ px: 1, py: 0.5 }}>
-      {title}
-    </Typography>
+}> = ({ title, previewUrl }) => {
+  const { t } = useTranslation()
+  return (
     <Box
       sx={{
         flex: 1,
+        minWidth: 0,
         minHeight: 0,
+        borderRadius: 1,
+        border: '1px solid',
+        borderColor: 'divider',
+        bgcolor: 'background.paper',
+        overflow: 'hidden',
         display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center'
+        flexDirection: 'column'
       }}
     >
-      {previewUrl ? (
-        <img src={previewUrl} alt={title} style={framePreviewStyle} />
-      ) : (
-        <Typography variant="caption" color="text.disabled">
-          尚未生成
-        </Typography>
-      )}
+      <Typography variant="caption" color="text.secondary" sx={{ px: 1, py: 0.5 }}>
+        {title}
+      </Typography>
+      <Box
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center'
+        }}
+      >
+        {previewUrl ? (
+          <img src={previewUrl} alt={title} style={framePreviewStyle} />
+        ) : (
+          <Typography variant="caption" color="text.disabled">
+            {t('input.video_frames.not_generated')}
+          </Typography>
+        )}
+      </Box>
     </Box>
-  </Box>
-)
+  )
+}
 const InputVideoBoundaryFrames: React.FC<InputVideoBoundaryFramesProps> = ({
   value,
   label,
@@ -72,6 +77,7 @@ const InputVideoBoundaryFrames: React.FC<InputVideoBoundaryFramesProps> = ({
   placeholder,
   Icon
 }) => {
+  const { t } = useTranslation()
   const [isLoading, setIsLoading] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
   const [firstFramePreviewUrl, setFirstFramePreviewUrl] = useState<string | null>(null)
@@ -185,7 +191,7 @@ const InputVideoBoundaryFrames: React.FC<InputVideoBoundaryFramesProps> = ({
   const processVideoFile = useCallback(
     async (file: File) => {
       if (!file.type.startsWith('video/')) {
-        notifyError('请上传视频文件')
+        notifyError(t('input.video_frames.upload_video_required'))
         return
       }
 
@@ -210,16 +216,20 @@ const InputVideoBoundaryFrames: React.FC<InputVideoBoundaryFramesProps> = ({
           firstFrameValue: fileItemToValue(firstFrameItem),
           lastFrameValue: fileItemToValue(lastFrameItem)
         })
-        notifySuccess('已提取视频首尾帧')
+        notifySuccess(t('input.video_frames.extracted'))
       } catch (error) {
         if (!isCurrent()) return
         console.error('[InputVideoBoundaryFrames] Failed to process video file:', error)
-        notifyError(`视频处理失败: ${formatQAppErrorMessage(error)}`)
+        notifyError(
+          t('input.video_frames.process_failed', {
+            message: formatQAppErrorMessage(error, t)
+          })
+        )
       } finally {
         if (isCurrent()) setIsLoading(false)
       }
     },
-    [notifyError, notifySuccess, onChange, uploadFrameImage]
+    [notifyError, notifySuccess, onChange, t, uploadFrameImage]
   )
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -239,7 +249,7 @@ const InputVideoBoundaryFrames: React.FC<InputVideoBoundaryFramesProps> = ({
       item.type.startsWith('video/')
     )
     if (!file) {
-      notifyError('请拖入视频文件')
+      notifyError(t('input.video_frames.drop_video_required'))
       return
     }
 
@@ -298,8 +308,14 @@ const InputVideoBoundaryFrames: React.FC<InputVideoBoundaryFramesProps> = ({
               {value.videoFileName || placeholder}
             </Typography>
             <Box sx={{ display: 'flex', gap: 1, minHeight: 112 }}>
-              <PreviewPanel title="首帧" previewUrl={firstFramePreviewUrl} />
-              <PreviewPanel title="尾帧" previewUrl={lastFramePreviewUrl} />
+              <PreviewPanel
+                title={t('input.video_frames.first_frame')}
+                previewUrl={firstFramePreviewUrl}
+              />
+              <PreviewPanel
+                title={t('input.video_frames.last_frame')}
+                previewUrl={lastFramePreviewUrl}
+              />
             </Box>
           </Stack>
         ) : (
@@ -311,7 +327,7 @@ const InputVideoBoundaryFrames: React.FC<InputVideoBoundaryFramesProps> = ({
               {placeholder}
             </Typography>
             <Typography variant="caption" color="text.disabled">
-              上传一个视频，自动生成首帧和尾帧
+              {t('input.video_frames.upload_hint')}
             </Typography>
           </Box>
         )}

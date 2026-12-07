@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ClaudeAPICli, GeminiAPICli, OpencodeZenAPICli, OpenAIAPICli } from './clients'
 import type { LLMReasoningEffort } from './profileCapabilities'
+import { DEFAULT_RESPONSES_IMAGE_MODEL } from './openaiResponses'
 
 describe('shared llm endpoint normalization', () => {
   it.each([
@@ -637,7 +638,7 @@ describe('shared llm endpoint normalization', () => {
     const requestBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))
     expect(requestBody.model).toBe('gpt-5.4')
     expect(requestBody.tools).toEqual([
-      expect.objectContaining({ type: 'image_generation', model: 'gpt-image-2.5-sunburst' })
+      expect.objectContaining({ type: 'image_generation', model: DEFAULT_RESPONSES_IMAGE_MODEL })
     ])
   })
 
@@ -689,7 +690,7 @@ describe('shared llm endpoint normalization', () => {
     expect(requestBody.tools).toEqual([
       expect.objectContaining({
         type: 'image_generation',
-        model: 'gpt-image-2.5-sunburst',
+        model: DEFAULT_RESPONSES_IMAGE_MODEL,
         action: 'generate',
         output_format: 'png',
         size: '3840x2160',

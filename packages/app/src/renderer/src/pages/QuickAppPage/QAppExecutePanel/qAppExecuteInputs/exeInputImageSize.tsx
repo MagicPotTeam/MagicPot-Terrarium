@@ -1,4 +1,5 @@
 import React from 'react'
+import { useTranslation } from 'react-i18next'
 import { getJsonPath, setJsonPath } from '@shared/utils/jsonPath'
 import { ExeInputBuilder, ExeInputProps } from './types'
 import { useImperativeHandle } from 'react'
@@ -36,6 +37,7 @@ const buildExeInputImageSize: ExeInputBuilder<'InputImageSize'> = (cfg, workflow
   const formKey = `${widthSlot}|${heightSlot}`
 
   const QAppInputImageSize: React.FC<ExeInputProps> = ({ ref, ...props }) => {
+    const { t } = useTranslation()
     const [value, setValue] = useQAppInputState<{ width: number; height: number }>(formKey, {
       width: defaultWidth,
       height: defaultHeight
@@ -49,9 +51,10 @@ const buildExeInputImageSize: ExeInputBuilder<'InputImageSize'> = (cfg, workflow
           setJsonPath(widthSlot, workflow, value.width)
           setJsonPath(heightSlot, workflow, value.height)
         },
-        validate: (workflow) => (value.width && value.height ? '' : `请输入${label}`)
+        validate: (workflow) =>
+          value.width && value.height ? '' : t('input.image_size.required', { label })
       }),
-      [value]
+      [t, value]
     )
 
     return (
@@ -59,7 +62,10 @@ const buildExeInputImageSize: ExeInputBuilder<'InputImageSize'> = (cfg, workflow
         label={label}
         value={value}
         onChange={(v) => setValue(v)}
-        placeholder={{ width: '宽', height: '高' }}
+        placeholder={{
+          width: t('input.image_size.width_label'),
+          height: t('input.image_size.height_label')
+        }}
       />
     )
   }

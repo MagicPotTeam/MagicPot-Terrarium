@@ -1,5 +1,6 @@
 import crypto from 'crypto'
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.unmock('fs')
@@ -16,15 +17,15 @@ import {
 } from '.'
 
 const dirs: string[] = []
-const baseDir = path.resolve('.tmp-semantic-memory-tests')
+// One real temp folder per store, outside the repository.
 const openStore = () => {
-  fs.mkdirSync(baseDir, { recursive: true })
-  const dir = fs.mkdtempSync(path.join(baseDir, 'case-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'magicpot-semantic-memory-'))
   dirs.push(dir)
   return new SqliteSemanticMemoryStore(path.join(dir, 'nested', 'memory.sqlite3'))
 }
 afterEach(() => {
-  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0))
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 const chunk = (
   id: string,

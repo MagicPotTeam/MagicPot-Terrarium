@@ -1,6 +1,7 @@
 import React from 'react'
 import { Box, Badge, IconButton, Tooltip, Typography } from '@mui/material'
-import { AddPhotoAlternate as TextureIcon, ViewInAr as Model3DIcon } from '@mui/icons-material'
+import TextureIcon from '@mui/icons-material/AddPhotoAlternate'
+import Model3DIcon from '@mui/icons-material/ViewInAr'
 import LazyCanvas3DStage from './LazyCanvas3DStage'
 import { PROJECT_CANVAS_MIN_STAGE_SCALE } from '../projectCanvasViewportScale'
 import type { CanvasModel3DItem } from '../types'

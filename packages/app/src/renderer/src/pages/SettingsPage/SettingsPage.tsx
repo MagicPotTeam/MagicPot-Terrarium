@@ -1,25 +1,21 @@
-import React, { Suspense, useCallback, useMemo, useState } from 'react'
-import { Box, Button, CircularProgress, IconButton, Tooltip, Typography } from '@mui/material'
-import {
-  Build as BuildIcon,
-  Code,
-  Extension as ExtensionIcon,
-  Hub as HubIcon,
-  Info as InfoIcon,
-  Settings as SettingsIcon,
-  SystemUpdateAlt as UpdateIcon
-} from '@mui/icons-material'
+import React, { Suspense, useCallback, useId, useMemo, useRef, useState } from 'react'
+import { Box, CircularProgress, IconButton, Tooltip, Typography } from '@mui/material'
+import BuildIcon from '@mui/icons-material/Build'
+import CloseIcon from '@mui/icons-material/Close'
+import KohakuTerrariumIcon from '@renderer/components/KohakuTerrariumIcon'
+import ExtensionIcon from '@mui/icons-material/Extension'
+import HubIcon from '@mui/icons-material/Hub'
+import InfoIcon from '@mui/icons-material/Info'
+import SettingsIcon from '@mui/icons-material/Settings'
+import UpdateIcon from '@mui/icons-material/SystemUpdateAlt'
 import { useTheme } from '@mui/material/styles'
-import { useLocation, useNavigate } from 'react-router-dom'
-import type { resources } from '../../i18n'
+import { useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Config, DEFAULT_CONFIG } from '@shared/config/config'
 import { PACKAGE_VERSION } from '@shared/config/viteEnv'
 import type { DeepPartial } from '@shared/utils/utilTypes'
 import { lazyWithRetry } from '@renderer/utils/lazyWithRetry'
 import { useConfig } from '@renderer/hooks/useConfig'
-import { useAppDispatch } from '@renderer/store'
-import { openTab } from '@renderer/store/slices/layoutSlice'
 import PanelAbout from './PanelAbout'
 import PanelEnvironment from './PanelEnvironment'
 import PanelGeneral from './PanelGeneral'
@@ -54,16 +50,21 @@ const getInitialSettingsTab = (location: ReturnType<typeof useLocation>): Settin
   return 'general'
 }
 
-type SettingsTranslationKey =
-  | `settings.tabs.${Extract<
-      keyof (typeof resources)['zh-CN']['translation']['settings']['tabs'],
-      string
-    >}`
-  | `settings.tab_descs.${Extract<
-      keyof (typeof resources)['zh-CN']['translation']['settings']['tab_descs'],
-      string
-    >}`
-type LocalizedText = (key: SettingsTranslationKey, fallback: string) => string
+/** The tab that an arrow (wrapping), Home or End key moves focus to; other keys give undefined. */
+const getFocusTargetIndex = (key: string, index: number, count: number): number | undefined => {
+  switch (key) {
+    case 'ArrowRight':
+      return (index + 1) % count
+    case 'ArrowLeft':
+      return (index - 1 + count) % count
+    case 'Home':
+      return 0
+    case 'End':
+      return count - 1
+    default:
+      return undefined
+  }
+}
 
 interface SettingsPageProps {
   onClose?: () => void
@@ -72,22 +73,8 @@ interface SettingsPageProps {
 const SettingsPage: React.FC<SettingsPageProps> = ({ onClose }) => {
   const theme = useTheme()
   const isLight = theme.palette.mode === 'light'
-  const { t, i18n } = useTranslation()
-  const isChineseUi = i18n.language?.toLowerCase().startsWith('zh')
+  const { t } = useTranslation()
   const location = useLocation()
-  const navigate = useNavigate()
-  const dispatch = useAppDispatch()
-  const openManagement = () => {
-    dispatch(
-      openTab({
-        id: 'tab-agent-management',
-        label: t('agent_management.title'),
-        routePath: '/agent-management',
-        closable: true
-      })
-    )
-    navigate('/agent-management')
-  }
   const [currentTab, setCurrentTab] = useState<SettingsTab>(() => getInitialSettingsTab(location))
   const { config, isReady, updateConfig } = useConfig()
 
@@ -98,19 +85,11 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onClose }) => {
     [updateConfig]
   )
 
-  const localizedText = useCallback<LocalizedText>(
-    (key, fallback) => {
-      const value = t(key)
-      return value === key ? fallback : value
-    },
-    [t]
-  )
-
-  const tabText = useCallback(
-    (key: SettingsTranslationKey, chineseFallback: string, englishFallback: string) =>
-      isChineseUi ? chineseFallback : localizedText(key, englishFallback),
-    [isChineseUi, localizedText]
-  )
+  const idPrefix = useId()
+  const panelId = `${idPrefix}-panel`
+  const descriptionId = `${idPrefix}-description`
+  const getTabId = (value: SettingsTab): string => `${idPrefix}-tab-${value}`
+  const tabRefs = useRef<(HTMLDivElement | null)[]>([])
 
   const settingsPageBackground = isLight ? theme.palette.background.default : '#111111'
   const settingsTextColor = theme.palette.text.primary
@@ -148,46 +127,32 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onClose }) => {
         description: t('settings.tab_descs.environment')
       },
       {
-        label: localizedText('settings.tabs.plugin', 'Quick App API'),
+        label: t('settings.tabs.plugin'),
         value: 'plugin',
         icon: <ExtensionIcon sx={{ fontSize: 18 }} />,
         Panel: PanelPlugin,
-        description: localizedText(
-          'settings.tab_descs.plugin',
-          'Configure API profiles for Quick App runtime, prompt helpers, and extensions'
-        )
+        description: t('settings.tab_descs.plugin')
       },
       {
-        label: localizedText('settings.tabs.llm', 'Agent Threads'),
+        label: t('settings.tabs.llm'),
         value: 'llm',
-        icon: <Code sx={{ fontSize: 18 }} />,
+        icon: <KohakuTerrariumIcon sx={{ fontSize: 18 }} />,
         Panel: PanelLLM,
-        description: localizedText(
-          'settings.tab_descs.llm',
-          'Configure models and API profiles used by Agent threads'
-        )
+        description: t('settings.tab_descs.llm')
       },
       {
-        label: localizedText('settings.tabs.mcp', 'MCP'),
+        label: t('settings.tabs.mcp'),
         value: 'mcp',
         icon: <HubIcon sx={{ fontSize: 18 }} />,
         Panel: PanelMcp,
-        description: localizedText(
-          'settings.tab_descs.mcp',
-          isChineseUi
-            ? 'MCP 服务器会通过 Model Context Protocol 为代理提供外部工具。代理会将发现到的工具注册为 mcp.<server>.<tool> 形式的具体工具并直接调用它们。'
-            : 'MCP servers expose external tools to the agent via the Model Context Protocol. The agent registers discovered tools as concrete aliases like mcp.<server>.<tool> and calls them directly.'
-        )
+        description: t('settings.tab_descs.mcp')
       },
       {
-        label: localizedText('settings.tabs.updates', 'Updates'),
+        label: t('settings.tabs.updates'),
         value: 'updates',
         icon: <UpdateIcon sx={{ fontSize: 18 }} />,
         Panel: PanelUpdates,
-        description: localizedText(
-          'settings.tab_descs.updates',
-          'Check for app updates and configure Launcher update preferences'
-        )
+        description: t('settings.tab_descs.updates')
       },
       {
         label: t('settings.tabs.about'),
@@ -197,11 +162,25 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onClose }) => {
         description: t('settings.tab_descs.about')
       }
     ],
-    [isChineseUi, localizedText, t]
+    [t]
   )
 
   const activeTab = tabs.find((tab) => tab.value === currentTab) || tabs[0]
   const Panel = activeTab.Panel
+
+  // Manual activation: arrows and Home/End only move focus (so the lazy panels are not mounted
+  // on every key press); Enter or Space opens the focused tab.
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>, index: number): void => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      setCurrentTab(tabs[index].value)
+      return
+    }
+    const nextIndex = getFocusTargetIndex(event.key, index, tabs.length)
+    if (nextIndex === undefined) return
+    event.preventDefault()
+    tabRefs.current[nextIndex]?.focus()
+  }
 
   return (
     <Box
@@ -223,9 +202,6 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onClose }) => {
           </Typography>
 
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-            <Button size="small" onClick={openManagement}>
-              {t('agent_management.title')}
-            </Button>
             <Typography sx={{ fontSize: 12, fontWeight: 500, color: settingsMetaColor }}>
               MagicPot-Terrarium {PACKAGE_VERSION}
             </Typography>
@@ -242,9 +218,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onClose }) => {
                     }
                   }}
                 >
-                  <Box component="span" sx={{ fontSize: 18, lineHeight: 1 }}>
-                    x
-                  </Box>
+                  <CloseIcon fontSize="small" />
                 </IconButton>
               </Tooltip>
             )}
@@ -253,6 +227,8 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onClose }) => {
 
         <Box sx={{ mt: 2 }}>
           <Box
+            role="tablist"
+            aria-label={t('menu.settings')}
             sx={{
               display: 'flex',
               alignItems: 'center',
@@ -265,12 +241,24 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onClose }) => {
               }
             }}
           >
-            {tabs.map((tab) => {
+            {tabs.map((tab, index) => {
               const isActive = tab.value === currentTab
               return (
                 <Box
                   key={tab.value}
+                  ref={(node: HTMLDivElement | null) => {
+                    tabRefs.current[index] = node
+                  }}
+                  role="tab"
+                  id={getTabId(tab.value)}
+                  aria-selected={isActive}
+                  aria-controls={panelId}
+                  // Roving tab stop: only the open tab is in the Tab order.
+                  tabIndex={isActive ? 0 : -1}
                   onClick={() => setCurrentTab(tab.value)}
+                  onKeyDown={(event: React.KeyboardEvent<HTMLDivElement>) =>
+                    handleTabKeyDown(event, index)
+                  }
                   sx={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -283,6 +271,15 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onClose }) => {
                     transition: 'color 0.18s ease, border-color 0.18s ease',
                     '&:hover': {
                       color: isActive ? '#7d72fc' : settingsHoverTextColor
+                    },
+                    '&:focus': {
+                      outline: 'none'
+                    },
+                    // Drawn inside the tab: the strip scrolls sideways, so it would clip an
+                    // outline that sits outside the tab's box.
+                    '&:focus-visible': {
+                      outline: '2px solid #7d72fc',
+                      outlineOffset: '-2px'
                     }
                   }}
                 >
@@ -293,113 +290,125 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onClose }) => {
             })}
           </Box>
 
-          <Typography sx={{ mt: 1.25, fontSize: 12, color: settingsMutedColor }}>
+          <Typography id={descriptionId} sx={{ mt: 1.25, fontSize: 12, color: settingsMutedColor }}>
             {activeTab.description}
           </Typography>
         </Box>
       </Box>
 
-      {isLoading ? (
-        <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <CircularProgress />
-        </Box>
-      ) : (
-        <Box
-          sx={{
-            flex: 1,
-            minHeight: 0,
-            overflow: 'auto',
-            px: 2,
-            pb: 2,
-            '& .MuiOutlinedInput-root': {
-              bgcolor: settingsInputSurface,
-              borderRadius: 3,
-              color: settingsTextColor,
-              boxShadow: 'none',
-              transition: 'background-color 0.18s ease',
-              '& fieldset': {
-                border: 'none'
+      {/* The tabpanel wraps both states, so the tabs' aria-controls always has a target. */}
+      <Box
+        role="tabpanel"
+        id={panelId}
+        aria-labelledby={getTabId(activeTab.value)}
+        aria-describedby={descriptionId}
+        sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+      >
+        {isLoading ? (
+          <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <CircularProgress />
+          </Box>
+        ) : (
+          <Box
+            sx={{
+              flex: 1,
+              minHeight: 0,
+              overflow: 'auto',
+              px: 2,
+              pb: 2,
+              '& .MuiOutlinedInput-root': {
+                bgcolor: settingsInputSurface,
+                borderRadius: '10px',
+                fontSize: 13.5,
+                color: settingsTextColor,
+                boxShadow: 'none',
+                transition: 'background-color 0.18s ease',
+                '& fieldset': {
+                  border: 'none'
+                },
+                '&:hover': {
+                  bgcolor: settingsInputHoverSurface
+                },
+                '&:hover fieldset': {
+                  border: 'none'
+                },
+                '&.Mui-focused': {
+                  bgcolor: settingsInputHoverSurface
+                },
+                '&.Mui-focused fieldset': {
+                  border: 'none'
+                },
+                '& .MuiInputBase-input': {
+                  color: settingsTextColor
+                },
+                '& .MuiInputBase-input::placeholder': {
+                  color: settingsMutedColor,
+                  opacity: 0.82
+                },
+                '& .MuiSvgIcon-root': {
+                  color: settingsMutedColor
+                }
               },
-              '&:hover': {
-                bgcolor: settingsInputHoverSurface
-              },
-              '&:hover fieldset': {
-                border: 'none'
-              },
-              '&.Mui-focused': {
-                bgcolor: settingsInputHoverSurface
-              },
-              '&.Mui-focused fieldset': {
-                border: 'none'
-              },
-              '& .MuiInputBase-input': {
-                color: settingsTextColor
-              },
-              '& .MuiInputBase-input::placeholder': {
+              '& .MuiInputLabel-root': {
                 color: settingsMutedColor,
-                opacity: 0.82
+                fontWeight: 500
               },
-              '& .MuiSvgIcon-root': {
-                color: settingsMutedColor
+              '& .MuiInputLabel-root.Mui-focused': {
+                color: isLight ? '#6157dc' : '#c9c2ff'
+              },
+              '& .MuiFormHelperText-root': {
+                color: settingsMutedColor,
+                marginLeft: 0,
+                marginTop: 0.75
+              },
+              '& .MuiAlert-root': {
+                border: 'none',
+                borderRadius: '10px',
+                boxShadow: 'none',
+                // Alerts sit on the section surface, so they take the input surface to stand out.
+                bgcolor: settingsInputSurface,
+                color: settingsTextColor,
+                fontSize: 13
+              },
+              '& .MuiCard-root': {
+                border: 'none',
+                borderRadius: 3,
+                boxShadow: 'none',
+                bgcolor: settingsSectionSurface
+              },
+              '& .MuiAccordion-root': {
+                border: 'none',
+                boxShadow: 'none',
+                bgcolor: settingsSectionSurface,
+                borderRadius: 4,
+                '&:before': {
+                  display: 'none'
+                }
+              },
+              '& .MuiChip-root': {
+                bgcolor: settingsInputSurface,
+                color: settingsTextColor
               }
-            },
-            '& .MuiInputLabel-root': {
-              color: settingsMutedColor,
-              fontWeight: 500
-            },
-            '& .MuiInputLabel-root.Mui-focused': {
-              color: isLight ? '#6157dc' : '#c9c2ff'
-            },
-            '& .MuiFormHelperText-root': {
-              color: settingsMutedColor,
-              marginLeft: 0,
-              marginTop: 0.75
-            },
-            '& .MuiAlert-root': {
-              border: 'none',
-              borderRadius: 3,
-              boxShadow: 'none',
-              bgcolor: settingsSectionSurface,
-              color: settingsTextColor
-            },
-            '& .MuiCard-root': {
-              border: 'none',
-              borderRadius: 3,
-              boxShadow: 'none',
-              bgcolor: settingsSectionSurface
-            },
-            '& .MuiAccordion-root': {
-              border: 'none',
-              boxShadow: 'none',
-              bgcolor: settingsSectionSurface,
-              borderRadius: 4,
-              '&:before': {
-                display: 'none'
-              }
-            },
-            '& .MuiChip-root': {
-              bgcolor: settingsInputSurface,
-              color: settingsTextColor
-            }
-          }}
-        >
-          <Suspense
-            fallback={
-              <Box
-                sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-              >
-                <CircularProgress />
-              </Box>
-            }
+            }}
           >
-            <Panel
-              settingsValue={settingsValue}
-              saveSettings={saveSettings}
-              onSelectTab={setCurrentTab}
-            />
-          </Suspense>
-        </Box>
-      )}
+            <Suspense
+              fallback={
+                <Box
+                  sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <CircularProgress />
+                </Box>
+              }
+            >
+              <Panel
+                settingsValue={settingsValue}
+                saveSettings={saveSettings}
+                onSelectTab={setCurrentTab}
+              />
+            </Suspense>
+          </Box>
+        )}
+      </Box>
     </Box>
   )
 }

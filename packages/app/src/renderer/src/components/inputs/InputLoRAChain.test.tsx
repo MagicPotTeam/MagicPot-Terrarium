@@ -1,6 +1,10 @@
 import React from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
+import en from '@shared/locales/en-US/renderer.json'
+import zh from '@shared/locales/zh-CN/renderer.json'
 import InputLoRAChain, { type LoRAConfig } from './InputLoRAChain'
 
 const comfyMocks = vi.hoisted(() => ({
@@ -379,5 +383,52 @@ describe('InputLoRAChain', () => {
         trigger_words: 'late trigger words'
       })
     })
+  })
+})
+
+describe('InputLoRAChain locale text', () => {
+  // A private i18next instance passed through the provider only, so other cases keep their text.
+  const renderInLocale = async (language: 'en-US' | 'zh-CN', value: LoRAConfig[]) => {
+    const i18n = createInstance()
+    await i18n.init({
+      lng: language,
+      fallbackLng: 'en-US',
+      resources: { 'en-US': { translation: en }, 'zh-CN': { translation: zh } },
+      interpolation: { escapeValue: false }
+    })
+    return render(
+      <I18nextProvider i18n={i18n}>
+        <InputLoRAChain label="LoRA" value={value} onChange={vi.fn()} lora_options={[]} />
+      </I18nextProvider>
+    )
+  }
+
+  beforeEach(() => {
+    comfyMocks.listImages.mockReset()
+    comfyMocks.listImages.mockResolvedValue({})
+  })
+
+  it('shows English strength labels, search placeholder and empty text in en-US', async () => {
+    const { unmount } = await renderInLocale('en-US', [createLora('')])
+
+    expect(await screen.findByLabelText('Lora 0 model strength')).toBeInTheDocument()
+    expect(screen.getByLabelText('Lora 0 CLIP strength')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Type to search or select...')).toBeInTheDocument()
+    unmount()
+
+    await renderInLocale('en-US', [])
+    expect(await screen.findByText('Add a LoRA')).toBeInTheDocument()
+  })
+
+  it('keeps the zh-CN strength labels and empty text unchanged', async () => {
+    const { unmount } = await renderInLocale('zh-CN', [createLora('')])
+
+    expect(await screen.findByLabelText('Lora 0 模型强度')).toBeInTheDocument()
+    expect(screen.getByLabelText('Lora 0 CLIP强度')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('输入搜索或选择...')).toBeInTheDocument()
+    unmount()
+
+    await renderInLocale('zh-CN', [])
+    expect(await screen.findByText('请添加 Lora')).toBeInTheDocument()
   })
 })

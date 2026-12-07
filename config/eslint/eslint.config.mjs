@@ -43,7 +43,19 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'warn',
       '@typescript-eslint/no-unused-vars': 'off',
       '@typescript-eslint/explicit-function-return-type': 'off',
-      'react/display-name': 'off' // Disable due to false positives with es-iterator-helpers.
+      'react/display-name': 'off', // Disable due to false positives with es-iterator-helpers.
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@mui/icons-material',
+              message:
+                "Import each icon by path (import Add from '@mui/icons-material/Add'): the barrel is a 7 MB module the dev renderer parses on every load."
+            }
+          ]
+        }
+      ]
     }
   },
   eslintConfigPrettier

@@ -14,12 +14,10 @@ import {
   Tooltip,
   Typography
 } from '@mui/material'
-import {
-  DeleteOutline as DeleteIcon,
-  Refresh as RefreshIcon,
-  RestartAlt as RestartIcon,
-  SystemUpdateAlt as UpdateIcon
-} from '@mui/icons-material'
+import DeleteIcon from '@mui/icons-material/DeleteOutline'
+import RefreshIcon from '@mui/icons-material/Refresh'
+import RestartIcon from '@mui/icons-material/RestartAlt'
+import UpdateIcon from '@mui/icons-material/SystemUpdateAlt'
 import { useTranslation } from 'react-i18next'
 import { api } from '@renderer/utils/windowUtils'
 import { newAbortHandler } from '@shared/api/apiUtils/abortHandler'

@@ -1,4 +1,4 @@
-import { app, clipboard, dialog, shell } from 'electron'
+import { app, clipboard, dialog, shell, type MessageBoxOptions } from 'electron'
 import type { BaseApi } from '@shared/api'
 import type { ApiExtensionServices } from '@shared/api/extensionServices'
 import {
@@ -26,6 +26,21 @@ import {
   createGuardedCodexCli,
   normalizeCodexGovernorEndpoint
 } from '../api/codexRequestGovernor'
+import { getUiLanguage, mainText, type UiLanguage } from '../i18n/mainText'
+
+/** The device-login dialog, in the UI language (read when the dialog is shown). */
+export const buildCodexDeviceCodeDialogOptions = (
+  userCode: string,
+  language: UiLanguage = getUiLanguage()
+): MessageBoxOptions => ({
+  type: 'info',
+  title: mainText('codexDevice.title', undefined, language),
+  message: mainText('codexDevice.message', { code: userCode }, language),
+  detail: mainText('codexDevice.detail', undefined, language),
+  buttons: [mainText('codexDevice.ok', undefined, language)],
+  // A plain button in both languages: Windows would draw a non-standard label as a command link.
+  noLink: true
+})
 
 const resolveCLIProxyCodexModel = async (
   profile: { base_url: string; api_key: string },
@@ -50,7 +65,7 @@ class CLIProxyCodexCli implements LLMCli {
   readonly supportsNativeTools = true
   readonly supportsIsolatedReadOnlyTurns = true
   get supportsToolFreeImageReview(): boolean {
-    return this.options.modelUse !== 'image' && this.options.modelUse !== 'video'
+    return this.options.modelUse !== 'image'
   }
 
   constructor(
@@ -92,14 +107,7 @@ export const createCodexApiExtensionServices = (_context: { baseApi: BaseApi }) 
     onDeviceCode: async ({ userCode, verificationUri }) => {
       clipboard.writeText(userCode)
       await shell.openExternal(verificationUri)
-      void dialog.showMessageBox({
-        type: 'info',
-        title: 'Codex device login',
-        message: `Codex device code: ${userCode}`,
-        detail:
-          'The code has been copied to your clipboard. Paste it into the browser page to finish signing in.',
-        buttons: ['OK']
-      })
+      void dialog.showMessageBox(buildCodexDeviceCodeDialogOptions(userCode))
     },
     openExternal: async (url) => shell.openExternal(url)
   })
@@ -216,7 +224,7 @@ export const codexMainLlmProxyExtension: MainLlmProxyExtensionV1 = {
     })
     return {
       supportsNativeTools: true,
-      supportsToolFreeImageReview: modelUse !== 'image' && modelUse !== 'video',
+      supportsToolFreeImageReview: modelUse !== 'image',
       async chat(params) {
         if (params.readOnlyImageReview)
           throw new Error('Select a model before starting image review.')

@@ -296,9 +296,17 @@ export function createProjectCanvasRuntime(options: ProjectCanvasRuntimeOptions 
   const getItemBounds = options.getItemBounds ?? getCanvasItemBounds
   let items: CanvasItem[] = []
   let viewport = cloneViewport(DEFAULT_VIEWPORT)
-  let spatialIndex: CanvasSpatialIndex<CanvasItem> = buildCanvasItemSpatialIndex([], getItemBounds)
+  // Shared placeholder while the real index is stale; it is never disposed.
+  const emptySpatialIndex: CanvasSpatialIndex<CanvasItem> = buildCanvasItemSpatialIndex(
+    [],
+    getItemBounds
+  )
+  let spatialIndex: CanvasSpatialIndex<CanvasItem> = emptySpatialIndex
   let orderById = new Map<string, number>()
   let previewItems = new Map<string, CanvasItem>()
+  // Writers only mark the index stale; the first reader rebuilds it, so bursts of item
+  // changes between gestures (streamed imports, agent edits) cost one rebuild.
+  let indexDirty = false
 
   const getEffectiveItems = () =>
     items.map((item) => {
@@ -310,8 +318,33 @@ export function createProjectCanvasRuntime(options: ProjectCanvasRuntimeOptions 
     const previousSpatialIndex = spatialIndex
     spatialIndex = buildCanvasItemSpatialIndex(effectiveItems, getItemBounds)
     attachCanvasSpatialIndexAccelerator(spatialIndex)
-    disposeCanvasSpatialIndex(previousSpatialIndex)
+    if (previousSpatialIndex !== emptySpatialIndex) {
+      disposeCanvasSpatialIndex(previousSpatialIndex)
+    }
     orderById = new Map(effectiveItems.map((item, index) => [item.id, index]))
+    indexDirty = false
+  }
+
+  const releaseSpatialIndex = () => {
+    if (spatialIndex !== emptySpatialIndex) {
+      disposeCanvasSpatialIndex(spatialIndex)
+    }
+    spatialIndex = emptySpatialIndex
+    orderById = new Map()
+  }
+
+  // Drop the stale index right away so it does not keep old items (and their images) or the
+  // accelerator's native memory alive until the next query.
+  const markIndexDirty = () => {
+    releaseSpatialIndex()
+    indexDirty = true
+  }
+
+  // Every reader of spatialIndex or orderById must call this first.
+  const ensureIndex = () => {
+    if (indexDirty) {
+      rebuildIndex()
+    }
   }
 
   const resolvePoint = (
@@ -341,16 +374,18 @@ export function createProjectCanvasRuntime(options: ProjectCanvasRuntimeOptions 
       previewItems.set(update.id, applyPreviewUpdate(baseItem, update))
     }
 
-    rebuildIndex()
+    markIndexDirty()
   }
 
   const queryCanvasItems = (canvasBounds: CanvasSpatialBounds, includeHidden = false) => {
+    ensureIndex()
     return queryCanvasSpatialIndex(spatialIndex, canvasBounds)
       .filter((item) => includeHidden || !isCanvasItemHidden(item))
       .sort((left, right) => sortCanvasItemsTopFirst(left, right, orderById))
   }
 
   const queryCanvasItemsUnordered = (canvasBounds: CanvasSpatialBounds, includeHidden = false) => {
+    ensureIndex()
     const matchedItems = queryCanvasSpatialIndexUnordered(spatialIndex, canvasBounds)
     return includeHidden ? matchedItems : matchedItems.filter((item) => !isCanvasItemHidden(item))
   }
@@ -393,6 +428,7 @@ export function createProjectCanvasRuntime(options: ProjectCanvasRuntimeOptions 
   }
 
   const getMetrics = (): ProjectCanvasRuntimeMetrics => {
+    ensureIndex()
     const effectiveItems = getEffectiveItems()
 
     return {
@@ -407,7 +443,7 @@ export function createProjectCanvasRuntime(options: ProjectCanvasRuntimeOptions 
     setItems(nextItems: readonly CanvasItem[]) {
       items = [...nextItems]
       previewItems = new Map()
-      rebuildIndex()
+      markIndexDirty()
     },
 
     getItems() {
@@ -486,7 +522,7 @@ export function createProjectCanvasRuntime(options: ProjectCanvasRuntimeOptions 
 
     endPreview() {
       previewItems = new Map()
-      rebuildIndex()
+      markIndexDirty()
     },
 
     getMetrics(): ProjectCanvasRuntimeMetrics {
@@ -494,11 +530,10 @@ export function createProjectCanvasRuntime(options: ProjectCanvasRuntimeOptions 
     },
 
     dispose() {
-      disposeCanvasSpatialIndex(spatialIndex)
+      releaseSpatialIndex()
+      indexDirty = false
       items = []
       previewItems = new Map()
-      spatialIndex = buildCanvasItemSpatialIndex([], getItemBounds)
-      orderById = new Map()
     },
 
     createSnapshot(

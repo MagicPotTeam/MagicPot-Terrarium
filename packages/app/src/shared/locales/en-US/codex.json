@@ -37,11 +37,5 @@
   "refresh_quota": "Refresh Quota",
   "plan": "Plan",
   "credits": "Credits",
-  "unlimited": "Unlimited",
-  "disconnect_codex_login": "Disconnect Codex",
-  "image_backend_label": "image_gen backend",
-  "image_backend_own": "Use this text profile's own Codex backend",
-  "image_backend_none": "Not configured (image_gen unavailable)",
-  "image_backend_unavailable": "Unavailable backend",
-  "image_backend_hint": "Uses only the selected image backend. The image model is chosen automatically. A plain text-to-image request runs directly (it may use credits); every request that uploads images or outputs a GIF needs a fresh formal approval."
+  "unlimited": "Unlimited"
 }

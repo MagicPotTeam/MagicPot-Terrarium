@@ -5,6 +5,14 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
 import viteConfig from '../vite.config.shared.mjs'
+import {
+  devMainNoTreeshake,
+  externalizePreloadDeps,
+  isBundledZodAnnotationWarning,
+  rendererCacheDir,
+  skipChunkTranspile
+} from './devBuildPlugins.mjs'
+import { createDevWatchIgnores } from './devWatchIgnores.mjs'
 
 const htmlBootstrapManifest = (): Plugin => ({
   name: 'magicpot-html-bootstrap-manifest',
@@ -90,44 +98,26 @@ const createBundleAnalyzer = (name: string): Plugin[] => {
   ]
 }
 
-const generatedRuntimeWatchIgnores = [
-  '**/.cache/**',
-  '**/.codex-tmp/**',
-  '**/.staging/**',
-  '**/.eslintcache',
-  '**/aiengineelectron-dev/**',
-  '**/.aiengineelectron-dev/**',
-  '**/Codex-Junk/**',
-  '**/.Codex-Junk/**',
-  '**/AutoSave/**',
-  '**/.AutoSave/**',
-  '**/chat_media/**',
-  '**/.chat_media/**',
-  '**/report_bundles/**',
-  '**/.report_bundles/**',
-  '**/canvas-target-failures/**',
-  '**/.canvas-target-failures/**',
-  '**/*__tab-project-*/**',
-  '**/.*__tab-project-*/**',
-  '**/.magicpot-trash/**',
-  '**/vendor/comfyui/**',
-  '**/benchmark-results/**',
-  '**/node-tests/**',
-  '**/playwright-report/**',
-  '**/screenshots/**',
-  '**/out/**',
-  '**/dist/**',
-  '**/packages/runtime-assets/build/**'
-]
+// Anchored at the project root, so the private dev workspace inside .magicpot-trash still hot
+// reloads (see devWatchIgnores.mjs).
+const generatedRuntimeWatchIgnores = createDevWatchIgnores(resolve('.'))
+
+// Main/preload dev watch. buildDelay debounces near-simultaneous writes (git checkout, Save All,
+// a multi-file patch) into one rebuild, so electron-vite restarts Electron once, not twice.
+const devRebuildWatch = () => ({ exclude: generatedRuntimeWatchIgnores, buildDelay: 300 })
 
 export default defineConfig({
   main: {
     ...viteConfig,
-    plugins: [externalizeDepsPlugin(), htmlBootstrapManifest(), ...createBundleAnalyzer('main')],
+    plugins: [
+      externalizeDepsPlugin(),
+      htmlBootstrapManifest(),
+      skipChunkTranspile({ production: true }),
+      devMainNoTreeshake(),
+      ...createBundleAnalyzer('main')
+    ],
     build: {
-      watch: {
-        exclude: generatedRuntimeWatchIgnores
-      },
+      watch: devRebuildWatch(),
       rollupOptions: {
         input: { index: resolve('packages/app/src/main/bootstrap.ts') },
         output: {
@@ -142,13 +132,14 @@ export default defineConfig({
   },
   preload: {
     ...viteConfig,
-    plugins: [externalizeDepsPlugin(), ...createBundleAnalyzer('preload')],
+    plugins: [externalizePreloadDeps(), skipChunkTranspile(), ...createBundleAnalyzer('preload')],
     build: {
-      watch: {
-        exclude: generatedRuntimeWatchIgnores
-      },
+      watch: devRebuildWatch(),
       rollupOptions: {
         input: resolve('packages/app/src/preload/index.ts'),
+        onwarn(warning, warn) {
+          if (!isBundledZodAnnotationWarning(warning)) warn(warning)
+        },
         output: {
           inlineDynamicImports: true
         }
@@ -159,6 +150,7 @@ export default defineConfig({
     ...viteConfig,
     root: resolve('packages/app/src/renderer'),
     publicDir: resolve('packages/app/src/renderer/public'),
+    cacheDir: rendererCacheDir(resolve('.')),
     server: {
       // Use the same reachable loopback address for Vite and Electron on Windows.
       host: '127.0.0.1',
@@ -176,7 +168,14 @@ export default defineConfig({
       }
     },
     plugins: [react(), ...createBundleAnalyzer('renderer')],
+    // Production renderer minification without renaming: whitespace and syntax only, so function
+    // and component names stay readable in stacks, componentStack and error names. Build only;
+    // Vite turns these flags off for the per-file dev transform.
+    esbuild: { minifyIdentifiers: false },
     build: {
+      minify: 'esbuild',
+      // CSS stays byte-identical (it is about 8 KB).
+      cssMinify: false,
       rollupOptions: {
         input: resolve('packages/app/src/renderer/index.html')
       }

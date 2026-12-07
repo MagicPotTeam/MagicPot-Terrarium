@@ -114,6 +114,52 @@ describe('useCanvasDuplicateCheckRuntimeBridge', () => {
     )
   })
 
+  it('brings the canvas in front of the ComfyUI view before it selects and focuses the items', () => {
+    const calls: string[] = []
+    const { options } = renderBridge({
+      showCanvasView: vi.fn(() => calls.push('showCanvasView')),
+      setSelectedIds: vi.fn(() => calls.push('setSelectedIds')),
+      focusCanvasStage: vi.fn(() => calls.push('focusCanvasStage')),
+      focusCanvasBounds: vi.fn(() => calls.push('focusCanvasBounds'))
+    })
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(CANVAS_DUPLICATE_CHECK_FOCUS_EVENT, {
+          detail: { canvasId: 'canvas-1', itemIds: ['image-1'] }
+        })
+      )
+    })
+
+    expect(options.showCanvasView).toHaveBeenCalledTimes(1)
+    expect(calls).toEqual([
+      'showCanvasView',
+      'setSelectedIds',
+      'focusCanvasStage',
+      'focusCanvasBounds'
+    ])
+  })
+
+  it('leaves the view alone when the focus event is not for this canvas', () => {
+    const showCanvasView = vi.fn()
+    renderBridge({ showCanvasView })
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(CANVAS_DUPLICATE_CHECK_FOCUS_EVENT, {
+          detail: { canvasId: 'other-canvas', itemIds: ['image-1'] }
+        })
+      )
+      window.dispatchEvent(
+        new CustomEvent(CANVAS_DUPLICATE_CHECK_FOCUS_EVENT, {
+          detail: { canvasId: 'canvas-1', itemIds: ['missing'] }
+        })
+      )
+    })
+
+    expect(showCanvasView).not.toHaveBeenCalled()
+  })
+
   it('ignores focus events for a different canvas or missing items', () => {
     const { options } = renderBridge()
 

@@ -7,9 +7,9 @@ MagicPot 是一个基于 Electron 的 AI 工作台。它把 AI 对话、ComfyUI 
 ## 功能概览
 
 - **AI Chat**：面向多模型/多技能的对话入口，支持流式响应、附件与工具调用链路。
-- **Quick App**：运行、设计和管理快应用，配合目标方案与自定义技能扩展工作流。
+- **Quick App**：在项目左侧的快应用面板中运行、添加和设计快应用；在 + 菜单中选择 ComfyUI 工作流（.json 或带工作流的图片）即可新建，模型浏览也在这里。
 - **AI Video Generation Quick App**：通过 Kling 或 Volcengine/BytePlus Seedance 配置提交异步视频生成任务；Provider 配置、参数、限制和排障见 [`docs/ai-video-generation.md`](docs/ai-video-generation.md)。
-- **Project Canvas**：参考画布，承载图片、视频、3D/图层等创作素材的导入、选择、拖拽、裁切与恢复能力。
+- **Project Canvas**：参考画布，承载图片、视频、3D/图层等创作素材的导入、选择、拖拽、裁切与恢复能力；工具栏可切换到内嵌的 ComfyUI 网页，历史记录面板可跳回任一步。
 - **ComfyUI 集成**：管理 ComfyUI 启动、HTTP/WS 通信、队列、输出结果和文件访问。
 - **Model Browser**：在配置了 ComfyUI 目录后浏览模型和相关文件。
 - **Settings**：配置 Python、ComfyUI、LLM、MCP、插件、主题和应用行为。
@@ -307,7 +307,7 @@ MagicPot/
 `packages/app/src/renderer/src` 是前端应用：
 
 - `pages/ChatPage`：AI 对话。
-- `pages/QuickAppPage`：快应用执行、设计、自定义工坊、目标和技能管理。
+- `pages/QuickAppPage`：快应用执行、设计与快速新建。
 - `pages/ProjectCanvasPage`：参考画布。
 - `pages/FileBrowserPage`：模型和文件浏览。
 - `pages/SettingsPage`：环境、LLM、MCP、插件和应用设置。

@@ -348,8 +348,7 @@ beforeEach(() => {
     value: {
       svcLLMProxy: {
         chat: fixture.ipcChat,
-        cancelConversation: vi.fn(async () => undefined),
-        signHy3DModel: vi.fn()
+        cancelConversation: vi.fn(async () => undefined)
       },
       svcManagedMedia: {
         materializeForRequest: fixture.materializeForRequest

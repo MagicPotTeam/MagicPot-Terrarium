@@ -19,7 +19,10 @@ export default function AgentManagementPage() {
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
   const id = useId()
-  const overview = useMemo(() => (isReady ? projectLocalConfigOverview(config) : null), [config, isReady])
+  const overview = useMemo(
+    () => (isReady ? projectLocalConfigOverview(config) : null),
+    [config, isReady]
+  )
   const unavailable = [
     { heading: t('agent_management.page.account_identity') },
     { heading: t('agent_management.page.persistence') },
@@ -54,16 +57,6 @@ export default function AgentManagementPage() {
     navigate(tab === 'llm' ? '/settings?tab=llm' : '/settings?tab=environment', { state: null })
   }
 
-  const openWorkshop = (routePath: '/workshop/plugins' | '/custom-skill-manager') => {
-    dispatch(openTab({
-      id: routePath === '/workshop/plugins' ? 'tab-workshop-plugins' : 'tab-custom-skill-manager',
-      label: routePath === '/workshop/plugins' ? t('agent_management.page.plugins_tab') : t('agent_management.page.custom_skill_tab'),
-      routePath,
-      closable: true
-    }))
-    navigate(routePath, { state: null })
-  }
-
   return (
     <Box component="main" sx={{ height: '100%', overflow: 'auto', p: { xs: 2, md: 3 } }}>
       <Stack spacing={2} sx={{ maxWidth: 1000, mx: 'auto' }}>
@@ -73,9 +66,7 @@ export default function AgentManagementPage() {
           </Typography>
           <Button onClick={backToSettings}>{t('agent_management.page.back_to_settings')}</Button>
         </Stack>
-        <Alert severity="info">
-          {t('agent_management.page.configuration')}
-        </Alert>
+        <Alert severity="info">{t('agent_management.page.configuration')}</Alert>
         {!overview ? (
           <Typography role="status">{t('agent_management.page.loading_configuration')}</Typography>
         ) : (
@@ -145,13 +136,14 @@ export default function AgentManagementPage() {
               <Typography id={`${id}-source-settings-notice`} variant="body2" sx={{ mb: 1 }}>
                 {t('agent_management.page.environment_settings')}
               </Typography>
-              <Button onClick={() => openSettingsPanel('environment')} aria-describedby={`${id}-source-settings-notice`}>
+              <Button
+                onClick={() => openSettingsPanel('environment')}
+                aria-describedby={`${id}-source-settings-notice`}
+              >
                 {t('agent_management.page.open_skill_source_settings')}
               </Button>
               {!overview.sources.length ? (
-                <Typography>
-                  {t('agent_management.page.no_skill_sources')}
-                </Typography>
+                <Typography>{t('agent_management.page.no_skill_sources')}</Typography>
               ) : (
                 <Stack component="ul" spacing={1.5} sx={{ pl: 3 }}>
                   {overview.sources.map((source, index) => (
@@ -160,7 +152,9 @@ export default function AgentManagementPage() {
                       <Typography variant="body2">
                         {t('agent_management.page.source_type')}: {source.source} ·{' '}
                         {t('agent_management.page.configured_flag')}:{' '}
-                        {source.enabled ? t('agent_management.page.enabled') : t('agent_management.page.disabled')}
+                        {source.enabled
+                          ? t('agent_management.page.enabled')
+                          : t('agent_management.page.disabled')}
                       </Typography>
                       {source.projectId !== undefined && (
                         <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
@@ -178,12 +172,7 @@ export default function AgentManagementPage() {
         <ManagementInstalledCatalog />
         <ManagementBundledCreativeDeclarations />
         <ManagementStartupStorageMetadata />
-        {isReady && <ManagementStudioWorkspace
-          config={config}
-          onSave={updateConfig}
-          onOpenPlugins={() => openWorkshop('/workshop/plugins')}
-          onOpenSkills={() => openWorkshop('/custom-skill-manager')}
-        />}
+        {isReady && <ManagementStudioWorkspace config={config} onSave={updateConfig} />}
         {unavailable.map(({ heading, detail }, index) => (
           <Paper
             key={heading}

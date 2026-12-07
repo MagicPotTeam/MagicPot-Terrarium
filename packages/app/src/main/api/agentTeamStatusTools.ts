@@ -1,4 +1,4 @@
-import Ajv from 'ajv'
+import { getStrictAjv, lazyValidator } from '../utils/lazyAjvValidator'
 import {
   canvasThreadStorageScopeOfRoute,
   getAgentSessionKey,
@@ -25,7 +25,7 @@ const definition = {
   }
 } as const
 
-const validate = new Ajv({ strict: true, ownProperties: true }).compile(definition.inputSchema)
+const validate = lazyValidator(() => getStrictAjv().compile(definition.inputSchema))
 
 /** Read-only team roster status inspection for team leads and members. */
 export function createAgentTeamStatusTools(options: {

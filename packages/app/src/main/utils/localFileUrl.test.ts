@@ -1,9 +1,26 @@
 import { describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { toLocalMediaUrl } from '@shared/localMediaUrl'
 import { isLocalFileSource, normalizeLocalFilePath, toFileUrl } from './localFileUrl'
 
 describe('localFileUrl', () => {
+  it.each([
+    'C:/u/.Poster #2__id/assets/b-x.png',
+    'C:/u/Shot #3/a b/a%41.png',
+    '/home/u/C#/b-x.png'
+  ])('resolves the shared helper URL of %s to that exact file', (filePath) => {
+    const url = toLocalMediaUrl(filePath)
+    expect(url).not.toBeNull()
+    expect(normalizeLocalFilePath(url!)).toBe(filePath)
+  })
+
+  it('cuts an unencoded hash off as a fragment (why renderer URLs must be encoded)', () => {
+    expect(normalizeLocalFilePath('local-media:///C:/u/.Poster #2__id/assets/b-x.png')).not.toBe(
+      'C:/u/.Poster #2__id/assets/b-x.png'
+    )
+  })
+
   it('normalizes local-media and file URLs into local file paths', () => {
     expect(normalizeLocalFilePath('local-media:///C:/MagicPot/output/image%20one.png')).toBe(
       'C:/MagicPot/output/image one.png'

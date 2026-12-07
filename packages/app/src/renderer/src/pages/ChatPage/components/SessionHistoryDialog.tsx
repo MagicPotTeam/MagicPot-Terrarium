@@ -11,13 +11,11 @@ import {
   ListItemButton,
   Typography
 } from '@mui/material'
-import {
-  Add as AddIcon,
-  Delete as DeleteIcon,
-  Search as SearchIcon,
-  History as HistoryIcon,
-  ChatBubbleOutline as ChatBubbleIcon
-} from '@mui/icons-material'
+import AddIcon from '@mui/icons-material/Add'
+import DeleteIcon from '@mui/icons-material/Delete'
+import SearchIcon from '@mui/icons-material/Search'
+import HistoryIcon from '@mui/icons-material/History'
+import ChatBubbleIcon from '@mui/icons-material/ChatBubbleOutline'
 import { useTranslation } from 'react-i18next'
 import { type ChatSession } from '../chatStorage'
 

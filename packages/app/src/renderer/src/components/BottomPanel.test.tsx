@@ -3,8 +3,8 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import BottomPanel from './BottomPanel'
-import { joinBoundedLogLines } from './comfyLogRendering'
 import { MAX_COMFY_OUTPUT_LINES } from '@renderer/store/slices/comfyProcess'
+import { normalizeLogBatch } from '@renderer/utils/logText'
 
 const dispatchMock = vi.fn()
 const clearOutputMock = vi.fn()
@@ -14,7 +14,15 @@ const setIsManagedMock = vi.fn()
 const addOutputMock = vi.fn()
 const comfyPortDetectMock = vi.fn()
 const startComfyUIMock = vi.fn()
+const killSubProcessMock = vi.fn()
 let bottomPanelActiveTab = 'elements'
+const idleComfyState = {
+  isRunning: false,
+  isManaged: false,
+  pid: 0,
+  output: ['[comfyui] previous run line']
+}
+let comfyState = idleComfyState
 
 vi.mock('../store', () => ({
   useAppDispatch: () => dispatchMock,
@@ -48,19 +56,14 @@ vi.mock('@renderer/utils/windowUtils', () => ({
     svcHyper: {
       comfyPortDetect: comfyPortDetectMock,
       startComfyUI: startComfyUIMock,
-      killSubProcess: vi.fn(async () => undefined)
+      killSubProcess: killSubProcessMock
     }
   })
 }))
 
 vi.mock('@renderer/store/hooks/comfyProcess', () => ({
   useComfyProcess: () => ({
-    state: {
-      isRunning: false,
-      isManaged: false,
-      pid: 0,
-      output: ['[comfyui] previous run line']
-    },
+    state: comfyState,
     setPid: setPidMock,
     setIsRunning: setIsRunningMock,
     setIsManaged: setIsManagedMock,
@@ -79,16 +82,16 @@ function expectRowValue(label: string, value: string): void {
 }
 
 describe('BottomPanel log rendering', () => {
-  it('joins only the bounded ComfyUI log window for rendering', () => {
-    const output = joinBoundedLogLines(
+  it('keeps only the bounded ComfyUI log window for rendering', () => {
+    const lines = normalizeLogBatch(
       Array.from({ length: 20_000 }, (_, index) => `line-${index}`),
       MAX_COMFY_OUTPUT_LINES
     )
 
-    expect(output.startsWith(`line-${20_000 - MAX_COMFY_OUTPUT_LINES}\n`)).toBe(true)
-    expect(output.endsWith('line-19999')).toBe(true)
-    expect(output).not.toContain('line-8999\n')
-    expect(output.split('\n')).toHaveLength(MAX_COMFY_OUTPUT_LINES)
+    expect(lines[0]).toBe(`line-${20_000 - MAX_COMFY_OUTPUT_LINES}`)
+    expect(lines.at(-1)).toBe('line-19999')
+    expect(lines).not.toContain('line-8999')
+    expect(lines).toHaveLength(MAX_COMFY_OUTPUT_LINES)
   })
 })
 
@@ -102,7 +105,9 @@ describe('BottomPanel element info', () => {
     addOutputMock.mockClear()
     comfyPortDetectMock.mockReset()
     startComfyUIMock.mockReset()
+    killSubProcessMock.mockReset()
     bottomPanelActiveTab = 'elements'
+    comfyState = idleComfyState
   })
 
   it('renders richer image, video, and 3D inspection fields with fallback values', async () => {
@@ -264,23 +269,21 @@ describe('BottomPanel element info', () => {
       )
     })
 
-    expect(screen.queryByText('\u9009\u533a\u6982\u89c8')).toBeNull()
-    expect(screen.queryByText('\u5f53\u524d\u5143\u7d20')).toBeNull()
-    expectRowValue('\u539f\u59cb\u6587\u4ef6\u540d', 'concept-sheet.psd')
-    expectRowValue('\u672c\u5730\u6587\u4ef6\u540d', 'hero.png')
-    expectRowValue('\u6587\u4ef6\u5927\u5c0f', '1.5 KB')
+    expectRowValue('bottom_panel.element.original_file_name', 'concept-sheet.psd')
+    expectRowValue('bottom_panel.element.local_file_name', 'hero.png')
+    expectRowValue('bottom_panel.element.size_bytes', '1.5 KB')
     expect(screen.getByText('1536 x 1024')).toBeTruthy()
-    expectRowValue('\u900f\u660e\u901a\u9053', '\u5426')
-    expectRowValue('\u65f6\u957f', '0:13')
-    expectRowValue('\u8d34\u56fe\u6570\u91cf', '2')
-    expectRowValue('\u9876\u70b9\u6570', '4096')
-    expectRowValue('\u9762\u6570', '2048')
-    expectRowValue('\u6750\u8d28\u6570', '3')
-    expectRowValue('\u52a8\u753b\u6570', '2')
-    expectRowValue('\u9aa8\u9abc\u6570', '64')
-    expectRowValue('UV \u901a\u9053', '2')
-    expectRowValue('\u6cd5\u7ebf', '\u662f')
-    expectRowValue('\u5207\u7ebf', '\u5426')
+    expectRowValue('bottom_panel.element.alpha_channel', 'bottom_panel.element.no')
+    expectRowValue('bottom_panel.element.duration', '0:13')
+    expectRowValue('bottom_panel.element.texture_count', '2')
+    expectRowValue('bottom_panel.element.vertex_count', '4096')
+    expectRowValue('bottom_panel.element.face_count', '2048')
+    expectRowValue('bottom_panel.element.material_count', '3')
+    expectRowValue('bottom_panel.element.animation_count', '2')
+    expectRowValue('bottom_panel.element.bone_count', '64')
+    expectRowValue('bottom_panel.element.uv_set_count', '2')
+    expectRowValue('bottom_panel.element.normal_data', 'bottom_panel.element.yes')
+    expectRowValue('bottom_panel.element.tangent_data', 'bottom_panel.element.no')
   })
 
   it('caps rendered element detail cards for huge selections', async () => {
@@ -324,8 +327,8 @@ describe('BottomPanel element info', () => {
     })
 
     expect(screen.getAllByTestId('element-info-card')).toHaveLength(60)
-    expect(screen.getByTestId('element-panel-render-limit').textContent).toContain(
-      '\u5df2\u9009 75 \u4e2a\u5143\u7d20'
+    expect(screen.getByTestId('element-panel-render-limit').textContent).toBe(
+      'bottom_panel.element.render_limit'
     )
   })
 
@@ -334,7 +337,7 @@ describe('BottomPanel element info', () => {
     comfyPortDetectMock.mockResolvedValue({ pid: 15756 })
 
     render(<BottomPanel />)
-    fireEvent.click(screen.getByLabelText('terminal.btn_start').querySelector('button')!)
+    fireEvent.click(screen.getByRole('button', { name: 'terminal.btn_start' }))
 
     await act(async () => {})
 
@@ -342,7 +345,44 @@ describe('BottomPanel element info', () => {
     expect(setIsRunningMock).toHaveBeenCalledWith(true)
     expect(setIsManagedMock).toHaveBeenCalledWith(false)
     expect(startComfyUIMock).not.toHaveBeenCalled()
-    expect(screen.getByLabelText('terminal.btn_stop').querySelector('button')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'terminal.btn_stop' })).toBeDisabled()
+  })
+
+  it('stops a managed ComfyUI process and marks it as stopped', async () => {
+    bottomPanelActiveTab = 'comfyui'
+    comfyState = { ...idleComfyState, isRunning: true, isManaged: true, pid: 4321 }
+    killSubProcessMock.mockResolvedValue(undefined)
+
+    render(<BottomPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'terminal.btn_stop' }))
+
+    await act(async () => {})
+
+    expect(killSubProcessMock).toHaveBeenCalledWith({ pid: 4321 })
+    expect(addOutputMock.mock.calls.map(([line]) => line)).toEqual([
+      'terminal.stopping_server',
+      'terminal.server_stopped'
+    ])
+    expect(setIsRunningMock).toHaveBeenCalledWith(false)
+  })
+
+  it('logs a failed stop and keeps the ComfyUI process marked as running', async () => {
+    bottomPanelActiveTab = 'comfyui'
+    comfyState = { ...idleComfyState, isRunning: true, isManaged: true, pid: 4321 }
+    killSubProcessMock.mockRejectedValue(new Error('access denied'))
+
+    render(<BottomPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'terminal.btn_stop' }))
+
+    await act(async () => {})
+
+    expect(killSubProcessMock).toHaveBeenCalledWith({ pid: 4321 })
+    expect(addOutputMock.mock.calls.map(([line]) => line)).toEqual([
+      'terminal.stopping_server',
+      'ERROR> access denied'
+    ])
+    expect(setIsRunningMock).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'terminal.btn_stop' })).toBeEnabled()
   })
 
   it('allows clearing the dedicated ComfyUI log panel', () => {
@@ -353,5 +393,67 @@ describe('BottomPanel element info', () => {
     fireEvent.click(screen.getByRole('button', { name: 'terminal.clear' }))
 
     expect(clearOutputMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('BottomPanel tab strip', () => {
+  beforeEach(() => {
+    dispatchMock.mockClear()
+    bottomPanelActiveTab = 'elements'
+    comfyState = idleComfyState
+  })
+
+  it('exposes the panels as tabs with a roving tabIndex', () => {
+    const view = render(<BottomPanel />)
+
+    const tabs = within(screen.getByRole('tablist')).getAllByRole('tab')
+    expect(tabs.map((tab) => tab.textContent)).toEqual([
+      'terminal.terminal_log',
+      'ComfyUI',
+      'bottom_panel.element.tab_label'
+    ])
+    expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'false', 'true'])
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, -1, 0])
+    const panel = screen.getByRole('tabpanel')
+    expect(tabs[2].getAttribute('aria-controls')).toBe(panel.id)
+    expect(panel.getAttribute('aria-labelledby')).toBe(tabs[2].id)
+
+    bottomPanelActiveTab = 'comfyui'
+    view.rerender(<BottomPanel />)
+
+    const updated = screen.getAllByRole('tab')
+    expect(updated.map((tab) => tab.getAttribute('aria-selected'))).toEqual([
+      'false',
+      'true',
+      'false'
+    ])
+    expect(updated.map((tab) => tab.tabIndex)).toEqual([-1, 0, -1])
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(updated[1].id)
+  })
+
+  it('moves focus with the arrow keys (wrapping) and selects only on Enter or Space', () => {
+    render(<BottomPanel />)
+    const tabs = screen.getAllByRole('tab')
+
+    tabs[2].focus()
+    fireEvent.keyDown(tabs[2], { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(tabs[0])
+    fireEvent.keyDown(tabs[0], { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(tabs[2])
+    fireEvent.keyDown(tabs[2], { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(tabs[1])
+    expect(dispatchMock).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(tabs[1], { key: 'Enter' })
+    expect(dispatchMock).toHaveBeenLastCalledWith({ type: 'setBottomPanelTab', payload: 'comfyui' })
+
+    fireEvent.keyDown(tabs[1], { key: 'Home' })
+    expect(document.activeElement).toBe(tabs[0])
+    fireEvent.keyDown(tabs[0], { key: ' ' })
+    expect(dispatchMock).toHaveBeenLastCalledWith({
+      type: 'setBottomPanelTab',
+      payload: 'terminal'
+    })
+    expect(dispatchMock).toHaveBeenCalledTimes(2)
   })
 })

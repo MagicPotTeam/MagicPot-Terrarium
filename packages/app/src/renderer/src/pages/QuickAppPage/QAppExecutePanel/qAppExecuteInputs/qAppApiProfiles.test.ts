@@ -5,14 +5,31 @@ import { findQAppApiProfile, getQAppApiProfiles } from './qAppApiProfiles'
 describe('getQAppApiProfiles', () => {
   it('rejects explicit retired profiles instead of silently picking another API', () => {
     const kind = ['chat', 'gpt', '-web'].join('')
-    const config = { ...DEFAULT_CONFIG, plugin_config: { ...DEFAULT_CONFIG.plugin_config!, api_profiles: [
-      { id: 'retired', call_type: kind, model_name: 'old-model', base_url: 'https://old.test/v1', api_key: 'old' },
-      { id: 'normal', model_name: 'normal-model', base_url: 'https://api.test/v1', api_key: 'owned' }
-    ] } }
+    const config = {
+      ...DEFAULT_CONFIG,
+      llm_config: {
+        ...DEFAULT_CONFIG.llm_config,
+        api_profiles: [
+          {
+            id: 'retired',
+            call_type: kind,
+            model_name: 'old-model',
+            base_url: 'https://old.test/v1',
+            api_key: 'old'
+          },
+          {
+            id: 'normal',
+            model_name: 'normal-model',
+            base_url: 'https://api.test/v1',
+            api_key: 'owned'
+          }
+        ]
+      }
+    }
     expect(() => findQAppApiProfile(config, { profileId: 'retired' })).toThrow('removed')
     expect(findQAppApiProfile(config)?.id).toBe('normal')
   })
-  it('prefers quick app api profiles when they exist', () => {
+  it('uses the Agent thread profiles and ignores stored plugin profiles', () => {
     const config = {
       ...DEFAULT_CONFIG,
       llm_config: {
@@ -39,37 +56,16 @@ describe('getQAppApiProfiles', () => {
       }
     }
 
-    expect(getQAppApiProfiles(config).map((profile) => profile.id)).toEqual(['plugin'])
-  })
-
-  it('falls back to agent api profiles when quick app profiles are empty', () => {
-    const config = {
-      ...DEFAULT_CONFIG,
-      llm_config: {
-        ...DEFAULT_CONFIG.llm_config,
-        api_profiles: [
-          {
-            id: 'agent',
-            model_name: 'agent-model',
-            base_url: 'https://agent.example/v1',
-            api_key: 'agent-key'
-          }
-        ]
-      },
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: []
-      }
-    }
-
     expect(getQAppApiProfiles(config).map((profile) => profile.id)).toEqual(['agent'])
+    // A saved id that only names a stored plugin profile falls back to the default.
+    expect(findQAppApiProfile(config, { profileId: 'plugin' })?.id).toBe('agent')
   })
 
   it('selects the requested quick app profile id when it is configured', () => {
     const config = {
       ...DEFAULT_CONFIG,
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
+      llm_config: {
+        ...DEFAULT_CONFIG.llm_config,
         api_profiles: [
           {
             id: 'quick-text',
@@ -94,8 +90,8 @@ describe('getQAppApiProfiles', () => {
   it('falls back to a configured vision quick app profile when the selected profile cannot satisfy vision', () => {
     const config = {
       ...DEFAULT_CONFIG,
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
+      llm_config: {
+        ...DEFAULT_CONFIG.llm_config,
         api_profiles: [
           {
             id: 'quick-text',
@@ -122,21 +118,12 @@ describe('getQAppApiProfiles', () => {
     ).toBe('quick-vision')
   })
 
-  it('prefers a non-video text quick app profile for generic quick app execution', () => {
+  it('prefers a non-vision text quick app profile for generic quick app execution', () => {
     const config = {
       ...DEFAULT_CONFIG,
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
+      llm_config: {
+        ...DEFAULT_CONFIG.llm_config,
         api_profiles: [
-          {
-            id: 'quick-video',
-            model_name: 'kling-v3',
-            base_url: 'https://api-beijing.klingai.com',
-            api_key: 'kling-access-key',
-            api_secret: 'kling-secret-key',
-            provider: 'kling' as const,
-            model_use: 'video' as const
-          },
           {
             id: 'quick-vision',
             model_name: 'quick-vision-model',
@@ -157,55 +144,11 @@ describe('getQAppApiProfiles', () => {
     expect(findQAppApiProfile(config)?.id).toBe('quick-text')
   })
 
-  it('does not use video-only quick app profiles for generic text execution', () => {
-    const config = {
-      ...DEFAULT_CONFIG,
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: [
-          {
-            id: 'quick-video',
-            model_name: 'kling-v3',
-            base_url: 'https://api-beijing.klingai.com',
-            api_key: 'kling-access-key',
-            api_secret: 'kling-secret-key',
-            provider: 'kling' as const,
-            model_use: 'video' as const
-          }
-        ]
-      }
-    }
-
-    expect(findQAppApiProfile(config)).toBeUndefined()
-  })
-
-  it('still selects video quick app profiles when explicitly requested by id', () => {
-    const config = {
-      ...DEFAULT_CONFIG,
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
-        api_profiles: [
-          {
-            id: 'quick-video',
-            model_name: 'kling-v3',
-            base_url: 'https://api-beijing.klingai.com',
-            api_key: 'kling-access-key',
-            api_secret: 'kling-secret-key',
-            provider: 'kling' as const,
-            model_use: 'video' as const
-          }
-        ]
-      }
-    }
-
-    expect(findQAppApiProfile(config, { profileId: 'quick-video' })?.id).toBe('quick-video')
-  })
-
   it('treats Ollama quick app profiles without API keys as configured', () => {
     const config = {
       ...DEFAULT_CONFIG,
-      plugin_config: {
-        ...DEFAULT_CONFIG.plugin_config!,
+      llm_config: {
+        ...DEFAULT_CONFIG.llm_config,
         api_profiles: [
           {
             id: 'quick-ollama',

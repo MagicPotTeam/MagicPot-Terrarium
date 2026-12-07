@@ -73,19 +73,6 @@ export type ListDirShallowResp = {
   entries: DirEntry[]
 }
 
-export type StartProcessReq = {
-  name: string // 进程名称，用于标识进程
-  command: string
-  args: string[]
-}
-export type StartProcessResp = {
-  pid: number // pid 为 0 代表还未启动
-  name: string
-  command: string
-  status: string
-  logLine: string
-}
-
 export type KillSubProcessReq = {
   pid: number
 }
@@ -101,6 +88,8 @@ export type ConnectSubProcessResp = {
   logLine: string
 }
 
+// RunCommandSync* / GetGPUInfo*: types of main-only helpers of HyperSvcImpl (port detection,
+// environment detection). They are deliberately not HyperSvc methods: the renderer cannot call them.
 export type RunCommandSyncReq = {
   command: string
   args: string[]
@@ -241,11 +230,12 @@ export type HyperSvc = {
   //////////////////////
   // 进程管理
   //////////////////////
+  // Ending (killSubProcess) and following (connectSubProcess) a process by pid, used for the
+  // ComfyUI process that startComfyUI starts. The renderer has no method here that starts a
+  // process or runs a command: startProcess / runCommandSync / getGPUInfo were removed from this
+  // interface (defence in depth); runCommandSync and getGPUInfo remain main-only helpers of
+  // HyperSvcImpl, which registerIpcServer never exposes (it registers hyperSvcDef keys only).
 
-  /**
-   * 启动进程，流式返回子进程的日志信息
-   */
-  startProcess(req: StartProcessReq, resp: ServerStreaming<StartProcessResp>): Promise<void>
   /**
    * 终止进程
    */
@@ -257,14 +247,6 @@ export type HyperSvc = {
     req: ConnectSubProcessReq,
     resp: ServerStreaming<ConnectSubProcessResp>
   ): Promise<void>
-  /**
-   * 同步执行命令, 能立即获得输出的快捷方式，不能用于长执行的命令
-   */
-  runCommandSync(req: RunCommandSyncReq): Promise<RunCommandSyncResp>
-  /**
-   * 获取 GPU 信息
-   */
-  getGPUInfo(req: GetGPUInfoReq): Promise<GetGPUInfoResp>
   /**
    * 检测环境
    */
@@ -315,20 +297,11 @@ export const hyperSvcDef: ServiceDefSheet<HyperSvc> = {
   listDirShallow: {
     type: 'unary'
   },
-  startProcess: {
-    type: 'serverStreaming'
-  },
   killSubProcess: {
     type: 'unary'
   },
   connectSubProcess: {
     type: 'serverStreaming'
-  },
-  runCommandSync: {
-    type: 'unary'
-  },
-  getGPUInfo: {
-    type: 'unary'
   },
   environmentDetect: {
     type: 'serverStreaming'

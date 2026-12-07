@@ -4,6 +4,7 @@ import { migratorChatConfig } from './migrator_chat_config'
 import { migrator1_0_53 } from './migrator_1.0.53'
 import { migratorLegacyLLM } from './migrator_legacy_llm'
 import { migratorQAppImageInterrogationPrompt } from './migrator_qapp_image_interrogation_prompt'
+import { migratorRemovedMediaProfiles } from './migrator_removed_media_profiles'
 import { migratorWorkflowDir } from './migrator_workflow_dir'
 
 const migrators = [
@@ -11,7 +12,8 @@ const migrators = [
   migrator1_0_53,
   migratorLegacyLLM,
   migratorQAppImageInterrogationPrompt,
-  migratorWorkflowDir
+  migratorWorkflowDir,
+  migratorRemovedMediaProfiles
 ]
 
 export function migrateConfig(config: unknown): DeepPartial<Config> {

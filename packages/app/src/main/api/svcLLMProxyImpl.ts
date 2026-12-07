@@ -210,12 +210,6 @@ import {
   LLMRemoteFetchResp,
   LLMCancelConversationReq,
   LLMCancelConversationResp,
-  LLMUploadHy3DModelReq,
-  LLMUploadHy3DModelResp,
-  LLMSignHy3DModelReq,
-  LLMSignHy3DModelResp,
-  LLMClearHy3DCosPrefixReq,
-  LLMClearHy3DCosPrefixResp,
   LLMToolStatus,
   ChatMessage,
   ChatAttachment,
@@ -225,12 +219,7 @@ import { ServerStreaming } from '@shared/api/apiUtils/streaming'
 import { ServiceError } from '@shared/api/apiUtils/serviceValidation'
 import { getConfig, onConfigCommitted, saveConfig } from '../config/config'
 import { Config, LLMAPIProfile, resolveCustomSkillContextMessageLimit } from '@shared/config/config'
-import {
-  findHunyuan3DQAppProfile,
-  getQAppApiProfiles,
-  isConfiguredHunyuan3DProfile,
-  isHunyuan3DCompatibleProfile
-} from '@shared/config/apiProfileSelectors'
+import { getQAppApiProfiles } from '@shared/config/apiProfileSelectors'
 import {
   assertProfileNotRetired,
   retiredProfileKind,
@@ -271,13 +260,6 @@ import {
   type AssistantRunToolProvider
 } from '../assistantRuntime/types'
 import { buildAgentRoute, normalizeAgentRoute } from '@shared/agent'
-import { Hunyuan3DClient } from '../llmProxy/hunyuan3dClient'
-import {
-  clearHy3dCosPrefix,
-  signHy3dCosModel,
-  uploadBufferedHy3dModel,
-  uploadLocalHy3dModel
-} from '../llmProxy/hunyuan3dCos'
 import { validateStructuredSkillOutput } from './skillRuntimeStructuredOutput'
 import { assertStructuredOutputResult } from './structuredOutputValidation'
 import { syncMcpClientManager } from '../mcp/runtime'
@@ -290,18 +272,11 @@ import {
 import { isLocalFileSource } from '../utils/localFileUrl'
 import { isPrivateOrLocalRemoteFetchHost } from './remoteFetchPolicy'
 import { remoteFetch as executeRemoteFetch } from './remoteFetch'
-import { consumeTrustedLocalFileSelection } from './trustedFileSelection'
 import { safeRemoteDownload } from './safeRemoteDownload'
 import { mainHostExtensionApiV1 } from '../extensions/generatedRegistry'
 import { LlmProfileRevision } from './llmProfileRevision'
 import { RemoteProjectComparisonClient } from './remoteProjectComparison'
 import { assembleBinaryChunks } from '@shared/binaryChunkProtocol'
-import {
-  DEFAULT_HY3D_API_REGION,
-  normalizeConfiguredSecret,
-  normalizeHunyuan3DError,
-  parseHy3dProfileExtras
-} from './hunyuan3dUtils'
 // Browser automation snapshots may arrive through file URLs; normalize them before downstream handling.
 
 const isMockFetchFunction = (value: unknown): value is FetchImpl =>
@@ -1010,38 +985,6 @@ const validateInlineImageAttachmentTransport = (
   }
 }
 
-const validateVideoImageAttachmentTransport = (
-  profile: LLMAPIProfile,
-  messages: ChatMessage[]
-): void => {
-  const imageAttachments = messages.flatMap((message) =>
-    (message.attachments || []).filter((attachment) => attachment.type === 'image')
-  )
-  for (const attachment of imageAttachments) {
-    const value = attachment.url
-    if (!value || value.length > MAX_PROVIDER_ACCESSIBLE_URL_LENGTH) {
-      throw new Error(
-        `Video attachment transport error: profile "${profile.id}" requires a non-empty image URL of at most ${MAX_PROVIDER_ACCESSIBLE_URL_LENGTH} characters.`
-      )
-    }
-    try {
-      const parsed = new URL(value)
-      if (
-        parsed.protocol !== 'https:' ||
-        parsed.username ||
-        parsed.password ||
-        isPrivateOrLocalRemoteFetchHost(parsed.hostname)
-      ) {
-        throw new Error('unsafe')
-      }
-    } catch {
-      throw new Error(
-        `Video attachment transport error: profile "${profile.id}" requires public HTTPS image URLs without credentials; data, blob, file, local-media, localhost, and private-network URLs are not supported.`
-      )
-    }
-  }
-}
-
 const toLLMChatResp = (value: string | LLMChatResult): LLMChatResp => {
   const normalized = normalizeLLMChatResult(value)
   const structuredContent = parseStructuredLLMChatResult(normalized.content)
@@ -1662,11 +1605,7 @@ const getScopedApiProfiles = (
 ): LLMAPIProfile[] =>
   profileScope === 'qapp' ? getQAppApiProfiles(config) : config.llm_config.api_profiles
 
-const getScopedApiProfileSettingsLabel = (profileScope?: LLMChatReq['profileScope']): string =>
-  profileScope === 'qapp' ? 'Quick App API' : 'Agent API'
-
-const isGenericQAppTextProfile = (profile: LLMAPIProfile): boolean =>
-  !profile.is_vision_model && resolveProfileModelUse(profile) !== 'video'
+const isGenericQAppTextProfile = (profile: LLMAPIProfile): boolean => !profile.is_vision_model
 
 const getDefaultScopedApiProfile = (
   profiles: LLMAPIProfile[],
@@ -1676,10 +1615,7 @@ const getDefaultScopedApiProfile = (
     return profiles[0]
   }
 
-  return (
-    profiles.find(isGenericQAppTextProfile) ||
-    profiles.find((profile) => resolveProfileModelUse(profile) !== 'video')
-  )
+  return profiles.find(isGenericQAppTextProfile) || profiles[0]
 }
 
 const isCanvasTargetSelectionSnapshotAttachment = (attachment: ChatAttachment): boolean => {
@@ -2751,91 +2687,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     return nextProfileId
   }
 
-  private findHunyuan3DProfile(config: Config, profileId?: string): LLMAPIProfile | undefined {
-    const requestedProfileId = profileId?.trim()
-    if (requestedProfileId) {
-      const requestedProfile = getQAppApiProfiles(config).find(
-        (profile) =>
-          profile.id === requestedProfileId &&
-          isHunyuan3DCompatibleProfile(profile) &&
-          isConfiguredHunyuan3DProfile(profile)
-      )
-      if (requestedProfile) {
-        return requestedProfile
-      }
-    }
-
-    return findHunyuan3DQAppProfile(config)
-  }
-
-  private readHunyuan3DCredentials(
-    config: Config,
-    profileId?: string
-  ): { secretId: string; secretKey: string } {
-    const hunyuanProfile = this.findHunyuan3DProfile(config, profileId)
-    return {
-      secretId: normalizeConfiguredSecret(
-        hunyuanProfile?.tencent_secret_id || config.aigc3d_config?.tencent_secret_id
-      ),
-      secretKey: normalizeConfiguredSecret(
-        hunyuanProfile?.tencent_secret_key || config.aigc3d_config?.tencent_secret_key
-      )
-    }
-  }
-
-  private getHunyuan3DCredentials(
-    config: Config,
-    profileId?: string
-  ): { secretId: string; secretKey: string } {
-    const { secretId, secretKey } = this.readHunyuan3DCredentials(config, profileId)
-
-    const missing: string[] = []
-    if (!secretId) missing.push('SecretId')
-    if (!secretKey) missing.push('SecretKey')
-    if (missing.length > 0) {
-      throw new Error('Missing required Tencent API credentials: ' + missing.join(' / '))
-    }
-
-    return { secretId, secretKey }
-  }
-
-  private getHunyuan3DCosConfig(
-    config: Config,
-    profileId?: string
-  ): {
-    bucket: string
-    region: string
-    keyPrefix: string
-  } {
-    const hunyuanProfile = this.findHunyuan3DProfile(config, profileId)
-    const bucket =
-      hunyuanProfile?.cos_bucket?.trim() || config.aigc3d_config?.cos_bucket?.trim() || ''
-    const region =
-      hunyuanProfile?.cos_region?.trim() || config.aigc3d_config?.cos_region?.trim() || ''
-    const keyPrefix =
-      hunyuanProfile?.cos_key_prefix?.trim() ||
-      config.aigc3d_config?.cos_key_prefix?.trim() ||
-      'magicpot/hunyuan3d'
-
-    const missing: string[] = []
-    if (!bucket) missing.push('COS Bucket')
-    if (!region) missing.push('COS Region')
-    if (missing.length > 0) {
-      throw new Error('Missing required COS configuration fields: ' + missing.join(' / '))
-    }
-
-    return { bucket, region, keyPrefix }
-  }
-
-  private getHunyuan3DApiRegion(config: Config, profileId?: string): string {
-    const hunyuanProfile = this.findHunyuan3DProfile(config, profileId)
-    return (
-      hunyuanProfile?.api_region?.trim() ||
-      config.aigc3d_config?.api_region?.trim() ||
-      DEFAULT_HY3D_API_REGION
-    )
-  }
-
   private async buildBigModelOcrFilePayload(attachment: ChatAttachment): Promise<string> {
     const parsedDataUrl = parseDataUrl(attachment.url)
     if (parsedDataUrl?.base64) {
@@ -3139,7 +2990,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       req.comparisonRouting ||
       req.skillRuntime ||
       req.imageRequest ||
-      req.videoGenerationOptions ||
       (req.imageGenerationOptions && req.imageGenerationOptions.enabled !== false)
     )
       return undefined
@@ -3213,7 +3063,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       req.comparisonRouting ||
       req.skillRuntime ||
       req.imageRequest ||
-      req.videoGenerationOptions ||
       (req.imageGenerationOptions && req.imageGenerationOptions.enabled !== false)
     )
       return undefined
@@ -3809,83 +3658,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       }
     }
 
-    const [
-      baseProfileId,
-      hunyuanMode,
-      modelVersion,
-      generateType,
-      faceCount,
-      targetFormat,
-      faceLevel,
-      polygonType,
-      enablePBR,
-      profileTemplate,
-      ...hy3dProfileExtraSegments
-    ] = (requestedProfileId || '').split('::')
-
-    if (options?.goalProgress && baseProfileId === 'hunyuan3d-pro')
-      throw new Error('Goal progress sharing does not support specialized media routes.')
-    if (baseProfileId === 'hunyuan3d-pro') {
-      console.log('[LLMProxy] routing request to Hunyuan 3D handler')
-      const hunyuanProfile = this.findHunyuan3DProfile(config)
-      const { secretId, secretKey } = this.readHunyuan3DCredentials(config)
-      const apiRegion = this.getHunyuan3DApiRegion(config)
-      const resolvedMode = hunyuanMode || 'SubmitHunyuanTo3DProJob'
-      const hasTencentCredentials = !!(secretId && secretKey)
-      const hasApiTokenPath = !!(hunyuanProfile?.api_key && hunyuanProfile?.base_url)
-
-      if (
-        !hasTencentCredentials &&
-        !(resolvedMode === 'SubmitHunyuanTo3DProJob' && hasApiTokenPath)
-      ) {
-        throw new Error(
-          'No valid Hunyuan 3D configuration found. Configure the API Key/Base URL or Tencent SecretId/SecretKey in Settings.'
-        )
-      }
-
-      if (hasTencentCredentials && !apiRegion) {
-        throw new Error(
-          '[Hunyuan3D] Missing Tencent API region. Fill in Tencent API Region or COS Region in Settings.'
-        )
-      }
-
-      const client = new Hunyuan3DClient(
-        hunyuanProfile?.api_key || '',
-        hunyuanProfile?.base_url || '',
-        secretId,
-        secretKey,
-        apiRegion
-      )
-      let content: string
-      const decodedSourceFileName = parseHy3dProfileExtras(hy3dProfileExtraSegments).sourceFileName
-      try {
-        const resolvedTargetFormat =
-          targetFormat && targetFormat !== 'DEFAULT' ? targetFormat : undefined
-        content = await client.generateFromMessages(req.messages, resolvedMode, {
-          Model: modelVersion,
-          GenerateType: generateType,
-          FaceCount: faceCount ? parseInt(faceCount, 10) : undefined,
-          TargetFormat: resolvedTargetFormat,
-          FaceLevel: faceLevel || 'low',
-          PolygonType: polygonType || 'triangle',
-          EnablePBR: enablePBR === '1',
-          ProfileTemplate: profileTemplate || 'DEFAULT',
-          SourceFileName: decodedSourceFileName
-        })
-      } catch (error) {
-        throw normalizeHunyuan3DError(error, {
-          mode: resolvedMode,
-          sourceFileName: decodedSourceFileName
-        })
-      }
-      throwIfAborted(options?.signal)
-      const response = { content }
-      // Hunyuan is a provider-specific route, but it still has to honor the
-      // same caller-declared structured-output postcondition as API routes.
-      assertStructuredOutputResult(response, req.structuredOutput)
-      return response
-    }
-
     const skillRuntimeToolResp = await tryHandleSkillRuntimeToolCommand(req, options)
     if (skillRuntimeToolResp) {
       throwIfAborted(options?.signal)
@@ -3926,9 +3698,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     }
 
     if (validProfiles.length === 0) {
-      throw new Error(
-        `No LLM profile available. Add one in Settings -> ${getScopedApiProfileSettingsLabel(req.profileScope)}.`
-      )
+      throw new Error('No LLM profile available. Add one in Settings -> Agent API.')
     }
 
     let profile: LLMAPIProfile | undefined
@@ -3944,9 +3714,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     }
 
     if (!profile) {
-      throw new Error(
-        `No suitable LLM profile available. Add one in Settings -> ${getScopedApiProfileSettingsLabel(req.profileScope)}.`
-      )
+      throw new Error('No suitable LLM profile available. Add one in Settings -> Agent API.')
     }
 
     if (options?.goalProgress && profile.id !== req.profileId)
@@ -4035,7 +3803,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       )
       .find((client) => Boolean(client))
     const modelUse = resolveProfileModelUse(profileWithSelectedKey)
-    if (!extensionCli && modelUse !== 'video') {
+    if (!extensionCli) {
       validateInlineImageAttachmentTransport(
         profileWithSelectedKey,
         req.messages,
@@ -4043,13 +3811,10 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         req.apiMode
       )
     }
-    if (modelUse === 'video') {
-      validateVideoImageAttachmentTransport(profileWithSelectedKey, req.messages)
-    }
     if (options?.goalProgress) {
       options.goalProgress.assertLive()
       if (getConfig().use_remote_llm) throw new Error('Goal progress routing changed.')
-      if (modelUse === 'image' || modelUse === 'video')
+      if (modelUse === 'image')
         throw new Error('Goal progress does not support media generation profiles.')
     }
     const effectiveProfile = {
@@ -4077,8 +3842,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       !cappedAdmission &&
       !extensionCli &&
       resolveProfileProvider(effectiveProfile) === 'openai' &&
-      modelUse !== 'image' &&
-      modelUse !== 'video'
+      modelUse !== 'image'
         ? createChatImagePreparation()
         : undefined
     try {
@@ -4328,7 +4092,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             req.threadEventOrigin ||
             options?.general
               ? { retryCapacity: false }
-              : !req.videoGenerationOptions && this.retryModelCapacity
+              : this.retryModelCapacity
                 ? { retryCapacity: true }
                 : {}),
             ...(failedEditExplanation || options?.goalProgress || restricted || options?.general
@@ -4360,7 +4124,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
               : req.imageGenerationOptions,
             imageRequest: failedEditExplanation ? undefined : req.imageRequest,
             imageHistoryPolicy: req.imageHistoryPolicy,
-            videoGenerationOptions: failedEditExplanation ? undefined : req.videoGenerationOptions,
             structuredOutput: failedEditExplanation ? undefined : req.structuredOutput,
             invocation: invocationForStep(step),
             signal: options?.signal,
@@ -4826,7 +4589,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
               correlationId: req.correlationId,
               ...(req.teamMessageHop || req.threadEventOrigin || options?.general
                 ? { retryCapacity: false }
-                : !req.videoGenerationOptions && this.retryModelCapacity
+                : this.retryModelCapacity
                   ? { retryCapacity: true }
                   : {}),
               disableProviderTools: true,
@@ -6254,64 +6017,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       online: true,
       version: '1.0.0',
       availableProfiles: validProfiles.length
-    }
-  }
-
-  uploadHy3DModel = async (req: LLMUploadHy3DModelReq): Promise<LLMUploadHy3DModelResp> => {
-    const config = getConfig()
-    const credentials = this.getHunyuan3DCredentials(config)
-    const cosConfig = this.getHunyuan3DCosConfig(config)
-
-    try {
-      if (req.filePath) {
-        const trustedPath = consumeTrustedLocalFileSelection(req.filePath)
-        return await uploadLocalHy3dModel(credentials, cosConfig, trustedPath)
-      }
-
-      if (req.fileName && req.fileDataBase64) {
-        return await uploadBufferedHy3dModel(
-          credentials,
-          cosConfig,
-          req.fileName,
-          Buffer.from(req.fileDataBase64, 'base64')
-        )
-      }
-
-      throw new Error('[Hunyuan3D] Missing model file to upload.')
-    } catch (error) {
-      throw normalizeHunyuan3DError(error)
-    }
-  }
-  signHy3DModel = async (req: LLMSignHy3DModelReq): Promise<LLMSignHy3DModelResp> => {
-    const config = getConfig()
-    const credentials = this.getHunyuan3DCredentials(config)
-    const cosConfig = this.getHunyuan3DCosConfig(config)
-
-    try {
-      if (req.bucket.trim() !== cosConfig.bucket || req.region.trim() !== cosConfig.region) {
-        throw new Error(
-          '[Hunyuan3D] Refusing to sign a COS object outside the configured bucket and region.'
-        )
-      }
-
-      return signHy3dCosModel(credentials, cosConfig, req.key)
-    } catch (error) {
-      throw normalizeHunyuan3DError(error)
-    }
-  }
-
-  clearHy3DCosPrefix = async (
-    req: LLMClearHy3DCosPrefixReq
-  ): Promise<LLMClearHy3DCosPrefixResp> => {
-    const config = getConfig()
-    const profileId = typeof req.profileId === 'string' ? req.profileId : undefined
-    const credentials = this.getHunyuan3DCredentials(config, profileId)
-    const cosConfig = this.getHunyuan3DCosConfig(config, profileId)
-
-    try {
-      return await clearHy3dCosPrefix(credentials, cosConfig)
-    } catch (error) {
-      throw normalizeHunyuan3DError(error)
     }
   }
 

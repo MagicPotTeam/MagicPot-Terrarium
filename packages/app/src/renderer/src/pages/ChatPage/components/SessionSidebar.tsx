@@ -13,7 +13,9 @@ import {
   IconButton,
   useTheme
 } from '@mui/material'
-import { Add as AddIcon, Delete as DeleteIcon, Search as SearchIcon } from '@mui/icons-material'
+import AddIcon from '@mui/icons-material/Add'
+import DeleteIcon from '@mui/icons-material/Delete'
+import SearchIcon from '@mui/icons-material/Search'
 import { useTranslation } from 'react-i18next'
 import { type ChatSession } from '../chatStorage'
 
@@ -28,6 +30,97 @@ interface SessionSidebarProps {
   onDeleteSession: (sessionId: string) => void
   getDisplaySessionTitle: (title?: string | null) => string
 }
+
+interface SessionSidebarRowProps {
+  id: string
+  title: string
+  messageCount: number
+  createdAt?: ChatSession['createdAt']
+  archived?: boolean
+  selected: boolean
+  onSelectSession: (sessionId: string) => void
+  onDeleteSession: (sessionId: string) => void
+}
+
+// One row, memoised on primitives: a streamed token changes a session's content but not its
+// title, message count or selection, so the rows stay as they are while a reply streams.
+const SessionSidebarRow = React.memo(function SessionSidebarRow({
+  id,
+  title,
+  messageCount,
+  createdAt,
+  archived,
+  selected,
+  onSelectSession,
+  onDeleteSession
+}: SessionSidebarRowProps) {
+  const { t } = useTranslation()
+  const theme = useTheme()
+  const createdLabel = React.useMemo(
+    () =>
+      createdAt
+        ? `${new Date(createdAt).toLocaleDateString()} ${new Date(createdAt).toLocaleTimeString(
+            [],
+            {
+              hour: '2-digit',
+              minute: '2-digit'
+            }
+          )}`
+        : null,
+    [createdAt]
+  )
+
+  return (
+    <ListItem disablePadding>
+      <ListItemButton
+        selected={selected}
+        onClick={() => onSelectSession(id)}
+        sx={{
+          borderRadius: 0,
+          opacity: archived ? 0.7 : 1,
+          '&.Mui-selected': {
+            bgcolor: theme.palette.primary.main + '20'
+          }
+        }}
+      >
+        <ListItemText
+          primary={
+            <Typography variant="body2" noWrap sx={{ fontWeight: 500 }}>
+              {title}
+            </Typography>
+          }
+          primaryTypographyProps={{ noWrap: true }}
+          secondary={
+            <Stack direction="row" justifyContent="space-between" alignItems="center">
+              <Typography variant="caption" color="text.secondary" noWrap>
+                {messageCount} {t('chat.messages')}
+              </Typography>
+              {createdAt && (
+                <Typography variant="caption" color="text.secondary" noWrap sx={{ opacity: 0.7 }}>
+                  {createdLabel}
+                </Typography>
+              )}
+            </Stack>
+          }
+        />
+        <IconButton
+          size="small"
+          onClick={(e) => {
+            e.stopPropagation()
+            onDeleteSession(id)
+          }}
+          sx={{
+            ml: 1,
+            color: 'text.secondary',
+            '&:hover': { color: 'error.main' }
+          }}
+        >
+          <DeleteIcon fontSize="small" />
+        </IconButton>
+      </ListItemButton>
+    </ListItem>
+  )
+})
 
 const SessionSidebar: React.FC<SessionSidebarProps> = ({
   visibleSessions,
@@ -91,63 +184,17 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
           </ListItemButton>
         </ListItem>
         {visibleSessions.map((session) => (
-          <ListItem key={session.id} disablePadding>
-            <ListItemButton
-              selected={session.id === currentSessionId}
-              onClick={() => onSelectSession(session.id)}
-              sx={{
-                borderRadius: 0,
-                opacity: session.archived ? 0.7 : 1,
-                '&.Mui-selected': {
-                  bgcolor: theme.palette.primary.main + '20'
-                }
-              }}
-            >
-              <ListItemText
-                primary={
-                  <Typography variant="body2" noWrap sx={{ fontWeight: 500 }}>
-                    {getDisplaySessionTitle(session.title)}
-                  </Typography>
-                }
-                primaryTypographyProps={{ noWrap: true }}
-                secondary={
-                  <Stack direction="row" justifyContent="space-between" alignItems="center">
-                    <Typography variant="caption" color="text.secondary" noWrap>
-                      {session.messages.length} {t('chat.messages')}
-                    </Typography>
-                    {session.createdAt && (
-                      <Typography
-                        variant="caption"
-                        color="text.secondary"
-                        noWrap
-                        sx={{ opacity: 0.7 }}
-                      >
-                        {new Date(session.createdAt).toLocaleDateString()}{' '}
-                        {new Date(session.createdAt).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit'
-                        })}
-                      </Typography>
-                    )}
-                  </Stack>
-                }
-              />
-              <IconButton
-                size="small"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onDeleteSession(session.id)
-                }}
-                sx={{
-                  ml: 1,
-                  color: 'text.secondary',
-                  '&:hover': { color: 'error.main' }
-                }}
-              >
-                <DeleteIcon fontSize="small" />
-              </IconButton>
-            </ListItemButton>
-          </ListItem>
+          <SessionSidebarRow
+            key={session.id}
+            id={session.id}
+            title={getDisplaySessionTitle(session.title)}
+            messageCount={session.messages.length}
+            createdAt={session.createdAt}
+            archived={session.archived}
+            selected={session.id === currentSessionId}
+            onSelectSession={onSelectSession}
+            onDeleteSession={onDeleteSession}
+          />
         ))}
       </List>
     </Paper>

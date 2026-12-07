@@ -22,197 +22,47 @@ const textProfile: LLMAPIProfile = {
   base_url: 'https://text.fixture/v1',
   api_key: 'text-key-not-for-image'
 }
-const cardExtra = (
-  profile: LLMAPIProfile,
-  profiles: LLMAPIProfile[],
-  onUpdate: (id: string, profile: LLMAPIProfile) => void = vi.fn(),
-  isChineseUi = false
-) =>
-  codexRendererExtension.settings!.renderAgentApiProfileCardExtra!({
-    profile,
-    profiles,
-    onUpdate,
-    isChineseUi,
-    callTypeOptions: [],
-    onChangeCallType: vi.fn(),
-    onClone: vi.fn(),
-    onDelete: vi.fn(),
-    onReplaceProfiles: vi.fn()
-  })
 
-describe('explicit image backend selection on the existing Agent profile card', () => {
-  it.each([
-    ['en-US', '/codex'],
-    ['en-US', '/v1'],
-    ['zh-CN', '/codex'],
-    ['zh-CN', '/v1']
-  ] as const)(
-    'shows no GIF setting or dedicated caption on a %s card linked to %s',
-    (locale, path) => {
-      const isChineseUi = locale === 'zh-CN'
-      const onUpdate = vi.fn()
-      const target = { ...proxyProfile, base_url: `https://proxy.example.test${path}` }
-      const profile = { ...textProfile, codex_image_profile_id: target.id }
-      const { container } = render(
-        <>{cardExtra(profile, [profile, target], onUpdate, isChineseUi)}</>
-      )
-      expect(screen.getByRole('combobox')).toHaveValue(target.id)
-      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
-      expect(container).not.toHaveTextContent(
-        /Allow GIF output for image_gen|允许 image_gen 输出 GIF/i
-      )
-      expect(container).not.toHaveTextContent(
-        /Default off for this text profile|默认关闭，仅允许此文本配置/
-      )
-      expect(container).not.toHaveTextContent(/has no GIF output|不支持 GIF 输出/)
-      // General approval guidance is still true and is deliberately not a GIF preference.
-      expect(container).toHaveTextContent(
-        isChineseUi ? /每次都须正式审批/ : /needs a fresh formal approval/
-      )
-      expect(onUpdate).not.toHaveBeenCalled()
-    }
-  )
-
-  it('does not select or save another login merely by showing the card', () => {
-    const onUpdate = vi.fn()
-    render(<>{cardExtra(textProfile, [textProfile, proxyProfile], onUpdate)}</>)
-    expect(screen.getByRole('combobox', { name: 'image_gen backend' })).toHaveValue('')
-    expect(onUpdate).not.toHaveBeenCalled()
-    expect(screen.getByText(/A plain text-to-image request runs directly/)).toBeTruthy()
-    expect(
-      screen.getByText(/uploads images or outputs a GIF needs a fresh formal approval/)
-    ).toBeTruthy()
-    expect(document.body.textContent).not.toContain('test-key')
-    expect(document.body.textContent).not.toContain('text-key-not-for-image')
-  })
-
-  it('stores only the chosen backend id and supports clearing it', () => {
-    const onUpdate = vi.fn()
-    const Harness = () => {
-      const [profile, setProfile] = React.useState(textProfile)
-      return (
-        <>
-          {cardExtra(profile, [profile, proxyProfile], (id, next) => {
-            onUpdate(id, next)
-            setProfile(next)
-          })}
-        </>
-      )
-    }
-    render(<Harness />)
-    const select = screen.getByRole('combobox', { name: 'image_gen backend' })
-    fireEvent.change(select, { target: { value: proxyProfile.id } })
-    expect(onUpdate).toHaveBeenLastCalledWith('text-only', {
-      ...textProfile,
-      codex_image_profile_id: proxyProfile.id
-    })
-    fireEvent.change(select, { target: { value: '' } })
-    expect(onUpdate).toHaveBeenLastCalledWith('text-only', {
-      ...textProfile,
-      codex_image_profile_id: undefined
-    })
-    expect(onUpdate).toHaveBeenCalledTimes(2)
-    for (const [, updated] of onUpdate.mock.calls)
-      expect(updated).not.toHaveProperty('codex_image_gif_enabled')
-  })
-
-  it('lists only unique eligible Codex backends, not public Images, stale mixed auth or duplicate ids', () => {
-    const oauth = {
-      ...proxyProfile,
-      id: 'oauth',
-      call_type: 'codex',
-      auth_mode: 'codex_oauth',
-      api_key: ''
-    }
-    const invalid = [
-      { ...proxyProfile, id: 'mixed', auth_mode: 'codex_oauth' },
-      { ...proxyProfile, id: 'images', model_use: 'image' as const },
-      { ...proxyProfile, id: 'public-images', base_url: 'https://api.openai.com/v1' },
-      { ...proxyProfile, id: 'duplicate' },
-      { ...proxyProfile, id: 'duplicate' }
-    ]
-    render(<>{cardExtra(textProfile, [textProfile, proxyProfile, oauth, ...invalid])}</>)
-    const values = screen
-      .getAllByRole('option')
-      .map((option) => (option as HTMLOptionElement).value)
-    expect(values).toEqual(['', 'dynamic-proxy', 'oauth'])
-  })
-
-  it('preserves a missing explicit selection visibly rather than changing credentials', () => {
-    const profile = { ...textProfile, codex_image_profile_id: 'deleted-backend' }
-    const onUpdate = vi.fn()
-    render(<>{cardExtra(profile, [profile, proxyProfile], onUpdate)}</>)
-    expect(screen.getByRole('combobox', { name: 'image_gen backend' })).toHaveValue(
-      'deleted-backend'
-    )
-    expect(screen.getByText(/Unavailable backend/)).toBeTruthy()
-    expect(onUpdate).not.toHaveBeenCalled()
-  })
-
-  it('saves and clears through the real settings panel and existing extension registry', () => {
+describe('Agent profile card extra', () => {
+  it('shows no image_gen backend selector in the Agent settings panel and saves nothing', () => {
     const previous = rendererHostExtensionApiV1.settings
     rendererHostExtensionApiV1.settings = codexRendererExtension.settings
     const save = vi.fn()
     try {
-      const Harness = () => {
-        const [settings, setSettings] = React.useState({
-          ...DEFAULT_CONFIG,
-          llm_config: { ...DEFAULT_CONFIG.llm_config, api_profiles: [textProfile, proxyProfile] }
-        })
-        return (
-          <PanelLLM
-            settingsValue={settings}
-            saveSettings={(patch) => {
-              save(patch)
-              if (patch.llm_config?.api_profiles)
-                setSettings((current) => ({
-                  ...current,
-                  llm_config: {
-                    ...current.llm_config,
-                    api_profiles: patch.llm_config!.api_profiles as LLMAPIProfile[]
-                  }
-                }))
-            }}
-          />
-        )
-      }
-      render(<Harness />)
-      const selects = screen.getAllByRole('combobox', { name: 'image_gen backend' })
-      expect(selects).toHaveLength(2)
-      fireEvent.change(selects[0], { target: { value: proxyProfile.id } })
-      expect(save).toHaveBeenLastCalledWith({
-        llm_config: {
-          api_profiles: [{ ...textProfile, codex_image_profile_id: proxyProfile.id }, proxyProfile]
-        }
-      })
-      expect(selects[0]).toHaveValue(proxyProfile.id)
-      fireEvent.change(selects[0], { target: { value: '' } })
-      expect(save).toHaveBeenLastCalledWith({
-        llm_config: {
-          api_profiles: [{ ...textProfile, codex_image_profile_id: undefined }, proxyProfile]
-        }
-      })
-      expect(selects[0]).toHaveValue('')
-      expect(save).toHaveBeenCalledTimes(2)
-      for (const [patch] of save.mock.calls) {
-        for (const savedProfile of patch.llm_config.api_profiles) {
-          expect(savedProfile).not.toHaveProperty('codex_image_gif_enabled')
-        }
-      }
-      expect(screen.queryByRole('checkbox', { name: /GIF/i })).not.toBeInTheDocument()
+      const linked = { ...textProfile, codex_image_profile_id: proxyProfile.id }
+      render(
+        <PanelLLM
+          settingsValue={{
+            ...DEFAULT_CONFIG,
+            llm_config: { ...DEFAULT_CONFIG.llm_config, api_profiles: [linked, proxyProfile] }
+          }}
+          saveSettings={save}
+        />
+      )
+      // Several profiles start collapsed and only one opens at a time: open the text profile.
+      fireEvent.click(screen.getByRole('button', { name: /^Ordinary text/ }))
+      expect(screen.queryByRole('combobox', { name: 'image_gen backend' })).toBeNull()
+      expect(screen.queryByText(/image_gen/)).toBeNull()
+      expect(save).not.toHaveBeenCalled()
     } finally {
       rendererHostExtensionApiV1.settings = previous
     }
   })
 
-  it.each(['image', 'video', 'ocr'] as const)(
-    'does not offer a thread backend selector on a %s profile',
-    (model_use) => {
-      render(<>{cardExtra({ ...textProfile, model_use }, [textProfile, proxyProfile])}</>)
-      expect(screen.queryByRole('combobox', { name: 'image_gen backend' })).toBeNull()
-      expect(screen.queryByRole('checkbox', { name: /GIF/i })).not.toBeInTheDocument()
-    }
-  )
+  it('renders no card extra for a non-Codex Agent settings profile', () => {
+    const extra = codexRendererExtension.settings!.renderAgentApiProfileCardExtra!({
+      profile: textProfile,
+      profiles: [textProfile, proxyProfile],
+      onUpdate: vi.fn(),
+      isChineseUi: false,
+      callTypeOptions: [],
+      onChangeCallType: vi.fn(),
+      onClone: vi.fn(),
+      onDelete: vi.fn(),
+      onReplaceProfiles: vi.fn()
+    })
+    expect(extra).toBeNull()
+  })
 })
 
 const originalPathDescriptor = Object.getOwnPropertyDescriptor(window, 'path')
@@ -319,10 +169,10 @@ describe('pending Codex authentication preserves current image settings', () => 
 
   it.each(
     (['browser', 'local', 'logout'] as const).flatMap((mode) =>
-      (['select', 'clear'] as const).map((change) => [mode, change] as const)
+      (['linked', 'unlinked'] as const).map((change) => [mode, change] as const)
     )
   )(
-    'pending %s preserves the %s image link and unrelated source/sibling fields through real settings save',
+    'pending %s keeps the %s image link and unrelated source/sibling fields through real settings save',
     async (mode, change) => {
       const auth = installAuth(mode !== 'browser')
       const source = {
@@ -330,7 +180,7 @@ describe('pending Codex authentication preserves current image settings', () => 
         ...(mode === 'logout'
           ? { auth_mode: 'codex_oauth', auth_account_email: 'old@fixture.test' }
           : {}),
-        ...(change === 'clear' ? { codex_image_profile_id: proxyProfile.id } : {})
+        ...(change === 'linked' ? { codex_image_profile_id: proxyProfile.id } : {})
       }
       const sibling = { ...textProfile, id: 'sibling' }
       let saved: LLMAPIProfile[] = [source, proxyProfile, sibling]
@@ -381,6 +231,8 @@ describe('pending Codex authentication preserves current image settings', () => 
       }
       try {
         render(<Harness />)
+        // Open the source profile; its card holds the auth buttons (no image backend select).
+        fireEvent.click(screen.getByRole('button', { name: /^source-text/ }))
         const label =
           mode === 'browser'
             ? 'Switch Account in Browser'
@@ -394,18 +246,17 @@ describe('pending Codex authentication preserves current image settings', () => 
             mode,
             forceReauth: mode === 'browser' ? true : undefined
           })
-        const select = screen.getAllByRole('combobox', { name: 'image_gen backend' })[0]
-        fireEvent.change(select, { target: { value: change === 'clear' ? '' : proxyProfile.id } })
+        expect(screen.queryByRole('combobox', { name: 'image_gen backend' })).toBeNull()
         fireEvent.click(screen.getByRole('button', { name: 'Edit other current fields' }))
         await act(async () => {
           auth.finish()
           await Promise.resolve()
         })
-        await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
-        expect(saved[0]).toMatchObject({
-          codex_image_profile_id: change === 'clear' ? undefined : proxyProfile.id,
-          model_name: 'new-source-name'
-        })
+        await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+        expect(saved[0].codex_image_profile_id).toBe(
+          change === 'linked' ? proxyProfile.id : undefined
+        )
+        expect(saved[0]).toMatchObject({ model_name: 'new-source-name' })
         expect(saved.find((p) => p.id === sibling.id)?.model_name).toBe('new-sibling-name')
         if (mode === 'logout') expect(saved[0]).not.toHaveProperty('auth_mode')
         else
@@ -414,7 +265,6 @@ describe('pending Codex authentication preserves current image settings', () => 
             auth_account_email: 'account@fixture.test',
             auth_connected_at: 1000
           })
-        expect(select).toHaveValue(change === 'clear' ? '' : proxyProfile.id)
         expect(saved[0]).not.toHaveProperty('codex_image_gif_enabled')
       } finally {
         rendererHostExtensionApiV1.settings = previous
@@ -540,7 +390,7 @@ describe('readonly thread image capability hint', () => {
     expect(hint({ ...config, use_remote_llm: true }, linked.id)).toBe(false)
   })
   it.each(['missing', '', ' ', 'bad\nlink'])(
-    'declines invalid explicit links (%s)',
+    'falls back to the first eligible backend for an invalid link (%s), never to none',
     (selection) => {
       const source = { ...textProfile, codex_image_profile_id: selection }
       const config = {
@@ -548,7 +398,10 @@ describe('readonly thread image capability hint', () => {
         use_remote_llm: false,
         llm_config: { ...DEFAULT_CONFIG.llm_config, api_profiles: [source, proxyProfile] }
       }
-      expect(hint(config, source.id)).toBe(false)
+      expect(hint(config, source.id)).toBe(true)
+      expect(
+        hint({ ...config, llm_config: { ...config.llm_config, api_profiles: [source] } }, source.id)
+      ).toBe(false)
     }
   )
   it('requires unique source and linked target and rejects unsupported source use', () => {

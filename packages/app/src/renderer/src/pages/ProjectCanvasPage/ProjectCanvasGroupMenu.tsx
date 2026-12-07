@@ -12,16 +12,15 @@ import {
   Tooltip,
   Typography
 } from '@mui/material'
-import {
-  AddRounded as AddRoundedIcon,
-  AppsOutlined as AppsOutlinedIcon,
-  CheckRounded as CheckRoundedIcon,
-  CloseRounded as CloseRoundedIcon,
-  DeleteOutline as DeleteOutlineIcon,
-  DriveFileRenameOutline as DriveFileRenameOutlineIcon,
-  LayersOutlined as LayersOutlinedIcon,
-  PlayArrow as PlayArrowIcon
-} from '@mui/icons-material'
+import AddRoundedIcon from '@mui/icons-material/AddRounded'
+import AppsOutlinedIcon from '@mui/icons-material/AppsOutlined'
+import CheckRoundedIcon from '@mui/icons-material/CheckRounded'
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
+import DriveFileRenameOutlineIcon from '@mui/icons-material/DriveFileRenameOutline'
+import LayersOutlinedIcon from '@mui/icons-material/LayersOutlined'
+import PlayArrowIcon from '@mui/icons-material/PlayArrow'
+import { isImeComposing } from '@renderer/utils/imeKeyEvent'
 
 import type { CanvasGroupSummary } from './groupMenuUtils'
 
@@ -141,6 +140,7 @@ export default function ProjectCanvasGroupMenu({
                   value={groupRenameDraft}
                   onChange={(event) => setGroupRenameDraft(event.target.value)}
                   onKeyDown={(event) => {
+                    if (isImeComposing(event)) return
                     if (event.key === 'Enter') {
                       event.preventDefault()
                       handleCommitGroupRename(group.id, group.name)

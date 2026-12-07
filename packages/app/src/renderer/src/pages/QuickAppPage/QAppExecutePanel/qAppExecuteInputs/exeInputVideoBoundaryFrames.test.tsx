@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { createRef } from 'react'
 import { render } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import i18n from '@renderer/i18n'
 import buildExeInputVideoBoundaryFrames, {
   getVideoBoundaryFramesValidationMessage
 } from './exeInputVideoBoundaryFrames'
@@ -13,6 +14,11 @@ let mockInputState = {
   firstFrameValue: '',
   lastFrameValue: ''
 }
+
+// The validation message is translated: the assertions below are the zh-CN texts.
+beforeAll(async () => {
+  await i18n.changeLanguage('zh-CN')
+})
 
 vi.mock('../../components/QAppContext', () => ({
   useQAppInputState: () => [mockInputState, setValueMock]

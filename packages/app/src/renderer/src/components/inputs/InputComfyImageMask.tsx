@@ -1,13 +1,17 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Box, CircularProgress } from '@mui/material'
 import { InputProps } from './InputProps'
 import { api } from '@renderer/utils/windowUtils'
+import { lazyWithRetry } from '@renderer/utils/lazyWithRetry'
 import { FileItem } from '@shared/comfy/types'
-import MaskEditor from '../ImageCanvas/MaskEditor'
 import ModalLayout from '../ModalLayout'
 import { fileItemToValue, valueToFileItem } from '@shared/comfy/funcs'
 import BaseInputComfyImage from './BaseInputComfyImage'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useTranslation } from 'react-i18next'
+
+// konva and react-konva (about 0.9 MB) load only when the mask editor is first opened.
+const MaskEditor = lazyWithRetry(() => import('../ImageCanvas/MaskEditor'))
 
 const drawMaskBlob = async (maskCanvas: HTMLCanvasElement) => {
   const tmpCanvas = document.createElement('canvas')
@@ -143,8 +147,6 @@ const InputComfyImageMask: React.FC<InputComfyImageMaskProps> = ({
   )
 
   const doUploadMask = async (maskCanvas: HTMLCanvasElement) => {
-    console.log('doUploadMask', maskCanvas)
-    console.log('maskCanvas.toDataURL length', maskCanvas.toDataURL().length)
     setIsLoading(true)
     try {
       const blob = await drawMaskBlob(maskCanvas)
@@ -179,11 +181,22 @@ const InputComfyImageMask: React.FC<InputComfyImageMaskProps> = ({
       buttonSlot={
         previewUrl && (
           <ModalLayout buttonText="Open Mask Editor" open={modalOpen} setOpen={setModalOpen}>
-            <MaskEditor
-              imageUrl={previewUrl ?? ''}
-              doSave={doUploadMask}
-              doCancel={() => setModalOpen(false)}
-            />
+            {/* Inside the modal, so loading the editor never suspends the surrounding panel. */}
+            <Suspense
+              fallback={
+                <Box
+                  sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <CircularProgress size={24} />
+                </Box>
+              }
+            >
+              <MaskEditor
+                imageUrl={previewUrl ?? ''}
+                doSave={doUploadMask}
+                doCancel={() => setModalOpen(false)}
+              />
+            </Suspense>
           </ModalLayout>
         )
       }

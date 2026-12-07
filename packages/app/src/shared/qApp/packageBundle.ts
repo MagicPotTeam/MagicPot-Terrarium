@@ -1,6 +1,7 @@
 import type { Workflow } from '@shared/comfy/types'
 import type { QAppCfg } from './cfgTypes'
 import { normalizeQAppCategory, type QAppCategory } from './category'
+import { checkRequiredModelEntry } from './requiredModelPolicy'
 
 export const QAPP_PACKAGE_MAGIC = 'MAGICPOT_QAPP'
 export const QAPP_PACKAGE_VERSION = 2
@@ -161,6 +162,25 @@ const parsePackageObject = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null
 
+/**
+ * Refuses a package whose requiredModels could place a file outside the model folders, where
+ * Python or ComfyUI-Manager would run it, or drop a non-model file (see requiredModelPolicy).
+ * Malformed but harmless entries stay importable; they are skipped when missing models are listed.
+ */
+const assertSafeRequiredModels = (cfg: QAppCfg): void => {
+  const requiredModels: unknown = cfg.requiredModels
+  if (!Array.isArray(requiredModels)) return
+
+  requiredModels.forEach((model: unknown, index) => {
+    const result = checkRequiredModelEntry(model)
+    if (!result.ok && result.unsafe) {
+      throw new Error(
+        `The Quick App package has an unsafe required model (#${index + 1}): ${result.reason}`
+      )
+    }
+  })
+}
+
 export const parseQAppPackage = (
   value: unknown,
   currentAppVersion: string,
@@ -176,6 +196,7 @@ export const parseQAppPackage = (
   if (!cfg || !workflow) {
     throw new Error('The Quick App package is missing cfg or workflow data.')
   }
+  assertSafeRequiredModels(cfg)
 
   const packageVersion =
     Number.isFinite(Number(parsed.version)) && Number(parsed.version) > 0

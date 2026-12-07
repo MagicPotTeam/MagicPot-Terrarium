@@ -2,10 +2,12 @@ import { ConfigUtils } from '@shared/config/configUtils'
 import { ResultCardComponent, ResultCardProps } from './types'
 import ResultCardLayout from './components/ResultCardLayout'
 import ResultIconButtonBase from './components/ResultIconButtonBase'
-import { ArrowOutward, DownloadOutlined, SendOutlined } from '@mui/icons-material'
+import ArrowOutward from '@mui/icons-material/ArrowOutward'
+import DownloadOutlined from '@mui/icons-material/DownloadOutlined'
+import SendOutlined from '@mui/icons-material/SendOutlined'
 import { downloadFile, extractWorkflowFromImage } from '@renderer/utils/fileUtils'
 import { api } from '@renderer/utils/windowUtils'
-import { ZoomInOutlined } from '@mui/icons-material'
+import ZoomInOutlined from '@mui/icons-material/ZoomInOutlined'
 import { useState, useEffect } from 'react'
 import ModalLayout from '@renderer/components/ModalLayout'
 import ImageViewer from '@renderer/components/ImageCanvas/ImageViewer'
@@ -81,10 +83,10 @@ const ResultCardImage: ResultCardComponent<'image'> = ({
           fileName,
           dir: targetDir
         })
-        console.log(`[自动保存] 快应用图片已保存到 ${res.savedPath}`)
+        console.log(`[AutoSave] Quick app image saved to ${res.savedPath}`)
       } catch (error) {
         comfyResultAutoSaveClaims.release(result.id)
-        console.error('[自动保存] 快应用图片保存失败:', error)
+        console.error('[AutoSave] Failed to save quick app image:', error)
       }
     }
 
@@ -114,20 +116,19 @@ const ResultCardImage: ResultCardComponent<'image'> = ({
       const workflowData = await extractWorkflowFromImage(result.objectUrl, result.promptId)
 
       if (!workflowData) {
-        notifyError('无法从图片中提取工作流信息')
+        notifyError(t('quickapp.results.extract_workflow_failed'))
         return
       }
 
       const resolved = await resolveImportedWorkflow(workflowData.workflow)
       if (!resolved.workflow) {
-        notifyError('提取的工作流格式无效')
+        notifyError(t('quickapp.results.invalid_workflow'))
         return
       }
 
       // Check if workflow contains embedded qAppKey (saved when generating)
       const embeddedQAppKey = (resolved.workflow as Record<string, unknown>).__qAppKey__ as
-        | string
-        | undefined
+        string | undefined
       if (embeddedQAppKey) {
         // Use embedded qAppKey directly
         window.dispatchEvent(
@@ -198,15 +199,19 @@ const ResultCardImage: ResultCardComponent<'image'> = ({
         }
       } catch (error) {
         // 如果匹配过程失败，仍然加载工作流
-        console.error('匹配快应用失败:', error)
+        console.error('Failed to match a quick app:', error)
         setWorkflow(resolved.workflow)
         if (resolved.isAppMode) {
           setQAppCfg(resolved.cfg)
         }
       }
     } catch (error) {
-      console.error('加载快应用失败:', error)
-      notifyError('加载快应用失败: ' + (error instanceof Error ? error.message : String(error)))
+      console.error('Failed to load quick app:', error)
+      notifyError(
+        t('quickapp.results.load_qapp_failed', {
+          error: error instanceof Error ? error.message : String(error)
+        })
+      )
     }
   }
 
@@ -243,14 +248,20 @@ const ResultCardImage: ResultCardComponent<'image'> = ({
       })
 
       if (res.success) {
-        notifySuccess('图片已发送到当前 Photoshop 文档')
+        notifySuccess(t('quickapp.results.sent_to_photoshop'))
       } else {
-        notifyError(`发送到当前 Photoshop 文档失败: ${res.error || '未知错误'}`)
+        notifyError(
+          t('quickapp.results.send_to_photoshop_failed', {
+            error: res.error || t('quickapp.results.unknown_error')
+          })
+        )
       }
     } catch (error) {
-      console.error('发送到当前 Photoshop 文档失败:', error)
+      console.error('Failed to send to the current Photoshop document:', error)
       notifyError(
-        `发送到当前 Photoshop 文档失败: ${error instanceof Error ? error.message : String(error)}`
+        t('quickapp.results.send_to_photoshop_failed', {
+          error: error instanceof Error ? error.message : String(error)
+        })
       )
     }
   }
@@ -271,7 +282,7 @@ const ResultCardImage: ResultCardComponent<'image'> = ({
               // 如果没有设置过下载目录，弹出文件夹选择器
               if (!downloadDir) {
                 const result2 = await api().svcDialog.showOpenDialog({
-                  title: '选择图片保存目录',
+                  title: t('image.select_save_directory'),
                   properties: ['openDirectory']
                 })
                 if (result2.canceled || !result2.filePaths?.length) return
@@ -284,10 +295,14 @@ const ResultCardImage: ResultCardComponent<'image'> = ({
               const arrayBuffer = await blob.arrayBuffer()
               const data = new Uint8Array(arrayBuffer)
               const res = await api().svcHyper.saveImageToDir({ data, fileName, dir: downloadDir })
-              console.log(`[下载] 已保存到 ${res.savedPath}`)
+              console.log(`[Download] Saved to ${res.savedPath}`)
             } catch (error) {
-              console.error('保存图片失败:', error)
-              notifyError('保存失败: ' + (error instanceof Error ? error.message : String(error)))
+              console.error('Failed to save image:', error)
+              notifyError(
+                t('quickapp.results.save_failed', {
+                  error: error instanceof Error ? error.message : String(error)
+                })
+              )
             }
           }}
           Icon={DownloadOutlined}
@@ -308,7 +323,7 @@ const ResultCardImage: ResultCardComponent<'image'> = ({
         />,
         <ResultIconButtonBase
           key="photoshop"
-          tooltip="发送到当前 Photoshop 文档"
+          tooltip={t('quickapp.results.send_to_photoshop')}
           onClick={handleSendToPhotoshop}
           Icon={SendOutlined}
         />,
@@ -386,9 +401,11 @@ const ResultCardImage: ResultCardComponent<'image'> = ({
           contextMenu !== null ? { top: contextMenu.mouseY, left: contextMenu.mouseX } : undefined
         }
       >
-        <MenuItem onClick={handleCopyImage}>复制图片</MenuItem>
-        <MenuItem onClick={handleSendToPhotoshop}>发送到当前 Photoshop 文档</MenuItem>
-        <MenuItem onClick={handleLoadQApp}>加载快应用</MenuItem>
+        <MenuItem onClick={handleCopyImage}>{t('quickapp.results.copy_image')}</MenuItem>
+        <MenuItem onClick={handleSendToPhotoshop}>
+          {t('quickapp.results.send_to_photoshop')}
+        </MenuItem>
+        <MenuItem onClick={handleLoadQApp}>{t('quickapp.results.load_qapp')}</MenuItem>
       </Menu>
       {previewOpen && (
         <ModalLayout

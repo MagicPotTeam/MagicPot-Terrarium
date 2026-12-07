@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useMemo, useRef } from 'react'
 import {
   Alert,
   Box,
@@ -15,9 +15,13 @@ import {
   Button,
   InputBase,
   Checkbox,
-  FormControlLabel
+  FormControlLabel,
+  Tooltip
 } from '@mui/material'
-import { AddBox, Edit, Delete, FolderOpenRounded } from '@mui/icons-material'
+import AddBox from '@mui/icons-material/AddBox'
+import Edit from '@mui/icons-material/Edit'
+import Delete from '@mui/icons-material/Delete'
+import FolderOpenRounded from '@mui/icons-material/FolderOpenRounded'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { useAppDispatch } from '../../store'
@@ -73,6 +77,42 @@ const scheduleIdle = (callback: () => void, timeout = 1500): (() => void) => {
   return () => window.clearTimeout(timer)
 }
 
+const formatProjectDateFallback = (timestamp: number): string => {
+  const dt = new Date(timestamp)
+  const y = dt.getFullYear()
+  const m = dt.getMonth() + 1
+  const d = dt.getDate()
+  const hh = dt.getHours().toString().padStart(2, '0')
+  const mm = dt.getMinutes().toString().padStart(2, '0')
+  return `${y}/${m}/${d} ${hh}:${mm}`
+}
+
+// Formats project creation dates in the UI language. Both steps can throw a RangeError: the
+// constructor on a malformed language tag, format() on an invalid date (a stored timestamp
+// such as 1e20 passes normalizeTimestamp but is out of the Date range). Either way the card
+// falls back to the language-neutral numeric format instead of crashing the home page.
+const createProjectDateFormatter = (language: string | undefined) => {
+  let formatter: Intl.DateTimeFormat | null = null
+  try {
+    formatter = new Intl.DateTimeFormat(language || undefined, {
+      dateStyle: 'short',
+      timeStyle: 'short'
+    })
+  } catch {
+    formatter = null
+  }
+  return (timestamp: number): string => {
+    if (formatter) {
+      try {
+        return formatter.format(timestamp)
+      } catch {
+        // Fall through to the numeric format.
+      }
+    }
+    return formatProjectDateFallback(timestamp)
+  }
+}
+
 type ProjectItem = ProjectRecord
 
 const ProjectCardMark: React.FC<{ hovered: boolean }> = ({ hovered }) => (
@@ -109,14 +149,17 @@ const ProjectCardMark: React.FC<{ hovered: boolean }> = ({ hovered }) => (
 
 const ProjectCard: React.FC<{
   project: ProjectItem
+  formatDate: (timestamp: number) => string
   onClick: () => void
   onDelete: () => void
   onEdit: (name: string) => void
-}> = ({ project, onClick, onDelete, onEdit }) => {
+}> = ({ project, formatDate, onClick, onDelete, onEdit }) => {
   const { t } = useTranslation()
   const [hovered, setHovered] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
   const [editName, setEditName] = useState(project.name)
+  const renameLabel = t('project.details.rename', { defaultValue: 'Rename project' })
+  const deleteLabel = t('project.delete_project')
 
   useEffect(() => {
     setEditName(project.name)
@@ -136,18 +179,39 @@ const ProjectCard: React.FC<{
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Enter' && e.key !== 'Escape') return
+    e.stopPropagation()
+    // An Enter or Escape that confirms or cancels an IME composition belongs to the IME: it
+    // must neither commit the rename nor discard it.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key === 'Enter') {
-      e.stopPropagation()
       handleSave()
-    } else if (e.key === 'Escape') {
-      e.stopPropagation()
+    } else {
       setEditName(project.name)
       setIsEditing(false)
     }
   }
 
+  const handleCardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // Keys typed in the rename input or pressed on the action buttons bubble up to the card;
+    // only keys aimed at the card itself open the project.
+    if (e.target !== e.currentTarget) return
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      onClick()
+    }
+  }
+
+  // The card is a role="button" like the New Project card, so keyboard users can open it.
+  // Known trade-off: it nests the rename and delete buttons (and the rename input) inside a
+  // button, which axe-core reports as nested-interactive; the controls stay reachable by Tab.
   return (
     <Card
+      role="button"
+      tabIndex={0}
+      aria-label={t('project.open_named', { name: project.name })}
+      onKeyDown={handleCardKeyDown}
+      onFocus={() => void prefetchProjectCanvasPage()}
       onMouseEnter={() => {
         setHovered(true)
         void prefetchProjectCanvasPage()
@@ -172,32 +236,40 @@ const ProjectCard: React.FC<{
             : SIDE_SHADOW_LIGHT,
         transition:
           'transform .2s ease, box-shadow .2s ease, background .2s ease, color .2s ease, border-color .2s ease',
-        '&:hover': { transform: 'translateY(-6px)' }
+        '&:hover': { transform: 'translateY(-6px)' },
+        // Keyboard focus reveals the actions (opacity only; the hover look stays mouse-driven).
+        // Otherwise Tab could land on an invisible delete button, and with "Don't ask again"
+        // on, Enter there deletes the project immediately.
+        '&:focus-visible .project-card-action': { opacity: 1 }
       })}
     >
-      <IconButton
-        size="small"
-        aria-label={t('project.delete_title')}
-        onClick={(e) => {
-          e.stopPropagation()
-          onDelete()
-        }}
-        sx={{
-          position: 'absolute',
-          bottom: 8,
-          left: 8,
-          zIndex: 2,
-          opacity: hovered ? 1 : 0,
-          transition: 'all .2s ease',
-          color: 'error.main',
-          '&:hover': {
-            bgcolor: 'error.main',
-            color: '#fff'
-          }
-        }}
-      >
-        <Delete sx={{ fontSize: 18 }} />
-      </IconButton>
+      <Tooltip title={deleteLabel}>
+        <IconButton
+          className="project-card-action"
+          size="small"
+          aria-label={deleteLabel}
+          onClick={(e) => {
+            e.stopPropagation()
+            onDelete()
+          }}
+          sx={{
+            position: 'absolute',
+            bottom: 8,
+            left: 8,
+            zIndex: 2,
+            opacity: hovered ? 1 : 0,
+            transition: 'all .2s ease',
+            color: 'error.main',
+            '&:hover': {
+              bgcolor: 'error.main',
+              color: '#fff'
+            },
+            '&:focus-visible': { opacity: 1 }
+          }}
+        >
+          <Delete sx={{ fontSize: 18 }} />
+        </IconButton>
+      </Tooltip>
       <CardContent
         sx={{
           position: 'relative',
@@ -271,29 +343,33 @@ const ProjectCard: React.FC<{
               >
                 {project.name}
               </Typography>
-              <IconButton
-                size="small"
-                aria-label={t('project.details.rename', { defaultValue: 'Rename project' })}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setIsEditing(true)
-                }}
-                sx={{
-                  opacity: 0.6,
-                  transition: 'opacity .2s ease, background .2s ease',
-                  color: hovered ? 'rgba(255,255,255,0.85)' : 'text.secondary',
-                  p: '4px',
-                  ml: 0.5,
-                  flexShrink: 0,
-                  '&:hover': {
-                    opacity: 1,
-                    bgcolor: hovered ? 'rgba(255,255,255,0.2)' : 'action.hover',
-                    color: hovered ? '#fff' : 'primary.main'
-                  }
-                }}
-              >
-                <Edit sx={{ fontSize: 16 }} />
-              </IconButton>
+              <Tooltip title={renameLabel}>
+                <IconButton
+                  className="project-card-action"
+                  size="small"
+                  aria-label={renameLabel}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setIsEditing(true)
+                  }}
+                  sx={{
+                    opacity: 0.6,
+                    transition: 'opacity .2s ease, background .2s ease',
+                    color: hovered ? 'rgba(255,255,255,0.85)' : 'text.secondary',
+                    p: '4px',
+                    ml: 0.5,
+                    flexShrink: 0,
+                    '&:hover': {
+                      opacity: 1,
+                      bgcolor: hovered ? 'rgba(255,255,255,0.2)' : 'action.hover',
+                      color: hovered ? '#fff' : 'primary.main'
+                    },
+                    '&:focus-visible': { opacity: 1 }
+                  }}
+                >
+                  <Edit sx={{ fontSize: 16 }} />
+                </IconButton>
+              </Tooltip>
             </>
           )}
         </Box>
@@ -308,15 +384,7 @@ const ProjectCard: React.FC<{
             mt: 1
           }}
         >
-          {(() => {
-            const dt = new Date(project.createdAt)
-            const y = dt.getFullYear()
-            const m = dt.getMonth() + 1
-            const d = dt.getDate()
-            const hh = dt.getHours().toString().padStart(2, '0')
-            const mm = dt.getMinutes().toString().padStart(2, '0')
-            return `${y}/${m}/${d} ${hh}:${mm}`
-          })()}
+          {formatDate(project.createdAt)}
         </Typography>
       </CardContent>
 
@@ -326,14 +394,20 @@ const ProjectCard: React.FC<{
 }
 
 const MainPage: React.FC = () => {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
+  const uiLanguage = i18n?.resolvedLanguage || i18n?.language
+  // One formatter for all cards, rebuilt only when the UI language changes.
+  const formatProjectDate = useMemo(() => createProjectDateFormatter(uiLanguage), [uiLanguage])
 
   const [projects, setProjects] = useState<ProjectItem[]>(listProjects)
 
   const [projectSaveError, setProjectSaveError] = useState(false)
   const [deleteProjectId, setDeleteProjectId] = useState<string | null>(null)
+  // Captured when the dialog opens so the text does not change while it fades out after the
+  // project is gone.
+  const [deleteProjectName, setDeleteProjectName] = useState<string | null>(null)
   const [dontAskAgain, setDontAskAgain] = useState(false)
 
   useEffect(() => {
@@ -415,6 +489,7 @@ const MainPage: React.FC = () => {
       doDeleteProject(id)
     } else {
       setDontAskAgain(false)
+      setDeleteProjectName(projects.find((p) => p.id === id)?.name ?? null)
       setDeleteProjectId(id)
     }
   }
@@ -575,6 +650,7 @@ const MainPage: React.FC = () => {
               <ProjectCard
                 key={p.id}
                 project={p}
+                formatDate={formatProjectDate}
                 onClick={() => handleOpenProject(p)}
                 onDelete={() => handleDeleteProject(p.id)}
                 onEdit={(name) => handleRenameProject(p.id, name)}
@@ -588,7 +664,11 @@ const MainPage: React.FC = () => {
       <Dialog open={!!deleteProjectId} onClose={() => setDeleteProjectId(null)}>
         <DialogTitle>{t('project.delete_title')}</DialogTitle>
         <DialogContent>
-          <Typography>{t('project.delete_desc')}</Typography>
+          <Typography sx={{ overflowWrap: 'anywhere' }}>
+            {deleteProjectName
+              ? t('project.delete_desc_named', { name: deleteProjectName })
+              : t('project.delete_desc')}
+          </Typography>
           <FormControlLabel
             control={
               <Checkbox

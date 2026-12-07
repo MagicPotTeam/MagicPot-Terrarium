@@ -145,4 +145,54 @@ describe('projectTraceCanvasMetrics', () => {
       ])
     ).toBe('annotation:1, text:1')
   })
+
+  it('keeps the identity fast paths equal to comparing against a copy of the same metrics', () => {
+    const boards = [
+      [],
+      [createTextItem({ id: 'a' }), createTextItem({ id: 'b', x: 30.04, rotation: 15 })],
+      [
+        createTextItem({ id: 'dup', x: 1 }),
+        createTextItem({ id: 'dup', x: 2 }),
+        createTextItem({ id: '10', type: 'image', src: 'x' } as Partial<CanvasItem>)
+      ],
+      // NaN geometry never equals itself, so the general path reports it as moved/resized.
+      [createTextItem({ id: 'nan', x: Number.NaN, width: Number.NaN, rotation: Number.NaN })]
+    ]
+
+    for (const board of boards) {
+      const metrics = buildProjectTraceCanvasItemMetrics(board)
+      const copy = structuredClone(metrics)
+      for (const selectionChanged of [true, false]) {
+        for (const selectedCount of [0, 2]) {
+          expect(
+            summarizeProjectTraceCanvasChange(
+              metrics,
+              metrics,
+              selectedCount,
+              selectionChanged,
+              false
+            )
+          ).toEqual(
+            summarizeProjectTraceCanvasChange(copy, metrics, selectedCount, selectionChanged, false)
+          )
+        }
+      }
+      expect(measureProjectTraceCanvasRuleMetrics(metrics, metrics)).toEqual(
+        measureProjectTraceCanvasRuleMetrics(copy, metrics)
+      )
+    }
+  })
+
+  it('pins the signature for a board with a duplicated id', () => {
+    const metrics = buildProjectTraceCanvasItemMetrics([
+      createTextItem({ id: 'b', x: 10.04, width: 99.96, zIndex: 2 }),
+      createTextItem({ id: 'dup', x: 1 }),
+      createTextItem({ id: 'a', y: 20.08, height: 40.04, rotation: -12.34 }),
+      createTextItem({ id: 'dup', x: 2, zIndex: 0 })
+    ])
+
+    expect(buildProjectTraceCanvasItemSignature(metrics)).toBe(
+      'a:text:10:20.1:100:40:-12.3:1|b:text:10:20:100:40:0:2|dup:text:2:20:100:40:0:0'
+    )
+  })
 })

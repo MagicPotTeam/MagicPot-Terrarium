@@ -2,6 +2,7 @@ import { dialog, type BrowserWindow, type RenderProcessGoneDetails } from 'elect
 import { performance } from 'node:perf_hooks'
 import { isAppQuitting, isSessionEnding, markSessionEnding } from './appQuitState'
 import { cancelExpectedRendererExit, expectRendererExit } from './expectedRendererExits'
+import { getUiLanguage, mainText, type MainTextKey } from './i18n/mainText'
 import {
   RENDERER_RECOVERED_CHANNEL,
   type RendererRecoveredEvent
@@ -99,11 +100,13 @@ function canUseWindow(window: BrowserWindow): boolean {
 /** The confirmed quit, an update install or a Windows session end: every exit is expected then. */
 const isAppShuttingDown = (): boolean => isAppQuitting() || isSessionEnding()
 
-const RECOVERY_PROMPT_MESSAGES: Record<RendererRecoveryPromptKind, string> = {
-  'not-automatic': '窗口的显示进程已意外停止。',
-  'budget-exhausted': '窗口多次意外退出，自动恢复已暂停。',
-  'reload-failed': '窗口重新加载后仍未恢复。',
-  'hang-not-ended': '未能结束没有响应的窗口进程。'
+// The text is read from the main-side dictionary when the dialog is shown (see i18n/mainText.ts),
+// in the language the renderer reported last: a dead or hung renderer cannot be asked.
+const RECOVERY_PROMPT_MESSAGES: Record<RendererRecoveryPromptKind, MainTextKey> = {
+  'not-automatic': 'recovery.notAutomatic',
+  'budget-exhausted': 'recovery.budgetExhausted',
+  'reload-failed': 'recovery.reloadFailed',
+  'hang-not-ended': 'recovery.hangNotEnded'
 }
 
 /**
@@ -120,13 +123,17 @@ function showRendererRecoveryPrompt(
   signal?: AbortSignal
 ): boolean {
   try {
+    const language = getUiLanguage()
     void dialog
       .showMessageBox(window, {
         type: 'error',
-        title: '窗口恢复',
-        message: RECOVERY_PROMPT_MESSAGES[kind],
-        detail: '未保存的更改可能无法恢复。是否尝试重新加载窗口？',
-        buttons: ['重新加载', '取消'],
+        title: mainText('recovery.title', undefined, language),
+        message: mainText(RECOVERY_PROMPT_MESSAGES[kind], undefined, language),
+        detail: mainText('recovery.detail', undefined, language),
+        buttons: [
+          mainText('recovery.reload', undefined, language),
+          mainText('recovery.cancel', undefined, language)
+        ],
         defaultId: 0,
         cancelId: 1,
         noLink: true,
@@ -296,7 +303,10 @@ export function attachRendererDiagnostics(
     reloadCheckTimer.unref?.()
   }
   /** Starts a recovery reload and remembers what the page it brings up is told. */
-  const startRecoveryReload = (details: RenderProcessGoneDetails, notice: RecoveryNotice = details) => {
+  const startRecoveryReload = (
+    details: RenderProcessGoneDetails,
+    notice: RecoveryNotice = details
+  ) => {
     declinedRecovery = null
     // goneWithoutCrash stays as it is: the reload is only requested here. The page that really
     // starts clears it ('did-start-loading'); until then the window still shows nothing.
@@ -454,7 +464,8 @@ export function attachRendererDiagnostics(
   // while the 'hang-not-ended' dialog is open): cleared by the exit, by 'responsive', by a finished
   // load and when the window closes.
   let hangReloadRequestedUntil: number | null = null
-  const isHangReloadRequested = () => hangReloadRequestedUntil !== null && now() <= hangReloadRequestedUntil
+  const isHangReloadRequested = () =>
+    hangReloadRequestedUntil !== null && now() <= hangReloadRequestedUntil
   const dropHangReloadRequest = () => {
     if (hangReloadRequestedUntil === null) return
     hangReloadRequestedUntil = null
@@ -496,7 +507,9 @@ export function attachRendererDiagnostics(
     // unrelated death as this reload. Only for a few more seconds an exit is still expected: the
     // forced end was sent and can land late, and that must not look like an unexpected death.
     if (answered && !unresponsive && !isRendererDead()) {
-      console.info('[App] The unresponsive renderer answered again before its forced end; nothing to reload')
+      console.info(
+        '[App] The unresponsive renderer answered again before its forced end; nothing to reload'
+      )
       dropHangReloadRequest()
       expectLateForcedEnd()
       return
@@ -543,13 +556,18 @@ export function attachRendererDiagnostics(
     const prompt = new AbortController()
     unresponsivePrompt = prompt
     try {
+      // The language the renderer reported before it hung (it cannot be asked now).
+      const language = getUiLanguage()
       void dialog
         .showMessageBox(window, {
           type: 'warning',
-          title: '窗口没有响应',
-          message: '窗口已超过 15 秒没有响应。',
-          detail: '可以继续等待，或重新加载窗口。正在生成的回复会中断，不会自动重新发送；重新加载后请确认你最后发送的消息仍在对话中。',
-          buttons: ['等待', '重新加载'],
+          title: mainText('hang.title', undefined, language),
+          message: mainText('hang.message', undefined, language),
+          detail: mainText('hang.detail', undefined, language),
+          buttons: [
+            mainText('hang.wait', undefined, language),
+            mainText('hang.reload', undefined, language)
+          ],
           defaultId: 0,
           cancelId: 0,
           noLink: true,

@@ -2,8 +2,24 @@
 import React from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
+import en from '@shared/locales/en-US/renderer.json'
+import zh from '@shared/locales/zh-CN/renderer.json'
 import ResultCardVideo from './ResultCardVideo'
 import { INTERNAL_IMAGE_DRAG_PREFIX, QAPP_IMAGE_DRAG_MIME } from '@renderer/utils/droppedImageUtils'
+
+// A private i18next instance passed through the provider only, so the other cases keep seeing keys.
+const renderInLocale = async (language: 'en-US' | 'zh-CN', ui: React.ReactElement) => {
+  const i18n = createInstance()
+  await i18n.init({
+    lng: language,
+    fallbackLng: 'en-US',
+    resources: { 'en-US': { translation: en }, 'zh-CN': { translation: zh } },
+    interpolation: { escapeValue: false }
+  })
+  return render(<I18nextProvider i18n={i18n}>{ui}</I18nextProvider>)
+}
 
 const {
   downloadFileMock,
@@ -343,7 +359,7 @@ describe('ResultCardVideo', () => {
       />
     )
 
-    fireEvent.click(screen.getByTestId('加载快应用'))
+    fireEvent.click(screen.getByTestId('quickapp.results.load_qapp'))
 
     await waitFor(() => {
       expect(extractWorkflowFromImageMock).toHaveBeenCalledWith('blob:video-result-4', 'prompt-4')
@@ -394,12 +410,82 @@ describe('ResultCardVideo', () => {
       />
     )
 
-    fireEvent.click(screen.getByTestId('加载快应用'))
+    fireEvent.click(screen.getByTestId('quickapp.results.load_qapp'))
 
     await waitFor(() => {
       expect(setQAppCfgMock).toHaveBeenCalledWith(importedCfg)
       expect(setWorkflowMock).toHaveBeenCalledWith({ step: 'video-workflow' })
     })
+  })
+
+  const localeVideoResult = {
+    type: 'video',
+    id: 'video-locale',
+    promptId: 'prompt-locale',
+    objectUrl: 'blob:video-locale',
+    fileItem: {
+      filename: 'clip-locale.mp4',
+      subfolder: 'outputs',
+      type: 'output'
+    }
+  } as any
+
+  it('shows English actions and load errors in en-US', async () => {
+    await renderInLocale(
+      'en-US',
+      <ResultCardVideo
+        result={localeVideoResult}
+        index={0}
+        config={{ download_dir: 'C:/MagicPot/Projects' } as any}
+        buildEnv={{} as any}
+        autoSave={false}
+      />
+    )
+
+    expect(screen.getByTestId('Download video')).toBeInTheDocument()
+    expect(screen.getByTestId('Preview video')).toBeInTheDocument()
+    expect(screen.getByTestId('Open file location')).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/[\u3400-\u9fff]/)
+
+    extractWorkflowFromImageMock.mockResolvedValueOnce(null)
+    fireEvent.click(screen.getByTestId('Load Quick App'))
+    await waitFor(() =>
+      expect(notifyErrorMock).toHaveBeenCalledWith(
+        'Could not extract workflow information from the video result'
+      )
+    )
+
+    extractWorkflowFromImageMock.mockRejectedValueOnce(new Error('boom'))
+    fireEvent.click(screen.getByTestId('Load Quick App'))
+    await waitFor(() =>
+      expect(notifyErrorMock).toHaveBeenCalledWith('Failed to load Quick App: boom')
+    )
+  })
+
+  it('keeps the zh-CN action labels and load error text unchanged', async () => {
+    await renderInLocale(
+      'zh-CN',
+      <ResultCardVideo
+        result={localeVideoResult}
+        index={0}
+        config={{ download_dir: 'C:/MagicPot/Projects' } as any}
+        buildEnv={{} as any}
+        autoSave={false}
+      />
+    )
+
+    expect(screen.getByTestId('下载视频')).toBeInTheDocument()
+    expect(screen.getByTestId('预览视频')).toBeInTheDocument()
+    expect(screen.getByTestId('打开所在位置')).toBeInTheDocument()
+
+    extractWorkflowFromImageMock.mockResolvedValueOnce({ workflow: { step: 'x' } })
+    resolveImportedWorkflowMock.mockResolvedValueOnce({ workflow: null } as any)
+    fireEvent.click(screen.getByTestId('加载快应用'))
+    await waitFor(() => expect(notifyErrorMock).toHaveBeenCalledWith('提取到的工作流格式无效'))
+
+    extractWorkflowFromImageMock.mockRejectedValueOnce(new Error('boom'))
+    fireEvent.click(screen.getByTestId('加载快应用'))
+    await waitFor(() => expect(notifyErrorMock).toHaveBeenCalledWith('加载快应用失败: boom'))
   })
 
   afterEach(() => {

@@ -1,9 +1,9 @@
-export type AgentBasicCommand = 'status' | 'team' | 'jobs' | 'triggers' | 'compact' | 'video_gen'
+export type AgentBasicCommand = 'status' | 'team' | 'jobs' | 'triggers' | 'compact'
 export const isAgentBasicCommand = (text: string) =>
-  /^\/(?:status|team|graph|jobs|triggers?|compact|video_gen)(?:\s|$)/i.test(text.trimStart())
+  /^\/(?:status|team|graph|jobs|triggers?|compact)(?:\s|$)/i.test(text.trimStart())
 export function parseAgentBasicCommand(text: string): AgentBasicCommand | undefined {
   if (!isAgentBasicCommand(text)) return undefined
-  const match = /^\/(status|team|graph|jobs|triggers?|compact|video_gen)$/i.exec(text.trim())
+  const match = /^\/(status|team|graph|jobs|triggers?|compact)$/i.exec(text.trim())
   if (!match) throw new Error('Use /status, /team, /jobs, /triggers or /compact without arguments.')
   const command = match[1].toLowerCase()
   // KohakuTerrarium's /triggers also answers to /trigger; /graph aliases /team.

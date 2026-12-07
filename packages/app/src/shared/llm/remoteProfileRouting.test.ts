@@ -182,13 +182,13 @@ describe('credential-free remote profile routing', () => {
     })
   })
 
-  it.each(['gemini', 'claude', 'ollama', 'kling', 'volcengine'] as const)(
+  it.each(['gemini', 'claude', 'ollama'] as const)(
     'never copies Responses config onto %s',
     (provider) => {
       const routing = resolveRemoteProfileRouting({
         ...base,
         provider,
-        model_use: provider === 'kling' || provider === 'volcengine' ? 'video' : 'chat',
+        model_use: 'chat',
         api_mode: 'responses'
       })
       expect(routing).toEqual({ call_type: 'api', provider })

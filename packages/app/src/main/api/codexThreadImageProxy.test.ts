@@ -71,6 +71,7 @@ import { stopMcpClientManager } from '../mcp/runtime'
 import { stopMagicPotMcpPlatformRuntime } from '../mcp/platform/runtime'
 import { createNodeTestArtifactDir } from '../testSupport/nodeTestArtifacts'
 import { __resetCodexRequestGovernorForTests } from './codexRequestGovernor'
+import { CODEX_IMAGE_MODEL } from './codexImageClient'
 
 const auth = vi.hoisted(() => ({ ensure: vi.fn(), refresh: vi.fn() }))
 vi.mock('./codexOAuth', () => ({
@@ -200,7 +201,6 @@ it.each(
   (['chat', 'chatStream'] as const).flatMap((method) =>
     (
       [
-        'deny',
         'stop',
         'navigation',
         'config-link',
@@ -310,52 +310,31 @@ it.each(
       }
     )
     const policy = getAssistantTerminalPolicyRuntime()
+    // The edit (and GIF) upload runs directly: no formal approval, so every boundary
+    // below lands while the image request is in flight.
     await vi.waitFor(() => {
       if (failure) throw failure
       const error = events.mock.calls.find(([event]) => event.type === 'error')
       if (error) throw Error(JSON.stringify(error))
-      expect(policy.listPendingTerminalApprovals()).toHaveLength(1)
+      expect(imageCalls).toBe(1)
     })
-    expect(imageCalls).toBe(0)
-    expect(auth.ensure).not.toHaveBeenCalled()
-    const approval = policy.listPendingTerminalApprovals()[0]
-    expect(approval.request.request.input).toMatchObject({
-      profileId: 'selected-oauth',
-      uploadsInputImages: true,
-      ...(gifRequest ? { gif: {}, output_format: 'gif', backend: 'codex-json-oauth' } : {})
-    })
-    expect(JSON.stringify(approval)).not.toContain('base64,')
-    expect(JSON.stringify(approval)).not.toContain('never-image-key')
-    const resolve = (approved: boolean) =>
-      policy.resolvePendingTerminalApproval({
-        approvalId: approval.approvalId,
-        expectedRevision: approval.revision,
-        approved
-      })
-    if (boundary === 'deny') resolve(false)
+    expect(policy.listPendingTerminalApprovals()).toEqual([])
     if (boundary === 'stop')
       await service.cancelConversation(
         { conversationId: scope.conversationId },
         invocation('cancelConversation')
       )
     if (boundary === 'navigation') sender.emit('did-start-navigation')
-    if (boundary === 'config-link' || boundary === 'gif-backend-switch') {
+    if (
+      boundary === 'config-link' ||
+      boundary === 'gif-backend-switch' ||
+      boundary === 'late-link' ||
+      boundary === 'late-gif-backend-switch'
+    )
       text.codex_image_profile_id = 'selected'
-      resolve(true)
-    }
     if (boundary === 'config-target') {
       getConfig().llm_config.api_profiles[1].auth_mode = undefined
       h.configChanged?.()
-      if (policy.listPendingTerminalApprovals().length) resolve(true)
-    }
-    if (boundary === 'late-link' || boundary === 'late-gif-backend-switch') {
-      resolve(true)
-      await vi.waitFor(() => {
-        if (failure) throw failure
-        expect(imageCalls).toBe(1)
-      })
-      text.codex_image_profile_id = 'selected'
-      release!()
     }
     release!()
     await vi.waitFor(() => expect(settled).toBe(true))
@@ -376,17 +355,16 @@ it.each(
       expect(
         outputEvents.filter((event) => event.type === 'done' || event.type === 'error')
       ).toEqual([])
-    const afterDispatch = boundary === 'late-link' || boundary === 'late-gif-backend-switch'
+    const unknownOutcome = boundary !== 'stop' && boundary !== 'navigation'
     // Inspect the raw attempts as well as the decoded JSON counter: an incorrect /v1 multipart
     // upload or fallback to another endpoint must not be hidden by a failing body parser.
     expect(h.fetch.mock.calls.map(([url]) => String(url))).toEqual([
       'https://independent-text.fixture/v1/responses',
-      ...(afterDispatch ? ['https://chatgpt.com/backend-api/codex/images/edits'] : [])
+      'https://chatgpt.com/backend-api/codex/images/edits'
     ])
-    expect(imageCalls).toBe(afterDispatch ? 1 : 0)
+    expect(imageCalls).toBe(1)
     expect(textCalls).toBe(1)
     expect(auth.refresh).not.toHaveBeenCalled()
-    if (!afterDispatch) expect(auth.ensure).not.toHaveBeenCalled()
     expect(policy.listPendingTerminalApprovals()).toEqual([])
     const failedActions = async () => {
       const session = await store.getSession(route)
@@ -397,14 +375,14 @@ it.each(
     await vi.waitFor(async () => expect(await failedActions()).toHaveLength(1))
     const actions = await failedActions()
     expect(actions[0]?.payload.ok).toBe(false)
-    if (afterDispatch)
+    if (unknownOutcome)
       expect(actions[0]?.payload.error?.code).toBe('TOOL_EXECUTION_OUTCOME_UNKNOWN')
     expect(JSON.stringify(actions)).not.toContain('"completed":true')
   }
 )
 
 it.each(['chat', 'chatStream'] as const)(
-  'continues editing the previous result on a fresh %s turn after approving each upload',
+  'continues editing the previous result on a fresh %s turn without approving any upload',
   async (method) => {
     const base = 'https://provider.fixture/v1'
     getConfig().llm_config.api_profiles[0].base_url = base
@@ -454,26 +432,7 @@ it.each(['chat', 'chatStream'] as const)(
       if (!done) throw Error('Missing completed image turn')
       return done
     }
-    // Every edit uploads an image, so each turn waits for exactly one formal approval.
-    const approveEdit = async () => {
-      await vi.waitFor(() => expect(policy.listPendingTerminalApprovals()).toHaveLength(1), {
-        timeout: 10_000
-      })
-      const [approval] = policy.listPendingTerminalApprovals()
-      expect(approval.request.request.input).toMatchObject({
-        uploadsInputImages: true,
-        inputImages: [expect.any(Object)]
-      })
-      expect(JSON.stringify(approval)).not.toContain('base64,')
-      expect(edits).toBe(approved)
-      policy.resolvePendingTerminalApproval({
-        approvalId: approval.approvalId,
-        expectedRevision: approval.revision,
-        approved: true
-      })
-      approved++
-    }
-    let approved = 0
+    // Every edit uploads an image directly: no turn waits for a formal approval.
     const first = {
       role: 'user' as const,
       content: '风格不变，设计优化下画面',
@@ -481,9 +440,9 @@ it.each(['chat', 'chatStream'] as const)(
         { type: 'image' as const, mimeType: 'image/webp', url: `data:image/webp;base64,${webp}` }
       ]
     }
-    const firstTurn = turn([first])
-    await approveEdit()
-    const original = await firstTurn
+    const original = await turn([first])
+    expect(edits).toBe(1)
+    expect(policy.listPendingTerminalApprovals()).toEqual([])
     const media = original.attachments?.[0].media
     expect(media?.kind).toBe('managed')
     const returned = await fs.readFile(path.join(h.data, '.chat_media', media!.relativePath))
@@ -502,13 +461,7 @@ it.each(['chat', 'chatStream'] as const)(
       },
       { role: 'user' as const, content: '目前画面太斑驳、太碎，简化一些。' }
     ]
-    const second = turn(history)
-    await approveEdit()
-    await vi.waitFor(() => {
-      expect(policy.listPendingTerminalApprovals()).toEqual([])
-      expect(edits).toBe(2)
-    })
-    const saved = (await second).attachments?.[0].media
+    const saved = (await turn(history)).attachments?.[0].media
     expect(saved).toMatchObject({ kind: 'managed', mimeType: 'image/webp' })
     expect(
       (await fs.readFile(path.join(h.data, '.chat_media', saved!.relativePath))).toString('base64')
@@ -588,12 +541,12 @@ it.each(
             'UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoCAAEAAUAmJaQAA3AA/v02aAA='
           )
           expect(body.prompt).toBe(prompt)
-          expect(body.model).toBe('gpt-image-2')
+          expect(body.model).toBe(CODEX_IMAGE_MODEL)
         } else
           expect(body).toEqual({
             prompt,
             background: 'transparent',
-            model: 'gpt-image-2',
+            model: CODEX_IMAGE_MODEL,
             size: 'auto',
             quality: 'auto',
             ...(gifOutput ? { output_format: 'gif', ...gifControls } : {}),
@@ -639,7 +592,7 @@ it.each(
       expect(output).toMatchObject({ call_id: 'fixture-image-once' })
       // The provider sees only a summary of the receipt, never managed media references.
       expect(output.output).toMatch(
-        /^Image generation completed\.( image_count=\d+; edited_images=\d+(; output_format=\w+)?\.)?$/
+        /^Image generation completed\.( image_count=\d+; edited_images=\d+(; output_format=\w+)?(; image_size=\d+x\d+)?\.)?$/
       )
       expect(output.output).not.toMatch(/managed|local-media:|base64/)
       return sse([
@@ -692,85 +645,27 @@ it.each(
       }
     )
     const policy = getAssistantTerminalPolicyRuntime()
-    if (!gifOutput && !edits) {
-      // A plain text-to-image request: no approval is resolved by this fixture, so reaching
-      // the wire proves generation didn't wait for a card or a modal. Edits upload images
-      // and always wait for the approval below.
-      await vi.waitFor(() => {
-        if (earlyError) throw earlyError
-        expect(imageCalls).toBe(1)
-      })
-      expect(policy.listPendingTerminalApprovals()).toEqual([])
-    } else {
-      await vi.waitFor(() => {
-        if (earlyError) throw earlyError
-        const errorEvent = onData.mock.calls
-          .map(([event]) => event)
-          .find((event) => event.type === 'error')
-        if (errorEvent) throw new Error(JSON.stringify(errorEvent))
-        expect(policy.listPendingTerminalApprovals()).toHaveLength(1)
-      })
-      const approval = policy.listPendingTerminalApprovals()[0]
-      expect(approval.request.request.input).toMatchObject({
-        prompt,
-        profileId: imageProfileId,
-        backend: gateway
-          ? 'openai-images-api-key'
-          : mode === 'key'
-            ? 'codex-json-api-key'
-            : 'codex-json-oauth',
-        endpoint: base,
-        ...(gifOutput ? { gif: gifControls, output_format: 'gif' } : {})
-      })
-      expect(imageCalls).toBe(0)
-      if (edits) {
-        const finalTextRequest = h.fetch.mock.calls.find(
-          ([input]) => String(input) === `${textBase}/responses`
-        )
-        expect(JSON.stringify(JSON.parse(String(finalTextRequest![1]!.body)))).toContain(
-          'num_last_images_to_include'
-        )
-        expect(JSON.stringify(JSON.parse(String(finalTextRequest![1]!.body)))).not.toContain(
-          'Local/recent reference edits and GIF are not admitted'
-        )
-        // The approval names the exact reference image: the WebP attachment on the gateway
-        // edit, the PNG one elsewhere.
-        const webpFixture = 'UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoCAAEAAUAmJaQAA3AA/v02aAA='
-        expect(approval.request.request.input).toMatchObject({
-          uploadsInputImages: true,
-          inputImages: [
-            expect.objectContaining(
-              webpEdit
-                ? {
-                    sourceSha256: createHash('sha256')
-                      .update(Buffer.from(webpFixture, 'base64'))
-                      .digest('hex'),
-                    sourceMimeType: 'image/webp',
-                    sourceWidth: 2,
-                    sourceHeight: 1,
-                    sizeBytes: 44,
-                    mimeType: 'image/webp'
-                  }
-                : {
-                    sourceSha256: createHash('sha256')
-                      .update(Buffer.from(encoded, 'base64'))
-                      .digest('hex'),
-                    sourceMimeType: 'image/png',
-                    sourceWidth: 1,
-                    sourceHeight: 1,
-                    sizeBytes: 70,
-                    mimeType: 'image/png'
-                  }
-            )
-          ]
-        })
-        expect(JSON.stringify(approval)).not.toContain('base64,')
-      }
-      policy.resolvePendingTerminalApproval({
-        approvalId: approval.approvalId,
-        expectedRevision: approval.revision,
-        approved: true
-      })
+    // Plain, edit and GIF requests alike: no approval is resolved by this fixture, so reaching
+    // the wire proves the image request didn't wait for a card or a modal.
+    await vi.waitFor(() => {
+      if (earlyError) throw earlyError
+      const errorEvent = onData.mock.calls
+        .map(([event]) => event)
+        .find((event) => event.type === 'error')
+      if (errorEvent) throw new Error(JSON.stringify(errorEvent))
+      expect(imageCalls).toBe(1)
+    })
+    expect(policy.listPendingTerminalApprovals()).toEqual([])
+    if (edits) {
+      const finalTextRequest = h.fetch.mock.calls.find(
+        ([input]) => String(input) === `${textBase}/responses`
+      )
+      expect(JSON.stringify(JSON.parse(String(finalTextRequest![1]!.body)))).toContain(
+        'num_last_images_to_include'
+      )
+      expect(JSON.stringify(JSON.parse(String(finalTextRequest![1]!.body)))).not.toContain(
+        'Local/recent reference edits and GIF are not admitted'
+      )
     }
     const outcome = await pending
     if (!outcome.ok) throw outcome.error

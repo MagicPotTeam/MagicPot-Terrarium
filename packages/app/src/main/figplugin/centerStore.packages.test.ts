@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -138,14 +139,16 @@ const trackRecordReads = (
 }
 
 beforeEach(async () => {
-  parent = await fs.mkdtemp(path.join(process.cwd(), '.figplugin-managed-test-'))
+  // The store rejects any linked ancestor, so use the temp folder's real path (no symlink or junction).
+  const tmp = await fs.realpath(os.tmpdir())
+  parent = await fs.mkdtemp(path.join(tmp, 'magicpot-figplugin-managed-test-'))
   root = path.join(parent, 'center')
   store = new FigPluginCenterStore(() => root)
 })
 afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
-  await fs.rm(parent, { recursive: true, force: true })
+  await fs.rm(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 
 describe('FIGPLUGIN managed packages in the existing metadata store', () => {

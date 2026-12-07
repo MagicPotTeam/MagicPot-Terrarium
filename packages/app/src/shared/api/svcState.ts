@@ -4,7 +4,12 @@ import type { McpTransportSnapshot } from '@shared/agent/mcpPlatform'
 import { ServerStreaming } from './apiUtils/streaming'
 import { DeepPartial } from '@shared/utils/utilTypes'
 import { ServiceDefSheet } from './apiUtils/serviceDefSheet'
-import { parseStartupStorageMetadataRequest, parseStartupStorageMetadataResponse, type StartupStorageMetadataRequest, type StartupStorageMetadataResponse } from './startupStorageMetadata'
+import {
+  parseStartupStorageMetadataRequest,
+  parseStartupStorageMetadataResponse,
+  type StartupStorageMetadataRequest,
+  type StartupStorageMetadataResponse
+} from './startupStorageMetadata'
 
 export type GetConfigReq = {}
 export type GetConfigResp = {
@@ -24,6 +29,58 @@ export type SaveConfigResp = {}
 export type GetBuildEnvReq = {}
 export type GetBuildEnvResp = {
   buildEnv: BuildEnv
+}
+
+export type ConfigRecoveryNoticeKind = 'restored-previous' | 'reset-to-defaults'
+
+/** config.json could not be read at startup. Only the kind and file paths, never settings. */
+export type ConfigRecoveryNotice = {
+  kind: ConfigRecoveryNoticeKind
+  /** config.json, whose folder the notice opens when no backup was written. */
+  configPath: string
+  /** Copy of the unreadable config.json; missing when that copy failed. */
+  backupPath?: string
+}
+
+export type ConsumeConfigRecoveryNoticeReq = Record<string, never>
+export type ConsumeConfigRecoveryNoticeResp = {
+  /** The startup record on the first call of a main-process launch, null afterwards. */
+  notice: ConfigRecoveryNotice | null
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+export function parseConsumeConfigRecoveryNoticeRequest(
+  value: unknown
+): ConsumeConfigRecoveryNoticeReq {
+  if (value === undefined || (isPlainRecord(value) && Object.keys(value).length === 0)) return {}
+  throw new Error('Invalid config recovery notice request.')
+}
+
+/** Rebuilds the response from its known fields, so nothing but the kind and paths crosses IPC. */
+export function parseConsumeConfigRecoveryNoticeResponse(
+  value: unknown
+): ConsumeConfigRecoveryNoticeResp {
+  if (isPlainRecord(value)) {
+    const notice = value.notice
+    if (notice === null || notice === undefined) return { notice: null }
+    if (isPlainRecord(notice)) {
+      const { kind, configPath, backupPath } = notice
+      if (
+        (kind === 'restored-previous' || kind === 'reset-to-defaults') &&
+        typeof configPath === 'string' &&
+        configPath !== '' &&
+        (backupPath === undefined || typeof backupPath === 'string')
+      ) {
+        return { notice: { kind, configPath, ...(backupPath ? { backupPath } : {}) } }
+      }
+    }
+  }
+  throw new Error('Invalid config recovery notice response.')
 }
 
 export type UserDataDirectorySource = 'default' | 'persisted' | 'env'
@@ -114,7 +171,8 @@ export type GetLlmProxyAccessUsageResp = {
   usage: LlmProxyAccessUsageSnapshot[]
 }
 
-export type McpClientConnectionStatus = 'connecting' | 'connected' | 'error' | 'closing' | 'close-unconfirmed' | 'disconnected'
+export type McpClientConnectionStatus =
+  'connecting' | 'connected' | 'error' | 'closing' | 'close-unconfirmed' | 'disconnected'
 
 export type McpClientConnectionSnapshot = {
   id: string
@@ -161,7 +219,9 @@ export type GetMcpStatusResp = {
  */
 export type StateSvc = {
   /** Explicit management-only read of already-published startup memory, not storage health. */
-  readStartupStorageMetadata(req: StartupStorageMetadataRequest): Promise<StartupStorageMetadataResponse>
+  readStartupStorageMetadata(
+    req: StartupStorageMetadataRequest
+  ): Promise<StartupStorageMetadataResponse>
   /**
    * 获取配置
    */
@@ -178,6 +238,10 @@ export type StateSvc = {
    * 获取构建环境参数
    */
   getBuildEnv(req: GetBuildEnvReq): Promise<GetBuildEnvResp>
+  /** Takes the startup config recovery record once per main-process launch. */
+  consumeConfigRecoveryNotice(
+    req: ConsumeConfigRecoveryNoticeReq
+  ): Promise<ConsumeConfigRecoveryNoticeResp>
   getUserDataDirectoryState(
     req: GetUserDataDirectoryStateReq
   ): Promise<GetUserDataDirectoryStateResp>
@@ -207,6 +271,11 @@ export const stateSvcDef: ServiceDefSheet<StateSvc> = {
   },
   getBuildEnv: {
     type: 'unary'
+  },
+  consumeConfigRecoveryNotice: {
+    type: 'unary',
+    request: parseConsumeConfigRecoveryNoticeRequest,
+    response: parseConsumeConfigRecoveryNoticeResponse
   },
   getUserDataDirectoryState: {
     type: 'unary'

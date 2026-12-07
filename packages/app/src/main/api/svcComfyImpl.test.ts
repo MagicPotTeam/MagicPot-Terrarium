@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Workflow } from '@shared/comfy/types'
 import { COMFY_EVENT_CLIENT_ID_ALL } from '@shared/api/svcComfy'
 import type { ComfyHttpCli } from '../comfy/http'
-import type { TaskQueueState } from '../queue/taskQueue'
+import type { Task, TaskQueueState } from '../queue/taskQueue'
 import { ComfySvcImpl } from './svcComfyImpl'
 
 const {
@@ -633,6 +633,170 @@ describe('ComfySvcImpl', () => {
         cleanupAfterRun: true,
         extra_data: undefined
       })
+    })
+  })
+
+  describe('waitPromptId', () => {
+    const makeTask = (overrides: Partial<Task> = {}): Task => ({
+      id: 'task-1',
+      type: 'comfy_prompt',
+      client_id: 'qapp-client',
+      created_at: 1_735_000_000_000,
+      prompt_id: 'comfy-prompt-1',
+      payload: {},
+      result: null,
+      ...overrides
+    })
+
+    const makeStream = () => {
+      let aborted = false
+      const onData = vi.fn()
+      return {
+        resp: { onData, abortReceiver: { isAborted: () => aborted } } as never,
+        onData,
+        abort: () => {
+          aborted = true
+        }
+      }
+    }
+
+    const mockTaskLookup = (
+      lookup: (id: string) => readonly [string, Task] | readonly [null, null]
+    ) => getTaskMock.mockImplementation(lookup as never)
+
+    afterEach(() => {
+      getTaskMock.mockImplementation(() => [null, null] as const)
+    })
+
+    it.each(['task-1', 'legacy-prompt-id'])(
+      'ends with an interrupted history when task %s was cancelled',
+      async (promptId) => {
+        mockTaskLookup(() => ['cancelled', makeTask({ id: promptId })])
+        const { resp, onData } = makeStream()
+
+        await new ComfySvcImpl().waitPromptId({ prompt_id: promptId }, resp)
+
+        expect(onData).toHaveBeenCalledTimes(1)
+        expect(onData).toHaveBeenCalledWith({
+          [promptId]: {
+            prompt: [0, promptId, {}, { client_id: 'qapp-client' }, []],
+            outputs: {},
+            status: {
+              status_str: 'error',
+              completed: false,
+              messages: [
+                [
+                  'execution_interrupted',
+                  {
+                    prompt_id: promptId,
+                    timestamp: expect.any(Number),
+                    node_id: '',
+                    node_type: '',
+                    executed: []
+                  }
+                ]
+              ]
+            }
+          }
+        })
+      }
+    )
+
+    it('ends with a TaskNotFound error history for an unknown internal task id', async () => {
+      mockTaskLookup(() => [null, null])
+      const { resp, onData } = makeStream()
+
+      await new ComfySvcImpl().waitPromptId({ prompt_id: 'task-x' }, resp)
+
+      expect(onData).toHaveBeenCalledWith({
+        'task-x': expect.objectContaining({
+          outputs: {},
+          status: {
+            status_str: 'error',
+            completed: false,
+            messages: [
+              [
+                'execution_error',
+                expect.objectContaining({
+                  prompt_id: 'task-x',
+                  exception_type: 'TaskNotFound'
+                })
+              ]
+            ]
+          }
+        })
+      })
+    })
+
+    it('keeps polling an unknown id without the internal task prefix until the caller aborts', async () => {
+      vi.useFakeTimers()
+      mockTaskLookup(() => [null, null])
+      const { resp, onData, abort } = makeStream()
+
+      const waiting = new ComfySvcImpl().waitPromptId({ prompt_id: 'raw-comfy-prompt' }, resp).then(
+        () => null,
+        (error: unknown) => error
+      )
+      await vi.advanceTimersByTimeAsync(2_000)
+
+      expect(getTaskMock.mock.calls.length).toBeGreaterThanOrEqual(3)
+      expect(onData).not.toHaveBeenCalled()
+
+      abort()
+      await vi.advanceTimersByTimeAsync(500)
+      await expect(waiting).resolves.toMatchObject({
+        message: 'Task raw-comfy-prompt was cancelled'
+      })
+      expect(onData).not.toHaveBeenCalled()
+    })
+
+    it('keeps polling a pending task and then returns its completed history as before', async () => {
+      vi.useFakeTimers()
+      const completedResult = {
+        prompt: [0, 'comfy-prompt-1', {}, { client_id: 'qapp-client' }, []],
+        outputs: { '9': { images: [{ filename: 'out.png', type: 'output' }] } },
+        status: { status_str: 'success', completed: true, messages: [] }
+      } satisfies Task['result']
+      let lookups = 0
+      mockTaskLookup(() => {
+        lookups += 1
+        if (lookups <= 2) return ['pending', makeTask()]
+        if (lookups <= 4) return ['running', makeTask()]
+        return ['completed', makeTask({ result: completedResult })]
+      })
+      const { resp, onData } = makeStream()
+
+      const waiting = new ComfySvcImpl().waitPromptId({ prompt_id: 'task-1' }, resp)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(onData).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(2_000)
+      await waiting
+      expect(onData).toHaveBeenCalledWith({ 'task-1': completedResult })
+    })
+
+    it('leaves getHistory returning {} for cancelled and unknown tasks', async () => {
+      const svc = new ComfySvcImpl()
+      mockTaskLookup(() => ['cancelled', makeTask()])
+      await expect(svc.getHistory({ prompt_id: 'task-1' })).resolves.toEqual({})
+      mockTaskLookup(() => [null, null])
+      await expect(svc.getHistory({ prompt_id: 'task-x' })).resolves.toEqual({})
+    })
+  })
+
+  describe('viewLoraMetadata', () => {
+    it('reads LoRA metadata through the main ComfyUI client', async () => {
+      const svc = new ComfySvcImpl()
+      const viewLoraMetadata = vi.fn().mockResolvedValue({ trigger_words: 'style' })
+      ;(svc as unknown as { cli: () => { viewLoraMetadata: typeof viewLoraMetadata } }).cli =
+        () => ({ viewLoraMetadata })
+
+      await expect(svc.viewLoraMetadata({ filename: 'anime/style.safetensors' })).resolves.toEqual({
+        metadata: { trigger_words: 'style' }
+      })
+      expect(viewLoraMetadata).toHaveBeenCalledWith('anime/style.safetensors')
+      await expect(svc.viewLoraMetadata({ filename: '' })).resolves.toEqual({ metadata: null })
+      expect(viewLoraMetadata).toHaveBeenCalledTimes(1)
     })
   })
 

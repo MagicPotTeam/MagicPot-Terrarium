@@ -1,6 +1,7 @@
 import { conditionFieldTypeIs, conditionNodeLLMAPI } from './conditions'
 import { QAppDesignComponent, QAppDesignProps } from './types'
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import useInputLabel from './components/InputLabel'
 import DsnComponentLayout from './components/DsnComponentLayout'
 import { QAppCfgInputLLMAPI } from '@shared/qApp/cfgTypes'
@@ -19,6 +20,7 @@ const DsnInputLLMAPI: QAppDesignComponent<'InputLLMAPI'> = ({
   setValue,
   onDelete
 }: QAppDesignProps<'InputLLMAPI'>) => {
+  const { t } = useTranslation()
   const { label, InputLabel } = useInputLabel(value?.label, id, 'InputLLMAPI', onDelete)
   const [seperateSlots, setSeperateSlots] = useState<boolean>(value?.seperateSlots || false)
   const [modelNameSlot, setModelNameSlot] = useState<string | null>(
@@ -89,13 +91,13 @@ const DsnInputLLMAPI: QAppDesignComponent<'InputLLMAPI'> = ({
       <InputLabel />
       <InputSwitch
         value={seperateSlots}
-        label="是否分开设置模型名称、基础URL和API密钥的字段"
+        label={t('qapp.design.editor.llm_separate_slots')}
         onChange={setSeperateSlots}
       />
       {seperateSlots && (
         <>
           <InputNodeSelect
-            label="模型名称字段"
+            label={t('qapp.design.editor.llm_model_name_field')}
             value={modelNameSlot}
             onChange={setModelNameSlot}
             workflow={workflow}
@@ -104,7 +106,7 @@ const DsnInputLLMAPI: QAppDesignComponent<'InputLLMAPI'> = ({
             allowFieldCondition={conditionFieldIsString}
           />
           <InputNodeSelect
-            label="Base URL字段"
+            label={t('qapp.design.editor.llm_base_url_field')}
             value={baseUrlSlot}
             onChange={setBaseUrlSlot}
             workflow={workflow}
@@ -113,7 +115,7 @@ const DsnInputLLMAPI: QAppDesignComponent<'InputLLMAPI'> = ({
             allowFieldCondition={conditionFieldIsString}
           />
           <InputNodeSelect
-            label="API Key字段"
+            label={t('qapp.design.editor.llm_api_key_field')}
             value={apiKeySlot}
             onChange={setApiKeySlot}
             workflow={workflow}
@@ -122,7 +124,7 @@ const DsnInputLLMAPI: QAppDesignComponent<'InputLLMAPI'> = ({
             allowFieldCondition={conditionFieldIsString}
           />
           <InputNodeSelect
-            label="是否是 Ollama 模型字段"
+            label={t('qapp.design.editor.llm_is_ollama_field')}
             value={isOllamaSlot}
             onChange={setIsOllamaSlot}
             workflow={workflow}
@@ -135,7 +137,7 @@ const DsnInputLLMAPI: QAppDesignComponent<'InputLLMAPI'> = ({
       {!seperateSlots && (
         <>
           <InputNodeSelect
-            label="模型节点"
+            label={t('qapp.design.editor.llm_model_node')}
             value={nodeSlot}
             onChange={setNodeSlot}
             workflow={workflow}
@@ -148,9 +150,9 @@ const DsnInputLLMAPI: QAppDesignComponent<'InputLLMAPI'> = ({
       <Box>
         <InputSwitch
           value={needVisionModel}
-          label="是否必须为视觉模型"
+          label={t('qapp.design.editor.llm_need_vision')}
           onChange={setNeedVisionModel}
-          tooltip="如果工作流中需要将图片等视觉信息提供给 LLM 模型，则必须为视觉模型。"
+          tooltip={t('qapp.design.editor.llm_need_vision_tooltip')}
         />
       </Box>
     </DsnComponentLayout>

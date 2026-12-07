@@ -67,7 +67,7 @@ import { getConfig } from '../config/config'
 import * as runtimeModule from '../assistantRuntime/runtime'
 import { AssistantRuntime } from '../assistantRuntime/runtime'
 import { AssistantSessionStore } from '../assistantRuntime/sessionStore'
-import { ImageGenerationNotStarted } from './codexImageClient'
+import { CODEX_IMAGE_MODEL, ImageGenerationNotStarted } from './codexImageClient'
 import { CodexImageModelCooldownStore, imageCooldownScope } from './codexImageModelCooldownStore'
 import { LLMProxySvcImpl } from './svcLLMProxyImpl'
 import { resetChatMediaDirCacheForTests } from '../llmProxy/chatMediaDir'
@@ -324,7 +324,7 @@ it('explicit image: authenticated frame, active conversation and pane are requir
   expect(h.generate).not.toHaveBeenCalled()
   expect(h.edit).not.toHaveBeenCalled()
 })
-it.each(['accept', 'deny', 'stop', 'navigate', 'switch', 'foreign-ref', 'missing-ref'] as const)(
+it.each(['direct', 'stop', 'navigate', 'switch', 'foreign-ref', 'missing-ref'] as const)(
   'explicit image: managed edit %s is authorized only on the exact bound scope',
   async (mode) => {
     await bindExplicitPane()
@@ -337,6 +337,13 @@ it.each(['accept', 'deny', 'stop', 'navigate', 'switch', 'foreign-ref', 'missing
     }
     const other = { ...scope, conversationId: 'other' }
     if (mode === 'foreign-ref') await bindExplicitPane(other)
+    const started = Promise.withResolvers<void>(),
+      late = Promise.withResolvers<LLMChatResult>()
+    if (mode === 'stop' || mode === 'navigate' || mode === 'switch')
+      h.edit.mockImplementationOnce(() => {
+        started.resolve()
+        return late.promise
+      })
     const edited = explicit({
       scope: mode === 'foreign-ref' ? other : scope,
       cancellationId: 'edit-one',
@@ -351,15 +358,9 @@ it.each(['accept', 'deny', 'stop', 'navigate', 'switch', 'foreign-ref', 'missing
       expect(h.edit).not.toHaveBeenCalled()
       return
     }
-    const permit = await approval()
-    expect(permit.entry.request.request.route).toMatchObject(route)
-    expect(permit.entry.request.request.input).toMatchObject({
-      uploadsInputImages: true,
-      conversationId: scope.conversationId,
-      model: 'gpt-image-2'
-    })
-    expect(h.edit).not.toHaveBeenCalled()
-    if (mode === 'accept' || mode === 'deny') permit.resolve(mode === 'accept')
+    // The edit uploads directly: no formal approval is ever requested.
+    if (mode !== 'direct') await started.promise
+    expect(getAssistantTerminalPolicyRuntime().listPendingTerminalApprovals()).toEqual([])
     if (mode === 'stop') {
       for (const cancellationId of ['unrelated', undefined])
         expect(
@@ -381,9 +382,11 @@ it.each(['accept', 'deny', 'stop', 'navigate', 'switch', 'foreign-ref', 'missing
     }
     if (mode === 'navigate') sender.emit('did-start-navigation')
     if (mode === 'switch') await bindExplicitPane(other)
-    expect((await edited).ok).toBe(mode === 'accept')
-    expect(h.edit).toHaveBeenCalledTimes(mode === 'accept' ? 1 : 0)
+    late.resolve(imageResult())
+    expect((await edited).ok).toBe(mode === 'direct')
+    expect(h.edit).toHaveBeenCalledOnce()
     expect(h.generate).toHaveBeenCalledOnce()
+    expect(getAssistantTerminalPolicyRuntime().listPendingTerminalApprovals()).toEqual([])
   }
 )
 it('explicit image: Stop during a paid generation rejects overlap and drops a late provider result', async () => {
@@ -456,7 +459,8 @@ function model(native: boolean, toolArgs: Record<string, unknown> = args) {
         ? input.toolTurns.at(-1).results.at(-1).output
         : input.messages.at(-1).content
       const counts = `image_count=1; edited_images=${toolArgs.num_last_images_to_include ?? 0}`
-      const summary = `Image generation completed. ${counts}${toolArgs.gif ? '; output_format=gif' : ''}.`
+      // Every fixture output is a real 1x1 raster, so the measured size is always reported.
+      const summary = `Image generation completed. ${counts}${toolArgs.gif ? '; output_format=gif' : ''}; image_size=1x1.`
       if (native) expect(output).toBe(summary)
       else expect(output.split('\n').at(-1)).toBe(summary)
       expect(output).not.toMatch(/local-media:|base64,|relativePath|user-output/)
@@ -587,36 +591,40 @@ it.each([
   expect(h.generate).not.toHaveBeenCalled()
   expect(h.edit).not.toHaveBeenCalled()
 })
-it('requires fresh formal approval for each text-only GIF even when still generation is direct', async () => {
+it('runs each text-only GIF directly, without a formal approval, on a direct backend', async () => {
   const provider = await gifProvider(true, [], true)
   h.generate.mockResolvedValue(gifResult())
-  const requestGif = (id: string) =>
-    provider.callTool(
+  for (const id of ['first', 'second']) {
+    await provider.callTool(
       'image_gen',
       { ...args, gif: {} },
       { route, runId: 'two-gifs', toolCallId: id }
     )
-  const first = requestGif('first')
-  const firstPermit = await approval()
-  expect(firstPermit.entry.request.request.input).toMatchObject({ gif: {}, output_format: 'gif' })
-  expect(firstPermit.entry.request.request.input).not.toHaveProperty('uploadsInputImages')
-  expect(h.generate).not.toHaveBeenCalled()
-  firstPermit.resolve()
-  await first
-  expect(h.generate).toHaveBeenCalledOnce()
-
-  // A fresh tool call, not a replay of the same completed call. Identical GIF parameters are not consent.
-  const second = requestGif('second')
-  const secondPermit = await approval()
-  expect(secondPermit.entry.approvalId).not.toBe(firstPermit.entry.approvalId)
-  expect(secondPermit.entry.request.request.input).toMatchObject({ gif: {}, output_format: 'gif' })
-  expect(h.generate).toHaveBeenCalledOnce()
-  const denied = expect(second).rejects.toThrow(/denied by the user/i)
-  secondPermit.resolve(false)
-  await denied
-  expect(h.generate).toHaveBeenCalledOnce()
+    expect(getAssistantTerminalPolicyRuntime().listPendingTerminalApprovals()).toEqual([])
+  }
+  expect(h.generate).toHaveBeenCalledTimes(2)
+  expect(h.generate).toHaveBeenLastCalledWith(
+    args.prompt,
+    expect.objectContaining({ gif: {}, assertLive: expect.any(Function) })
+  )
   expect(h.edit).not.toHaveBeenCalled()
-  expect(getAssistantTerminalPolicyRuntime().listPendingTerminalApprovals()).toEqual([])
+})
+
+it('a non-direct backend still asks for formal approval before a GIF', async () => {
+  const provider = await gifProvider(true, [], false)
+  h.generate.mockResolvedValue(gifResult())
+  const pending = provider.callTool(
+    'image_gen',
+    { ...args, gif: {} },
+    { route, runId: 'gated-gif', toolCallId: 'gated' }
+  )
+  const permit = await approval()
+  expect(permit.entry.request.request.input).toMatchObject({ gif: {}, output_format: 'gif' })
+  expect(h.generate).not.toHaveBeenCalled()
+  const denied = expect(pending).rejects.toThrow(/denied by the user/i)
+  permit.resolve(false)
+  await denied
+  expect(h.generate).not.toHaveBeenCalled()
 })
 
 it.each([false, true])(
@@ -996,7 +1004,7 @@ it.each(['chat', 'chatStream'] as const)(
       expect.objectContaining({ method: 'POST' })
     )
     expect(JSON.parse(String(h.fetch.mock.calls[0][1].body))).toMatchObject({
-      model: 'gpt-image-2',
+      model: CODEX_IMAGE_MODEL,
       prompt: `${method}: first`
     })
     expect((await results()).map((action) => action!.payload)).toMatchObject([
@@ -1029,7 +1037,7 @@ it.each([
     config.llm_config.api_profiles.push(imageBackend)
     const database = () => path.join(h.data, 'codex-image-cooldown-v1.sqlite')
     const cooldownKey = imageCooldownScope(endpoint, 'images-key', key, 'generations:still')
-    const imageModel = 'gpt-image-2'
+    const imageModel = CODEX_IMAGE_MODEL
     new CodexImageModelCooldownStore(database, () => Date.now() - 61_000).rejected(
       cooldownKey,
       imageModel
@@ -1875,7 +1883,7 @@ async function historyProvider(
   })
 }
 
-it('reference-only edit asks for upload approval, then uses same-run, current, then scoped history; no eager reads on generate', async () => {
+it('reference-only edit runs without upload approval, using same-run, current, then scoped history; no eager reads on generate', async () => {
   const store = await import('../llmProxy/managedMediaStore')
   const read = vi.spyOn(store, 'readManagedMediaBytes')
   const original = await historyProvider([])
@@ -1891,25 +1899,55 @@ it('reference-only edit asks for upload approval, then uses same-run, current, t
   const result = await next.callTool('image_gen', args, { ...historyCall, toolCallId: 'generate' })
   await next.acceptCompletedResult(result)
   expect(read).not.toHaveBeenCalled()
-  const edit = next.callTool(
+  // A direct backend uploads the user's images for an edit without a formal approval.
+  await next.callTool(
     'image_gen',
     { ...args, num_last_images_to_include: 3 },
     { ...historyCall, toolCallId: 'edit' }
   )
-  // Uploading images always waits for the formal approval, even on a direct backend.
-  const permit = await approval()
-  expect(h.edit).not.toHaveBeenCalled()
-  permit.resolve()
-  await edit
+  expect(getAssistantTerminalPolicyRuntime().listPendingTerminalApprovals()).toEqual([])
   expect(read).toHaveBeenCalledTimes(2)
   expect(h.edit).toHaveBeenCalledExactlyOnceWith(
     args.prompt,
     [sameRun.url, current.url, sourceImage().url],
     {
       transparentBackground: true,
-      signal: expect.any(AbortSignal)
+      signal: expect.any(AbortSignal),
+      assertLive: expect.any(Function)
     }
   )
+})
+
+it.each([
+  [undefined, undefined],
+  ['auto', undefined],
+  ['3840x2160', '3840x2160'],
+  ['3841x2161', '3840x2160'],
+  ['512x512', '1024x1024']
+])(
+  'passes a requested size %j to the backend as %j and reports the actual size',
+  async (size, sent) => {
+    const provider = await historyProvider([])
+    const result = await provider.callTool(
+      'image_gen',
+      { ...args, ...(size === undefined ? {} : { size }) },
+      historyCall
+    )
+    expect(getAssistantTerminalPolicyRuntime().listPendingTerminalApprovals()).toEqual([])
+    const params = h.generate.mock.calls[0][1]
+    if (sent) expect(params.size).toBe(sent)
+    else expect(params).not.toHaveProperty('size')
+    // The tool result carries the measured pixel size of what the backend really returned.
+    expect(JSON.parse(result.content!).image_sizes).toEqual(['1x1'])
+  }
+)
+
+it.each(['4k', '3840*2160', 'x', '0x100', 3840])('refuses a malformed size %j', async (size) => {
+  const provider = await historyProvider([])
+  await expect(provider.callTool('image_gen', { ...args, size }, historyCall)).rejects.toThrow(
+    'Invalid image_gen'
+  )
+  expect(h.generate).not.toHaveBeenCalled()
 })
 
 it('reference-only history preserves upload approval for a non-direct backend', async () => {
@@ -1927,7 +1965,7 @@ it('reference-only history preserves upload approval for a non-direct backend', 
   expect(h.edit).not.toHaveBeenCalled()
 })
 
-it('reference-only edit of latest attachment asks for approval and ignores unavailable history without disk reads', async () => {
+it('reference-only edit of latest attachment runs without approval and ignores unavailable history without disk reads', async () => {
   const store = await import('../llmProxy/managedMediaStore')
   const read = vi.spyOn(store, 'readManagedMediaBytes')
   const current = variant(1)
@@ -1935,13 +1973,8 @@ it('reference-only edit of latest attachment asks for approval and ignores unava
     [null],
     [{ role: 'user', content: '', attachments: [current] }]
   )
-  const edit = provider.callTool(
-    'image_gen',
-    { ...args, num_last_images_to_include: 1 },
-    historyCall
-  )
-  ;(await approval()).resolve()
-  await edit
+  await provider.callTool('image_gen', { ...args, num_last_images_to_include: 1 }, historyCall)
+  expect(getAssistantTerminalPolicyRuntime().listPendingTerminalApprovals()).toEqual([])
   expect(read).not.toHaveBeenCalled()
   expect(h.edit).toHaveBeenCalledExactlyOnceWith(args.prompt, [current.url], expect.anything())
 })
@@ -1996,7 +2029,7 @@ it.each([
 )
 
 it.each(['another conversation', 'mixed with an older upload'] as const)(
-  'does not extend direct image continuation to %s',
+  'edits supplied images directly, without approval, for %s',
   async (boundary) => {
     const { createAgentThreadImageTools } = await import('./agentThreadImageTools')
     const make = (id: string, messages: import('@shared/llm').ChatMessage[]) =>
@@ -2036,21 +2069,16 @@ it.each(['another conversation', 'mixed with an older upload'] as const)(
       },
       { role: 'user', content: 'Edit.' }
     ])
-    const pending = second
-      .callTool(
-        'image_gen',
-        { ...args, num_last_images_to_include: boundary === 'another conversation' ? 1 : 2 },
-        { route, runId: 'next', toolCallId: 'edit' }
-      )
-      .then(
-        () => true,
-        () => false
-      )
-    const permit = await approval()
-    expect(h.edit).not.toHaveBeenCalled()
-    permit.resolve(false)
-    expect(await pending).toBe(false)
-    expect(h.edit).not.toHaveBeenCalled()
+    const count = boundary === 'another conversation' ? 1 : 2
+    // Edits no longer wait for a formal approval: supplied inputs are uploaded directly.
+    await second.callTool(
+      'image_gen',
+      { ...args, num_last_images_to_include: count },
+      { route, runId: 'next', toolCallId: 'edit' }
+    )
+    expect(getAssistantTerminalPolicyRuntime().listPendingTerminalApprovals()).toEqual([])
+    expect(h.edit).toHaveBeenCalledOnce()
+    expect(h.edit.mock.calls[0][1]).toHaveLength(count)
   }
 )
 

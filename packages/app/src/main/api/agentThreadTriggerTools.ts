@@ -1,4 +1,4 @@
-import Ajv from 'ajv'
+import { getLooseAjv, lazyValidator } from '../utils/lazyAjvValidator'
 import { getAgentSessionKey } from '@shared/agent'
 import type { LLMChatReq } from '@shared/api/svcLLMProxy'
 import type { AssistantRunToolProvider } from '../assistantRuntime/types'
@@ -90,9 +90,11 @@ export const TRIGGER_TOOL_DEFINITIONS = [
   }
 ] as const
 const INSTALL = new Set(['add_timer', 'add_schedule'])
-const ajv = new Ajv({ ownProperties: true, strict: false })
 const validators = new Map(
-  TRIGGER_TOOL_DEFINITIONS.map((tool) => [tool.name, ajv.compile(tool.inputSchema)])
+  TRIGGER_TOOL_DEFINITIONS.map((tool) => [
+    tool.name,
+    lazyValidator(() => getLooseAjv().compile(tool.inputSchema))
+  ])
 )
 
 /** Only a turn of the user's own composer send may install a trigger. */

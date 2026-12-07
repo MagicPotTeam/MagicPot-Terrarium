@@ -27,7 +27,13 @@ const chatImageTranslations: Record<string, string> = {
   'chat.attachment_image_alt': 'Attachment image {{index}}',
   'chat.image_alt': 'Image',
   'chat.image_load_failed': 'Image failed to load',
-  'chat.image_load_failed_label': '{{name}} failed to load'
+  'chat.image_load_failed_label': '{{name}} failed to load',
+  // These calls pass no defaultValue, so the zh-CN text comes from the locale file.
+  'chat.download_attachment': zh.chat.download_attachment,
+  'chat.download_reply': zh.chat.download_reply,
+  'chat.export_sidecar': zh.chat.export_sidecar,
+  'chat.loading_status_default': zh.chat.loading_status_default,
+  'chat.drag_reply_to_canvas': zh.chat.drag_reply_to_canvas
 }
 
 const translate = (key: string, options?: Record<string, unknown>) => {
@@ -453,7 +459,7 @@ describe('ChatMessageList text selection and reply actions', () => {
     const content = screen.getByTestId('assistant-markdown-content')
     const text = screen.getByText('This reply stays selectable.')
     const actions = screen.getByTestId('assistant-reply-actions')
-    const dragHandle = screen.getByLabelText('\u62d6\u62fd\u56de\u7b54\u5230\u753b\u677f')
+    const dragHandle = screen.getByLabelText(zh.chat.drag_reply_to_canvas)
 
     expect(content).not.toHaveAttribute('draggable', 'true')
     expect(dragHandle).toHaveAttribute('draggable', 'true')
@@ -745,6 +751,36 @@ describe('ChatMessageList text selection and reply actions', () => {
     )
   })
 
+  it('keeps a message edit open when Escape belongs to an IME composition', () => {
+    const onSetEditingIndex = vi.fn()
+    const onSetEditingContent = vi.fn()
+    const session: ChatSession = {
+      id: 'session-edit-ime-escape',
+      title: 'IME escape',
+      messages: [{ role: 'user', content: 'Draft prompt' }]
+    }
+
+    renderChatMessageList(session, {
+      editingMessageIndex: 0,
+      editingContent: 'Draft prompt',
+      onSetEditingIndex,
+      onSetEditingContent
+    })
+
+    const editor = screen.getByRole('textbox')
+    fireEvent.keyDown(editor, { key: 'Escape', isComposing: true })
+    fireEvent.keyDown(editor, { key: 'Escape', keyCode: 229 })
+
+    expect(onSetEditingIndex).not.toHaveBeenCalled()
+    expect(onSetEditingContent).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox')).toBe(editor)
+
+    fireEvent.keyDown(editor, { key: 'Escape' })
+
+    expect(onSetEditingIndex).toHaveBeenCalledWith(null)
+    expect(onSetEditingContent).toHaveBeenCalledWith('')
+  })
+
   it('downloads assistant replies from the icon menu using the previous user context', () => {
     const originalCreateElement = document.createElement.bind(document)
     const clickedDownloads: string[] = []
@@ -980,9 +1016,9 @@ describe('ChatMessageList text selection and reply actions', () => {
       ]
     })
 
-    fireEvent.click(screen.getByLabelText('导出 sidecar'))
+    fireEvent.click(screen.getByLabelText(zh.chat.export_sidecar))
     fireEvent.click(screen.getByLabelText('Sidecar (.txt)'))
-    fireEvent.click(screen.getByLabelText('导出 sidecar'))
+    fireEvent.click(screen.getByLabelText(zh.chat.export_sidecar))
     fireEvent.click(screen.getByLabelText('Markdown record (.md)'))
 
     expect(clickedDownloads).toEqual(['sprite.txt', 'sprite.md'])
@@ -1036,7 +1072,7 @@ describe('ChatMessageList text selection and reply actions', () => {
       ]
     })
 
-    fireEvent.click(screen.getAllByLabelText(/sidecar/)[1] as HTMLElement)
+    fireEvent.click(screen.getAllByLabelText(zh.chat.export_sidecar)[1] as HTMLElement)
     fireEvent.click(screen.getByLabelText('All sidecars (.txt)'))
 
     expect(clickedDownloads).toEqual(['sprite.txt', 'sprite_2.txt'])

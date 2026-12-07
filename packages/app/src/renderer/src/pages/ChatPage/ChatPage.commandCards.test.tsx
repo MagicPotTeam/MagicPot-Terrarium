@@ -618,39 +618,24 @@ describe('slash-command results in the Agent column', () => {
     expectNothingAboveTheTranscript()
   })
 
-  it('hands /plugin, /module and /video_gen over through text links in the card', async () => {
+  it('hands /module over through text links in the card', async () => {
     await renderPage()
-    run('/plugin')
     run('/module configure')
-    run('/video_gen')
-    await waitFor(() => expect(commands()).toEqual(['/plugin', '/module', '/video_gen']))
-    expect(cards()[0]).toHaveTextContent(zh.chat.command_card.plugin_hint)
-    expect(cards()[1]).toHaveTextContent(zh.chat.command_card.module_hint)
-    expect(cards()[2]).toHaveTextContent(zh.chat.command_card.video_gen_hint)
-    for (const key of [
-      'plugin_hint',
-      'module_hint',
-      'video_gen_hint',
-      'scratchpad_note'
-    ] as const) {
+    await waitFor(() => expect(commands()).toEqual(['/module']))
+    expect(cards()[0]).toHaveTextContent(zh.chat.command_card.module_hint)
+    for (const key of ['module_hint', 'scratchpad_note'] as const) {
       expect(en.chat.command_card[key]).toMatch(/^[A-Z]/)
     }
 
-    fireEvent.click(within(cards()[0]).getByRole('button', { name: zh.chat.open_plugin_center }))
-    expect(h.navigate).toHaveBeenLastCalledWith('/workshop/plugins', { state: null })
-    const moduleLinks = within(cards()[1]).getAllByRole('button')
+    const moduleLinks = within(cards()[0]).getAllByRole('button')
     expect(moduleLinks.map((link) => link.textContent)).toEqual([
       zh.chat.open_tool_environment_settings,
       zh.chat.open_mcp_client_settings
     ])
     fireEvent.click(moduleLinks[1])
     expect(h.navigate).toHaveBeenLastCalledWith('/settings?tab=mcp', { state: null })
-    fireEvent.click(within(cards()[2]).getByRole('button'))
-    expect(h.navigate).toHaveBeenLastCalledWith('/qappexecute', {
-      state: { magicpotOpenVideoGeneration: true }
-    })
     // Following a link leaves the card where it is.
-    expect(commands()).toEqual(['/plugin', '/module', '/video_gen'])
+    expect(commands()).toEqual(['/module'])
     expectNothingAboveTheTranscript()
   })
 
@@ -1138,8 +1123,8 @@ describe('slash-command results in the Agent column', () => {
     fireEvent.click(within(view).getByRole('button', { name: zh.chat.close_command_view }))
     expect(screen.queryByTestId('agent-inspection-view')).toBeNull()
 
-    run('/plugin')
-    expect(await screen.findByTestId('agent-configuration-view')).toHaveTextContent('/plugin')
+    run('/module')
+    expect(await screen.findByTestId('agent-configuration-view')).toHaveTextContent('/module')
     expect(cards()).toHaveLength(0)
   })
 })

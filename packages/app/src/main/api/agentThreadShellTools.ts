@@ -1,4 +1,4 @@
-import Ajv from 'ajv'
+import { getLooseAjv, lazyValidator } from '../utils/lazyAjvValidator'
 import { getAgentSessionKey, normalizeAgentRoute, type AgentRouteLike } from '@shared/agent'
 import { cloneBoundedMcpJson } from '@shared/api/agentThreadMcp'
 import type { AssistantRunToolProvider } from '../assistantRuntime/types'
@@ -21,7 +21,7 @@ const definition = {
     }
   }
 }
-const validate = new Ajv({ strict: false, ownProperties: true }).compile(definition.inputSchema)
+const validate = lazyValidator(() => getLooseAjv().compile(definition.inputSchema))
 export function createAgentThreadShellTools(options: {
   route: AgentRouteLike
   conversationId: string

@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react'
 import { HashRouter } from 'react-router-dom'
 import Layout from './components/Layout'
 import CanvasProjectDropBridge from './components/CanvasProjectDropBridge'
+import CustomSkillFolderSyncBridge from './components/CustomSkillFolderSyncBridge'
 import { useConfig } from './hooks/useConfig'
 import { useComfyProcess } from './store/hooks/comfyProcess'
 import { api } from './utils/windowUtils'
@@ -15,6 +16,7 @@ import { detectManagedComfyProcess } from './components/managedComfyDetectionCoo
 import MagicAgentApprovalCenter from './components/MagicAgentApprovalCenter'
 import ComfyBatchJobCenter from './components/ComfyBatchJobCenter'
 import RendererRecoveryNotice from './components/RendererRecoveryNotice'
+import ConfigRecoveryNotice from './components/ConfigRecoveryNotice'
 import { ensureComfyBatchJobStore } from './pages/QuickAppPage/QAppExecutePanel/comfyBatchJobState'
 import { useComfyEventCallback } from './hooks/useComfyEvent'
 import { handleComfyExecutionActivityEvent } from './utils/comfyExecutionActivity'
@@ -177,15 +179,13 @@ function AutoStartLocalComfyUI(): null {
     hasHandledInitialComfyAutoStart = true
     hasStartedInitialComfyAutoStart = true
 
-    let cancelled = false
-
+    // The start runs once per app launch and reports to the global store, so it is not tied to
+    // this effect's lifetime. setIsRunning(true) re-runs the effect; a cleanup that cancelled the
+    // run then skipped setIsRunning(false) when the start failed, leaving ComfyUI "starting" forever.
     const startLocalComfyUI = async () => {
       let startedProcessStream = false
       try {
         const { pid } = await detectManagedComfyProcess(() => api().svcHyper.comfyPortDetect({}))
-        if (cancelled) {
-          return
-        }
         if (pid !== 0) {
           setPid(pid)
           setIsManaged(false)
@@ -203,9 +203,6 @@ function AutoStartLocalComfyUI(): null {
           {},
           {
             onData: (data) => {
-              if (cancelled) {
-                return
-              }
               if (data.pid !== 0) {
                 setPid(data.pid)
               }
@@ -218,26 +215,19 @@ function AutoStartLocalComfyUI(): null {
           }
         )
       } catch (error: unknown) {
-        if (cancelled) {
-          return
-        }
         if (isServerStreamingError(error)) {
           addOutput('ERROR> ' + (error as Error).message)
         } else {
           addOutput('ERROR> ' + String(error))
         }
       } finally {
-        if (!cancelled && startedProcessStream) {
+        if (startedProcessStream) {
           setIsRunning(false)
         }
       }
     }
 
     void startLocalComfyUI()
-
-    return () => {
-      cancelled = true
-    }
   }, [
     isReady,
     comfyCommandAvailable,
@@ -270,9 +260,11 @@ function App(): React.JSX.Element {
         <DeferredComfyStartupBridges />
         <CanvasProjectDropBridge />
         <ComfyBatchJobStoreBridge />
+        <CustomSkillFolderSyncBridge />
         <MagicAgentApprovalCenter />
         <ComfyBatchJobCenter />
         <RendererRecoveryNotice />
+        <ConfigRecoveryNotice />
         <Layout />
       </HashRouter>
     </DndProvider>

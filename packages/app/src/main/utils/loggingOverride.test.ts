@@ -2,10 +2,22 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const logger = vi.hoisted(() => {
   const consoleTransport = {}
+  const fileTransport: { resolvePathFn: unknown } = { resolvePathFn: undefined }
+  const fileWrites: Array<{ level: string; data: unknown[] }> = []
   const hooks: Array<(message: unknown, transport: unknown) => unknown> = []
-  const emit = (level: string, data: unknown[]): void => {
+  // Like electron-log: every transport runs the hooks on its own, and a falsy result stops it.
+  const runHooks = (level: string, data: unknown[], transport: unknown): unknown => {
     let message: unknown = { level, data }
-    for (const hook of hooks) message = hook(message, consoleTransport)
+    for (const hook of hooks) {
+      if (!message) break
+      message = hook(message, transport)
+    }
+    return message
+  }
+  const emit = (level: string, data: unknown[]): void => {
+    runHooks(level, data, consoleTransport)
+    const fileMessage = runHooks(level, data, fileTransport)
+    if (fileMessage) fileWrites.push(fileMessage as { level: string; data: unknown[] })
   }
   const makeWriter = (level: string) =>
     vi.fn((...args: unknown[]) => {
@@ -14,6 +26,7 @@ const logger = vi.hoisted(() => {
 
   return {
     consoleTransport,
+    fileWrites,
     hooks,
     log: makeWriter('info'),
     debug: makeWriter('debug'),
@@ -21,7 +34,7 @@ const logger = vi.hoisted(() => {
     warn: makeWriter('warn'),
     error: makeWriter('error'),
     initialize: vi.fn(),
-    transports: { console: consoleTransport, file: { resolvePathFn: undefined } }
+    transports: { console: consoleTransport, file: fileTransport }
   }
 })
 
@@ -41,10 +54,15 @@ describe('loggingOverride listener lifecycle', () => {
   let addLogListener: typeof import('./loggingOverride').addLogListener
   let capLogHistoryMessage: typeof import('./loggingOverride').capLogHistoryMessage
   let MAX_LOG_HISTORY_ENTRY_CHARACTERS: number
+  let shouldSkipFileLog: typeof import('./loggingOverride').shouldSkipFileLog
 
   beforeAll(async () => {
-    ;({ addLogListener, capLogHistoryMessage, MAX_LOG_HISTORY_ENTRY_CHARACTERS } =
-      await import('./loggingOverride'))
+    ;({
+      addLogListener,
+      capLogHistoryMessage,
+      MAX_LOG_HISTORY_ENTRY_CHARACTERS,
+      shouldSkipFileLog
+    } = await import('./loggingOverride'))
   })
 
   afterAll(() => {
@@ -140,6 +158,97 @@ describe('loggingOverride listener lifecycle', () => {
       expect(Buffer.from(capped, 'utf8').toString('utf8')).toBe(capped)
       expect(capped).toContain('[log truncated]')
     }
+  })
+
+  describe('main.log file filter', () => {
+    const received = '[ComfyUI State] received (http://127.0.0.1:8188/)'
+    const tqdm = '[comfyui] \r 23%|██▎       | 7/30 [00:01<00:04,  5.20it/s]'
+    const cases: Array<{ name: string; level: 'info' | 'error'; data: unknown[]; skip: boolean }> =
+      [
+        {
+          name: 'a progress frame',
+          level: 'info',
+          data: [received, { type: 'progress', data: { value: 3, max: 30, prompt_id: 'p' } }],
+          skip: true
+        },
+        {
+          name: 'a progress_state frame',
+          level: 'info',
+          data: [received, { type: 'progress_state', data: { prompt_id: 'p', nodes: {} } }],
+          skip: true
+        },
+        {
+          name: 'an executing frame',
+          level: 'info',
+          data: [received, { type: 'executing', data: { node: '3', prompt_id: 'p' } }],
+          skip: false
+        },
+        {
+          name: 'an execution_error frame',
+          level: 'info',
+          data: [received, { type: 'execution_error', data: { exception_message: 'OOM' } }],
+          skip: false
+        },
+        {
+          name: 'a status frame',
+          level: 'info',
+          data: [received, { type: 'status', data: { status: {} } }],
+          skip: false
+        },
+        { name: 'a pure tqdm chunk', level: 'error', data: [tqdm], skip: true },
+        {
+          name: 'several tqdm bars in one chunk',
+          level: 'error',
+          data: [
+            '[comfyui] \r 23%|██▎       | 7/30 [00:01<00:04,  5.20it/s]\r 27%|██▋       | 8/30 [00:01<00:04,  5.21it/s]\r\n'
+          ],
+          skip: true
+        },
+        {
+          name: 'a described tqdm bar',
+          level: 'error',
+          data: ['[comfyui] Loading: 100%|██████████| 3/3 [00:00<00:00, 10.00it/s]\r\n'],
+          skip: true
+        },
+        {
+          name: 'a tqdm bar followed by a traceback',
+          level: 'error',
+          data: [
+            '[comfyui] \r 50%|█████     | 15/30 [00:03<00:03,  5.00it/s]\r\nTraceback (most recent call last):\r\n  File "x.py", line 1'
+          ],
+          skip: false
+        },
+        {
+          name: 'a process exit line',
+          level: 'info',
+          data: ['[comfyui] comfyProc closed with code 1'],
+          skip: false
+        },
+        {
+          name: 'a port refusal',
+          level: 'error',
+          data: ['[comfyui] ComfyUI port 8188 is already occupied by another process'],
+          skip: false
+        },
+        { name: 'an app line', level: 'info', data: ['[App] ready'], skip: false }
+      ]
+
+    it.each(cases)('$name: skipped in the file only when it is noise', ({ data, skip }) => {
+      expect(shouldSkipFileLog(data)).toBe(skip)
+    })
+
+    it('drops only the noise from the file while history and listeners get every line', () => {
+      const live = vi.fn()
+      const remove = addLogListener(live)
+      const liveBefore = live.mock.calls.length
+      const fileBefore = logger.fileWrites.length
+      for (const { level, data } of cases) logger[level](...data)
+      remove()
+
+      expect(live.mock.calls.length - liveBefore).toBe(cases.length)
+      const written = logger.fileWrites.slice(fileBefore).map((entry) => entry.data)
+      expect(written).toEqual(cases.filter((entry) => !entry.skip).map((entry) => entry.data))
+    })
   })
 
   it('keeps Chinese text intact at the cut points', () => {
