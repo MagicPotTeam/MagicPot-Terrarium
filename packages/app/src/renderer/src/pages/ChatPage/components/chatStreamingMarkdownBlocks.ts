@@ -28,15 +28,19 @@ const LINK_DEFINITION = /^\[[^\]]*\]:/
 const DEFINITION_LINE =
   /^(?:[ \t>]|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))*\[(?:\\.|[^\\\]])*(?:\]:|\\?$)/
 // HTML blocks of CommonMark types 1-5 run until their end marker, across blank lines.
-const HTML_BLOCK_STARTS: ReadonlyArray<{ start: RegExp; end: RegExp }> = [
+// This only finds block boundaries for streaming; it filters nothing. The markers follow
+// CommonMark exactly (a comment block ends only at "-->", as micromark ends it), so the
+// split never disagrees with the renderer.
+type HtmlBlockEnd = (line: string) => boolean
+const HTML_BLOCK_STARTS: ReadonlyArray<{ start: RegExp; end: HtmlBlockEnd }> = [
   {
     start: /^ {0,3}<(?:script|pre|style|textarea)(?:[\s>]|$)/i,
-    end: /<\/(?:script|pre|style|textarea)>/i
+    end: (line) => /<\/(?:script|pre|style|textarea)>/i.test(line)
   },
-  { start: /^ {0,3}<!--/, end: /-->/ },
-  { start: /^ {0,3}<\?/, end: /\?>/ },
-  { start: /^ {0,3}<![A-Za-z]/, end: />/ },
-  { start: /^ {0,3}<!\[CDATA\[/, end: /\]\]>/ }
+  { start: /^ {0,3}<!--/, end: (line) => line.includes('-->') },
+  { start: /^ {0,3}<\?/, end: (line) => line.includes('?>') },
+  { start: /^ {0,3}<![A-Za-z]/, end: (line) => line.includes('>') },
+  { start: /^ {0,3}<!\[CDATA\[/, end: (line) => line.includes(']]>') }
 ]
 // HTML blocks of types 6 and 7 run until a blank line; fence markers inside them are HTML.
 const HTML_TAG_START = /^ {0,3}<\/?([A-Za-z][A-Za-z0-9-]*)/
@@ -127,7 +131,7 @@ const scanStreamingMarkdownBlocks = (text: string): string[] | null => {
   const blocks: string[] = []
   let blockStart = 0
   let fence: { char: string; length: number } | null = null
-  let htmlEnd: RegExp | null = null
+  let htmlEnd: HtmlBlockEnd | null = null
   // A type 6/7 HTML block ('html') or a line that may be one ('maybe'), until a blank line.
   let htmlUntilBlank: 'html' | 'maybe' | null = null
   let previousBlank = false
@@ -148,7 +152,7 @@ const scanStreamingMarkdownBlocks = (text: string): string[] | null => {
       continue
     }
     if (htmlEnd) {
-      if (htmlEnd.test(line)) htmlEnd = null
+      if (htmlEnd(line)) htmlEnd = null
       previousBlank = false
       continue
     }
@@ -178,7 +182,7 @@ const scanStreamingMarkdownBlocks = (text: string): string[] | null => {
       fence = { char: open![1][0], length: open![1].length }
     } else if (html) {
       // The end marker may be on the opening line itself (after the opening tag).
-      if (!html.end.test(line.replace(html.start, ''))) htmlEnd = html.end
+      if (!html.end(line.replace(html.start, ''))) htmlEnd = html.end
     } else if (htmlUntilBlank === null) {
       const tag = HTML_TAG_START.exec(line)
       if (tag) {

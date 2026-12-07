@@ -1,17 +1,27 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID, scryptSync } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 
 // Separate from the process-random duplicate governor. No tokens, account names,
 // profile IDs, URLs, prompts or provider error bodies are bound into SQLite.
+// `account` can be a raw API key, so the stored scope is a slow key derivation (scrypt),
+// not a plain hash. It must stay stable across restarts, so the salt is fixed; each
+// distinct input is derived once per process.
+const SCOPE_SALT = 'magicpot/image-cooldown-scope/v2'
+const scopeCache = new Map<string, string>()
 export function imageCooldownScope(
   endpoint: string,
   protocol: string,
   account: string,
   operation: string
 ): string {
-  return createHash('sha256')
-    .update(JSON.stringify(['image_gen/v1', endpoint, protocol, account, operation]))
-    .digest('hex')
+  const input = JSON.stringify(['image_gen/v2', endpoint, protocol, account, operation])
+  let scope = scopeCache.get(input)
+  if (scope === undefined) {
+    scope = scryptSync(input, SCOPE_SALT, 32).toString('hex')
+    if (scopeCache.size >= 64) scopeCache.clear()
+    scopeCache.set(input, scope)
+  }
+  return scope
 }
 
 export interface ImageModelCooldown {
