@@ -1,7 +1,6 @@
 import fs from 'fs/promises'
 import path from 'path'
 import { createHash } from 'crypto'
-import JSZip from 'jszip'
 import type { BuildEnv } from '@shared/config/buildEnv'
 import type { Config } from '@shared/config/config'
 import { normalizeReasoningEffort } from '@shared/llm'
@@ -2023,6 +2022,8 @@ export class ProjectTraceFSCli {
       throw new Error('Project trace not found.')
     }
 
+    // jszip is loaded on first export so it stays off the main-process startup path.
+    const { default: JSZip } = await import('./jszipSdk')
     const zip = new JSZip()
     const traceFolder = zip.folder(trace.manifest.id)
     if (!traceFolder) {

@@ -39,6 +39,10 @@ function runLauncher(command, buildResult = { status: 0 }, platform = 'win32') {
       process: fakeProcess,
       console: { error: () => {} },
       killWindowsProcessTree: () => {},
+      watchDevDocumentWorker: (options) => {
+        calls.push({ kind: 'document-worker-watch', options })
+        return { close: () => {} }
+      },
       ensureDevImageWorker: (options) => {
         calls.push({ kind: 'image-worker', options })
         return { status: 'up-to-date' }
@@ -58,18 +62,21 @@ function runLauncher(command, buildResult = { status: 0 }, platform = 'win32') {
   return { calls, root, executable: fakeProcess.execPath }
 }
 
-test('dev builds the document worker without a shell before launch and propagates failures', () => {
+test('dev builds the document worker without a shell before launch, watches it after, and propagates failures', () => {
   for (const platform of ['win32', 'linux']) {
     const { calls, root, executable } = runLauncher('dev', { status: 0 }, platform)
     assert.deepEqual(
       calls.map(({ kind }) => kind),
-      ['build', 'image-worker', 'launch']
+      ['build', 'image-worker', 'launch', 'document-worker-watch']
     )
-    const [build, imageWorker, launch] = calls
+    const [build, imageWorker, launch, documentWorkerWatch] = calls
     assert.equal(imageWorker.options.repoRoot, root)
     assert.equal(imageWorker.options.env.ELECTRON_CLI_ARGS, launch.options.env.ELECTRON_CLI_ARGS)
     assert.equal(build.file, executable)
-    assert.deepEqual(Array.from(build.args), [path.join(root, 'scripts/build-document-worker.mjs')])
+    assert.deepEqual(Array.from(build.args), [
+      path.join(root, 'scripts/build-document-worker.mjs'),
+      '--if-changed'
+    ])
     assert.equal(build.options.shell, false)
     assert.equal(build.options.cwd, root)
     assert.equal(build.options.stdio, 'inherit')
@@ -77,6 +84,13 @@ test('dev builds the document worker without a shell before launch and propagate
     assert.deepEqual(Array.from(launch.args), [
       'dev', '--config', 'config/electron/electron.vite.config.ts', '-w', '--mode', 'pure'
     ])
+    assert.equal(documentWorkerWatch.options.repoRoot, root)
+    assert.equal(documentWorkerWatch.options.execPath, executable)
+    assert.equal(
+      documentWorkerWatch.options.env.ELECTRON_CLI_ARGS,
+      launch.options.env.ELECTRON_CLI_ARGS
+    )
+    assert.equal(typeof documentWorkerWatch.options.spawn, 'function')
   }
 
   for (const [result, code] of [

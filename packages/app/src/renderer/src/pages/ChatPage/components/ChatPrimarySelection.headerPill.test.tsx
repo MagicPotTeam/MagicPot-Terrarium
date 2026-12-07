@@ -155,7 +155,7 @@ describe('ChatPrimarySelection header pill', () => {
       selectedProfileId: uuid,
       availableProfiles: [
         { id: uuid, model_name: 'gpt-5.5', provider: 'openai' },
-        { id: 'local-one', model_name: 'llama3', call_type: 'local' },
+        { id: 'local-one', model_name: 'llama3', base_url: 'http://localhost:11434/v1' },
         { id: 'proxy', model_name: 'qwen-max', base_url: 'https://llm.example.test/v1' }
       ]
     })
@@ -164,7 +164,7 @@ describe('ChatPrimarySelection header pill', () => {
     const rows = within(sheet).getAllByRole('radio')
     expect(rows.map((row) => Array.from(row.children).map((line) => line.textContent))).toEqual([
       ['gpt-5.5', 'openai'],
-      ['llama3', 'local'],
+      ['llama3', 'localhost:11434'],
       ['qwen-max', 'llm.example.test']
     ])
     expect(sheet).not.toHaveTextContent(uuid)

@@ -1,5 +1,7 @@
-import React, { useEffect, useId, useImperativeHandle } from 'react'
-import { Brush, Circle, Square } from '@mui/icons-material'
+import React, { useId, useImperativeHandle } from 'react'
+import Brush from '@mui/icons-material/Brush'
+import Circle from '@mui/icons-material/Circle'
+import Square from '@mui/icons-material/Square'
 import { MouseDownCtx, MouseMoveCtx, ToolProps } from '../types/tools'
 import { HistoryLine, PenShape } from '../types/history'
 import { useState } from 'react'
@@ -15,10 +17,6 @@ export const PenTool = (color: string): React.FC<ToolProps> => {
     const [penshape, setPenshape] = useState<PenShape>('round')
     const { historyHandler } = useHistory()
 
-    useEffect(() => {
-      console.log('PenTool isDrawing change', id, isDrawing)
-    }, [id, isDrawing])
-
     useImperativeHandle(
       ref,
       () => ({
@@ -28,19 +26,16 @@ export const PenTool = (color: string): React.FC<ToolProps> => {
         mouseUpCursor: 'crosshair',
         mouseDownCursor: 'crosshair',
         handleMouseDown: (ctx: MouseDownCtx) => {
-          console.log('handleMouseDown', id, isDrawing)
           historyHandler.pushHistory('pen', penSize, penshape, ctx.relativePos)
           setIsDrawing(true)
         },
         handleMouseMove: (ctx: MouseMoveCtx) => {
-          console.log('handleMouseMove', id, isDrawing)
           if (!isDrawing) {
             return
           }
           historyHandler.updateHistory(ctx.relativePos)
         },
         handleMouseUp: () => {
-          console.log('handleMouseUp', id, isDrawing)
           setIsDrawing(false)
         },
         renderLine: (line: HistoryLine, index: number) => {

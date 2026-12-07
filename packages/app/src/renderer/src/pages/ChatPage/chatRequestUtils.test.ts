@@ -9,7 +9,6 @@ import {
   resolveAttachmentRequestCapabilities,
   supportsStreamingChatCompletion
 } from './chatRequestUtils'
-import { HUNYUAN_3D_PROFILE_ID } from './chatPageShared'
 import { createReportBundleRegistryFixture } from './__fixtures__/reportBundleFixtures'
 import { createImageResponse } from '../../testUtils/imageResponse'
 import type {
@@ -28,9 +27,6 @@ const createConfig = (): Config => ({
   },
   remote_llm_server_config: {
     ...DEFAULT_CONFIG.remote_llm_server_config
-  },
-  aigc3d_config: {
-    ...DEFAULT_CONFIG.aigc3d_config!
   }
 })
 
@@ -764,7 +760,9 @@ describe('requestChatCompletion', () => {
     const config = createConfig()
     config.use_remote_llm = false
     const chat = vi.fn().mockResolvedValue({ content: 'fixture' })
-    ;(window as typeof window & { api: unknown }).api = { svcLLMProxy: { chat } } as unknown as Window['api']
+    ;(window as typeof window & { api: unknown }).api = {
+      svcLLMProxy: { chat }
+    } as unknown as Window['api']
     const teamMember = { scope: 'scope', thread: 'thread', lead: 'lead', member: 'writer' }
     await requestChatCompletion({ config, messages, profileId: 'foo', teamMember })
     await requestChatCompletion({ config, messages, profileId: 'foo' })
@@ -1025,58 +1023,6 @@ describe('requestChatCompletion', () => {
         }
       ],
       profileId: 'openai-file-search',
-      systemPrompt: undefined,
-      sessionUrl: undefined,
-      conversationId: undefined,
-      isEdit: undefined
-    })
-  })
-
-  it('keeps image-only Hy3D requests free of auto-generated attachment summary text', async () => {
-    const config = createConfig()
-    config.use_remote_llm = false
-
-    const chat = vi.fn().mockResolvedValue({ content: 'local reply' })
-    ;(window as typeof window & { api: unknown }).api = {
-      svcLLMProxy: { chat }
-    } as unknown as Window['api']
-
-    await requestChatCompletion({
-      config,
-      profileId: HUNYUAN_3D_PROFILE_ID,
-      messages: [
-        {
-          role: 'user',
-          content: '',
-          attachments: [
-            {
-              type: 'image',
-              url: 'data:image/png;base64,aW1hZ2UtYnl0ZXM=',
-              fileName: 'reference.png',
-              mimeType: 'image/png'
-            }
-          ]
-        }
-      ]
-    })
-
-    expect(chat).toHaveBeenCalledWith({
-      cancellationId: expect.any(String),
-      messages: [
-        {
-          role: 'user',
-          content: '',
-          attachments: [
-            expect.objectContaining({
-              type: 'image',
-              fileName: 'reference.png',
-              mimeType: 'image/png',
-              url: 'data:image/png;base64,aW1hZ2UtYnl0ZXM='
-            })
-          ]
-        }
-      ],
-      profileId: HUNYUAN_3D_PROFILE_ID,
       systemPrompt: undefined,
       sessionUrl: undefined,
       conversationId: undefined,

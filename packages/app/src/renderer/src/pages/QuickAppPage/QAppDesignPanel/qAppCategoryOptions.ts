@@ -9,18 +9,18 @@ export const getQAppCategoryOptions = (
 ): Array<{ value: QAppCategory; label: string }> => [
   {
     value: 'image',
-    label: t('qapp.design.save.category_image', { defaultValue: '图片' })
+    label: t('qapp.design.save.category_image')
   },
   {
     value: 'video',
-    label: t('qapp.design.save.category_video', { defaultValue: '视频' })
+    label: t('qapp.design.save.category_video')
   },
   {
     value: 'model3d',
-    label: t('qapp.design.save.category_model3d', { defaultValue: '3D' })
+    label: t('qapp.design.save.category_model3d')
   },
   {
     value: 'inspection',
-    label: t('qapp.design.save.category_inspection', { defaultValue: '检查' })
+    label: t('qapp.design.save.category_inspection')
   }
 ]

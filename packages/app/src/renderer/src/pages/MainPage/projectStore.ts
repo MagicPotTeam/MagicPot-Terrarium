@@ -308,5 +308,16 @@ export const setProjectDefaultQAppKey = (
   return saveProjects(next)
 }
 
+/** Points the projects that open `fromKey` by default at `toKey`, after that quick app's rename. */
+export const renameProjectsDefaultQAppKey = (fromKey: string, toKey: string): ProjectRecord[] => {
+  const projects = listProjects()
+  if (!fromKey || !projects.some((project) => project.defaultQAppKey === fromKey)) return projects
+  return saveProjects(
+    projects.map((project) =>
+      project.defaultQAppKey === fromKey ? { ...project, defaultQAppKey: toKey } : project
+    )
+  )
+}
+
 export const getProjectById = (projectId: string): ProjectRecord | undefined =>
   listProjects().find((project) => project.id === projectId)

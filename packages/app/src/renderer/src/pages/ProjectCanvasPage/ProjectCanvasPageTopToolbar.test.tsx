@@ -1,11 +1,13 @@
 import React from 'react'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { ThemeProvider } from '@mui/material'
 import { describe, expect, it, vi } from 'vitest'
 
 import { theme } from '@renderer/theme'
+import { buildCanvasHistorySteps } from './canvasHistorySteps'
 import type { CanvasTranslate } from './canvasTranslation'
 import ProjectCanvasPageTopToolbar from './ProjectCanvasPageTopToolbar'
+import { CANVAS_COMFYUI_RELOAD_EVENT } from './canvasComfyViewState'
 
 vi.mock('./ProjectCanvasPageExportMenus', () => ({
   default: () => null
@@ -292,7 +294,6 @@ function buildBaseProps(overrides: Record<string, unknown> = {}) {
     modelInputRef: { current: null },
     nextZIndex: { current: 1 },
     notifyError: vi.fn(),
-    openTargetManager: vi.fn(),
     openClearConfirmDialog: vi.fn(),
     openExportSubmenu: vi.fn(),
     pauseGroupPlayback: vi.fn(),
@@ -826,5 +827,277 @@ describe('ProjectCanvasPageTopToolbar', () => {
     const groupButton = screen.getByRole('button', { name: toolbarLabel })
 
     expect(groupButton.textContent).toBe(toolbarLabel)
+  })
+
+  it('opens the history panel from the history chip and jumps to the clicked step', () => {
+    const jumpToHistoryStep = vi.fn()
+    const historySteps = buildCanvasHistorySteps(
+      [
+        { kind: 'add-image', at: 1 },
+        { kind: 'move', at: 2 }
+      ],
+      [{ kind: 'delete', at: 3 }],
+      false
+    )
+
+    render(
+      <ThemeProvider theme={theme}>
+        <ProjectCanvasPageTopToolbar {...buildBaseProps({ historySteps, jumpToHistoryStep })} />
+      </ThemeProvider>
+    )
+
+    fireEvent.click(screen.getByText('canvas.history_chip_label'))
+    const panel = screen.getByRole('menu', { name: 'canvas.history_panel_title' })
+    const rows = within(panel).getAllByRole('menuitem')
+    expect(rows.map((row) => row.getAttribute('data-history-state'))).toEqual([
+      'past',
+      'past',
+      'current',
+      'future'
+    ])
+
+    fireEvent.click(rows[3])
+    expect(jumpToHistoryStep).toHaveBeenCalledWith(3)
+  })
+
+  it('hides the history chip while there is no step', () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <ProjectCanvasPageTopToolbar
+          {...buildBaseProps({ historySteps: buildCanvasHistorySteps([], [], false) })}
+        />
+      </ThemeProvider>
+    )
+
+    expect(screen.queryByText('canvas.history_chip_label')).toBeNull()
+  })
+})
+
+describe('ProjectCanvasPageTopToolbar workspace view switch', () => {
+  it('switches the work area to ComfyUI from the toolbar', () => {
+    const setCanvasView = vi.fn()
+    render(
+      <ThemeProvider theme={theme}>
+        <ProjectCanvasPageTopToolbar {...buildBaseProps({ canvasView: 'canvas', setCanvasView })} />
+      </ThemeProvider>
+    )
+
+    expect(screen.getByRole('button', { name: 'canvas_comfyui.tab_canvas' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(screen.getByRole('button', { name: '导入' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'ComfyUI' }))
+    expect(setCanvasView).toHaveBeenCalledWith('comfyui')
+  })
+
+  it('shows only the switch and the ComfyUI page actions while ComfyUI is in front', () => {
+    const setCanvasView = vi.fn()
+    const reload = vi.fn()
+    window.addEventListener(CANVAS_COMFYUI_RELOAD_EVENT, reload)
+    render(
+      <ThemeProvider theme={theme}>
+        <ProjectCanvasPageTopToolbar
+          {...buildBaseProps({ canvasView: 'comfyui', setCanvasView })}
+        />
+      </ThemeProvider>
+    )
+
+    expect(screen.queryByRole('button', { name: '导入' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'canvas_comfyui.reload' }))
+    expect(reload).toHaveBeenCalledTimes(1)
+    window.removeEventListener(CANVAS_COMFYUI_RELOAD_EVENT, reload)
+
+    fireEvent.click(screen.getByRole('button', { name: 'canvas_comfyui.tab_canvas' }))
+    expect(setCanvasView).toHaveBeenCalledWith('canvas')
+  })
+
+  it('leaves the switch out when the page does not offer it', () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <ProjectCanvasPageTopToolbar {...buildBaseProps()} />
+      </ThemeProvider>
+    )
+
+    expect(screen.queryByRole('button', { name: 'ComfyUI' })).toBeNull()
+  })
+})
+
+describe('ProjectCanvasPageTopToolbar Figma binding', () => {
+  it('has no Figma binding button', () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <ProjectCanvasPageTopToolbar
+          {...buildBaseProps({ canvasView: 'canvas', setCanvasView: vi.fn() })}
+        />
+      </ThemeProvider>
+    )
+
+    expect(screen.queryByRole('button', { name: /canvas.figma_binding/ })).toBeNull()
+  })
+})
+
+describe('ProjectCanvasPageTopToolbar stroke width slider', () => {
+  const arrowItem = {
+    id: 'arrow-1',
+    type: 'annotation',
+    shape: 'arrow',
+    stroke: '#ffffff',
+    fillOpacity: 0,
+    strokeWidth: 10,
+    label: '',
+    x: 0,
+    y: 0,
+    width: 120,
+    height: 40,
+    rotation: 0,
+    scaleX: 1,
+    scaleY: 1,
+    zIndex: 1,
+    locked: false
+  }
+
+  // The slider shows the toolbar width (2) while the selected arrow is 10 wide. Its rail is 190 px
+  // for widths 1 to 20, so width w sits at x = 10 * (w - 1).
+  const otherArrowItem = { ...arrowItem, id: 'arrow-2', strokeWidth: 3 }
+
+  function renderStrokeSlider() {
+    const setItems = vi.fn()
+    const setItemsWithHistory = vi.fn()
+    const setAnnotationStrokeWidth = vi.fn()
+    const toolbar = (overrides: Record<string, unknown> = {}) => (
+      <ThemeProvider theme={theme}>
+        <ProjectCanvasPageTopToolbar
+          {...buildBaseProps({
+            annoTool: 'arrow',
+            annotationStrokeWidth: 2,
+            showAnnotationStrokeControl: true,
+            items: [arrowItem, otherArrowItem],
+            selectedIds: new Set(['arrow-1']),
+            setItems,
+            setItemsWithHistory,
+            setAnnotationStrokeWidth,
+            ...overrides
+          })}
+        />
+      </ThemeProvider>
+    )
+    const { rerender } = render(toolbar())
+    const sliderRoot = mockSliderRect()
+    return {
+      sliderRoot,
+      setItems,
+      setItemsWithHistory,
+      setAnnotationStrokeWidth,
+      rerenderToolbar: (overrides: Record<string, unknown>) => rerender(toolbar(overrides))
+    }
+  }
+
+  function mockSliderRect() {
+    const sliderRoot = document.querySelector('.MuiSlider-root') as HTMLElement
+    expect(sliderRoot).toBeTruthy()
+    vi.spyOn(sliderRoot, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 190,
+      bottom: 10,
+      width: 190,
+      height: 10,
+      x: 0,
+      y: 0,
+      toJSON: () => ({})
+    } as DOMRect)
+    return sliderRoot
+  }
+
+  type ItemsUpdater = (items: (typeof arrowItem)[]) => (typeof arrowItem)[]
+
+  it('records nothing when the thumb is pressed and released without changing the width', () => {
+    const { sliderRoot, setItems, setItemsWithHistory, setAnnotationStrokeWidth } =
+      renderStrokeSlider()
+
+    fireEvent.mouseDown(sliderRoot, { button: 0, clientX: 10, clientY: 5 })
+    fireEvent.mouseUp(document, { clientX: 10, clientY: 5 })
+
+    expect(setAnnotationStrokeWidth).not.toHaveBeenCalled()
+    expect(setItems).not.toHaveBeenCalled()
+    expect(setItemsWithHistory).not.toHaveBeenCalled()
+  })
+
+  it('records a drag as one step with the width it previewed, and no step for a later press', () => {
+    const { sliderRoot, setItems, setItemsWithHistory } = renderStrokeSlider()
+
+    fireEvent.mouseDown(sliderRoot, { button: 0, clientX: 10, clientY: 5 })
+    fireEvent.mouseMove(document, { buttons: 1, clientX: 50, clientY: 5 })
+    fireEvent.mouseUp(document, { clientX: 50, clientY: 5 })
+
+    expect(setItemsWithHistory).toHaveBeenCalledTimes(1)
+    const commit = setItemsWithHistory.mock.calls[0]?.[0] as ItemsUpdater
+    expect(commit([arrowItem])[0]?.strokeWidth).toBe(6)
+    // Preview, then back to the width before the drag so the step undoes to it.
+    expect(setItems).toHaveBeenCalledTimes(2)
+    const preview = setItems.mock.calls[0]?.[0] as ItemsUpdater
+    const restore = setItems.mock.calls[1]?.[0] as ItemsUpdater
+    expect(restore(preview([arrowItem]))[0]?.strokeWidth).toBe(10)
+
+    // MUI commits its last changed value (6) for a press that changes nothing; that is not a step.
+    fireEvent.mouseDown(sliderRoot, { button: 0, clientX: 10, clientY: 5 })
+    fireEvent.mouseUp(document, { clientX: 10, clientY: 5 })
+
+    expect(setItemsWithHistory).toHaveBeenCalledTimes(1)
+    expect(setItems).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['the control hides', { showAnnotationStrokeControl: false }],
+    ['the slider turns into the bold button', { hasSelectedTextItem: true }]
+  ])('records a drag cut short because %s, and starts the next drag afresh', (_, cutShort) => {
+    const { sliderRoot, setItems, setItemsWithHistory, rerenderToolbar } = renderStrokeSlider()
+
+    fireEvent.mouseDown(sliderRoot, { button: 0, clientX: 10, clientY: 5 })
+    fireEvent.mouseMove(document, { buttons: 1, clientX: 50, clientY: 5 })
+    expect(setItemsWithHistory).not.toHaveBeenCalled()
+    rerenderToolbar(cutShort)
+    expect(document.querySelector('.MuiSlider-root')).toBeNull()
+
+    // The cut-short drag is one step on the arrow it previewed on.
+    expect(setItemsWithHistory).toHaveBeenCalledTimes(1)
+    const firstCommit = setItemsWithHistory.mock.calls[0]?.[0] as ItemsUpdater
+    expect(firstCommit([arrowItem, otherArrowItem]).map((item) => item.strokeWidth)).toEqual([6, 3])
+    const preview = setItems.mock.calls[0]?.[0] as ItemsUpdater
+    const restore = setItems.mock.calls[1]?.[0] as ItemsUpdater
+    expect(restore(preview([arrowItem, otherArrowItem]))[0]?.strokeWidth).toBe(10)
+
+    // The slider comes back for another arrow: its drag starts from that arrow's own width.
+    rerenderToolbar({ selectedIds: new Set(['arrow-2']) })
+    const nextSlider = mockSliderRect()
+    fireEvent.mouseDown(nextSlider, { button: 0, clientX: 10, clientY: 5 })
+    fireEvent.mouseMove(document, { buttons: 1, clientX: 90, clientY: 5 })
+    fireEvent.mouseUp(document, { clientX: 90, clientY: 5 })
+
+    expect(setItemsWithHistory).toHaveBeenCalledTimes(2)
+    const secondCommit = setItemsWithHistory.mock.calls[1]?.[0] as ItemsUpdater
+    expect(secondCommit([arrowItem, otherArrowItem]).map((item) => item.strokeWidth)).toEqual([
+      10, 10
+    ])
+    const secondRestore = setItems.mock.calls.at(-1)?.[0] as ItemsUpdater
+    const secondPreview = setItems.mock.calls.at(-2)?.[0] as ItemsUpdater
+    expect(
+      secondRestore(secondPreview([arrowItem, otherArrowItem])).map((item) => item.strokeWidth)
+    ).toEqual([10, 3])
+  })
+
+  it('keeps a drag on the annotations selected when it started', () => {
+    const { sliderRoot, setItemsWithHistory, rerenderToolbar } = renderStrokeSlider()
+
+    fireEvent.mouseDown(sliderRoot, { button: 0, clientX: 10, clientY: 5 })
+    fireEvent.mouseMove(document, { buttons: 1, clientX: 50, clientY: 5 })
+    rerenderToolbar({ selectedIds: new Set(['arrow-2']) })
+    fireEvent.mouseUp(document, { clientX: 50, clientY: 5 })
+
+    expect(setItemsWithHistory).toHaveBeenCalledTimes(1)
+    const commit = setItemsWithHistory.mock.calls[0]?.[0] as ItemsUpdater
+    expect(commit([arrowItem, otherArrowItem]).map((item) => item.strokeWidth)).toEqual([6, 3])
   })
 })

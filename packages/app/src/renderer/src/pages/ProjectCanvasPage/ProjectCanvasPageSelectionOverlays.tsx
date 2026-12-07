@@ -1,19 +1,17 @@
 ﻿import React from 'react'
 import { createPortal } from 'react-dom'
 import { Box, Divider, IconButton, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material'
-import {
-  ChatBubbleOutline as ChatBubbleOutlineIcon,
-  ContentCopy,
-  Crop as CropIcon,
-  DragIndicator as DragIndicatorIcon,
-  Download,
-  FilterCenterFocus as FilterCenterFocusIcon,
-  Flip as FlipIcon,
-  LayersOutlined as LayersOutlinedIcon,
-  PauseCircleFilled as PauseIcon,
-  PlayArrow as PlayArrowIcon,
-  Send as SendIcon
-} from '@mui/icons-material'
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline'
+import ContentCopy from '@mui/icons-material/ContentCopy'
+import CropIcon from '@mui/icons-material/Crop'
+import DragIndicatorIcon from '@mui/icons-material/DragIndicator'
+import Download from '@mui/icons-material/Download'
+import FilterCenterFocusIcon from '@mui/icons-material/FilterCenterFocus'
+import FlipIcon from '@mui/icons-material/Flip'
+import LayersOutlinedIcon from '@mui/icons-material/LayersOutlined'
+import PauseIcon from '@mui/icons-material/PauseCircleFilled'
+import PlayArrowIcon from '@mui/icons-material/PlayArrow'
+import SendIcon from '@mui/icons-material/Send'
 import { useTranslation } from 'react-i18next'
 import type { CanvasTranslate } from './canvasTranslation'
 
@@ -105,6 +103,32 @@ function getCachedSelectionOverlayElementRect(
   const rect = element.getBoundingClientRect()
   cache.elementRects.set(element, rect)
   return rect
+}
+
+const MULTI_SELECTION_TOOLBAR_PROTECTED_ITEM_TYPES: ReadonlySet<CanvasItem['type']> = new Set<
+  CanvasItem['type']
+>(['annotation', 'file', 'html', 'image', 'model3d', 'text', 'video'])
+
+/**
+ * Avoid rects of the unselected items, kept only while a multi-selection drag or resize is live
+ * (liveMultiSelectionBounds set). Items attached to a selected item move with the drag, so they
+ * are re-measured every frame; everything else only moves with the viewport, which is in the key.
+ */
+type MultiSelectionAvoidRectsCache = {
+  container: HTMLElement | null
+  items: CanvasItem[]
+  posX: number
+  posY: number
+  resolveItemClientRect: unknown
+  scale: number
+  selectedIds: ReadonlySet<string>
+  slots: Array<{ follower: boolean; item: CanvasItem; rect: ClientRectLike }>
+  stage: unknown
+}
+
+function isAttachedToSelectedItem(item: CanvasItem, selectedIds: ReadonlySet<string>): boolean {
+  const attachedToId = (item as { attachedToId?: unknown }).attachedToId
+  return typeof attachedToId === 'string' && selectedIds.has(attachedToId)
 }
 
 type StageNodeLike = {
@@ -960,6 +984,90 @@ export default function ProjectCanvasPageSelectionOverlays({
     [exactSelectedGroup, fallbackExactSelectedLiveGroup, liveSelectionOverlayGroups]
   )
 
+  const multiSelectionAvoidRectsCacheRef = React.useRef<MultiSelectionAvoidRectsCache | null>(null)
+
+  const resolveMultiSelectionAvoidRects = React.useCallback(
+    (stage: StageLike | null | undefined) => {
+      if (!liveMultiSelectionBounds) {
+        multiSelectionAvoidRectsCacheRef.current = null
+        return buildToolbarAvoidRects(stage, {
+          excludedItemIds: selectedIds,
+          includeGroupChips: false,
+          protectedItemTypes: MULTI_SELECTION_TOOLBAR_PROTECTED_ITEM_TYPES
+        })
+      }
+
+      // The fallback rects use the live stage refs, which move during a pan without a render.
+      const { pos, scale } = getLiveStageSnapshot()
+      const container = portalHost ?? canvasContainerRef.current
+      const cached = multiSelectionAvoidRectsCacheRef.current
+      const measurementCache = createSelectionOverlayMeasurementCache()
+      let slots: MultiSelectionAvoidRectsCache['slots']
+      if (
+        cached &&
+        cached.items === items &&
+        cached.selectedIds === selectedIds &&
+        cached.stage === stage &&
+        cached.container === container &&
+        cached.resolveItemClientRect === resolveItemClientRect &&
+        cached.posX === pos.x &&
+        cached.posY === pos.y &&
+        cached.scale === scale
+      ) {
+        slots = cached.slots.map((slot) =>
+          slot.follower
+            ? { ...slot, rect: resolveItemClientRect(slot.item, stage, measurementCache) }
+            : slot
+        )
+      } else {
+        slots = items
+          .filter(
+            (item) =>
+              !selectedIds.has(item.id) &&
+              MULTI_SELECTION_TOOLBAR_PROTECTED_ITEM_TYPES.has(item.type)
+          )
+          .map((item) => ({
+            follower: isAttachedToSelectedItem(item, selectedIds),
+            item,
+            rect: resolveItemClientRect(item, stage, measurementCache)
+          }))
+      }
+      multiSelectionAvoidRectsCacheRef.current = {
+        container,
+        items,
+        posX: pos.x,
+        posY: pos.y,
+        resolveItemClientRect,
+        scale,
+        selectedIds,
+        slots,
+        stage
+      }
+
+      // Same output as buildToolbarAvoidRects with includeGroupChips: false.
+      return slots
+        .map((slot) => slot.rect)
+        .filter(hasRenderableClientRect)
+        .map((rect) => ({
+          minX: rect.x,
+          minY: rect.y,
+          maxX: rect.x + rect.width,
+          maxY: rect.y + rect.height
+        }))
+    },
+    [
+      buildToolbarAvoidRects,
+      canvasContainerRef,
+      getLiveStageSnapshot,
+      hasRenderableClientRect,
+      items,
+      liveMultiSelectionBounds,
+      portalHost,
+      resolveItemClientRect,
+      selectedIds
+    ]
+  )
+
   const resolveMultiSelectionLayout = React.useCallback(
     (stageTransform: { pos: StagePosition; scale: number } = getLiveStageSnapshot()) => {
       if (selectedIds.size <= 1 || tool !== 'select') return null
@@ -1013,22 +1121,7 @@ export default function ProjectCanvasPageSelectionOverlays({
         { minX, minY, maxX, maxY },
         getViewportSize(),
         {
-          avoidRects: buildToolbarAvoidRects(stage, {
-            excludedItemIds: selectedIds,
-            excludedGroupChipIds: exactSelectedLiveGroup
-              ? new Set<string>([exactSelectedLiveGroup.id])
-              : undefined,
-            includeGroupChips: false,
-            protectedItemTypes: new Set<CanvasItem['type']>([
-              'annotation',
-              'file',
-              'html',
-              'image',
-              'model3d',
-              'text',
-              'video'
-            ])
-          }),
+          avoidRects: resolveMultiSelectionAvoidRects(stage),
           lockHorizontalAnchor: true,
           preferredPlacement: 'above',
           toolbarHeight: SELECTION_TOOLBAR_SIZE_ESTIMATES[toolbarKind].height,
@@ -1042,12 +1135,12 @@ export default function ProjectCanvasPageSelectionOverlays({
       }
     },
     [
-      buildToolbarAvoidRects,
       exactSelectedLiveGroup,
       getLiveStageSnapshot,
       getViewportSize,
       hasRenderableClientRect,
       liveMultiSelectionBounds,
+      resolveMultiSelectionAvoidRects,
       scaleCanvasBoundsToClientRect,
       selectedIds,
       selectedItems,
@@ -1056,6 +1149,7 @@ export default function ProjectCanvasPageSelectionOverlays({
     ]
   )
 
+  // Its avoid-rects ref write in render is safe: fully keyed, a replayed render refills it alike.
   const multiSelectionLayout = React.useMemo(
     () => resolveMultiSelectionLayout(),
     [resolveMultiSelectionLayout]
@@ -1398,7 +1492,7 @@ export default function ProjectCanvasPageSelectionOverlays({
         onMouseDownCapture={stopCanvasToolbarPointerPropagation}
         onTouchStartCapture={stopCanvasToolbarPointerPropagation}
       >
-        <Tooltip title={'\u62d6\u62fd\u63d0\u53d6\u8d44\u6e90'}>
+        <Tooltip title={t('canvas.selection_drag_extract')}>
           <IconButton
             className="canvas-image-drag-button"
             size="small"
@@ -1413,7 +1507,8 @@ export default function ProjectCanvasPageSelectionOverlays({
                   })
                 )
               } catch (error) {
-                if (!(error instanceof Error) || error.message !== 'CANVAS_CROP_EXPORT_UNAVAILABLE') throw error
+                if (!(error instanceof Error) || error.message !== 'CANVAS_CROP_EXPORT_UNAVAILABLE')
+                  throw error
                 event.preventDefault()
               }
             }}
@@ -1422,7 +1517,7 @@ export default function ProjectCanvasPageSelectionOverlays({
             <DragIndicatorIcon fontSize="small" />
           </IconButton>
         </Tooltip>
-        <Tooltip title={'\u6c34\u5e73\u7ffb\u8f6c\u56fe\u7247'}>
+        <Tooltip title={t('canvas.selection_flip_image')}>
           <IconButton
             className="canvas-image-flip-button"
             size="small"
@@ -1431,7 +1526,7 @@ export default function ProjectCanvasPageSelectionOverlays({
             <FlipIcon fontSize="small" />
           </IconButton>
         </Tooltip>
-        <Tooltip title={'\u88c1\u526a\u56fe\u7247'}>
+        <Tooltip title={t('canvas.selection_crop_image')}>
           <IconButton
             className="canvas-image-crop-button"
             size="small"
@@ -1440,23 +1535,23 @@ export default function ProjectCanvasPageSelectionOverlays({
             <CropIcon fontSize="small" />
           </IconButton>
         </Tooltip>
-        <Tooltip title={i18n.resolvedLanguage?.startsWith('zh') ? '提取元素' : 'Extract element'}>
+        <Tooltip title={t('canvas.selection_extract_element')}>
           <IconButton size="small" onClick={() => void handleImageExtractAction(selectedImg)}>
             <FilterCenterFocusIcon fontSize="small" />
           </IconButton>
         </Tooltip>
         <Divider orientation="vertical" flexItem sx={{ mx: 0.5, my: 0.5 }} />
-        <Tooltip title="复制该图片">
+        <Tooltip title={t('canvas.selection_copy_image')}>
           <IconButton size="small" onClick={() => handleCopyCanvasImage(selectedImg)}>
             <ContentCopy fontSize="small" />
           </IconButton>
         </Tooltip>
-        <Tooltip title="下载该图片">
+        <Tooltip title={t('canvas.selection_download_image')}>
           <IconButton size="small" onClick={() => handleDownloadCanvasImage(selectedImg)}>
             <Download fontSize="small" />
           </IconButton>
         </Tooltip>
-        <Tooltip title="发送到外部设计软件">
+        <Tooltip title={t('canvas.selection_send_to_design_app')}>
           <IconButton
             size="small"
             onClick={(event) => handleOpenAgentSendMenu(event.currentTarget, [selectedImg])}
@@ -1483,7 +1578,7 @@ export default function ProjectCanvasPageSelectionOverlays({
             </Typography>
           </IconButton>
         </Tooltip>
-        <Tooltip title="将该素材作为上下文发给 Agent">
+        <Tooltip title={t('canvas.selection_send_asset_to_agent')}>
           <IconButton size="small" onClick={() => void handleSendCanvasItemsToAgent([selectedImg])}>
             <ChatBubbleOutlineIcon fontSize="small" />
           </IconButton>
@@ -1535,7 +1630,7 @@ export default function ProjectCanvasPageSelectionOverlays({
         onTouchStartCapture={stopCanvasToolbarPointerPropagation}
       >
         {selectedBlobItem.type === 'model3d' && (
-          <Tooltip title={'\u62d6\u62fd\u63d0\u53d6\u8d44\u6e90'}>
+          <Tooltip title={t('canvas.selection_drag_extract')}>
             <IconButton
               size="small"
               draggable
@@ -1556,7 +1651,13 @@ export default function ProjectCanvasPageSelectionOverlays({
           </Tooltip>
         )}
         {selectedBlobItem.type === 'video' && (
-          <Tooltip title={selectedBlobItemVideoIsActivelyPlaying ? '暂停播放' : '播放视频'}>
+          <Tooltip
+            title={
+              selectedBlobItemVideoIsActivelyPlaying
+                ? t('canvas.group_playback_pause')
+                : t('canvas.selection_play_video')
+            }
+          >
             <IconButton
               size="small"
               onClick={() =>
@@ -1573,14 +1674,14 @@ export default function ProjectCanvasPageSelectionOverlays({
         )}
         <Divider orientation="vertical" flexItem sx={{ mx: 0.5, my: 0.5 }} />
         {selectedBlobItem.type === 'model3d' && (
-          <Tooltip title="沉浸式查看 3D 模型">
+          <Tooltip title={t('canvas.selection_view_model3d')}>
             <IconButton size="small" onClick={() => handleOpenModel3DViewer(selectedBlobItem.id)}>
               <Model3DIcon fontSize="small" />
             </IconButton>
           </Tooltip>
         )}
         {selectedBlobItem.type === 'model3d' && (
-          <Tooltip title="发送到游戏引擎 (Unity/Unreal)">
+          <Tooltip title={t('canvas.selection_send_to_game_engine')}>
             <IconButton
               size="small"
               onClick={(event) => handleOpenDccExportMenu(event.currentTarget, selectedBlobItem.id)}
@@ -1589,12 +1690,18 @@ export default function ProjectCanvasPageSelectionOverlays({
             </IconButton>
           </Tooltip>
         )}
-        <Tooltip title={selectedBlobItem.type === 'model3d' ? '下载 3D 模型打包文件' : '下载视频'}>
+        <Tooltip
+          title={
+            selectedBlobItem.type === 'model3d'
+              ? t('canvas.selection_download_model3d_package')
+              : t('canvas.selection_download_video')
+          }
+        >
           <IconButton size="small" onClick={() => handleDownloadBlobItem(selectedBlobItem)}>
             <Download fontSize="small" />
           </IconButton>
         </Tooltip>
-        <Tooltip title="复制该素材">
+        <Tooltip title={t('canvas.selection_copy_asset')}>
           <IconButton
             size="small"
             onClick={() => void handleCopyCanvasItemsAsImage([selectedBlobItem])}
@@ -1621,7 +1728,7 @@ export default function ProjectCanvasPageSelectionOverlays({
             </Typography>
           </IconButton>
         </Tooltip>
-        <Tooltip title={'\u5c06\u8be5\u7d20\u6750\u4f5c\u4e3a\u4e0a\u4e0b\u6587\u53d1\u7ed9 Agent'}>
+        <Tooltip title={t('canvas.selection_send_asset_to_agent')}>
           <IconButton
             size="small"
             onClick={() => void handleSendCanvasItemsToAgent([selectedBlobItem])}
@@ -1676,7 +1783,7 @@ export default function ProjectCanvasPageSelectionOverlays({
         onMouseDownCapture={stopCanvasToolbarPointerPropagation}
         onTouchStartCapture={stopCanvasToolbarPointerPropagation}
       >
-        <Tooltip title={'\u62d6\u62fd\u63d0\u53d6\u8d44\u6e90'}>
+        <Tooltip title={t('canvas.selection_drag_extract')}>
           <IconButton
             size="small"
             draggable
@@ -1706,7 +1813,7 @@ export default function ProjectCanvasPageSelectionOverlays({
             <DragIndicatorIcon fontSize="small" />
           </IconButton>
         </Tooltip>
-        <Tooltip title={'\u590d\u5236\u8be5\u7d20\u6750'}>
+        <Tooltip title={t('canvas.selection_copy_asset')}>
           <IconButton
             size="small"
             onClick={() => void handleCopyCanvasItemsAsImage([selectedTextLike])}
@@ -1714,7 +1821,7 @@ export default function ProjectCanvasPageSelectionOverlays({
             <ContentCopy fontSize="small" />
           </IconButton>
         </Tooltip>
-        <Tooltip title={'\u4e0b\u8f7d\u4e3a\u900f\u660e\u80cc\u666f PNG \u539f\u56fe'}>
+        <Tooltip title={t('canvas.selection_download_transparent_png')}>
           <IconButton
             size="small"
             onClick={() => void handleDownloadCanvasItemsAsImage([selectedTextLike], 'canvas-item')}
@@ -1722,7 +1829,7 @@ export default function ProjectCanvasPageSelectionOverlays({
             <Download fontSize="small" />
           </IconButton>
         </Tooltip>
-        <Tooltip title={'\u5c06\u8be5\u6587\u672c\u4f5c\u4e3a\u4e0a\u4e0b\u6587\u53d1\u7ed9 Agent'}>
+        <Tooltip title={t('canvas.selection_send_text_to_agent')}>
           <IconButton
             size="small"
             onClick={() => void handleSendCanvasItemsToAgent([selectedTextLike])}
@@ -1859,7 +1966,8 @@ export default function ProjectCanvasPageSelectionOverlays({
             )
             return true
           } catch (error) {
-            if (!(error instanceof Error) || error.message !== 'CANVAS_CROP_EXPORT_UNAVAILABLE') throw error
+            if (!(error instanceof Error) || error.message !== 'CANVAS_CROP_EXPORT_UNAVAILABLE')
+              throw error
             return false
           }
         }}

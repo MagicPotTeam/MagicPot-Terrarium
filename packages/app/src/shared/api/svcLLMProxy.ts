@@ -98,8 +98,7 @@ import type {
   LLMImageHistoryPolicy,
   OpenAIImageGenerationOptions,
   ToolHistoryEntry,
-  LLMToolStatus,
-  VideoGenerationOptions
+  LLMToolStatus
 } from '@shared/llm/types'
 import type {
   LLMReasoningEffort,
@@ -153,6 +152,8 @@ export type ChatAttachment = {
 export type ChatMessage = {
   role: 'system' | 'user' | 'assistant'
   content: string
+  reasoningContent?: string
+  reasoningDurationMs?: number
   attachments?: ChatAttachment[]
   ocrResult?: OCRResult
   hiddenContext?: string
@@ -264,6 +265,8 @@ export type LLMChatReq = {
   threadEventOrigin?: AgentThreadEventType
   /** Request-scoped cancellation ownership; never forwarded as provider authority. */
   cancellationId?: string
+  /** Local ordinary chat preference, consumed at MAIN ingress; not a tool or permission grant. */
+  assistantPreset?: 'general'
   /** Main-issued identifier used to correlate Desktop, Bridge and Provider stages. */
   correlationId?: string
   messages: ChatMessage[]
@@ -280,7 +283,6 @@ export type LLMChatReq = {
   threadImageHistory?: (ThreadImageHistoryEntry | null)[]
   /** Local canvas review intent only, not permission to read an image. Never provider-facing. */
   threadImageReview?: 'last-output'
-  videoGenerationOptions?: VideoGenerationOptions
   skillRuntime?: LLMChatSkillRuntime
   route?: AgentRouteLike
   /** 指定使用的模型配置 ID，如果不指定则使用服务端默认配置 */
@@ -306,6 +308,7 @@ export type LLMChatReq = {
 
 export type LLMChatResp = {
   content: string
+  reasoningContent?: string
   /** 如果返回的是图片 URL */
   imageUrl?: string
   /** 会话续传 URL */
@@ -330,13 +333,18 @@ export type LLMChatOptions = {
 /**
  * 流式聊天请求（用于实时显示生成内容）
  */
-export type LLMChatStreamReq = LLMChatReq
+export type LLMChatStreamReq = LLMChatReq & {
+  /** Renderer IPC only: route consistency, not authorization. MAIN strips it before dispatch. */
+  expectedStreamDestination?: string
+}
 
 export type LLMChatStreamResp = {
   type: 'text-delta' | 'attachment' | 'session' | 'tool-status' | 'retry' | 'done' | 'error'
   retry?: LLMRetryStatus
   /** 增量内容 */
   delta: string
+  reasoningDelta?: string
+  reasoningContent?: string
   /** 是否完成 */
   done: boolean
   /** 完整内容（仅在 done=true 时有值） */
@@ -366,9 +374,17 @@ export type LLMChatStreamResp = {
   }
 }
 
-/**
- * 获取可用的模型配置列表
- */
+/** Deliberate local canvas action, separate from chat. References are hints, not read authority. */
+export type LLMGenerateThreadImageReq = {
+  scope: AgentThreadInteractionScope
+  profileId: string
+  prompt: string
+  cancellationId: string
+  referenceCount?: number
+  threadImageHistory?: (ThreadImageHistoryEntry | null)[]
+}
+
+/** 获取可用的模型配置列表 */
 export type LLMListProfilesReq = {
   includeConfigurationRevision?: boolean
   comparisonRouting?: 'configured' | 'local'
@@ -469,45 +485,6 @@ export type LLMCancelConversationResp = {
   cancelled: boolean
 }
 
-export type LLMUploadHy3DModelReq = {
-  filePath?: string
-  fileName?: string
-  fileDataBase64?: string
-}
-
-export type LLMUploadHy3DModelResp = {
-  url: string
-  key: string
-  bucket: string
-  region: string
-  fileName: string
-  expiresAt: string
-}
-
-export type LLMSignHy3DModelReq = {
-  key: string
-  bucket: string
-  region: string
-}
-
-export type LLMSignHy3DModelResp = {
-  url: string
-  expiresAt: string
-}
-
-export type LLMClearHy3DCosPrefixReq = {
-  profileId?: string
-}
-
-export type LLMClearHy3DCosPrefixResp = {
-  bucket: string
-  region: string
-  keyPrefix: string
-  matchedCount: number
-  deletedCount: number
-  errorCount: number
-}
-
 // ==================== 服务定义 ====================
 
 /**
@@ -529,6 +506,9 @@ export type LLMProxySvc = {
    * 发送聊天请求（流式）
    */
   chatStream(req: LLMChatStreamReq, resp: ServerStreaming<LLMChatStreamResp>): Promise<void>
+
+  /** Explicit user-click image action; MAIN selects the saved image backend and never starts chat. */
+  generateThreadImage(req: LLMGenerateThreadImageReq): Promise<LLMChatResp>
 
   /**
    * 获取可用的模型配置列表
@@ -638,12 +618,6 @@ export type LLMProxySvc = {
   }>
   stopAgentJob(req: AgentThreadJobReq): Promise<{ job: AgentThreadJob }>
   cancelConversation(req: LLMCancelConversationReq): Promise<LLMCancelConversationResp>
-
-  uploadHy3DModel(req: LLMUploadHy3DModelReq): Promise<LLMUploadHy3DModelResp>
-
-  signHy3DModel(req: LLMSignHy3DModelReq): Promise<LLMSignHy3DModelResp>
-
-  clearHy3DCosPrefix(req: LLMClearHy3DCosPrefixReq): Promise<LLMClearHy3DCosPrefixResp>
 }
 
 export const llmProxySvcDef: ServiceDefSheet<LLMProxySvc> = {
@@ -655,6 +629,7 @@ export const llmProxySvcDef: ServiceDefSheet<LLMProxySvc> = {
   chatStream: {
     type: 'serverStreaming'
   },
+  generateThreadImage: { type: 'unary', ipcResult: 'service-error' },
   listProfiles: {
     type: 'unary'
   },
@@ -718,15 +693,6 @@ export const llmProxySvcDef: ServiceDefSheet<LLMProxySvc> = {
   listAgentInteractions: { type: 'unary' },
   resolveAgentInteraction: { type: 'unary' },
   cancelConversation: {
-    type: 'unary'
-  },
-  uploadHy3DModel: {
-    type: 'unary'
-  },
-  signHy3DModel: {
-    type: 'unary'
-  },
-  clearHy3DCosPrefix: {
     type: 'unary'
   }
 }

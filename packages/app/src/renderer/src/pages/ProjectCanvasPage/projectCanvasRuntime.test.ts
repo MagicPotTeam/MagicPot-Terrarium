@@ -264,12 +264,18 @@ describe('projectCanvasRuntime', () => {
       )
 
     runtime.setItems(createLargeItems('first'))
+    // The index is rebuilt lazily on the first query after a change.
+    expect(disposers).toHaveLength(0)
+    expect(runtime.hitTest({ x: 10, y: 10 })?.id).toBe('first-0')
     expect(disposers).toHaveLength(1)
     expect(disposers[0]).not.toHaveBeenCalled()
 
     runtime.setItems(createLargeItems('second'))
-    expect(disposers).toHaveLength(2)
+    // The stale index and its accelerator are released as soon as items change.
+    expect(disposers).toHaveLength(1)
     expect(disposers[0]).toHaveBeenCalledTimes(1)
+    expect(runtime.hitTest({ x: 10, y: 10 })?.id).toBe('second-0')
+    expect(disposers).toHaveLength(2)
     expect(disposers[1]).not.toHaveBeenCalled()
 
     runtime.dispose()
@@ -311,5 +317,142 @@ describe('projectCanvasRuntime', () => {
       width: 130,
       height: 170
     })
+  })
+
+  it('rebuilds the spatial index once for a burst of item changes', () => {
+    let acceleratorCount = 0
+    setCanvasSpatialIndexAcceleratorFactoryForTest(() => {
+      acceleratorCount += 1
+      return { source: 'test', dispose: vi.fn(), queryIndexes: () => null }
+    })
+    const runtime = createProjectCanvasRuntime()
+    const createLargeItems = (offset: number) =>
+      Array.from({ length: 1100 }, (_, index) =>
+        createCanvasItem({
+          id: `item-${index}`,
+          x: (index % 50) * 128 + offset,
+          y: Math.floor(index / 50) * 128,
+          width: 64,
+          height: 64
+        })
+      )
+
+    runtime.setItems(createLargeItems(0))
+    runtime.setItems(createLargeItems(1))
+    runtime.beginPreview([{ id: 'item-0', changes: { x: 5 } }])
+    runtime.updatePreview([{ id: 'item-0', changes: { x: 6 } }])
+    runtime.endPreview()
+    runtime.setItems(createLargeItems(2))
+    expect(acceleratorCount).toBe(0)
+
+    expect(runtime.marqueeSelect({ minX: 0, minY: 0, maxX: 70, maxY: 70 })).toEqual(['item-0'])
+    expect(runtime.hitTest({ x: 1, y: 1 })).toBeNull()
+    expect(runtime.hitTest({ x: 3, y: 3 })?.id).toBe('item-0')
+    expect(runtime.getMetrics().indexedItemCount).toBe(1100)
+    expect(acceleratorCount).toBe(1)
+  })
+
+  it('answers every query exactly like a runtime that rebuilds on each write', () => {
+    let seed = 20260101
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      return seed / 0x100000000
+    }
+    const pick = <T>(values: readonly T[]): T => values[Math.floor(random() * values.length)]
+    const createRandomItem = (id: string) =>
+      createCanvasItem({
+        id,
+        x: Math.round(random() * 1200 - 200),
+        y: Math.round(random() * 900 - 200),
+        width: Math.round(random() * 300 + 1),
+        height: Math.round(random() * 300 + 1),
+        rotation: random() < 0.25 ? Math.round(random() * 180) : 0,
+        zIndex: Math.floor(random() * 6),
+        ...(random() < 0.15 ? { hidden: true } : {})
+      } as Partial<CanvasItem> & { id: string })
+    const createRandomItems = () =>
+      Array.from({ length: Math.floor(random() * 120) }, (_, index) =>
+        createRandomItem(`item-${index}`)
+      )
+    const randomBounds = () => {
+      const x = random() * 1200 - 300
+      const y = random() * 900 - 300
+      return { minX: x, minY: y, maxX: x + random() * 500, maxY: y + random() * 500 }
+    }
+    const randomUpdates = (items: CanvasItem[]): ProjectCanvasRuntimePreviewUpdate[] =>
+      items.length === 0
+        ? []
+        : Array.from({ length: Math.floor(random() * 4) + 1 }, () => ({
+            id: pick(items).id,
+            changes: { x: Math.round(random() * 1000 - 200), y: Math.round(random() * 800 - 200) }
+          }))
+
+    const lazy = createProjectCanvasRuntime()
+    const eager = createProjectCanvasRuntime()
+    // Querying right after every write forces the rebuild at write time, like the eager runtime.
+    const forceRebuild = () => eager.getMetrics()
+    let currentItems: CanvasItem[] = []
+    let comparisons = 0
+
+    for (let step = 0; step < 600; step += 1) {
+      const operation = Math.floor(random() * 11)
+      if (operation === 0) {
+        currentItems = createRandomItems()
+        lazy.setItems(currentItems)
+        eager.setItems(currentItems)
+        forceRebuild()
+      } else if (operation === 1) {
+        const updates = randomUpdates(currentItems)
+        lazy.beginPreview(updates)
+        eager.beginPreview(updates)
+        forceRebuild()
+      } else if (operation === 2) {
+        const updates = randomUpdates(currentItems)
+        lazy.updatePreview(updates)
+        eager.updatePreview(updates)
+        forceRebuild()
+      } else if (operation === 3) {
+        lazy.endPreview()
+        eager.endPreview()
+        forceRebuild()
+      } else if (operation === 4) {
+        const viewport = { x: random() * 400 - 200, y: random() * 400 - 200, scale: random() * 3 }
+        lazy.setViewport(viewport)
+        eager.setViewport(viewport)
+      } else if (operation === 5 && random() < 0.1) {
+        currentItems = []
+        lazy.dispose()
+        eager.dispose()
+      } else {
+        const includeHidden = random() < 0.3
+        const coordinateSpace = random() < 0.5 ? 'canvas' : 'screen'
+        const point = { x: random() * 1200 - 300, y: random() * 900 - 300 }
+        const bounds = randomBounds()
+        const stageSize = { width: random() * 800, height: random() * 600 }
+        const query = Math.floor(random() * 6)
+        const preserveOrder = random() < 0.5
+        const run = (runtime: ReturnType<typeof createProjectCanvasRuntime>) =>
+          query === 0
+            ? runtime.hitTest(point, { includeHidden, coordinateSpace, screenRadiusPx: 4 })
+            : query === 1
+              ? runtime.marqueeSelect(bounds, { includeHidden, coordinateSpace })
+              : query === 2
+                ? runtime.queryItems(bounds, { includeHidden, coordinateSpace })
+                : query === 3
+                  ? runtime.getVisibleItems({
+                      stageSize,
+                      overscanPx: 32,
+                      includeHidden,
+                      preserveOrder
+                    })
+                  : query === 4
+                    ? runtime.getMetrics()
+                    : runtime.createSnapshot({ selectedIds: ['item-1'], stageSize })
+        expect(run(lazy)).toEqual(run(eager))
+        comparisons += 1
+      }
+    }
+
+    expect(comparisons).toBeGreaterThan(200)
   })
 })

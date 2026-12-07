@@ -1,14 +1,8 @@
 import React from 'react'
 import { Alert, Box, Button, LinearProgress, Stack, Typography } from '@mui/material'
-import type { Config, LLMAPIProfile } from '@shared/config/config'
-import {
-  getQAppApiProfiles,
-  isHunyuan3DCompatibleProfile
-} from '@shared/config/apiProfileSelectors'
-import { resolveProfileModelUse } from '@shared/llm'
+import type { LLMAPIProfile } from '@shared/config/config'
 import { resolveCodexThreadImageCapability } from '@shared/extensions/codexImageProfile'
 
-import CodexImageProfileSelector from './CodexImageProfileSelector'
 import type {
   CodexSharedAuthStatus,
   CodexUsageWindow,
@@ -30,10 +24,6 @@ import {
 
 const OFFICIAL_OPENAI_BASE_URL = 'https://api.openai.com/v1'
 const CODEX_BACKEND_PLACEHOLDER = 'https://chatgpt.com/backend-api/codex'
-const HUNYUAN_AI3D_BASE_URL = 'https://api.ai3d.cloud.tencent.com'
-const TRIPO_INTERNATIONAL_BASE_URL = 'https://api.tripo3d.ai/v2/openapi'
-const DEFAULT_HY3D_COS_PREFIX = 'magicpot/hunyuan3d'
-const DEFAULT_HY3D_API_REGION = 'ap-guangzhou'
 
 type CodexTranslationKey = keyof typeof enCodex
 type CodexTranslationValues = Record<string, string | number>
@@ -69,7 +59,6 @@ const stripCodexProfile = (profile: LLMAPIProfile): LLMAPIProfile =>
 const stripCodexOAuthConnectionProfile = (profile: LLMAPIProfile): LLMAPIProfile => {
   const {
     call_type: _callType,
-    api_secret: _apiSecret,
     backup_api_keys: _backupApiKeys,
     ...cleanedProfile
   } = stripCodexProfile(profile)
@@ -84,30 +73,6 @@ const stripCodexOAuthConnectionProfile = (profile: LLMAPIProfile): LLMAPIProfile
   }
 }
 
-const stripLocalModelProfile = (profile: LLMAPIProfile): LLMAPIProfile => {
-  const { local_model_path: _localModelPath, ...nextProfile } = profile
-  return nextProfile
-}
-
-const stripVideoSecretProfile = (profile: LLMAPIProfile): LLMAPIProfile => {
-  const { api_secret: _apiSecret, ...nextProfile } = profile
-  return nextProfile
-}
-
-const stripHunyuan3DProfile = (profile: LLMAPIProfile): LLMAPIProfile => {
-  const {
-    tencent_secret_id: _tencentSecretId,
-    tencent_secret_key: _tencentSecretKey,
-    api_region: _apiRegion,
-    cos_bucket: _cosBucket,
-    cos_region: _cosRegion,
-    cos_key_prefix: _cosKeyPrefix,
-    ...nextProfile
-  } = profile
-
-  return nextProfile
-}
-
 const isCodexOAuthProfile = (profile: LLMAPIProfile): boolean => profile.auth_mode === 'codex_oauth'
 const isCodexProfile = (profile: Pick<LLMAPIProfile, 'auth_mode' | 'call_type'>): boolean =>
   profile.auth_mode === 'codex_oauth' || profile.call_type === 'codex'
@@ -117,9 +82,7 @@ const isCLIProxyAPIProfile = (profile: Pick<LLMAPIProfile, 'call_type'>): boolea
 const applyCLIProxyAPICallTypeToProfile = (profile: LLMAPIProfile): LLMAPIProfile => {
   const isCurrentCLIProxyProfile = isCLIProxyAPIProfile(profile)
   return {
-    ...stripCodexProfile(
-      stripVideoSecretProfile(stripHunyuan3DProfile(stripLocalModelProfile(profile)))
-    ),
+    ...stripCodexProfile(profile),
     call_type: 'cliproxyapi',
     model_name: '',
     base_url: isCurrentCLIProxyProfile ? profile.base_url : '',
@@ -135,10 +98,7 @@ const applyCLIProxyAPICallTypeToProfile = (profile: LLMAPIProfile): LLMAPIProfil
 }
 
 const applyCodexCallTypeToProfile = (profile: LLMAPIProfile): LLMAPIProfile => {
-  const sourceProfile = isCodexOAuthProfile(profile) ? profile : stripCodexOAuthProfile(profile)
-  const codexProfile = stripVideoSecretProfile(
-    stripHunyuan3DProfile(stripLocalModelProfile(sourceProfile))
-  )
+  const codexProfile = isCodexOAuthProfile(profile) ? profile : stripCodexOAuthProfile(profile)
   return {
     ...codexProfile,
     call_type: 'codex',
@@ -148,7 +108,7 @@ const applyCodexCallTypeToProfile = (profile: LLMAPIProfile): LLMAPIProfile => {
     backup_api_keys: undefined,
     provider: 'default',
     deployment: undefined,
-    model_use: resolveProfileModelUse(profile) === 'video' ? 'agent' : profile.model_use,
+    model_use: profile.model_use,
     codex_fast_mode: profile.codex_fast_mode !== false,
     is_ollama: false,
     is_vision_model: true,
@@ -164,68 +124,7 @@ const applyNonCodexCallTypeToCodexProfile = (
     return undefined
   }
 
-  const cleanedProfile = stripCodexProfile(profile)
-
-  switch (callType) {
-    case 'api':
-      return stripVideoSecretProfile(
-        stripHunyuan3DProfile(stripLocalModelProfile(stripCodexOAuthConnectionProfile(profile)))
-      )
-    case 'local':
-      return {
-        ...stripVideoSecretProfile(stripHunyuan3DProfile(stripLocalModelProfile(cleanedProfile))),
-        call_type: 'local',
-        model_name: '',
-        base_url: '',
-        api_key: '',
-        backup_api_keys: undefined,
-        provider: 'default',
-        deployment: undefined,
-        model_use: 'default',
-        is_ollama: false,
-        is_vision_model: false,
-        is_ocr_model: false,
-        local_model_path: cleanedProfile.local_model_path?.trim() || ''
-      }
-    case 'tripo':
-      return {
-        ...stripVideoSecretProfile(stripHunyuan3DProfile(stripLocalModelProfile(cleanedProfile))),
-        call_type: 'api',
-        model_name: 'Tripo3D',
-        base_url: TRIPO_INTERNATIONAL_BASE_URL,
-        api_key: '',
-        backup_api_keys: undefined,
-        provider: 'default',
-        deployment: undefined,
-        model_use: 'default',
-        is_ollama: false,
-        is_vision_model: false,
-        is_ocr_model: false
-      }
-    case 'hunyuan3d':
-      return {
-        ...stripVideoSecretProfile(stripLocalModelProfile(cleanedProfile)),
-        call_type: undefined,
-        model_name: 'Hunyuan3D Pro',
-        base_url: HUNYUAN_AI3D_BASE_URL,
-        api_key: '',
-        backup_api_keys: undefined,
-        provider: 'default',
-        deployment: undefined,
-        model_use: 'default',
-        is_ollama: false,
-        is_vision_model: false,
-        is_ocr_model: false,
-        tencent_secret_id: '',
-        tencent_secret_key: '',
-        api_region: DEFAULT_HY3D_API_REGION,
-        cos_bucket: '',
-        cos_region: DEFAULT_HY3D_API_REGION,
-        cos_key_prefix: DEFAULT_HY3D_COS_PREFIX
-      }
-    default:
-      return undefined
-  }
+  return callType === 'api' ? stripCodexOAuthConnectionProfile(profile) : undefined
 }
 
 const insertCodexCallTypeOption = (
@@ -263,8 +162,7 @@ const resolveCodexProfileUi = (
       showModelNameInput: false,
       showApiKeyInput: true,
       showBackupKeys: false,
-      showBaseUrlInput: true,
-      showKlingSecretInput: false
+      showBaseUrlInput: true
     }
   }
 
@@ -280,8 +178,7 @@ const resolveCodexProfileUi = (
     showModelNameInput: false,
     showApiKeyInput: false,
     showBackupKeys: false,
-    showBaseUrlInput: false,
-    showKlingSecretInput: false
+    showBaseUrlInput: false
   }
 }
 
@@ -484,6 +381,7 @@ type CodexAgentProfileExtraProps = AgentApiProfileCardRenderOptions
 // This extension exports a registry object as its public API; keep the UI card local.
 // eslint-disable-next-line react-refresh/only-export-components
 const CodexAgentProfileExtra: React.FC<CodexAgentProfileExtraProps> = ({
+  expanded,
   isChineseUi,
   onReplaceProfiles,
   onUpdate,
@@ -579,6 +477,18 @@ const CodexAgentProfileExtra: React.FC<CodexAgentProfileExtraProps> = ({
   React.useEffect(() => {
     void loadCodexUsage()
   }, [loadCodexUsage])
+
+  // A collapsed row keeps this card mounted, so reopening it reads the sign-in and quota again:
+  // either may have changed meanwhile, for instance from another profile's card.
+  const isOpen = expanded !== false
+  const wasOpen = React.useRef(isOpen)
+  React.useEffect(() => {
+    const reopened = isOpen && !wasOpen.current
+    wasOpen.current = isOpen
+    if (!reopened) return
+    void loadCodexSharedAuthStatus()
+    void loadCodexUsage()
+  }, [isOpen, loadCodexSharedAuthStatus, loadCodexUsage])
 
   const handleCodexLogin = async (mode: 'local' | 'browser') => {
     const id = profile.id,
@@ -829,48 +739,6 @@ const CodexAgentProfileExtra: React.FC<CodexAgentProfileExtraProps> = ({
   )
 }
 
-const findMatchingAgentCodexProfile = (
-  profile: LLMAPIProfile,
-  agentCodexProfiles: LLMAPIProfile[]
-): LLMAPIProfile | undefined =>
-  agentCodexProfiles.find((agentProfile) => agentProfile.id === profile.id) ||
-  agentCodexProfiles.find((agentProfile) => agentProfile.model_name === profile.model_name) ||
-  (agentCodexProfiles.length === 1 ? agentCodexProfiles[0] : undefined)
-
-const syncQAppApiProfilesWithAgentCodex = (
-  pluginProfiles: LLMAPIProfile[],
-  agentProfiles: LLMAPIProfile[]
-): LLMAPIProfile[] => {
-  const agentCodexProfiles = agentProfiles.filter(isCodexOAuthProfile)
-  if (agentCodexProfiles.length === 0) {
-    return pluginProfiles
-  }
-
-  return pluginProfiles.map((profile) => {
-    if (isCodexOAuthProfile(profile) || profile.api_key?.trim()) {
-      return profile
-    }
-
-    const agentCodexProfile = findMatchingAgentCodexProfile(profile, agentCodexProfiles)
-    if (!agentCodexProfile) {
-      return profile
-    }
-
-    return {
-      ...profile,
-      model_name: agentCodexProfile.model_name || profile.model_name,
-      base_url: agentCodexProfile.base_url || OFFICIAL_OPENAI_BASE_URL,
-      api_key: '',
-      auth_mode: 'codex_oauth',
-      auth_account_email: agentCodexProfile.auth_account_email,
-      auth_connected_at: agentCodexProfile.auth_connected_at,
-      codex_fast_mode: agentCodexProfile.codex_fast_mode !== false
-    }
-  })
-}
-
-export const syncQAppApiProfilesWithAgentCodexForTests = syncQAppApiProfilesWithAgentCodex
-
 export const codexRendererExtension: RendererHostExtensionApiV1 = {
   chat: {
     hasThreadImageTool(config, profileId) {
@@ -922,97 +790,13 @@ export const codexRendererExtension: RendererHostExtensionApiV1 = {
       return resolveCodexProfileUi(options.profile, options.baseUi)
     },
     renderAgentApiProfileCardExtra(options) {
+      // The Agent image_gen backend is chosen automatically (see codexImageProfile.ts).
+      if (!isCodexProfile(options.profile)) return null
       return (
         <Stack spacing={2}>
-          <CodexImageProfileSelector {...options} />
-          {isCodexProfile(options.profile) && <CodexAgentProfileExtra {...options} />}
+          <CodexAgentProfileExtra {...options} />
         </Stack>
       )
-    },
-    buildQuickAppLegacyHunyuanProfile(settingsValue: Config): LLMAPIProfile | null {
-      const legacy = settingsValue.aigc3d_config
-      const legacyKeyPrefix = legacy?.cos_key_prefix?.trim() || ''
-      const hasCustomKeyPrefix = Boolean(
-        legacyKeyPrefix && legacyKeyPrefix !== DEFAULT_HY3D_COS_PREFIX
-      )
-
-      if (
-        !legacy ||
-        !(
-          legacy.tencent_secret_id?.trim() ||
-          legacy.tencent_secret_key?.trim() ||
-          legacy.api_region?.trim() ||
-          legacy.cos_bucket?.trim() ||
-          legacy.cos_region?.trim() ||
-          hasCustomKeyPrefix
-        )
-      ) {
-        return null
-      }
-
-      return {
-        id: 'legacy-hunyuan3d-profile',
-        model_name: 'Hunyuan3D Pro',
-        base_url: HUNYUAN_AI3D_BASE_URL,
-        api_key: '',
-        call_type: 'api',
-        provider: 'default',
-        model_use: 'default',
-        tencent_secret_id: legacy.tencent_secret_id || '',
-        tencent_secret_key: legacy.tencent_secret_key || '',
-        api_region: legacy.api_region || '',
-        cos_bucket: legacy.cos_bucket || '',
-        cos_region: legacy.cos_region || '',
-        cos_key_prefix: legacy.cos_key_prefix || DEFAULT_HY3D_COS_PREFIX,
-        is_ollama: false,
-        is_vision_model: false,
-        is_ocr_model: false
-      }
-    },
-    buildClearedQuickAppLegacyHunyuanConfig() {
-      return {
-        tencent_secret_id: '',
-        tencent_secret_key: '',
-        api_region: '',
-        cos_bucket: '',
-        cos_region: '',
-        cos_key_prefix: DEFAULT_HY3D_COS_PREFIX
-      }
-    },
-    getQuickAppApiProfilesSectionAction(options) {
-      if (!options.effectivePluginProfiles.some(isCodexProfile)) {
-        return null
-      }
-
-      return (
-        <Button
-          color="inherit"
-          onClick={() =>
-            options.savePluginProfiles(
-              options.effectivePluginProfiles.map((profile) =>
-                isCodexProfile(profile) ? stripCodexOAuthConnectionProfile(profile) : profile
-              )
-            )
-          }
-          size="small"
-          variant="text"
-        >
-          {getCodexText(options.isChineseUi, 'disconnect_codex_login')}
-        </Button>
-      )
-    },
-    isQuickAppLegacyHunyuanProfile: isHunyuan3DCompatibleProfile,
-    prepareClonedQuickAppProfile(_sourceProfile, clonedProfile) {
-      return stripCodexFastModeProfile(clonedProfile)
-    },
-    resolveQuickAppApiProfileLists(options) {
-      return {
-        pluginProfileCards: syncQAppApiProfilesWithAgentCodex(
-          options.effectivePluginProfiles,
-          options.settingsValue.llm_config?.api_profiles ?? []
-        ),
-        qAppProfiles: getQAppApiProfiles(options.settingsValue)
-      }
     }
   }
 }

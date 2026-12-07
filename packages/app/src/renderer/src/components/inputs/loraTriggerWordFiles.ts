@@ -26,7 +26,6 @@ const SAFETENSORS_EXTENSION = '.safetensors'
 const TRIGGER_WORDS_TEXT_EXTENSION = '.txt'
 const METADATA_SIDECAR_SUFFIXES = ['.civitai.info', '.metadata.json', '.json']
 const MAX_TRIGGER_WORD_SEARCH_DEPTH = 6
-const COMFYUI_LORA_MODEL_FOLDER = 'loras'
 const SAFETENSORS_HEADER_PREFIX_BYTES = 8
 const MAX_SAFETENSORS_HEADER_BYTES = 16 * 1024 * 1024
 
@@ -564,20 +563,13 @@ const readLoraTriggerWordsComfyUIMetadataValue = async (
 
   for (const metadataFilename of metadataFilenames) {
     try {
-      const metadataUrl = new URL(
-        `/view_metadata/${encodeURIComponent(COMFYUI_LORA_MODEL_FOLDER)}`,
-        comfyOrigin
-      )
-      metadataUrl.searchParams.set('filename', metadataFilename)
-
-      const response = await fetch(metadataUrl.href)
-      if (!response.ok) {
+      // Main reads ComfyUI's /view_metadata/loras, so the renderer needs no CORS access.
+      const response = await api().svcComfy.viewLoraMetadata({ filename: metadataFilename })
+      if (!response?.metadata) {
         continue
       }
 
-      const triggerWords = extractor({
-        __metadata__: (await response.json()) as Record<string, unknown>
-      })
+      const triggerWords = extractor({ __metadata__: response.metadata })
       if (triggerWords) {
         return triggerWords
       }

@@ -15,6 +15,7 @@ import {
   modelCapacityReason
 } from '@shared/llm/modelCapacityRetry'
 import { nativeImage } from 'electron'
+import { countReasoningBytes, isResponsesReasoningDelta } from '@shared/llm/openaiReasoning'
 import type { LLMModelUse } from '@shared/config/config'
 import type {
   ChatAttachment,
@@ -38,6 +39,7 @@ import {
   validateOpenAIResponsesImages,
   extractOpenAIResponsesOutput,
   serializeOpenAIResponsesOutput,
+  serializeExtractedOpenAIResponsesOutput,
   shouldUseOpenAIImageGeneration
 } from '@shared/llm/openaiResponses'
 import {
@@ -45,7 +47,11 @@ import {
   createOpenAIFileSearchSession
 } from '@shared/llm/openaiFileSearch'
 import { persistCodexImageArtifacts } from '../llmProxy/codexAttachmentArtifacts'
-import { ensureCodexCliAuthTokens, forceRefreshCodexCliAuthTokens, readExistingCodexReviewSession } from './codexOAuth'
+import {
+  ensureCodexCliAuthTokens,
+  forceRefreshCodexCliAuthTokens,
+  readExistingCodexReviewSession
+} from './codexOAuth'
 import {
   assertCodexReviewParams,
   createCodexChatFingerprintPayload,
@@ -311,6 +317,8 @@ async function readCodexStreamingText(
   let buffer = ''
   let accumulated = ''
   let finalContent = ''
+  let reasoningContent = ''
+  let reasoningBytes = 0
   let finishReason: LLMChatResult['finishReason']
   let sessionUrl: string | undefined
   let metadata: LLMChatMetadata | undefined
@@ -410,6 +418,7 @@ async function readCodexStreamingText(
       ...normalized,
       ...nativeResult,
       content,
+      ...(reasoningContent ? { reasoningContent } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
       ...(sessionUrl ? { sessionUrl } : {}),
       ...(finishReason ? { finishReason } : {}),
@@ -550,7 +559,7 @@ async function readCodexStreamingText(
               refusalReceived ||
               hasTerminalOutput ||
               (hostedWorkStarted && !failedImageWithoutOutput) ||
-              Boolean(accumulated || finalContent) ||
+              Boolean(accumulated || finalContent || reasoningContent) ||
               imageAttachments.length > 0
           })
         throw error
@@ -587,7 +596,17 @@ async function readCodexStreamingText(
     }
     pushImagesFromPayload(payload)
 
-    if (type === 'response.output_text.delta' && typeof payload.delta === 'string') {
+    if (isResponsesReasoningDelta(type) && typeof payload.delta === 'string' && payload.delta) {
+      reasoningBytes = countReasoningBytes(payload.delta, reasoningBytes)
+      reasoningContent += payload.delta
+      options?.onDelta?.({
+        type: 'text-delta',
+        delta: '',
+        reasoningDelta: payload.delta,
+        metadata: { streaming: { upstreamProtocol: 'sse', upstreamIncremental: true } }
+      })
+      checkAborted()
+    } else if (type === 'response.output_text.delta' && typeof payload.delta === 'string') {
       const deltaBytes = encoder.encode(payload.delta).byteLength
       if (textBytes + deltaBytes > CODEX_STREAM_MAX_TEXT_BYTES) {
         throw new Error('Codex streamed text exceeds its byte limit.')
@@ -630,7 +649,12 @@ async function readCodexStreamingText(
       }
       if (options?.tools?.length)
         nativeResult = extractNativeToolResult({ ...completed, output }, options.tools, 'responses')
-      const serialized = serializeOpenAIResponsesOutput({ ...completed, output })
+      const extracted = extractOpenAIResponsesOutput({ ...completed, output })
+      if (extracted.reasoning) {
+        countReasoningBytes(extracted.reasoning)
+        reasoningContent = extracted.reasoning
+      }
+      const serialized = serializeExtractedOpenAIResponsesOutput(extracted)
       if (serialized) setFinalStructuredOutput(serialized)
       finishReason = nativeResult.toolCalls?.length ? 'tool_call' : 'stop'
       return buildResult('completed', false)
@@ -712,7 +736,7 @@ async function readCodexStreamingText(
           retryBlocked:
             refusalReceived ||
             hostedWorkStarted ||
-            Boolean(accumulated || finalContent) ||
+            Boolean(accumulated || finalContent || reasoningContent) ||
             imageAttachments.length > 0 ||
             options?.imageGeneration === true
         }
@@ -940,11 +964,12 @@ export const buildCodexResponsesInput = (
 export class CodexChatGPTCli implements LLMCli {
   get toolFreeImageReviewEndpoint(): string | undefined {
     return this.supportsToolFreeImageReview && this.modelName.trim()
-      ? `${CODEX_BACKEND_BASE_URL}/responses` : undefined
+      ? `${CODEX_BACKEND_BASE_URL}/responses`
+      : undefined
   }
 
   get supportsToolFreeImageReview(): boolean {
-    return this.options?.modelUse !== 'image' && this.options?.modelUse !== 'video'
+    return this.options?.modelUse !== 'image'
   }
 
   get supportsNativeTools(): boolean {
@@ -962,7 +987,8 @@ export class CodexChatGPTCli implements LLMCli {
 
   async chat(params: LLMChatParams): Promise<LLMChatResult> {
     assertCodexReviewParams(params, this.modelName)
-    if (params.readOnlyImageReview && !this.toolFreeImageReviewEndpoint) throw new Error('Select a chat model for image review.')
+    if (params.readOnlyImageReview && !this.toolFreeImageReviewEndpoint)
+      throw new Error('Select a chat model for image review.')
     // With provider tools off (subagents, memory helpers, side runs), text that merely
     // mentions drawing stays a text answer: only an image model or an explicit enable
     // asks for hosted image generation, and that is refused below.
@@ -1123,7 +1149,9 @@ export class CodexChatGPTCli implements LLMCli {
           }
           if (response.status === 401 && params.readOnlyImageReview) {
             await response.body?.cancel().catch(() => undefined)
-            throw new Error('Codex image review session was rejected. Sign in separately and try again.')
+            throw new Error(
+              'Codex image review session was rejected. Sign in separately and try again.'
+            )
           }
           if (response.status === 401 && !refreshed) {
             await response.body?.cancel().catch(() => undefined)
@@ -1178,7 +1206,7 @@ export class CodexChatGPTCli implements LLMCli {
         Boolean(persistedResult.imageUrl) || Boolean(persistedResult.attachments?.length)
       const hasUsableResult = useImageGeneration
         ? hasImageGenerationOutput
-        : Boolean(persistedResult.content) ||
+        : Boolean(persistedResult.content || persistedResult.reasoningContent) ||
           hasImageGenerationOutput ||
           Boolean(persistedResult.toolCalls?.length)
 

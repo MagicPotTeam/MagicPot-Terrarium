@@ -10,7 +10,8 @@ import {
   IconButton,
   LinearProgress
 } from '@mui/material'
-import { Refresh as RefreshIcon, Close as CloseIcon } from '@mui/icons-material'
+import RefreshIcon from '@mui/icons-material/Refresh'
+import CloseIcon from '@mui/icons-material/Close'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useComfyStatus } from '@renderer/store/hooks/comfyStatus'
 import { useComfyProcess } from '@renderer/store/hooks/comfyProcess'
@@ -180,7 +181,9 @@ export default function StatusBar({ status }: StatusBarProps) {
               pointerEvents: 'none'
             }}
           >
-            {overallProgress === null ? '运行中' : `${Math.round(overallProgress * 100)}%`}
+            {overallProgress === null
+              ? t('quickapp.status_bar.running')
+              : `${Math.round(overallProgress * 100)}%`}
           </Typography>
         </Box>
       )}
@@ -246,7 +249,9 @@ export default function StatusBar({ status }: StatusBarProps) {
               <Divider orientation="vertical" flexItem />
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
                 <Typography variant="body2" sx={{ fontWeight: 600, color: 'text.primary' }}>
-                  ⚡ 运行中 ({queueState.queue_running.length})
+                  {t('quickapp.status_bar.running_count', {
+                    count: queueState.queue_running.length
+                  })}
                 </Typography>
                 <IconButton
                   size="small"

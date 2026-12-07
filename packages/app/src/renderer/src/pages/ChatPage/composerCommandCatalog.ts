@@ -47,6 +47,12 @@ const localThread = (context: ComposerCommandContext) => !context.remote && cont
 export const COMPOSER_COMMANDS: readonly ComposerCommand[] = [
   { name: 'goal', descriptionKey: key('command_goal'), available: localThread },
   { name: 'status', descriptionKey: key('command_status'), available: always },
+  {
+    name: 'team',
+    aliases: ['graph'],
+    descriptionKey: key('command_team'),
+    available: localThread
+  },
   { name: 'jobs', descriptionKey: key('command_jobs'), available: localThread },
   {
     name: 'triggers',
@@ -97,18 +103,11 @@ export const COMPOSER_COMMANDS: readonly ComposerCommand[] = [
   { name: 'env', descriptionKey: key('command_env'), available: always },
   { name: 'system_prompt', descriptionKey: key('command_system_prompt'), available: always },
   {
-    name: 'plugin',
-    argumentHintKey: key('hint_configure'),
-    descriptionKey: key('command_plugin'),
-    available: always
-  },
-  {
     name: 'module',
     argumentHintKey: key('hint_configure'),
     descriptionKey: key('command_module'),
     available: always
   },
-  { name: 'video_gen', descriptionKey: key('command_video_gen'), available: always },
   {
     name: 'tool',
     argumentHintKey: key('hint_tool'),

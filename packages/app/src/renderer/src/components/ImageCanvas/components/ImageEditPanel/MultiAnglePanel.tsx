@@ -1,14 +1,14 @@
 import React from 'react'
 import { Box, Button, Paper, Stack, Typography } from '@mui/material'
-import { OpenInNew as OpenInNewIcon, ThreeSixty as ThreeSixtyIcon } from '@mui/icons-material'
+import OpenInNewIcon from '@mui/icons-material/OpenInNew'
+import ThreeSixtyIcon from '@mui/icons-material/ThreeSixty'
+import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import {
-  getImageEditWorkflowUnavailableLabel,
-  IMAGE_PERSPECTIVE_WORKFLOW
-} from './imageEditWorkflowTargets'
+import { IMAGE_PERSPECTIVE_WORKFLOW } from './imageEditWorkflowTargets'
 import { useImageEditWorkflowAvailability } from './useImageEditWorkflowAvailability'
 
 export const MultiAnglePanel: React.FC = () => {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const { isChecking, isLaunchable } = useImageEditWorkflowAvailability(IMAGE_PERSPECTIVE_WORKFLOW)
 
@@ -35,12 +35,10 @@ export const MultiAnglePanel: React.FC = () => {
           <ThreeSixtyIcon color="primary" />
           <Box>
             <Typography variant="subtitle1" sx={{ fontWeight: 800, lineHeight: 1.15 }}>
-              {IMAGE_PERSPECTIVE_WORKFLOW.title}
+              {t(IMAGE_PERSPECTIVE_WORKFLOW.titleKey)}
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              This is the image-side perspective and lighting entrypoint. It opens the shipped
-              multi-angle workflow with angle controls and zoom controls instead of a stubbed
-              placeholder.
+              {t('image_edit.panel.multi_angle_panel_desc')}
             </Typography>
           </Box>
         </Box>
@@ -58,7 +56,7 @@ export const MultiAnglePanel: React.FC = () => {
           })}
         >
           <Typography variant="caption" color="text.secondary">
-            {IMAGE_PERSPECTIVE_WORKFLOW.entryLabel}
+            {t(IMAGE_PERSPECTIVE_WORKFLOW.entryLabelKey)}
           </Typography>
           <Typography variant="body2" sx={{ fontWeight: 700 }}>
             {IMAGE_PERSPECTIVE_WORKFLOW.key}
@@ -67,7 +65,7 @@ export const MultiAnglePanel: React.FC = () => {
 
         <Stack direction="row" spacing={1} justifyContent="flex-end" useFlexGap flexWrap="wrap">
           <Button variant="outlined" disabled={!isLaunchable} onClick={openMultiAngleQApp}>
-            Open image workflow in designer
+            {t('image_edit.panel.open_in_designer')}
           </Button>
           <Button
             variant="contained"
@@ -75,16 +73,18 @@ export const MultiAnglePanel: React.FC = () => {
             disabled={!isLaunchable}
             onClick={openMultiAngleQApp}
           >
-            Open multi-angle template
+            {t(IMAGE_PERSPECTIVE_WORKFLOW.launchLabelKey)}
           </Button>
         </Stack>
 
         <Typography variant="caption" color="text.secondary">
           {isChecking
-            ? 'Checking shipped workflow availability...'
+            ? t('image_edit.panel.checking')
             : isLaunchable
-              ? 'Shipped Quick App template is available.'
-              : getImageEditWorkflowUnavailableLabel(IMAGE_PERSPECTIVE_WORKFLOW)}
+              ? t('image_edit.panel.available')
+              : t('image_edit.panel.unavailable', {
+                  title: t(IMAGE_PERSPECTIVE_WORKFLOW.titleKey)
+                })}
         </Typography>
       </Stack>
     </Paper>

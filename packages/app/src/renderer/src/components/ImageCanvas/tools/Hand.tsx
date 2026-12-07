@@ -1,5 +1,5 @@
 import React, { useId, useImperativeHandle, useState } from 'react'
-import { BackHand } from '@mui/icons-material'
+import BackHand from '@mui/icons-material/BackHand'
 import { ToolProps } from '../types/tools'
 import { Coord, MouseDownCtx, MouseMoveCtx } from '../types/tools'
 import { HistoryLine } from '../types/history'

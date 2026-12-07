@@ -1,6 +1,7 @@
 import { registerTeamApprovalSurface } from './teamApprovalSurface'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Profiler } from 'react'
 import i18n from '../i18n'
 import MagicAgentApprovalCenter from './MagicAgentApprovalCenter'
 
@@ -2623,6 +2624,115 @@ describe('MagicAgentApprovalCenter leaves no blank padding unmarked', () => {
       expect(dialog.textContent).not.toMatch(/[\u200b\u202e\u2066]/)
     } finally {
       view.unmount()
+    }
+  })
+})
+
+describe('MagicAgentApprovalCenter idle polling', () => {
+  const route = { channel: 'canvas', scopeType: 'thread', scopeId: 'project', threadId: 'pane' }
+  const inlinePending = (revision: number): Record<string, unknown> => ({
+    approvalId: 'idle-inline',
+    revision,
+    request: {
+      request: {
+        sessionId: 'member',
+        route,
+        target: { id: 'shell.execute' },
+        input: { command: 'echo idle' }
+      }
+    }
+  })
+  // Run each poll in its own act, as separate IPC replies arrive; one act around several ticks
+  // would batch the polls into one commit and hide a per-poll re-render.
+  const tick = async (): Promise<void> => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+  }
+
+  beforeAll(async () => {
+    await i18n.changeLanguage('zh-CN')
+  })
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('does not commit or report waiting ids again when a poll returns an equal fresh list', async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const waiting = vi.fn()
+    // A fresh array on every call, as structured-cloned IPC replies are.
+    platformApi.listPendingApprovals.mockImplementation(async () => ({ approvals: [] }))
+    const unregister = registerTeamApprovalSurface({
+      element: host,
+      route,
+      members: new Map([['member', '\u6587\u6848']]),
+      onWaiting: waiting
+    })
+    let commits = 0
+    const view = render(
+      <Profiler id="center" onRender={() => void ++commits}>
+        <MagicAgentApprovalCenter />
+      </Profiler>
+    )
+    try {
+      await tick()
+      const callsAfterMount = waiting.mock.calls.length
+      const commitsAfterMount = commits
+      expect(callsAfterMount).toBe(1)
+      for (let index = 0; index < 5; index += 1) await tick()
+      expect(platformApi.listPendingApprovals.mock.calls.length).toBeGreaterThanOrEqual(6)
+      expect(waiting).toHaveBeenCalledTimes(callsAfterMount)
+      expect(commits).toBe(commitsAfterMount)
+    } finally {
+      await act(async () => {
+        unregister()
+      })
+      view.unmount()
+      host.remove()
+    }
+  })
+
+  it('reports an inline approval once across equal polls and still shows a revision change', async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const waiting = vi.fn()
+    let revision = 3
+    platformApi.listPendingApprovals.mockImplementation(async () => ({
+      approvals: [inlinePending(revision)]
+    }))
+    const unregister = registerTeamApprovalSurface({
+      element: host,
+      route,
+      members: new Map([['member', '\u6587\u6848']]),
+      onWaiting: waiting
+    })
+    const view = render(<MagicAgentApprovalCenter />)
+    try {
+      await tick()
+      const card = (): Element | null => host.querySelector('[data-approval-id="idle-inline"]')
+      expect(card()?.getAttribute('data-approval-revision')).toBe('3')
+      expect(waiting).toHaveBeenLastCalledWith(new Set(['member']))
+      const memberReports = (): number =>
+        waiting.mock.calls.filter(([ids]) => (ids as ReadonlySet<string>).has('member')).length
+      expect(memberReports()).toBe(1)
+      for (let index = 0; index < 5; index += 1) await tick()
+      expect(memberReports()).toBe(1)
+      expect(card()).not.toBeNull()
+
+      revision = 4
+      await tick()
+      expect(card()?.getAttribute('data-approval-revision')).toBe('4')
+      expect(memberReports()).toBe(2)
+    } finally {
+      await act(async () => {
+        unregister()
+      })
+      view.unmount()
+      host.remove()
     }
   })
 })

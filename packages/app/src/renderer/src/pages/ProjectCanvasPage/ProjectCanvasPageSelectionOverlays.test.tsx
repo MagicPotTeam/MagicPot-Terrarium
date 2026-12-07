@@ -943,9 +943,11 @@ describe('ProjectCanvasPageSelectionOverlays', () => {
       const toolbar = canvasContainer.querySelector('.image-action-toolbar') as HTMLElement | null
       expect(toolbar).toBeTruthy()
       expect(
-        within(toolbar as HTMLElement).getByLabelText('\u62d6\u62fd\u63d0\u53d6\u8d44\u6e90')
+        within(toolbar as HTMLElement).getByLabelText('canvas.selection_drag_extract')
       ).toBeInTheDocument()
-      expect(within(toolbar as HTMLElement).getByLabelText('复制该图片')).toBeInTheDocument()
+      expect(
+        within(toolbar as HTMLElement).getByLabelText('canvas.selection_copy_image')
+      ).toBeInTheDocument()
     })
 
     expect(stage.findOne).toHaveBeenCalledWith('#image-1')
@@ -953,7 +955,7 @@ describe('ProjectCanvasPageSelectionOverlays', () => {
     canvasContainer.remove()
   })
 
-  it('shows readable Chinese tooltip copy for image flip and crop actions', async () => {
+  it('shows localized tooltip copy for the image toolbar actions', async () => {
     const canvasContainer = createCanvasContainer()
 
     const stage = {
@@ -1029,12 +1031,29 @@ describe('ProjectCanvasPageSelectionOverlays', () => {
     expect(flipButton).toBeTruthy()
     expect(cropButton).toBeTruthy()
 
+    const toolbar = canvasContainer.querySelector('.image-action-toolbar') as HTMLElement
+    expect(
+      within(toolbar)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label'))
+    ).toEqual([
+      'canvas.selection_drag_extract',
+      'canvas.selection_flip_image',
+      'canvas.selection_crop_image',
+      'canvas.selection_extract_element',
+      'canvas.selection_copy_image',
+      'canvas.selection_download_image',
+      'canvas.selection_send_to_design_app',
+      'Edit caption',
+      'canvas.selection_send_asset_to_agent'
+    ])
+
     fireEvent.mouseOver(flipButton as HTMLButtonElement)
-    expect(await screen.findByText('水平翻转图片')).toBeInTheDocument()
+    expect(await screen.findByText('canvas.selection_flip_image')).toBeInTheDocument()
 
     fireEvent.mouseLeave(flipButton as HTMLButtonElement)
     fireEvent.mouseOver(cropButton as HTMLButtonElement)
-    expect(await screen.findByText('裁剪图片')).toBeInTheDocument()
+    expect(await screen.findByText('canvas.selection_crop_image')).toBeInTheDocument()
 
     canvasContainer.remove()
   })
@@ -1110,9 +1129,20 @@ describe('ProjectCanvasPageSelectionOverlays', () => {
       return el as HTMLElement
     })
 
-    const playButton = within(toolbar).getByLabelText('播放视频')
+    const playButton = within(toolbar).getByLabelText('canvas.selection_play_video')
     expect(playButton).toBeInTheDocument()
-    expect(within(toolbar).queryByLabelText('暂停播放')).toBeNull()
+    expect(within(toolbar).queryByLabelText('canvas.group_playback_pause')).toBeNull()
+    expect(
+      within(toolbar)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label'))
+    ).toEqual([
+      'canvas.selection_play_video',
+      'canvas.selection_download_video',
+      'canvas.selection_copy_asset',
+      'Edit caption',
+      'canvas.selection_send_asset_to_agent'
+    ])
 
     fireEvent.click(playButton)
     expect(handleToggleVideoPlayback).toHaveBeenCalledWith(videoItem, true)
@@ -1470,40 +1500,82 @@ describe('ProjectCanvasPageSelectionOverlays', () => {
     }
   })
 
-  it.each([false, true])('cancels image drag only when crop payload preparation fails (failure=%s)', async (failure) => {
-    const canvasContainer = createCanvasContainer()
-    const selectedImage = createImageItem({ src: 'data:image/png;base64,c3ludGhldGlj', fileName: 'source.png' })
-    const buildCanvasDragPayload = vi.fn((): CanvasDragPayload => {
-      if (failure) throw new Error('CANVAS_CROP_EXPORT_UNAVAILABLE')
-      return { sourceCanvasId: 'canvas-1' }
-    })
-    const setCanvasDragPayload = vi.fn()
-    const stageRef = { current: { getStage: () => ({ findOne: vi.fn(() => null) }) } } as unknown as React.RefObject<KonvaStage | null>
-    try {
-      render(<ThemeProvider theme={theme}><ProjectCanvasPageSelectionOverlays
-        tool="select" selectionOverlayGroups={[]} exactSelectedGroup={null} stagePos={{ x: 0, y: 0 }}
-        stageScale={1} stageSize={{ width: 800, height: 600 }} selectedIds={new Set(['image-1'])}
-        items={[selectedImage]} stageRef={stageRef} canvasContainerRef={{ current: canvasContainer }}
-        lastClickedId="image-1" mediaCaptionActionLabel="Edit caption" legacySelectionToolbarEnabled={false}
-        groupCreateLabel="Group" handleFocusGroup={vi.fn()} buildCanvasDragPayload={buildCanvasDragPayload}
-        setCanvasDragPayload={setCanvasDragPayload} handleFlipImage={vi.fn()} handleCropImage={vi.fn()}
-        handleCopyCanvasImage={vi.fn()} handleDownloadCanvasImage={vi.fn()} handleOpenAgentSendMenu={vi.fn()}
-        handleOpenMediaCaptionEditor={vi.fn()} handleSendCanvasItemsToAgent={vi.fn()}
-        handleToggleVideoPlayback={vi.fn()} handleOpenModel3DViewer={vi.fn()} handleOpenDccExportMenu={vi.fn()}
-        handleDownloadBlobItem={vi.fn()} handleCopyCanvasItemsAsImage={vi.fn()} handleDownloadCanvasItemsAsImage={vi.fn()}
-        getQuickCanvasItemsImageUrl={vi.fn()} prepareQuickCanvasItemsImageUrl={vi.fn(async () => 'blob:fixture')}
-        handleGenerateCanvasItems={vi.fn()} handleCreateGroup={vi.fn()} Model3DIcon={() => null} ExportIcon={() => null}
-      /></ThemeProvider>)
-      await waitFor(() => expect(canvasContainer.querySelector('.canvas-image-drag-button')).toBeTruthy())
-      const event = new Event('dragstart', { bubbles: true, cancelable: true })
-      Object.defineProperty(event, 'dataTransfer', { value: { setData: vi.fn(), effectAllowed: 'all' } })
-      fireEvent(canvasContainer.querySelector('.canvas-image-drag-button')!, event)
-      expect(buildCanvasDragPayload).toHaveBeenCalledOnce()
-      expect(event.defaultPrevented).toBe(failure)
-      if (failure) expect(setCanvasDragPayload).not.toHaveBeenCalled()
-      else expect(setCanvasDragPayload).toHaveBeenCalledOnce()
-    } finally { canvasContainer.remove() }
-  })
+  it.each([false, true])(
+    'cancels image drag only when crop payload preparation fails (failure=%s)',
+    async (failure) => {
+      const canvasContainer = createCanvasContainer()
+      const selectedImage = createImageItem({
+        src: 'data:image/png;base64,c3ludGhldGlj',
+        fileName: 'source.png'
+      })
+      const buildCanvasDragPayload = vi.fn((): CanvasDragPayload => {
+        if (failure) throw new Error('CANVAS_CROP_EXPORT_UNAVAILABLE')
+        return { sourceCanvasId: 'canvas-1' }
+      })
+      const setCanvasDragPayload = vi.fn()
+      const stageRef = {
+        current: { getStage: () => ({ findOne: vi.fn(() => null) }) }
+      } as unknown as React.RefObject<KonvaStage | null>
+      try {
+        render(
+          <ThemeProvider theme={theme}>
+            <ProjectCanvasPageSelectionOverlays
+              tool="select"
+              selectionOverlayGroups={[]}
+              exactSelectedGroup={null}
+              stagePos={{ x: 0, y: 0 }}
+              stageScale={1}
+              stageSize={{ width: 800, height: 600 }}
+              selectedIds={new Set(['image-1'])}
+              items={[selectedImage]}
+              stageRef={stageRef}
+              canvasContainerRef={{ current: canvasContainer }}
+              lastClickedId="image-1"
+              mediaCaptionActionLabel="Edit caption"
+              legacySelectionToolbarEnabled={false}
+              groupCreateLabel="Group"
+              handleFocusGroup={vi.fn()}
+              buildCanvasDragPayload={buildCanvasDragPayload}
+              setCanvasDragPayload={setCanvasDragPayload}
+              handleFlipImage={vi.fn()}
+              handleCropImage={vi.fn()}
+              handleCopyCanvasImage={vi.fn()}
+              handleDownloadCanvasImage={vi.fn()}
+              handleOpenAgentSendMenu={vi.fn()}
+              handleOpenMediaCaptionEditor={vi.fn()}
+              handleSendCanvasItemsToAgent={vi.fn()}
+              handleToggleVideoPlayback={vi.fn()}
+              handleOpenModel3DViewer={vi.fn()}
+              handleOpenDccExportMenu={vi.fn()}
+              handleDownloadBlobItem={vi.fn()}
+              handleCopyCanvasItemsAsImage={vi.fn()}
+              handleDownloadCanvasItemsAsImage={vi.fn()}
+              getQuickCanvasItemsImageUrl={vi.fn()}
+              prepareQuickCanvasItemsImageUrl={vi.fn(async () => 'blob:fixture')}
+              handleGenerateCanvasItems={vi.fn()}
+              handleCreateGroup={vi.fn()}
+              Model3DIcon={() => null}
+              ExportIcon={() => null}
+            />
+          </ThemeProvider>
+        )
+        await waitFor(() =>
+          expect(canvasContainer.querySelector('.canvas-image-drag-button')).toBeTruthy()
+        )
+        const event = new Event('dragstart', { bubbles: true, cancelable: true })
+        Object.defineProperty(event, 'dataTransfer', {
+          value: { setData: vi.fn(), effectAllowed: 'all' }
+        })
+        fireEvent(canvasContainer.querySelector('.canvas-image-drag-button')!, event)
+        expect(buildCanvasDragPayload).toHaveBeenCalledOnce()
+        expect(event.defaultPrevented).toBe(failure)
+        if (failure) expect(setCanvasDragPayload).not.toHaveBeenCalled()
+        else expect(setCanvasDragPayload).toHaveBeenCalledOnce()
+      } finally {
+        canvasContainer.remove()
+      }
+    }
+  )
 
   it('prepares and reuses a cached quick drag preview for text selections', async () => {
     const canvasContainer = createCanvasContainer()
@@ -1748,6 +1820,16 @@ describe('ProjectCanvasPageSelectionOverlays', () => {
     const toolbar = canvasContainer.querySelector('.textlike-action-toolbar') as HTMLElement | null
     expect(toolbar).toBeTruthy()
     expect(parseFloat(getComputedStyle(toolbar as HTMLElement).top)).toBeGreaterThanOrEqual(204)
+    expect(
+      within(toolbar as HTMLElement)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label'))
+    ).toEqual([
+      'canvas.selection_drag_extract',
+      'canvas.selection_copy_asset',
+      'canvas.selection_download_transparent_png',
+      'canvas.selection_send_text_to_agent'
+    ])
 
     canvasContainer.remove()
   })

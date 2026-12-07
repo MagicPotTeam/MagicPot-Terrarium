@@ -16,6 +16,11 @@ import {
   flushReportBundleRegistry,
   initializeReportBundleRegistry
 } from './reportBundles/reportBundleRegistry'
+import { resolveMainWindowRendererUrl } from './mainWindow'
+import {
+  installSessionPermissionPolicy,
+  resolveConfiguredComfyOrigin
+} from './sessionPermissionPolicy'
 
 const silentErrorCodes = [
   'ECONNRESET',
@@ -87,6 +92,12 @@ function registerWebContentsPolicies(getMainWindow: () => BrowserWindow | null):
         (input.control || input.meta) &&
         input.key.toLowerCase() === 's'
       ) {
+        // A framed page (the ComfyUI web view on the canvas) keeps its own Ctrl+S, which saves
+        // the workflow there. The app's own pages never get it.
+        const focusedFrame = webContents.focusedFrame
+        if (focusedFrame && focusedFrame !== webContents.mainFrame) {
+          return
+        }
         event.preventDefault()
       }
     })
@@ -222,6 +233,13 @@ function configureDefaultSession(): void {
       callback({ cancel: true })
     }
   )
+  // Without handlers Electron grants every permission, to the canvas's ComfyUI frame too: the
+  // app's page keeps them, ComfyUI gets what its page uses, the rest is denied (see the module).
+  installSessionPermissionPolicy(session.defaultSession, () => ({
+    trustedRendererUrl: resolveMainWindowRendererUrl(),
+    comfyOrigin: resolveConfiguredComfyOrigin(),
+    allowDevTools: !app.isPackaged
+  }))
 }
 
 export function initializeMainProcessRuntime(getMainWindow: () => BrowserWindow | null): void {

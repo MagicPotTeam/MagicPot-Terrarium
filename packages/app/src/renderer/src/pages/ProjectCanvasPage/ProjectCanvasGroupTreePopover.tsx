@@ -15,20 +15,19 @@ import {
   Tooltip,
   Typography
 } from '@mui/material'
-import {
-  AppsOutlined as AppsOutlinedIcon,
-  ChevronRight as ChevronRightIcon,
-  CreateNewFolderOutlined as CreateNewFolderOutlinedIcon,
-  DeleteOutline as DeleteOutlineIcon,
-  DriveFileRenameOutline as DriveFileRenameOutlineIcon,
-  ExpandMore as ExpandMoreIcon,
-  FolderOutlined as FolderOutlinedIcon,
-  LayersOutlined as LayersOutlinedIcon,
-  MoreHoriz as MoreHorizIcon,
-  PauseCircleFilled as PauseIcon,
-  PlayArrow as PlayArrowIcon
-} from '@mui/icons-material'
+import AppsOutlinedIcon from '@mui/icons-material/AppsOutlined'
+import ChevronRightIcon from '@mui/icons-material/ChevronRight'
+import CreateNewFolderOutlinedIcon from '@mui/icons-material/CreateNewFolderOutlined'
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
+import DriveFileRenameOutlineIcon from '@mui/icons-material/DriveFileRenameOutline'
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
+import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined'
+import LayersOutlinedIcon from '@mui/icons-material/LayersOutlined'
+import MoreHorizIcon from '@mui/icons-material/MoreHoriz'
+import PauseIcon from '@mui/icons-material/PauseCircleFilled'
+import PlayArrowIcon from '@mui/icons-material/PlayArrow'
 import { alpha } from '@mui/material/styles'
+import { isImeComposing } from '@renderer/utils/imeKeyEvent'
 
 import type { CanvasGroupSummary } from './groupMenuUtils'
 import type { CanvasTranslate } from './canvasTranslation'
@@ -266,6 +265,7 @@ export default function ProjectCanvasGroupTreePopover({
                   })}
                   onChange={(event) => setBranchDraft(event.target.value)}
                   onKeyDown={(event) => {
+                    if (isImeComposing(event)) return
                     if (event.key === 'Enter') {
                       event.preventDefault()
                       commitBranchCreate()
@@ -370,6 +370,7 @@ export default function ProjectCanvasGroupTreePopover({
                               }
                               onBlur={commitRename}
                               onKeyDown={(event) => {
+                                if (isImeComposing(event)) return
                                 if (event.key === 'Enter') {
                                   event.preventDefault()
                                   commitRename()
@@ -541,6 +542,7 @@ export default function ProjectCanvasGroupTreePopover({
                                         }
                                         onBlur={commitRename}
                                         onKeyDown={(event) => {
+                                          if (isImeComposing(event)) return
                                           if (event.key === 'Enter') {
                                             event.preventDefault()
                                             commitRename()

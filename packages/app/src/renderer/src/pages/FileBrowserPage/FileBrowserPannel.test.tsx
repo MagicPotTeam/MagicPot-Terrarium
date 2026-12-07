@@ -1,5 +1,5 @@
 import { StrictMode, useLayoutEffect } from 'react'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
@@ -7,7 +7,6 @@ import en from '@shared/locales/en-US/renderer.json'
 import zh from '@shared/locales/zh-CN/renderer.json'
 import type { FileInfo, ListComfyFilesReq, ListComfyFilesResp } from '@shared/api/svcHyper'
 import type { ServerStreaming } from '@shared/api/apiUtils/streaming'
-import { MESSAGE_COMFYUI_DIR_NOT_SET } from '@shared/config/messageConst'
 import FileBrowserPannel, { type FileBrowserPannelProps } from './FileBrowserPannel'
 import ModelPage from './ModelPage'
 
@@ -15,16 +14,27 @@ const mocks = vi.hoisted(() => ({
   listComfyFiles: vi.fn(),
   showItemInFolder: vi.fn(),
   openPath: vi.fn(),
+  ensureDirectory: vi.fn(),
   clipboardWriteText: vi.fn(),
   notifyError: vi.fn(),
   notifySuccess: vi.fn(),
+  navigate: vi.fn(),
   useRealTranslations: false
 }))
+
+vi.mock('react-router-dom', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react-router-dom')>()
+  return { ...actual, useNavigate: () => mocks.navigate }
+})
 
 vi.mock('@renderer/utils/windowUtils', () => ({
   api: () => ({
     svcHyper: { listComfyFiles: mocks.listComfyFiles },
-    svcShell: { showItemInFolder: mocks.showItemInFolder, openPath: mocks.openPath }
+    svcShell: {
+      showItemInFolder: mocks.showItemInFolder,
+      openPath: mocks.openPath,
+      ensureDirectory: mocks.ensureDirectory
+    }
   })
 }))
 vi.mock('@renderer/hooks/useMessage', () => ({ useMessage: () => mocks }))
@@ -120,6 +130,7 @@ beforeEach(() => {
   )
   mocks.showItemInFolder.mockResolvedValue(undefined)
   mocks.openPath.mockResolvedValue('')
+  mocks.ensureDirectory.mockImplementation(async ({ path }: { path: string }) => ({ path }))
   mocks.clipboardWriteText.mockResolvedValue(undefined)
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
@@ -251,8 +262,11 @@ describe('ModelPage with its real file panel', () => {
         emit(0, file('model.ckpt', '/old/model.ckpt'))
         const name = () => i18n.t('model.open_folder') + (action === 'reveal' ? ': model.ckpt' : '')
         fireEvent.click(screen.getByRole('button', { name: name() }))
-        expect(dispatch).toHaveBeenCalledExactlyOnceWith(
-          action === 'root' ? '/old' : '/old/model.ckpt'
+        // The root folder is created first, so its open call follows an await.
+        await waitFor(() =>
+          expect(dispatch).toHaveBeenCalledExactlyOnceWith(
+            action === 'root' ? '/old' : '/old/model.ckpt'
+          )
         )
         await act(async () => {
           await i18n.changeLanguage(to)
@@ -534,10 +548,10 @@ describe('FileBrowserPannel file actions', () => {
     }
   )
 
-  it('does not list or open an unset directory and retains the existing error', () => {
+  it('does not list or open an unset directory and reports it as not set', () => {
     render(<FileBrowserPannel {...baseProps} dirPath="" />)
     fireEvent.click(rootButton())
-    expect(mocks.notifyError).toHaveBeenCalledExactlyOnceWith(MESSAGE_COMFYUI_DIR_NOT_SET)
+    expect(mocks.notifyError).toHaveBeenCalledExactlyOnceWith('model.dir_not_set')
     expect(mocks.listComfyFiles).not.toHaveBeenCalled()
     expect(mocks.openPath).not.toHaveBeenCalled()
     expect(mocks.showItemInFolder).not.toHaveBeenCalled()
@@ -603,7 +617,8 @@ describe('FileBrowserPannel stream lifetime', () => {
         else requests[0].reject(new Error('Old list failure'))
       })
       expect(mocks.notifyError).not.toHaveBeenCalled()
-      expect(screen.queryByText('暂无Models')).not.toBeInTheDocument()
+      expect(screen.queryByText('model.empty_folder')).not.toBeInTheDocument()
+      expect(screen.getByRole('progressbar', { name: 'model.loading' })).toBeInTheDocument()
       emit(1, file('current.ckpt', '/new/current.ckpt'))
       await act(async () => requests[1].resolve())
       expect(screen.getByText('current.ckpt')).toBeInTheDocument()
@@ -618,7 +633,7 @@ describe('FileBrowserPannel stream lifetime', () => {
     expect(requests[1].args).toEqual({ dir: '/old', exts: ['.bin'] })
     emit(0, file('late.ckpt', '/old/late.ckpt'))
     await act(async () => requests[0].reject(new Error('Old extension failure')))
-    expect(screen.queryByText(/old\.ckpt|late\.ckpt|暂无Models/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/old\.ckpt|late\.ckpt|model\.empty_folder/)).not.toBeInTheDocument()
     expect(mocks.notifyError).not.toHaveBeenCalled()
     emit(1, file('current.bin', '/old/current.bin'))
     expect(screen.getByText('current.bin')).toBeInTheDocument()
@@ -630,7 +645,8 @@ describe('FileBrowserPannel stream lifetime', () => {
     emit(0, file('old.ckpt', '/old/old.ckpt'))
     view.rerender(<FileBrowserPannel {...baseProps} dirPath="" />)
     expect(screen.queryByText(/old\.ckpt/)).not.toBeInTheDocument()
-    expect(screen.getByText('暂无Models')).toBeInTheDocument()
+    expect(screen.getByText('model.dir_not_set')).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
     emit(0, file('late.ckpt', '/old/late.ckpt'))
     await act(async () => requests[0].reject(new Error('Late empty-root failure')))
     expect(screen.queryAllByRole('listitem')).toHaveLength(0)
@@ -658,7 +674,7 @@ describe('FileBrowserPannel stream lifetime', () => {
     expect(() => view.rerender(<FileBrowserPannel {...baseProps} dirPath="/new" />)).not.toThrow()
     await act(async () => undefined)
     expect(requests[0].stream.abortReceiver?.isAborted()).toBe(true)
-    expect(screen.queryByText(/aborted\.ckpt|暂无Models/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/aborted\.ckpt|model\.empty_folder/)).not.toBeInTheDocument()
     expect(mocks.notifyError).not.toHaveBeenCalled()
   })
 
@@ -672,7 +688,7 @@ describe('FileBrowserPannel stream lifetime', () => {
       requests[0].resolve()
       requests[1].reject(new Error('Stale B'))
     })
-    expect(screen.queryByText(/stale|暂无Models/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/stale|model\.empty_folder/)).not.toBeInTheDocument()
     expect(mocks.notifyError).not.toHaveBeenCalled()
     emit(2, file('fresh.ckpt', '/old/fresh.ckpt'))
     expect(screen.getByText('fresh.ckpt')).toBeInTheDocument()
@@ -691,7 +707,8 @@ describe('FileBrowserPannel stream lifetime', () => {
         if (kind === 'rejection') requests[0].reject(new Error('Current list failure'))
       })
       expect(mocks.notifyError).toHaveBeenCalledExactlyOnceWith('The local file operation failed.')
-      expect(screen.getByText('暂无Models')).toBeInTheDocument()
+      expect(screen.getByText('model.empty_folder')).toBeInTheDocument()
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
     }
   )
 
@@ -709,4 +726,126 @@ describe('FileBrowserPannel stream lifetime', () => {
     expect(screen.getByText('active.ckpt')).toBeInTheDocument()
     expect(mocks.notifyError).not.toHaveBeenCalled()
   })
+})
+
+describe('FileBrowserPannel list states', () => {
+  it('shows a not-set state whose button opens the environment settings', () => {
+    render(<FileBrowserPannel {...baseProps} dirPath="" showFooter={false} />)
+    expect(screen.getByText('model.dir_not_set')).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.queryByText('model.empty_folder')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'model.open_settings' }))
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith('/settings', {
+      state: { tab: 'environment' }
+    })
+    expect(mocks.listComfyFiles).not.toHaveBeenCalled()
+    expect(mocks.notifyError).not.toHaveBeenCalled()
+  })
+
+  it('shows a progress indicator until the first row streams in', async () => {
+    render(<FileBrowserPannel {...baseProps} />)
+    expect(screen.getByRole('progressbar', { name: 'model.loading' })).toBeInTheDocument()
+    expect(screen.queryByText('model.empty_folder')).not.toBeInTheDocument()
+    emit(0, file('model.ckpt', '/old/model.ckpt'))
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.getByText('model.ckpt')).toBeInTheDocument()
+    await act(async () => requests[0].resolve())
+    expect(screen.getByText('model.ckpt')).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+  })
+
+  it('shows an empty-folder state once a listing finishes without files', async () => {
+    render(<FileBrowserPannel {...baseProps} />)
+    await act(async () => requests[0].resolve())
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.getByText('model.empty_folder')).toBeInTheDocument()
+    expect(screen.queryByText(/model\.(no_match|dir_not_set)/)).not.toBeInTheDocument()
+    expect(mocks.notifyError).not.toHaveBeenCalled()
+  })
+
+  it('shows a no-match state when the search filters every listed file out', async () => {
+    render(<FileBrowserPannel {...baseProps} />)
+    emit(0, file('model.ckpt', '/old/model.ckpt'))
+    await act(async () => requests[0].resolve())
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'missing' } })
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+    expect(screen.getByText('model.no_match')).toBeInTheDocument()
+    expect(screen.queryByText('model.empty_folder')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } })
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.queryByText('model.no_match')).not.toBeInTheDocument()
+  })
+
+  it('shows tooltips on the row actions and keeps their per-file accessible names', async () => {
+    render(<FileBrowserPannel {...baseProps} />)
+    emit(0, file('model.ckpt', '/old/nested/model.ckpt'))
+    const copy = screen.getByRole('button', { name: 'Copy Path: nested/model.ckpt' })
+    fireEvent.mouseOver(copy)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Copy Path')
+    fireEvent.mouseOver(revealButton('nested/model.ckpt'))
+    await waitFor(() => {
+      const tooltips = screen.getAllByRole('tooltip').map((tip) => tip.textContent)
+      expect(tooltips).toContain('Open Folder')
+    })
+    expect(revealButton('nested/model.ckpt')).toBeEnabled()
+  })
+
+  it.each(['en-US', 'zh-CN'])(
+    'words the search box, every state and the footer count in %s',
+    async (language) => {
+      mocks.useRealTranslations = true
+      const i18n = createInstance()
+      await i18n.use(initReactI18next).init({
+        lng: language,
+        fallbackLng: 'en-US',
+        resources: { 'en-US': { translation: en }, 'zh-CN': { translation: zh } },
+        interpolation: { escapeValue: false }
+      })
+      const resolved = (key: string, options?: Record<string, unknown>) => {
+        // Keys come from a list of strings, so the typed key union cannot check them here.
+        const text = (i18n.t as (key: string, options?: Record<string, unknown>) => string)(
+          key,
+          options
+        )
+        expect(text).not.toBe(key)
+        return text
+      }
+      const panel = (props: Partial<FileBrowserPannelProps> = {}) => (
+        <I18nextProvider i18n={i18n}>
+          <FileBrowserPannel {...baseProps} {...props} />
+        </I18nextProvider>
+      )
+      const view = render(panel())
+      expect(screen.getByRole('textbox')).toHaveAttribute(
+        'placeholder',
+        resolved('model.search_placeholder')
+      )
+      expect(screen.getByRole('progressbar', { name: resolved('model.loading') })).toBeVisible()
+
+      await act(async () => requests[0].resolve())
+      const empty = resolved('model.empty_folder', { label: 'Models' })
+      expect(empty).toContain('Models')
+      expect(screen.getByText(empty)).toBeInTheDocument()
+
+      view.rerender(panel({ dirPath: '/new' }))
+      emit(1, file('a.ckpt', '/new/a.ckpt'), file('b.ckpt', '/new/b.ckpt'))
+      await act(async () => requests[1].resolve())
+      const count = resolved('model.count', { count: 2, label: 'Models' })
+      expect(count).toMatch(/2.*Models/)
+      expect(screen.getByText(count)).toBeInTheDocument()
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'zzz' } })
+      const noMatch = resolved('model.no_match', { query: 'zzz' })
+      expect(noMatch).toContain('zzz')
+      expect(screen.getByText(noMatch)).toBeInTheDocument()
+
+      view.rerender(panel({ dirPath: '' }))
+      expect(screen.getByText(resolved('model.dir_not_set'))).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: resolved('model.open_settings') }))
+      expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith('/settings', {
+        state: { tab: 'environment' }
+      })
+      fireEvent.click(rootButton())
+      expect(mocks.notifyError).toHaveBeenCalledExactlyOnceWith(resolved('model.dir_not_set'))
+    }
+  )
 })

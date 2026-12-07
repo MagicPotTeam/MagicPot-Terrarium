@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
 import path from 'node:path'
+import { watchDevDocumentWorker } from './dev-document-worker.mjs'
 import { ensureDevImageWorker } from './dev-image-worker.mjs'
 import { killWindowsProcessTree } from './windows-process-tree.mjs'
 
@@ -53,10 +54,11 @@ const args = [
 
 // The document worker is an independent build, not an electron-vite main input.
 // Keep npm dev scripts chain-free while ensuring its assets exist before launch.
+// `--if-changed` skips the build when its sources and outputs are unchanged.
 if (command === 'dev') {
   const build = spawnSync(
     process.execPath,
-    [path.join(process.cwd(), 'scripts/build-document-worker.mjs')],
+    [path.join(process.cwd(), 'scripts/build-document-worker.mjs'), '--if-changed'],
     {
       cwd: process.cwd(),
       env,
@@ -85,6 +87,12 @@ const child = spawn(electronViteBin, args, {
   stdio: 'inherit'
 })
 
+// Dev only: rebuild the document worker when its sources change; the next job uses it.
+const documentWorkerWatcher =
+  command === 'dev'
+    ? watchDevDocumentWorker({ repoRoot: process.cwd(), env, spawn, execPath: process.execPath })
+    : null
+
 let shutdownRequested = false
 
 function cleanupChildTree() {
@@ -100,6 +108,7 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   })
 }
 process.once('exit', cleanupChildTree)
+process.once('exit', () => documentWorkerWatcher?.close())
 
 child.on('exit', (code, signal) => {
   shutdownRequested = true

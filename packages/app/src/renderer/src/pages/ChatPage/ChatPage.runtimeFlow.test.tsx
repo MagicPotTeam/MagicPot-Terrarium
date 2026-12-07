@@ -2,13 +2,26 @@ import React from 'react'
 import MagicAgentApprovalCenter from '../../components/MagicAgentApprovalCenter'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createHash, webcrypto } from 'node:crypto'
 import { ThemeProvider, createTheme } from '@mui/material/styles'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { zhLocaleText } from '../../testUtils/localeTranslator'
-import { DEFAULT_CONFIG, type Config, type SkillReferenceAttachment } from '@shared/config/config'
+import {
+  DEFAULT_CONFIG,
+  type Config,
+  type LLMAPIProfile,
+  type SkillReferenceAttachment
+} from '@shared/config/config'
+import { buildCodexModelProfileId } from '@shared/extensions/codexModelCatalog'
+import { DEFAULT_CHAT_IMAGE_COUNT_LIMIT } from '@shared/llm/chatImageCountLimit'
+import { rendererHostExtensionApiV1 } from '@renderer/extensions/generatedRegistry'
+import { UNVERIFIED_REPORT_BUNDLE_MESSAGE } from '@shared/llm/unverifiedReport'
+import { buildChatAvailableProfiles, normalizeRemoteLlmProfiles } from '../../utils/llmProfileUtils'
 import { createBinaryChunkTransport } from '@shared/binaryChunkProtocol'
 import { DEFAULT_BUILD_ENV } from '@shared/config/buildEnv'
+import { AGENT_LOCAL_FILE_ERRORS } from '@shared/api/svcAgentLocalFiles'
+import type { LLMChatStreamResp } from '@shared/api/svcLLMProxy'
 import type {
   ChatAttachment,
   ChatMessage
@@ -62,7 +75,7 @@ const hoisted = vi.hoisted(() => ({
     ] as Array<{
       id: string
       model_name: string
-      model_use?: 'chat' | 'agent' | 'multimodal' | 'vision' | 'ocr' | 'image'
+      model_use?: LLMAPIProfile['model_use']
       is_vision_model?: boolean
       is_ocr_model?: boolean
       auth_mode?: string
@@ -75,6 +88,8 @@ const hoisted = vi.hoisted(() => ({
       supports_session_continuation?: boolean
     }>
   },
+  remoteProfiles: { value: [] as LLMAPIProfile[] },
+  useRealChatProfiles: { value: false },
   fileExistsBatchMock: vi.fn(async (paths: string[]) => paths.map(() => true)),
   storedSessions: { value: [] as ChatSession[] },
   /** Pins getChatScopeRevision; null uses the real marker (the mocked writers never move it). */
@@ -171,6 +186,8 @@ const hoisted = vi.hoisted(() => ({
   materializeImageForSave: { value: undefined as undefined | ReturnType<typeof vi.fn> },
   importManagedUrlMock: vi.fn(),
   readTextFileMock: vi.fn(),
+  fileErrorLocale: null as 'zh-CN' | 'en-US' | null,
+  writeFailureArchiveMock: vi.fn(),
   saveImageToDirMock: vi.fn(),
   chatMessageListMock: vi.fn(),
   notifySuccessMock: vi.fn(),
@@ -219,15 +236,13 @@ const createConfig = (): Config => ({
       ...DEFAULT_CONFIG.mcp_config?.client,
       servers: []
     }
-  },
-  aigc3d_config: {
-    ...DEFAULT_CONFIG.aigc3d_config!
   }
 })
 
 // The approval center's copy comes from the zh-CN locale; every other key stays raw.
 vi.mock('react-i18next', async () => {
-  const { scopedLocaleTranslator } = await import('../../testUtils/localeTranslator')
+  const { localeTranslator, scopedLocaleTranslator } =
+    await import('../../testUtils/localeTranslator')
   const translate = scopedLocaleTranslator(
     'zh-CN',
     ['agent_workspace.approval.'],
@@ -238,9 +253,15 @@ vi.mock('react-i18next', async () => {
   )
   return {
     useTranslation: () => ({
-      i18n: { language: 'zh-CN', resolvedLanguage: 'zh-CN' },
+      i18n: {
+        language: hoisted.fileErrorLocale ?? 'zh-CN',
+        resolvedLanguage: hoisted.fileErrorLocale ?? 'zh-CN'
+      },
       t: (key: string, options?: { defaultValue?: string; error?: string }) =>
-        translate(key, options)
+        hoisted.fileErrorLocale &&
+        (key === 'chat.error_message' || key.startsWith('chat.local_files.errors.'))
+          ? localeTranslator(hoisted.fileErrorLocale)(key, options)
+          : translate(key, options)
     })
   }
 })
@@ -293,10 +314,10 @@ vi.mock('@renderer/utils/windowUtils', () => ({
     svcShell: { fileExistsBatch: hoisted.fileExistsBatchMock },
     svcAgentLocalFiles: hoisted.agentLocalFilesService,
     svcFs: {
-      readTextFile: hoisted.readTextFileMock
+      readTextFile: hoisted.readTextFileMock,
+      ...(hoisted.fileErrorLocale ? { writeTextFile: hoisted.writeFailureArchiveMock } : {})
     },
     svcLLMProxy: {
-      signHy3DModel: vi.fn(),
       listAgentInteractions: hoisted.listAgentInteractionsMock,
       listAgentTeamMessages: hoisted.listAgentTeamMessagesMock,
       claimAgentTeamMessage: hoisted.claimAgentTeamMessageMock,
@@ -362,12 +383,21 @@ vi.mock('@renderer/utils/fileUtils', () => ({
   formatFileSize: (bytes: number) => `${bytes} B`
 }))
 
-vi.mock('./hooks/useChatProfiles', () => ({
-  useChatProfiles: () => ({
+vi.mock('./hooks/useChatProfiles', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./hooks/useChatProfiles')>()
+  const useFixtureProfiles = () => ({
     availableProfiles: hoisted.availableProfiles.value,
-    remoteProfiles: []
+    remoteProfiles: hoisted.remoteProfiles.value
   })
-}))
+  return {
+    useChatProfiles: (...args: Parameters<typeof actual.useChatProfiles>) => {
+      const useProfiles = hoisted.useRealChatProfiles.value
+        ? actual.useChatProfiles
+        : useFixtureProfiles
+      return useProfiles(...args)
+    }
+  }
+})
 
 vi.mock('./hooks/useImagePreview', () => ({
   useImagePreview: () => ({
@@ -806,8 +836,8 @@ vi.mock('./components/ChatPrimarySelection', () => ({
             </span>
             <button
               type="button"
-              data-testid="forge-member-3d-model"
-              onClick={() => memberModel.onSelectProfile?.('hunyuan3d-pro')}
+              data-testid="forge-member-unlisted-model"
+              onClick={() => memberModel.onSelectProfile?.('unlisted-profile')}
             >
               Attempt unsupported member model
             </button>
@@ -905,6 +935,7 @@ vi.mock('./components/ChatComposer', () => ({
     pendingAttachments,
     onRemoveAttachment,
     selectedSkillName,
+    onClearSkill,
     modelSelectorSlot,
     statusSlot,
     inputSyncKey,
@@ -922,6 +953,7 @@ vi.mock('./components/ChatComposer', () => ({
     pendingAttachments: ChatAttachment[]
     onRemoveAttachment: (index: number) => void
     selectedSkillName?: string
+    onClearSkill?: () => void
     modelSelectorSlot?: React.ReactNode
     statusSlot?: React.ReactNode
     inputSyncKey?: string
@@ -950,6 +982,11 @@ vi.mock('./components/ChatComposer', () => ({
     return (
       <div data-testid="chat-composer-mock">
         <div>{selectedSkillName || 'no-skill'}</div>
+        {selectedSkillName && onClearSkill && (
+          <button type="button" data-testid="chat-composer-clear-skill-mock" onClick={onClearSkill}>
+            clear skill
+          </button>
+        )}
         <input
           data-testid="chat-composer-input-mock"
           value={draftValue}
@@ -1358,6 +1395,7 @@ const dispatchNewSession = async (
     skillId?: string
     profileId?: string
     initialMessage?: string
+    initialMessages?: { role: 'user' | 'assistant'; content: string }[]
     initialAttachments?: ChatAttachment[]
   },
   scope = 'runtime-flow'
@@ -1447,6 +1485,8 @@ describe('ChatPage runtime workflow integration', () => {
     hoisted.currentConfig.value = createConfig()
     hoisted.runtimeMcpStatus.value = null
     hoisted.buildDataDir.value = 'C:/MagicPot/Data'
+    hoisted.remoteProfiles.value = []
+    hoisted.useRealChatProfiles.value = false
     hoisted.availableProfiles.value = [
       { id: 'base-model', model_name: 'GPT-4o', model_use: 'chat' as const },
       {
@@ -2663,6 +2703,116 @@ describe('ChatPage runtime workflow integration', () => {
     ).not.toBeInTheDocument()
   })
 
+  it.each([false, true])(
+    'default general only on sends from a new ordinary conversation (stream=%s)',
+    async (stream) => {
+      const legacy: ChatSession = {
+        id: 'before-general',
+        title: 'Legacy empty conversation',
+        messages: [],
+        profileId: 'base-model'
+      }
+      hoisted.storedSessions.value = [legacy]
+      hoisted.supportsStreamingChatCompletionMock.mockReturnValue(stream)
+      const send = stream
+        ? hoisted.requestChatCompletionStreamMock
+        : hoisted.requestChatCompletionMock
+      const result = { content: 'Local fixture answer', finishReason: 'stop' as const }
+      hoisted.requestChatCompletionMock.mockResolvedValue(result)
+      hoisted.requestChatCompletionStreamMock.mockResolvedValue({
+        result,
+        response: result.content
+      })
+      renderChatPage()
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBe(legacy.id))
+      expect(send).not.toHaveBeenCalled()
+      const submit = async (text: string) => {
+        fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
+          target: { value: text }
+        })
+        fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
+        await waitFor(() =>
+          expect(readCurrentSessionState()?.messages.at(-1)?.content).toBe('Local fixture answer')
+        )
+      }
+      await submit('old session')
+      expect(send.mock.calls[0][0].assistantPreset).toBeUndefined()
+      await dispatchNewSession({ title: 'An ordinary new conversation', profileId: 'base-model' })
+      await waitFor(() => expect(readCurrentSessionState()?.assistantPreset).toBe('general'))
+      const id = readCurrentSessionState()!.id
+      expect(id).not.toBe(legacy.id)
+      expect(send).toHaveBeenCalledTimes(1)
+      await submit('new session')
+      expect(send.mock.calls[1][0]).toMatchObject({
+        assistantPreset: 'general',
+        conversationId: id,
+        profileId: 'base-model'
+      })
+      expect(send.mock.calls[1][0].skillRuntime).toBeUndefined()
+      expect(send.mock.calls[1][0].externalAgentSkill).toBeUndefined()
+      expect(hoisted.storedSessions.value.find((s) => s.id === legacy.id)).not.toHaveProperty(
+        'assistantPreset'
+      )
+    }
+  )
+
+  it.each(['text', 'attachment', 'history'] as const)(
+    'does not attach default general to a seeded new conversation (%s)',
+    async (seed) => {
+      renderChatPage()
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+      const previousId = readCurrentSessionState()!.id
+      const title = `Seeded ${seed}`
+      await dispatchNewSession({
+        title,
+        profileId: 'vision-model',
+        ...(seed === 'text'
+          ? { initialMessage: 'Seed message.' }
+          : seed === 'attachment'
+            ? { initialAttachments: [createImageAttachment('seed.png')] }
+            : { initialMessages: [{ role: 'user' as const, content: 'Seed history.' }] })
+      })
+      await waitFor(() => {
+        const current = readCurrentSessionState()
+        expect(current?.id).toBeTruthy()
+        expect(current!.id).not.toBe(previousId)
+      })
+      const current = readCurrentSessionState()!
+      expect(current).not.toHaveProperty('assistantPreset')
+      if (seed === 'history') {
+        expect(current.messages[0]).toMatchObject({ role: 'user', content: 'Seed history.' })
+        expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+      } else {
+        await waitFor(() => expect(hoisted.requestChatCompletionMock).toHaveBeenCalledOnce())
+        expect(hoisted.requestChatCompletionMock.mock.calls[0][0].conversationId).toBe(current.id)
+        expect(hoisted.requestChatCompletionMock.mock.calls[0][0].assistantPreset).toBeUndefined()
+      }
+    }
+  )
+
+  it('starts an ordinary empty conversation after removal of the last legacy record without sending', async () => {
+    const old = {
+      id: 'last-legacy',
+      title: 'Only conversation',
+      profileId: 'base-model',
+      messages: []
+    }
+    hoisted.storedSessions.value = [old]
+    renderChatPage()
+    await waitFor(() => expect(readCurrentSessionState()?.id).toBe(old.id))
+    expect(readCurrentSessionState()).not.toHaveProperty('assistantPreset')
+    await act(async () =>
+      window.dispatchEvent(
+        new CustomEvent('chat:deleteSession', {
+          detail: { scope: 'runtime-flow', sessionId: old.id }
+        })
+      )
+    )
+    await waitFor(() => expect(readCurrentSessionState()?.assistantPreset).toBe('general'))
+    expect(readCurrentSessionState()?.id).not.toBe(old.id)
+    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+  })
+
   it('restores the last selected model when bootstrapping the initial session', async () => {
     localStorage.setItem(
       scopedStorageKey(STORAGE_KEY_SELECTED_PROFILE, 'runtime-flow'),
@@ -2674,7 +2824,9 @@ describe('ChatPage runtime workflow integration', () => {
     await waitFor(() => {
       const currentSession = readCurrentSessionState()
       expect(currentSession?.profileId).toBe('vision-model')
+      expect(currentSession?.assistantPreset).toBe('general')
     })
+    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
   })
 
   it('recovers from an initial storage read failure through the real Retry button', async () => {
@@ -4112,62 +4264,180 @@ describe('ChatPage runtime workflow integration', () => {
     )
   })
 
-  it('retries a definitive expired continuation once with all historical images', async () => {
-    hoisted.availableProfiles.value = [
-      {
-        id: 'continuation-model',
-        model_name: 'Continuation Model',
-        model_use: 'vision' as const,
-        is_vision_model: true,
-        supports_session_continuation: true
+  describe.each(['zh-CN', 'en-US'] as const)('local files.read FILE_CHANGED (%s)', (language) => {
+    it.each([false, true])(
+      'shows a safe final failure without replay (stream=%s)',
+      async (stream) => {
+        // Only the local IPC endpoint is replaced: the composer, request/stream adapter, final
+        // message, notifications and persistence use the same paths as an actual chat send.
+        const transport =
+          await vi.importActual<typeof import('./chatRequestUtils')>('./chatRequestUtils')
+        hoisted.fileErrorLocale = language
+        hoisted.requestChatCompletionMock.mockImplementation(transport.requestChatCompletion)
+        hoisted.requestChatCompletionStreamMock.mockImplementation(
+          transport.requestChatCompletionStream
+        )
+        hoisted.supportsStreamingChatCompletionMock.mockReturnValue(stream)
+        hoisted.writeFailureArchiveMock.mockReset().mockResolvedValue(undefined)
+        const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const privatePath = 'Z:/synthetic-only/private-changed-marker.xlsx'
+        const rawException = 'SYNTHETIC_EXCEPTION_DETAIL'
+        const chat = vi
+          .fn()
+          .mockRejectedValue({ code: 'FILE_CHANGED', message: `${rawException}: ${privatePath}` })
+        const chatStream = vi.fn(
+          async (_req: unknown, response: { onData: (chunk: LLMChatStreamResp) => void }) => {
+            const call = { runId: 'test-run', toolCallId: 'test-call', toolName: 'files.read' }
+            for (const status of ['running', 'failed'] as const) {
+              response.onData({
+                type: 'tool-status',
+                delta: '',
+                done: false,
+                toolStatus: { ...call, status },
+                metadata: {
+                  toolHistory: [
+                    {
+                      ...call,
+                      status,
+                      args: { path: privatePath },
+                      ...(status === 'failed'
+                        ? { error: AGENT_LOCAL_FILE_ERRORS.FILE_CHANGED }
+                        : {})
+                    }
+                  ]
+                }
+              })
+            }
+            // MAIN's error + done frames carry only the fixed public message, not the custom Error code.
+            for (const type of ['error', 'done'] as const)
+              response.onData({
+                type,
+                delta: '',
+                done: type === 'done',
+                finishReason: 'error',
+                error: AGENT_LOCAL_FILE_ERRORS.FILE_CHANGED
+              })
+          }
+        )
+        const fetchBlocked = vi.fn().mockRejectedValue(new Error('Unexpected network request'))
+        vi.stubGlobal('api', { svcLLMProxy: { chat, chatStream } })
+        vi.stubGlobal('fetch', fetchBlocked)
+        onTestFinished(() => {
+          hoisted.fileErrorLocale = null
+          errorLog.mockRestore()
+          vi.unstubAllGlobals()
+        })
+        const view = renderChatPage({ team: true }) // canvas route, ordinary (not member) session
+        try {
+          await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+          fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
+            target: { value: 'Read the selected workbook.' }
+          })
+          fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
+          await waitFor(() => expect(stream ? chatStream : chat).toHaveBeenCalledOnce())
+          await waitFor(() => expect(hoisted.notifyErrorMock).toHaveBeenCalled())
+          const hint =
+            language === 'zh-CN'
+              ? '文件在读取时发生了变化，本次读取结果未被使用。请保存文件，等同步完成后重新选择文件。消息不会自动重发。'
+              : 'The file changed while it was being read. The read result was not used. Save the file, wait for syncing to finish, then select it again. The message will not be resent automatically.'
+          const prefix = language === 'zh-CN' ? '发送消息时出错：' : 'Error sending message: '
+          const last = readCurrentSessionState()?.messages.at(-1)
+          expect(last?.content).toBe(prefix + hint)
+          expect(hoisted.notifyErrorMock).toHaveBeenCalledExactlyOnceWith(hint)
+          expect(chat).toHaveBeenCalledTimes(stream ? 0 : 1)
+          expect(chatStream).toHaveBeenCalledTimes(stream ? 1 : 0)
+          expect(fetchBlocked).not.toHaveBeenCalled()
+          if (stream)
+            expect(last?.toolHistory).toEqual([
+              expect.objectContaining({ toolName: 'files.read', status: 'failed' })
+            ])
+          for (const text of [
+            JSON.stringify(last),
+            JSON.stringify(hoisted.writeFailureArchiveMock.mock.calls),
+            errorLog.mock.calls.flat().map(String).join('\n')
+          ]) {
+            expect(text).not.toContain(privatePath)
+            expect(text).not.toContain(rawException)
+          }
+        } finally {
+          view.unmount()
+        }
       }
-    ]
-    const session: ChatSession = {
-      id: 'expired-continuation',
-      title: 'Expired continuation',
-      profileId: 'continuation-model',
-      sessionUrl: 'expired-session',
-      sessionProfileId: 'continuation-model',
-      sessionRouteFingerprint: 'local-continuation-model',
-      messages: [
+    )
+  })
+
+  it.each([undefined, 'replacement-session'])(
+    'retries a definitive expired continuation once with all historical images (replacement: %s)',
+    async (replacement) => {
+      hoisted.availableProfiles.value = [
         {
-          role: 'user',
-          content: 'historical image',
-          attachments: [createImageAttachment('expired-history.png')]
+          id: 'continuation-model',
+          model_name: 'Continuation Model',
+          model_use: 'vision' as const,
+          is_vision_model: true,
+          supports_session_continuation: true
         }
       ]
-    }
-    hoisted.storedSessions.value = [session]
-    localStorage.setItem(
-      scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'runtime-flow'),
-      session.id
-    )
-    hoisted.requestChatCompletionMock
-      .mockRejectedValueOnce(createExpiredContinuationError())
-      .mockResolvedValueOnce({ content: 'recovered' })
-
-    renderChatPage()
-    await waitFor(() => expect(readCurrentSessionState()?.id).toBe(session.id))
-    fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
-      target: { value: 'recover continuation' }
-    })
-    fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
-
-    await waitFor(() => expect(hoisted.requestChatCompletionMock).toHaveBeenCalledTimes(2))
-    expect(hoisted.requestChatCompletionMock.mock.calls[0]?.[0].sessionUrl).toBe('expired-session')
-    expect(hoisted.requestChatCompletionMock.mock.calls[0]?.[0].imageHistoryPolicy).toBe(
-      'latest-user-turn'
-    )
-    expect(hoisted.requestChatCompletionMock.mock.calls[1]?.[0].sessionUrl).toBeUndefined()
-    expect(hoisted.requestChatCompletionMock.mock.calls[1]?.[0].imageHistoryPolicy).toBe('all')
-    expect(
-      (hoisted.requestChatCompletionMock.mock.calls[1]?.[0].messages as ChatMessage[]).some(
-        (message) =>
-          message.attachments?.some((attachment) => attachment.fileName === 'expired-history.png')
+      const session: ChatSession = {
+        id: 'expired-continuation',
+        title: 'Expired continuation',
+        profileId: 'continuation-model',
+        sessionUrl: 'expired-session',
+        sessionProfileId: 'continuation-model',
+        sessionRouteFingerprint: 'local-continuation-model',
+        messages: [
+          {
+            role: 'user',
+            content: 'historical image',
+            attachments: [createImageAttachment('expired-history.png')]
+          }
+        ]
+      }
+      hoisted.storedSessions.value = [session]
+      localStorage.setItem(
+        scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'runtime-flow'),
+        session.id
       )
-    ).toBe(true)
-    await waitFor(() => expect(readCurrentSessionState()?.sessionUrl).toBeUndefined())
-  })
+      hoisted.requestChatCompletionMock
+        .mockRejectedValueOnce(createExpiredContinuationError())
+        .mockResolvedValueOnce({ content: 'recovered', sessionUrl: replacement })
+
+      renderChatPage()
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBe(session.id))
+      fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
+        target: { value: 'recover continuation' }
+      })
+      fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
+
+      await waitFor(() => expect(hoisted.requestChatCompletionMock).toHaveBeenCalledTimes(2))
+      expect(hoisted.requestChatCompletionMock.mock.calls[0]?.[0].sessionUrl).toBe(
+        'expired-session'
+      )
+      expect(hoisted.requestChatCompletionMock.mock.calls[0]?.[0].imageHistoryPolicy).toBe(
+        'latest-user-turn'
+      )
+      expect(hoisted.requestChatCompletionMock.mock.calls[1]?.[0].sessionUrl).toBeUndefined()
+      expect(hoisted.requestChatCompletionMock.mock.calls[1]?.[0].imageHistoryPolicy).toBe('all')
+      expect(
+        (hoisted.requestChatCompletionMock.mock.calls[1]?.[0].messages as ChatMessage[]).some(
+          (message) =>
+            message.attachments?.some((attachment) => attachment.fileName === 'expired-history.png')
+        )
+      ).toBe(true)
+      await waitFor(() => expect(readCurrentSessionState()?.sessionUrl).toBe(replacement))
+      expect(readCurrentSessionState()?.sessionProfileId).toBe(
+        replacement ? 'continuation-model' : undefined
+      )
+      expect(readCurrentSessionState()?.sessionRouteFingerprint).toBe(
+        replacement ? 'continuation-model' : undefined
+      )
+      await waitFor(() =>
+        expect(
+          hoisted.storedSessions.value.find((item) => item.id === session.id)?.sessionUrl
+        ).toBe(replacement)
+      )
+    }
+  )
 
   it('keeps a broken stream in its message with partial text and media, without a toast or a retry', async () => {
     hoisted.supportsStreamingChatCompletionMock.mockReturnValue(true)
@@ -4651,12 +4921,12 @@ describe('ChatPage runtime workflow integration', () => {
     }
   })
 
-  it('shows plugin/module configuration handoffs without changing settings or sending parent requests', async () => {
+  it('shows the module configuration handoff without changing settings or sending parent requests', async () => {
     const view = renderWithProviders(<ChatPage compact storageScope="runtime-flow" />)
     try {
       await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
       const before = JSON.stringify(readCurrentSessionState()?.messages)
-      for (const command of ['/plugin', '/module configure']) {
+      for (const command of ['/module configure']) {
         fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
           target: { value: command }
         })
@@ -4668,14 +4938,8 @@ describe('ChatPage runtime workflow integration', () => {
           )
         )
         expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue('')
-        if (command === '/plugin')
-          expect(screen.getByRole('button', { name: 'Open plugin center' })).toBeVisible()
-        else {
-          expect(
-            screen.getByRole('button', { name: 'Open tool environment settings' })
-          ).toBeVisible()
-          expect(screen.getByRole('button', { name: 'Open MCP client settings' })).toBeVisible()
-        }
+        expect(screen.getByRole('button', { name: 'Open tool environment settings' })).toBeVisible()
+        expect(screen.getByRole('button', { name: 'Open MCP client settings' })).toBeVisible()
       }
       expect(screen.queryByTestId('agent-configuration-view')).toBeNull()
       fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
@@ -4683,7 +4947,7 @@ describe('ChatPage runtime workflow integration', () => {
       })
       fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
       expect(hoisted.notifyWarningMock).toHaveBeenLastCalledWith(
-        'Use /plugin [configure] or /module [configure]. Change switches and parameters in the existing editor.'
+        'Use /module [configure]. Change switches and parameters in the existing editor.'
       )
       expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue('/module enable bash')
       expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
@@ -6407,50 +6671,68 @@ describe('ChatPage runtime workflow integration', () => {
     }
   })
 
-  it('falls back from an expired streaming continuation before any output is emitted', async () => {
-    hoisted.availableProfiles.value = [
-      {
-        id: 'stream-continuation-model',
-        model_name: 'Stream Continuation Model',
-        model_use: 'chat' as const,
-        supports_session_continuation: true
+  it.each([undefined, 'replacement-stream-session'])(
+    'falls back from an expired streaming continuation before any output is emitted (replacement: %s)',
+    async (replacement) => {
+      hoisted.availableProfiles.value = [
+        {
+          id: 'stream-continuation-model',
+          model_name: 'Stream Continuation Model',
+          model_use: 'chat' as const,
+          supports_session_continuation: true
+        }
+      ]
+      const session: ChatSession = {
+        id: 'expired-stream-continuation',
+        title: 'Expired stream continuation',
+        profileId: 'stream-continuation-model',
+        sessionUrl: 'expired-stream-session',
+        sessionProfileId: 'stream-continuation-model',
+        messages: []
       }
-    ]
-    const session: ChatSession = {
-      id: 'expired-stream-continuation',
-      title: 'Expired stream continuation',
-      profileId: 'stream-continuation-model',
-      sessionUrl: 'expired-stream-session',
-      sessionProfileId: 'stream-continuation-model',
-      messages: []
+      hoisted.storedSessions.value = [session]
+      localStorage.setItem(
+        scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'runtime-flow'),
+        session.id
+      )
+      hoisted.supportsStreamingChatCompletionMock.mockReturnValue(true)
+      hoisted.requestChatCompletionStreamMock.mockRejectedValueOnce(
+        createExpiredContinuationError()
+      )
+      hoisted.requestChatCompletionStreamMock.mockImplementationOnce(async (input) => {
+        input.onEvent({ type: 'text-delta', delta: 'stream recovered' })
+        if (replacement) input.onEvent({ type: 'session', sessionUrl: replacement })
+        input.onEvent({ type: 'done' })
+        return {
+          result: { content: 'stream recovered', sessionUrl: replacement },
+          response: 'stream recovered'
+        }
+      })
+
+      renderChatPage()
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBe(session.id))
+      fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
+        target: { value: 'recover expired stream' }
+      })
+      fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
+
+      await waitFor(() => expect(hoisted.requestChatCompletionStreamMock).toHaveBeenCalledTimes(2))
+      expect(hoisted.requestChatCompletionStreamMock.mock.calls[0]?.[0].sessionUrl).toBe(
+        'expired-stream-session'
+      )
+      expect(hoisted.requestChatCompletionStreamMock.mock.calls[1]?.[0].sessionUrl).toBeUndefined()
+      expect(hoisted.requestChatCompletionStreamMock.mock.calls[1]?.[0].imageHistoryPolicy).toBe(
+        'all'
+      )
+      await waitFor(() => expect(readCurrentSessionState()?.sessionUrl).toBe(replacement))
+      expect(readCurrentSessionState()?.sessionProfileId).toBe(
+        replacement ? 'stream-continuation-model' : undefined
+      )
+      expect(readCurrentSessionState()?.sessionRouteFingerprint).toBe(
+        replacement ? 'stream-continuation-model' : undefined
+      )
     }
-    hoisted.storedSessions.value = [session]
-    localStorage.setItem(
-      scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'runtime-flow'),
-      session.id
-    )
-    hoisted.supportsStreamingChatCompletionMock.mockReturnValue(true)
-    hoisted.requestChatCompletionStreamMock.mockRejectedValueOnce(createExpiredContinuationError())
-    hoisted.requestChatCompletionStreamMock.mockImplementationOnce(async (input) => {
-      input.onEvent({ type: 'text-delta', delta: 'stream recovered' })
-      input.onEvent({ type: 'done' })
-      return { result: { content: 'stream recovered' }, response: 'stream recovered' }
-    })
-
-    renderChatPage()
-    await waitFor(() => expect(readCurrentSessionState()?.id).toBe(session.id))
-    fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
-      target: { value: 'recover expired stream' }
-    })
-    fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
-
-    await waitFor(() => expect(hoisted.requestChatCompletionStreamMock).toHaveBeenCalledTimes(2))
-    expect(hoisted.requestChatCompletionStreamMock.mock.calls[1]?.[0].sessionUrl).toBeUndefined()
-    expect(hoisted.requestChatCompletionStreamMock.mock.calls[1]?.[0].imageHistoryPolicy).toBe(
-      'all'
-    )
-    await waitFor(() => expect(readCurrentSessionState()?.sessionUrl).toBeUndefined())
-  })
+  )
 
   it('does not automatically retry a generic failure with a continuation', async () => {
     hoisted.availableProfiles.value = [
@@ -7018,7 +7300,6 @@ describe('ChatPage runtime workflow integration', () => {
     hoisted.storedSessions.value = [lead, member]
     hoisted.availableProfiles.value = [
       { id: 'base-model', model_name: 'Lead', model_use: 'chat' },
-      { id: 'hunyuan3d-pro', model_name: '3D fixture', model_use: 'chat' },
       { id: 'vision-model', model_name: 'Member', model_use: 'vision', is_vision_model: true }
     ]
     localStorage.setItem(
@@ -7031,7 +7312,7 @@ describe('ChatPage runtime workflow integration', () => {
       expect(
         JSON.parse(screen.getByTestId('selectable-member-profile-ids').textContent || 'null')
       ).toEqual(['base-model', 'vision-model'])
-      fireEvent.click(screen.getByTestId('forge-member-3d-model'))
+      fireEvent.click(screen.getByTestId('forge-member-unlisted-model'))
       await act(async () => {
         await Promise.resolve()
       })
@@ -9201,6 +9482,9 @@ describe('ChatPage runtime workflow integration', () => {
       await waitFor(() =>
         expect(dispatch.status(alice.id, bob.id, 'member queued message')).toBe('response_received')
       )
+      await dispatchSwitchSession(bob.id)
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBe(bob.id))
+      expect(screen.queryByTestId('team-member-unconfirmed')).not.toBeInTheDocument()
       expect(hoisted.claimAgentTeamMessageMock).toHaveBeenCalledTimes(1)
     } finally {
       finish?.({ content: 'cleanup' })
@@ -9393,15 +9677,39 @@ describe('ChatPage runtime workflow integration', () => {
       await waitFor(() =>
         expect(dispatch.status(alice.id, bob.id, 'unknown hint fixture')).toBe('unknown')
       )
-      // No unknown-result check is shown any more (d3e35c51 removed the hint): the dispatcher
-      // record is 'unknown', and Bob's delegated line in the lead's transcript shows the failed run
-      // and its task, and offers no send of its own.
+      // The lead still sees a failed turn, not a message activity panel or a retry action.
       await waitFor(() => expect(delegatedLineStates()).toEqual(['failed']))
       const line = screen.getByTestId('team-delegated-row')
       expect(line).toHaveTextContent('unknown hint fixture')
       expect(
         within(line).queryByRole('button', { name: /发送|重试|retry|send/i })
       ).not.toBeInTheDocument()
+      expect(screen.queryByTestId('team-member-unconfirmed')).not.toBeInTheDocument()
+      await dispatchSwitchSession(bob.id)
+      const notice = await screen.findByTestId('team-member-unconfirmed')
+      expect(notice).toHaveTextContent(zhLocaleText('chat.team_notice.result_unknown'))
+      expect(notice).not.toHaveTextContent('unknown hint fixture')
+      fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
+        target: { value: 'my unsent note' }
+      })
+      expect(notice).toBeInTheDocument()
+      await dispatchSwitchSession(alice.id)
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBe(alice.id))
+      expect(screen.queryByTestId('team-member-unconfirmed')).not.toBeInTheDocument()
+      await dispatchSwitchSession(bob.id)
+      const reopened = await screen.findByTestId('team-member-unconfirmed')
+      const dismiss = within(reopened).getByRole('button', {
+        name: zhLocaleText('chat.team_notice.dismiss_unknown')
+      })
+      expect(within(reopened).getAllByRole('button')).toEqual([dismiss])
+      await waitFor(() =>
+        expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue('my unsent note')
+      )
+      fireEvent.click(dismiss)
+      expect(screen.queryByTestId('team-member-unconfirmed')).not.toBeInTheDocument()
+      expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue('my unsent note')
+      expect(dispatch.status(alice.id, bob.id)).toBe('unknown')
+      expect(hoisted.claimAgentTeamMessageMock).toHaveBeenCalledOnce()
       expect(hoisted.requestChatCompletionMock).toHaveBeenCalledTimes(1)
       expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
     } finally {
@@ -9462,6 +9770,9 @@ describe('ChatPage runtime workflow integration', () => {
         expect(dispatch.records(alice.id, bob.id).map((entry) => entry.status)).toEqual([
           'unavailable'
         ])
+        await dispatchSwitchSession(bob.id)
+        await waitFor(() => expect(readCurrentSessionState()?.id).toBe(bob.id))
+        expect(screen.queryByTestId('team-member-unconfirmed')).not.toBeInTheDocument()
         expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
         expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
       } finally {
@@ -10126,6 +10437,9 @@ describe('ChatPage runtime workflow integration', () => {
           )
         ).toBe(true)
       )
+      await dispatchSwitchSession(bob.id)
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBe(bob.id))
+      expect(screen.queryByTestId('team-member-unconfirmed')).not.toBeInTheDocument()
       expect(hoisted.claimAgentTeamMessageMock).toHaveBeenCalledTimes(1)
     } finally {
       finish?.({ content: 'cleanup' })
@@ -10960,10 +11274,10 @@ describe('ChatPage runtime workflow integration', () => {
       }
     }
   )
-  it.each(['missing', 'unrunnable', '3d'] as const)(
+  it.each(['missing', 'unrunnable'] as const)(
     'fails closed when the confirmed member model is %s',
     async (reason) => {
-      const profileId = reason === '3d' ? 'hunyuan3d-pro' : 'vision-model'
+      const profileId = 'vision-model'
       const lead: ChatSession = {
         id: 'team-lead',
         title: 'Lead',
@@ -11013,15 +11327,14 @@ describe('ChatPage runtime workflow integration', () => {
       expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
     }
   )
-  it.each(['unset', 'archived-lead', 'archived-member', 'missing', 'nested', 'hunyuan'] as const)(
+  it.each(['unset', 'archived-lead', 'archived-member', 'missing', 'nested'] as const)(
     'denies a member request when team owner is %s',
     async (reason) => {
       const lead: ChatSession = {
         id: 'team-lead',
         title: 'Lead',
         messages: [],
-        profileId:
-          reason === 'unset' ? undefined : reason === 'hunyuan' ? 'hunyuan3d-pro' : 'base-model',
+        profileId: reason === 'unset' ? undefined : 'base-model',
         archived: reason === 'archived-lead',
         teamLeadId: reason === 'nested' ? 'other' : undefined
       }
@@ -11571,18 +11884,6 @@ describe('ChatPage runtime workflow integration', () => {
     expect(readCurrentSessionState()?.sessionProfileId).toBeUndefined()
   })
 
-  it('offers video workspace handoff without a model or generation request', async () => {
-    renderChatPage()
-    await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
-    fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
-      target: { value: '/video_gen' }
-    })
-    fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Open video generation workspace' })).toBeVisible()
-    )
-    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
-  })
   it('runs slash compaction at once in the Agent column, like the compact button of the composer', async () => {
     const session: ChatSession = {
       id: 'slash-compact-column',
@@ -16094,6 +16395,7 @@ describe('ChatPage runtime workflow integration', () => {
 
     await waitFor(() => {
       expect(readCurrentSessionState()?.id).toBe(firstSessionId)
+      expect(readCurrentSessionState()).not.toHaveProperty('assistantPreset')
       expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue('draft on unsaved session')
       expect(screen.getByTestId('chat-composer-attachment-count').textContent).toBe('1')
       expect(screen.getByTestId('chat-composer-attachment-names').textContent).toContain(
@@ -17068,52 +17370,1273 @@ describe('ChatPage runtime workflow integration', () => {
     expect(firstCall.messages?.at(-1)?.content).toBe('Generate a new image without old references.')
   })
 
-  it('dispatches historical image history automatically for GPT Image profiles', async () => {
-    hoisted.availableProfiles.value = [
-      {
-        id: 'gpt-image-profile',
-        model_name: 'gpt-image-2.5-sunburst',
-        model_use: 'image' as const,
-        api_mode: 'images' as const,
-        provider: 'openai',
-        is_vision_model: true
+  const legacyImageProfile: LLMAPIProfile = {
+    id: 'gpt-image-profile',
+    model_name: 'gpt-image-2.5-sunburst',
+    base_url: 'https://image.fixture/v1',
+    api_key: 'fixture-image-key',
+    model_use: 'image',
+    api_mode: 'images',
+    provider: 'openai',
+    is_vision_model: true
+  }
+  const chatFallback: LLMAPIProfile = {
+    id: 'base-model',
+    model_name: 'Fixture chat',
+    base_url: 'https://chat.fixture/v1',
+    api_key: 'fixture-chat-key',
+    model_use: 'vision',
+    is_vision_model: true
+  }
+  const installImageRestoreProfiles = (
+    mode: 'saved' | 'scoped-expanded' | 'remote' | 'remote-labeled',
+    fallback: LLMAPIProfile
+  ) => {
+    const config = hoisted.currentConfig.value!
+    let imageId = legacyImageProfile.id
+    if (mode === 'remote' || mode === 'remote-labeled') {
+      config.use_remote_llm = true
+      config.llm_config.api_profiles = [
+        { ...fallback, id: legacyImageProfile.id },
+        { ...legacyImageProfile, id: fallback.id }
+      ]
+      hoisted.remoteProfiles.value = normalizeRemoteLlmProfiles({
+        profiles: [
+          mode === 'remote-labeled'
+            ? { id: imageId, model: 'gpt-image-2', label: 'Production Image' }
+            : {
+                id: imageId,
+                model_name: 'Remote opaque model',
+                openai_api_modes: { default: 'images' }
+              },
+          {
+            id: fallback.id,
+            model_name: fallback.model_name,
+            provider: 'openai',
+            api_mode: 'chat-completions',
+            model_use: fallback.model_use
+          }
+        ]
+      })
+    } else if (mode === 'scoped-expanded') {
+      const cliProxy = { ...fallback, id: 'cli-proxy', call_type: 'cliproxyapi', model_name: '' }
+      config.llm_config.api_profiles = [cliProxy, fallback]
+      imageId = buildCodexModelProfileId(cliProxy.id, legacyImageProfile.model_name)
+      hoisted.availableProfiles.value = buildChatAvailableProfiles(config, [], {
+        [cliProxy.id]: [legacyImageProfile.model_name]
+      })
+      return imageId
+    } else {
+      config.llm_config.api_profiles = [legacyImageProfile, fallback]
+    }
+    hoisted.availableProfiles.value = buildChatAvailableProfiles(
+      config,
+      hoisted.remoteProfiles.value
+    )
+    return imageId
+  }
+
+  it.each(['saved', 'scoped-expanded', 'remote', 'remote-labeled'] as const)(
+    'restores a saved image-only selection to the normal chat model before sending (%s)',
+    async (mode) => {
+      const imageId = installImageRestoreProfiles(mode, chatFallback)
+      expect(hoisted.availableProfiles.value.map(({ id }) => id)).toEqual(['base-model'])
+      const session: ChatSession = {
+        id: 'gpt-image-history',
+        title: 'GPT Image history',
+        profileId: mode === 'scoped-expanded' ? undefined : imageId,
+        sessionUrl: 'fixture-old-image-session',
+        sessionProfileId: imageId,
+        sessionRouteFingerprint: 'fixture-old-image-route',
+        messages: Array.from({ length: 11 }, (_, index) => ({
+          role: 'user' as const,
+          content: `historical reference ${index + 1}`,
+          attachments: [createImageAttachment(`gpt-history-${index + 1}.png`)]
+        }))
       }
-    ]
+      hoisted.storedSessions.value = [session]
+      localStorage.setItem(
+        scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'runtime-flow'),
+        session.id
+      )
+      if (mode === 'scoped-expanded') {
+        localStorage.setItem(
+          scopedStorageKey(STORAGE_KEY_SELECTED_PROFILE, 'runtime-flow'),
+          imageId
+        )
+      }
+      hoisted.requestChatCompletionMock.mockResolvedValue({ content: 'fixture chat reply' })
+
+      renderChatPage()
+      await waitFor(() => {
+        expect(readCurrentSessionState()).toMatchObject({ id: session.id, profileId: 'base-model' })
+        expect(readCurrentSessionState()?.sessionUrl).toBeUndefined()
+        expect(readCurrentSessionState()?.sessionProfileId).toBeUndefined()
+        expect(readCurrentSessionState()?.sessionRouteFingerprint).toBeUndefined()
+      })
+      expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+      expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+      fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
+        target: { value: 'Use the restored conversation.' }
+      })
+      await act(async () => fireEvent.click(screen.getByTestId('chat-composer-send-mock')))
+      expect(hoisted.notifyErrorMock.mock.calls).toEqual([])
+      expect(hoisted.notifyWarningMock.mock.calls).toEqual([])
+      await waitFor(() => expect(hoisted.requestChatCompletionMock).toHaveBeenCalledTimes(1))
+      expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+      const firstCall = hoisted.requestChatCompletionMock.mock.calls[0]?.[0]
+      expect(firstCall.profileId).toBe('base-model')
+      expect(firstCall.sessionUrl).toBeUndefined()
+      // As for any other chat model without a valid continuation, the page
+      // hands the normal chat request its full history, not an Images request.
+      expect(firstCall.imageHistoryPolicy).toBe('all')
+      expect(firstCall.apiMode).toBeUndefined()
+      if (mode === 'remote' || mode === 'remote-labeled') {
+        expect(firstCall.remoteProfile).toMatchObject({
+          id: 'base-model',
+          model_name: chatFallback.model_name
+        })
+      }
+      expect(
+        firstCall.messages.flatMap((message: ChatMessage) =>
+          (message.attachments || []).filter((attachment) => attachment.type === 'image')
+        )
+      ).toHaveLength(11)
+    }
+  )
+
+  it.each(['saved', 'scoped-expanded'] as const)(
+    'keeps the draft without sending when an image-only selection has no usable chat model (%s)',
+    async (mode) => {
+      const imageId = installImageRestoreProfiles(mode, { ...chatFallback, api_key: '' })
+      // Configured entry still listed but not runnable. This used to oscillate between it and null.
+      expect(hoisted.availableProfiles.value.map(({ id }) => id)).toEqual(['base-model'])
+      const session: ChatSession = {
+        id: 'gpt-image-no-fallback',
+        title: 'No chat model',
+        profileId: mode === 'saved' ? imageId : undefined,
+        messages: []
+      }
+      hoisted.storedSessions.value = [session]
+      localStorage.setItem(
+        scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'runtime-flow'),
+        session.id
+      )
+      if (mode === 'scoped-expanded') {
+        localStorage.setItem(
+          scopedStorageKey(STORAGE_KEY_SELECTED_PROFILE, 'runtime-flow'),
+          imageId
+        )
+      }
+      renderChatPage()
+      await waitFor(() => {
+        expect(readCurrentSessionState()).toMatchObject({ id: session.id, profileId: imageId })
+        expect(screen.getByTestId('chat-primary-selection-value')).toHaveTextContent('none')
+      })
+      expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+      expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+      const input = screen.getByTestId('chat-composer-input-mock')
+      fireEvent.change(input, { target: { value: 'Keep my draft' } })
+      fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
+      await waitFor(() =>
+        expect(hoisted.notifyWarningMock).toHaveBeenCalledWith('chat.no_model_status')
+      )
+      expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+      expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+      expect(input).toHaveValue('Keep my draft')
+    }
+  )
+
+  it.each([
+    'only discovered image models',
+    'discovered image models with an unconfigured chat entry',
+    'removed scoped image selection'
+  ] as const)('can reopen and keep a draft with no chat request: %s', async (mode) => {
+    const config = hoisted.currentConfig.value!
+    const endpoint: LLMAPIProfile = {
+      ...chatFallback,
+      id: 'fixture-proxy',
+      call_type: 'cliproxyapi'
+    }
+    const discoversImages = mode !== 'removed scoped image selection'
+    config.llm_config.api_profiles = discoversImages ? [endpoint] : []
+    if (mode === 'discovered image models with an unconfigured chat entry') {
+      config.llm_config.api_profiles.push({ ...chatFallback, api_key: '' })
+    }
+    hoisted.useRealChatProfiles.value = true
+    const previousChatExtension = rendererHostExtensionApiV1.chat
+    const discovery = Promise.withResolvers<string[]>()
+    const discoverModelNames = vi.fn((profile: LLMAPIProfile) =>
+      profile.id === endpoint.id ? discovery.promise : Promise.resolve([])
+    )
+    rendererHostExtensionApiV1.chat = { discoverModelNames }
+    onTestFinished(() => {
+      discovery.resolve([])
+      rendererHostExtensionApiV1.chat = previousChatExtension
+    })
+    const draftText = 'Keep this old draft'
+    const attachment = createImageAttachment('saved-draft.png')
     const session: ChatSession = {
-      id: 'gpt-image-history',
-      title: 'GPT Image history',
-      profileId: 'gpt-image-profile',
-      messages: Array.from({ length: 11 }, (_, index) => ({
-        role: 'user' as const,
-        content: `historical reference ${index + 1}`,
-        attachments: [createImageAttachment(`gpt-history-${index + 1}.png`)]
-      }))
+      id: 'loaded-with-no-selectable-chat-model',
+      title: 'Existing conversation',
+      // Also exercise an older plain base ID that is not itself classified as an image.
+      profileId: discoversImages ? endpoint.id : undefined,
+      messages: [{ role: 'assistant', content: 'Existing reply' }],
+      draft: {
+        inputValue: draftText,
+        pendingAttachments: [attachment],
+        pendingHiddenContext: '',
+        updatedAt: Date.now()
+      }
     }
     hoisted.storedSessions.value = [session]
     localStorage.setItem(
       scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'runtime-flow'),
       session.id
     )
-    hoisted.requestChatCompletionMock.mockReset()
-    hoisted.requestChatCompletionMock.mockResolvedValue({ content: 'generated' })
+    if (!discoversImages) {
+      localStorage.setItem(
+        scopedStorageKey(STORAGE_KEY_SELECTED_PROFILE, 'runtime-flow'),
+        buildCodexModelProfileId('removed-proxy', legacyImageProfile.model_name)
+      )
+    }
+    renderChatPage()
+    if (discoversImages) {
+      await waitFor(() => expect(discoverModelNames).toHaveBeenCalledWith(endpoint))
+      await act(async () => discovery.resolve([legacyImageProfile.model_name]))
+    }
+    const input = () => screen.getByTestId('chat-composer-input-mock')
+    await waitFor(() => {
+      expect(readCurrentSessionState()).toMatchObject({
+        id: session.id,
+        messages: session.messages
+      })
+      expect(input()).toHaveValue(draftText)
+      expect(screen.getByTestId('chat-composer-attachment-names')).toHaveTextContent(
+        'saved-draft.png'
+      )
+    })
+    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+    await act(async () => fireEvent.click(screen.getByTestId('chat-composer-send-mock')))
+    expect(hoisted.notifyWarningMock).toHaveBeenCalledWith('chat.no_model_status')
+    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+    expect(readCurrentSessionState()?.messages).toEqual(session.messages)
+    expect(input()).toHaveValue(draftText)
+  })
 
+  it('replaces a base selection that discovers only image models with a qualified chat model', async () => {
+    const config = hoisted.currentConfig.value!
+    const endpoint: LLMAPIProfile = {
+      ...chatFallback,
+      id: 'fixture-proxy',
+      call_type: 'cliproxyapi'
+    }
+    config.llm_config.api_profiles = [
+      endpoint,
+      { ...chatFallback, id: 'incomplete', api_key: '' },
+      chatFallback
+    ]
+    hoisted.useRealChatProfiles.value = true
+    const previousChatExtension = rendererHostExtensionApiV1.chat
+    const discovery = Promise.withResolvers<string[]>()
+    rendererHostExtensionApiV1.chat = {
+      discoverModelNames: (profile) =>
+        profile.id === endpoint.id ? discovery.promise : Promise.resolve([])
+    }
+    onTestFinished(() => {
+      discovery.resolve([])
+      rendererHostExtensionApiV1.chat = previousChatExtension
+    })
+    const session: ChatSession = {
+      id: 'discovered-image-base',
+      title: 'Existing conversation',
+      profileId: endpoint.id,
+      sessionProfileId: endpoint.id,
+      sessionUrl: 'fixture-old-session',
+      sessionRouteFingerprint: 'fixture-old-route',
+      messages: []
+    }
+    hoisted.storedSessions.value = [session]
+    localStorage.setItem(
+      scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'runtime-flow'),
+      session.id
+    )
     renderChatPage()
     await waitFor(() => expect(readCurrentSessionState()?.id).toBe(session.id))
+    await act(async () => discovery.resolve([legacyImageProfile.model_name]))
+    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+    await waitFor(() => expect(readCurrentSessionState()?.profileId).toBe(chatFallback.id))
+    expect(readCurrentSessionState()?.sessionUrl).toBeUndefined()
+    expect(readCurrentSessionState()?.sessionProfileId).toBeUndefined()
+    expect(readCurrentSessionState()?.sessionRouteFingerprint).toBeUndefined()
     fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
-      target: { value: 'Generate with GPT Image.' }
+      target: { value: 'Send through the qualified model' }
+    })
+    await act(async () => fireEvent.click(screen.getByTestId('chat-composer-send-mock')))
+    await waitFor(() => expect(hoisted.requestChatCompletionMock).toHaveBeenCalledOnce())
+    expect(hoisted.requestChatCompletionMock.mock.calls[0][0]).toMatchObject({
+      profileId: chatFallback.id
+    })
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { hasFallback: false, clearSkill: false },
+    { hasFallback: true, clearSkill: false },
+    { hasFallback: false, clearSkill: true },
+    { hasFallback: true, clearSkill: true }
+  ])(
+    'keeps a scoped opaque image-only selection during remote discovery (usable fallback: $hasFallback, clear skill: $clearSkill)',
+    async ({ hasFallback, clearSkill }) => {
+      const origin = 'https://image-restore.invalid'
+      const imageId = 'remote-obscure-712'
+      const config = hoisted.currentConfig.value!
+      config.use_remote_llm = true
+      config.remote_llm_server_config = { server_origin: origin, access_token: 'fixture-token' }
+      // The same ID in local settings says nothing about the remote model.
+      config.llm_config.api_profiles = [{ ...chatFallback, id: imageId }]
+      hoisted.useRealChatProfiles.value = true
+      const discovery = Promise.withResolvers<Response>()
+      const profiles = [
+        { id: imageId, model_name: 'Opaque service', model_use: 'image' },
+        { id: 'remote-ocr', model_name: 'OCR only', model_use: 'ocr' }
+      ]
+      if (hasFallback) {
+        profiles.push({
+          id: chatFallback.id,
+          model_name: chatFallback.model_name,
+          model_use: 'vision'
+        })
+      }
+      const completeDiscovery = () => discovery.resolve(new Response(JSON.stringify({ profiles })))
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+        if (url !== `${origin}/api/profiles`) throw new Error('Unexpected fixture fetch')
+        return discovery.promise
+      })
+      onTestFinished(() => {
+        completeDiscovery()
+        fetchMock.mockRestore()
+      })
+      const session: ChatSession = { id: 'opaque-remote-history', title: 'Existing', messages: [] }
+      if (clearSkill) {
+        const skill = {
+          id: 'fixture-restore-skill',
+          skillName: 'Fixture restore skill',
+          category: 'Design',
+          prompt: 'Fixture prompt',
+          type: 'normal' as const
+        }
+        config.llm_config.customSkills = [skill]
+        session.skillId = skill.id
+      }
+      hoisted.storedSessions.value = [session]
+      hoisted.requestChatCompletionMock.mockResolvedValue({ content: 'fixture chat reply' })
+      const scope = 'runtime-flow'
+      const profileKey = scopedStorageKey(STORAGE_KEY_SELECTED_PROFILE, scope)
+      localStorage.setItem(scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, scope), session.id)
+      localStorage.setItem(profileKey, imageId)
+
+      renderChatPage()
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBe(session.id))
+      if (clearSkill) {
+        fireEvent.click(await screen.findByTestId('chat-composer-clear-skill-mock'))
+        await waitFor(() => expect(readCurrentSessionState()?.skillId).toBeUndefined())
+      }
+      expect(fetchMock).toHaveBeenCalledOnce()
+      expect(localStorage.getItem(profileKey)).toBe(imageId)
+      expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+      expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+
+      await act(async () => completeDiscovery())
+      await waitFor(() =>
+        expect(readCurrentSessionState()?.profileId).toBe(hasFallback ? chatFallback.id : imageId)
+      )
+      expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+      expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+      const input = screen.getByTestId('chat-composer-input-mock')
+      fireEvent.change(input, { target: { value: 'Keep my remote draft' } })
+      fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
+      if (hasFallback) {
+        await waitFor(() => expect(hoisted.requestChatCompletionMock).toHaveBeenCalledTimes(1))
+        expect(hoisted.requestChatCompletionMock.mock.calls[0][0].profileId).toBe(chatFallback.id)
+        expect(hoisted.notifyWarningMock).not.toHaveBeenCalled()
+      } else {
+        await waitFor(() =>
+          expect(hoisted.notifyWarningMock).toHaveBeenCalledWith('chat.no_model_status')
+        )
+        expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+        expect(input).toHaveValue('Keep my remote draft')
+      }
+      expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(
+    (['server', 'account', 'local', 'same'] as const).flatMap((destination) =>
+      [false, true].map((stream) => ({ destination, stream }))
+    )
+  )(
+    'uses the current destination and only reuses supported remote continuations ($destination, stream: $stream)',
+    async ({ destination, stream }) => {
+      vi.stubGlobal('crypto', webcrypto)
+      onTestFinished(() => {
+        vi.unstubAllGlobals()
+      })
+      const config = hoisted.currentConfig.value!
+      const firstDestination = {
+        server_origin: 'https://server-a.invalid',
+        access_token: 'fixture-remote-account-a'
+      }
+      const nextDestination = {
+        server_origin:
+          destination === 'server' ? 'https://server-b.invalid' : firstDestination.server_origin,
+        access_token:
+          destination === 'account' ? 'fixture-remote-account-b' : firstDestination.access_token
+      }
+      config.use_remote_llm = true
+      config.remote_llm_server_config = firstDestination
+      hoisted.useRealChatProfiles.value = true
+      const profile = {
+        id: 'remote-follow-up',
+        model_name: 'Remote vision chat',
+        provider: 'openai',
+        api_mode: stream ? 'responses' : 'chat-completions',
+        model_use: 'vision',
+        is_vision_model: true,
+        supports_session_continuation: true
+      }
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+        if (
+          url !== `${firstDestination.server_origin}/api/profiles` &&
+          url !== `${nextDestination.server_origin}/api/profiles`
+        )
+          throw new Error('Unexpected fixture fetch')
+        return new Response(JSON.stringify({ profiles: [profile] }))
+      })
+      onTestFinished(() => fetchMock.mockRestore())
+      const session: ChatSession = {
+        id: 'remote-continuation-history',
+        title: 'Existing',
+        profileId: profile.id,
+        messages: [
+          {
+            role: 'user',
+            content: 'Earlier image',
+            attachments: [createImageAttachment('remote-continuation.png')]
+          }
+        ]
+      }
+      hoisted.storedSessions.value = [session]
+      localStorage.setItem(
+        scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'runtime-flow'),
+        session.id
+      )
+      const continuation = 'fixture-issued-continuation'
+      hoisted.supportsStreamingChatCompletionMock.mockReturnValue(stream)
+      const requestMock = stream
+        ? hoisted.requestChatCompletionStreamMock
+        : hoisted.requestChatCompletionMock
+      const otherTransport = stream
+        ? hoisted.requestChatCompletionMock
+        : hoisted.requestChatCompletionStreamMock
+      // Standard OpenAI Responses can stream but cannot resume. A legacy proxy
+      // claiming continuation support must not change that contract.
+      const firstReply = { content: 'first reply', sessionUrl: continuation }
+      const secondReply = { content: 'second reply' }
+      const digestDestination = ({ server_origin, access_token }: typeof firstDestination) =>
+        createHash('sha256')
+          .update(JSON.stringify(['remote-chat-stream-v1', server_origin, access_token]))
+          .digest('hex')
+      requestMock
+        .mockResolvedValueOnce(
+          stream ? { result: firstReply, response: firstReply.content } : firstReply
+        )
+        .mockResolvedValueOnce(
+          stream ? { result: secondReply, response: secondReply.content } : secondReply
+        )
+      const ui = () => (
+        <MemoryRouter>
+          <ThemeProvider theme={theme}>
+            <ChatPage compact storageScope="runtime-flow" />
+          </ThemeProvider>
+        </MemoryRouter>
+      )
+      const page = render(ui())
+      // Discovery is asynchronous even with a fake response. Observe its
+      // completion independently of the session ID (which can load first).
+      await act(async () => {})
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBe(session.id))
+      expect(requestMock).not.toHaveBeenCalled()
+      expect(otherTransport).not.toHaveBeenCalled()
+      fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
+        target: { value: 'First remote turn' }
+      })
+      const send = () => fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
+      await act(async () => send())
+      expect(hoisted.notifyWarningMock.mock.calls).toEqual([])
+      expect(hoisted.notifyErrorMock.mock.calls).toEqual([])
+      await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(1))
+      expect(requestMock.mock.calls[0][0].expectedStreamDestination).toBe(
+        stream ? digestDestination(firstDestination) : undefined
+      )
+      await waitFor(() => {
+        const saved = hoisted.storedSessions.value.find(({ id }) => id === session.id)
+        expect(saved?.messages.at(-1)?.content).toBe('first reply')
+        if (stream) {
+          expect(saved?.sessionUrl).toBeUndefined()
+          expect(saved?.sessionProfileId).toBeUndefined()
+          expect(saved?.sessionRouteFingerprint).toBeUndefined()
+        } else {
+          expect(saved?.sessionUrl).toBe(continuation)
+          expect(saved?.sessionProfileId).toBe(profile.id)
+          expect(saved?.sessionRouteFingerprint).toMatch(/^remote-v2-[0-9a-f]{64}$/)
+          expect(saved?.sessionRouteFingerprint).not.toContain(firstDestination.access_token)
+          expect(readCurrentSessionState()?.sessionUrl).toBe(continuation)
+          expect(readCurrentSessionState()?.sessionRouteFingerprint).toBe(
+            saved?.sessionRouteFingerprint
+          )
+        }
+      })
+      expect(requestMock).toHaveBeenCalledTimes(1)
+
+      if (destination === 'local') {
+        hoisted.currentConfig.value = {
+          ...config,
+          use_remote_llm: false,
+          llm_config: {
+            ...config.llm_config,
+            api_profiles: [{ ...chatFallback, id: profile.id, supports_session_continuation: true }]
+          }
+        }
+        await act(async () => page.rerender(ui()))
+      } else if (destination !== 'same') {
+        hoisted.currentConfig.value = { ...config, remote_llm_server_config: nextDestination }
+        await act(async () => page.rerender(ui()))
+        expect(fetchMock).toHaveBeenLastCalledWith(
+          `${nextDestination.server_origin}/api/profiles`,
+          expect.objectContaining({
+            headers: expect.objectContaining({
+              Authorization: `Bearer ${nextDestination.access_token}`
+            })
+          })
+        )
+      }
+      fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
+        target: { value: 'Follow up in the same conversation' }
+      })
+      await act(async () => send())
+      await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(2))
+      const secondCall = requestMock.mock.calls[1][0]
+      expect(secondCall.expectedStreamDestination).toBe(
+        !stream ? undefined : destination === 'local' ? 'local' : digestDestination(nextDestination)
+      )
+      expect(secondCall.config.use_remote_llm).toBe(destination !== 'local')
+      if (destination !== 'local')
+        expect(secondCall.config.remote_llm_server_config).toEqual(nextDestination)
+      expect(secondCall.profileId).toBe(profile.id)
+      const reusesContinuation = !stream && destination === 'same'
+      expect(secondCall.sessionUrl).toBe(reusesContinuation ? continuation : undefined)
+      expect(secondCall.imageHistoryPolicy).toBe(reusesContinuation ? 'latest-user-turn' : 'all')
+      if (!reusesContinuation) {
+        expect(secondCall.messages[0].attachments).toEqual([
+          expect.objectContaining({ fileName: 'remote-continuation.png' })
+        ])
+        await waitFor(() => {
+          const saved = hoisted.storedSessions.value.find(({ id }) => id === session.id)
+          expect(saved?.messages.at(-1)?.content).toBe('second reply')
+          expect(saved?.sessionUrl).toBeUndefined()
+          expect(saved?.sessionProfileId).toBeUndefined()
+          expect(saved?.sessionRouteFingerprint).toBeUndefined()
+        })
+      }
+      expect(otherTransport).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(
+    [false, true].flatMap((restored) =>
+      [false, true].map((hasFallback) => ({ restored, hasFallback }))
+    )
+  )(
+    'qualifies the fallback for an image-only skill default (restored: $restored, usable fallback: $hasFallback)',
+    async ({ restored, hasFallback }) => {
+      const config = hoisted.currentConfig.value!
+      config.plugin_config!.promptTranslationProfileId = legacyImageProfile.id
+      const unavailable = { ...chatFallback, id: 'unconfigured-chat', api_key: '' }
+      config.llm_config.api_profiles = [
+        unavailable,
+        legacyImageProfile,
+        ...(hasFallback ? [chatFallback] : [])
+      ]
+      hoisted.availableProfiles.value = buildChatAvailableProfiles(config, [])
+      expect(hoisted.availableProfiles.value[0]?.id).toBe(unavailable.id)
+
+      const skillId = BUILT_IN_PROMPT_TRANSLATION_SKILL_ID
+      if (restored) {
+        const session: ChatSession = {
+          id: 'skill-image-default',
+          title: 'Legacy skill',
+          skillId,
+          messages: []
+        }
+        hoisted.storedSessions.value = [session]
+        localStorage.setItem(
+          scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'runtime-flow'),
+          session.id
+        )
+      }
+      await act(async () => {
+        renderChatPage()
+      })
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+      if (!restored) await dispatchNewSession({ skillId })
+      await waitFor(() => expect(readCurrentSessionState()?.skillId).toBe(skillId))
+      expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+      expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+
+      const input = screen.getByTestId('chat-composer-input-mock')
+      fireEvent.change(input, { target: { value: 'Translate this draft' } })
+      await act(async () => fireEvent.click(screen.getByTestId('chat-composer-send-mock')))
+      if (hasFallback) {
+        await waitFor(() => expect(hoisted.requestChatCompletionMock).toHaveBeenCalledTimes(1))
+        expect(hoisted.requestChatCompletionMock.mock.calls[0][0]).toMatchObject({
+          profileId: chatFallback.id
+        })
+      } else {
+        expect(hoisted.notifyWarningMock).toHaveBeenCalledWith('chat.no_model_status')
+        expect(input).toHaveValue('Translate this draft')
+        expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+      }
+      expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+    }
+  )
+
+  const configureImageOnlyTranslation = (hasFallback = false) => {
+    const config = hoisted.currentConfig.value!
+    config.plugin_config!.promptTranslationProfileId = legacyImageProfile.id
+    config.llm_config.api_profiles = [
+      hasFallback ? chatFallback : { ...chatFallback, api_key: '' },
+      legacyImageProfile
+    ]
+    hoisted.availableProfiles.value = buildChatAvailableProfiles(config, [])
+  }
+
+  it('keeps a refused initial send as a draft while remote model discovery is pending', async () => {
+    const config = hoisted.currentConfig.value!
+    const origin = 'https://pending-discovery.invalid'
+    config.use_remote_llm = true
+    config.remote_llm_server_config = { server_origin: origin, access_token: 'fixture-token' }
+    hoisted.useRealChatProfiles.value = true
+    const discovery = Promise.withResolvers<Response>()
+    const profile = {
+      id: 'opaque-remote-model',
+      model_name: 'Fixture vision chat',
+      model_use: 'vision',
+      provider: 'openai',
+      api_mode: 'chat-completions'
+    }
+    const completeDiscovery = () =>
+      discovery.resolve(new Response(JSON.stringify({ profiles: [profile] })))
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (url !== `${origin}/api/profiles`) throw new Error('Unexpected fixture fetch')
+      return discovery.promise
+    })
+    onTestFinished(() => {
+      completeDiscovery()
+      fetchMock.mockRestore()
+    })
+    const text = 'Keep this until I can send it'
+    const attachment = createImageAttachment('pending-discovery.png')
+    hoisted.requestChatCompletionMock.mockResolvedValue({ content: 'fixture reply' })
+    renderChatPage()
+    await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+    await dispatchNewSession({
+      profileId: profile.id,
+      initialMessage: text,
+      initialAttachments: [attachment]
+    })
+    const id = readCurrentSessionState()!.id
+    await waitFor(() => {
+      const stored = hoisted.storedSessions.value.find((session) => session.id === id)
+      expect(stored).toMatchObject({
+        messages: [],
+        draft: { inputValue: text, pendingAttachments: [attachment] }
+      })
+    })
+    expect(hoisted.notifyWarningMock).toHaveBeenCalledWith('chat.no_model_status')
+    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+    await act(async () => completeDiscovery())
+    await waitFor(() => expect(readCurrentSessionState()?.profileId).toBe(profile.id))
+    expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue(text)
+    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+    await act(async () => fireEvent.click(screen.getByTestId('chat-composer-send-mock')))
+    await waitFor(() => expect(hoisted.requestChatCompletionMock).toHaveBeenCalledOnce())
+    const request = hoisted.requestChatCompletionMock.mock.calls[0][0]
+    expect(request.profileId).toBe(profile.id)
+    expect(request.messages.at(-1)).toMatchObject({ content: text, attachments: [attachment] })
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the initial send as a draft when an image-only skill default has no chat fallback', async () => {
+    configureImageOnlyTranslation()
+    const initialMessage = 'Translate the new session draft'
+    const initialAttachment = createImageAttachment('initial-draft-image.png')
+
+    const view = renderChatPage()
+    await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+    await dispatchNewSession({
+      skillId: BUILT_IN_PROMPT_TRANSLATION_SKILL_ID,
+      initialMessage,
+      initialAttachments: [initialAttachment]
+    })
+    await waitFor(() =>
+      expect(hoisted.notifyWarningMock).toHaveBeenCalledWith('chat.no_model_status')
+    )
+    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+    const session = readCurrentSessionState()
+    expect(session?.messages).toEqual([])
+    expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue(initialMessage)
+    expect(screen.getByTestId('chat-composer-attachment-names')).toHaveTextContent(
+      initialAttachment.fileName!
+    )
+    await waitFor(() => {
+      const stored = hoisted.storedSessions.value.find(({ id }) => id === session?.id)
+      expect(stored?.draft).toMatchObject({
+        inputValue: initialMessage,
+        pendingAttachments: [initialAttachment]
+      })
+    })
+
+    view.unmount()
+    configureImageOnlyTranslation(true)
+    renderChatPage()
+    await waitFor(() => {
+      expect(readCurrentSessionState()?.id).toBe(session?.id)
+      expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue(initialMessage)
+    })
+    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+    await act(async () => fireEvent.click(screen.getByTestId('chat-composer-send-mock')))
+    await waitFor(() => expect(hoisted.requestChatCompletionMock).toHaveBeenCalledTimes(1))
+    const request = hoisted.requestChatCompletionMock.mock.calls[0][0]
+    expect(request.profileId).toBe(chatFallback.id)
+    expect(request.messages.at(-1)).toMatchObject({
+      content: expect.stringContaining(initialMessage),
+      attachments: [initialAttachment]
+    })
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+  })
+
+  it('does not store an unverified report in an initial send refused for no chat model', async () => {
+    configureImageOnlyTranslation()
+    const report: ChatAttachment = {
+      ...createFileAttachment('unverified-fixture.md', 'text/markdown'),
+      url: 'blob:unverified-initial-report',
+      reportBundleRole: 'primary-report'
+    }
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected fetch'))
+    onTestFinished(() => fetchSpy.mockRestore())
+    renderChatPage()
+    await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+    await dispatchNewSession({
+      skillId: BUILT_IN_PROMPT_TRANSLATION_SKILL_ID,
+      initialMessage: 'Keep the text without the unsafe attachment',
+      initialAttachments: [report]
+    })
+    await waitFor(() =>
+      expect(hoisted.notifyErrorMock).toHaveBeenCalledWith(UNVERIFIED_REPORT_BUNDLE_MESSAGE)
+    )
+    expect(hoisted.notifyWarningMock).toHaveBeenCalledWith('chat.no_model_status')
+    expect(screen.getByTestId('chat-composer-attachment-count')).toHaveTextContent(/^0$/)
+    expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue(
+      'Keep the text without the unsafe attachment'
+    )
+    const id = readCurrentSessionState()?.id
+    await waitFor(() =>
+      expect(
+        hoisted.storedSessions.value.find((session) => session.id === id)?.draft
+      ).toMatchObject({
+        inputValue: 'Keep the text without the unsafe attachment',
+        pendingAttachments: []
+      })
+    )
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])(
+    'backs up a refused initial send even if one draft attachment is no longer readable (blur on save: %s)',
+    async (blurOnSave) => {
+      configureImageOnlyTranslation()
+      const text = 'Keep this text after reopening'
+      const good = createImageAttachment('durable-initial.png')
+      const missing: ChatAttachment = {
+        ...createImageAttachment('missing-initial.png'),
+        url: 'blob:missing-initial-fixture'
+      }
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockRejectedValue(new Error('Fixture blob revoked'))
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const unavailableNotice = zhLocaleText('chat.draft_attachment_save_failed')
+      let readsAtWarning: number | undefined
+      let blurred = false
+      if (blurOnSave) {
+        hoisted.notifyWarningMock.mockImplementation((notice: string) => {
+          if (notice !== unavailableNotice || readsAtWarning !== undefined) return
+          readsAtWarning = fetchSpy.mock.calls.length
+          // Run between serialization and the render which applies the stored draft.
+          queueMicrotask(() => {
+            window.dispatchEvent(new Event('blur'))
+            blurred = true
+          })
+        })
+      }
+      try {
+        const view = renderChatPage()
+        await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+        await dispatchNewSession({
+          skillId: BUILT_IN_PROMPT_TRANSLATION_SKILL_ID,
+          initialMessage: text,
+          initialAttachments: [good, missing]
+        })
+        await waitFor(() =>
+          expect(hoisted.notifyWarningMock).toHaveBeenCalledWith(unavailableNotice)
+        )
+        if (blurOnSave) {
+          expect(blurred).toBe(true)
+          expect(fetchSpy).toHaveBeenCalledTimes(readsAtWarning!)
+        }
+        expect(fetchSpy).toHaveBeenCalledWith(missing.url)
+        expect(readCurrentSessionState()?.messages).toEqual([])
+        const id = readCurrentSessionState()?.id
+        expect(hoisted.draftBackups.value[`runtime-flow:${id}`]?.draft).toMatchObject({
+          inputValue: text,
+          pendingAttachments: [
+            good,
+            {
+              type: 'image',
+              url: 'data:,',
+              fileName: missing.fileName,
+              metadata: { queuedAttachmentUnavailable: true }
+            }
+          ]
+        })
+        view.unmount()
+        configureImageOnlyTranslation(true)
+        const reopened = renderChatPage()
+        await waitFor(() => {
+          expect(readCurrentSessionState()?.id).toBe(id)
+          expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue(text)
+          expect(screen.getByTestId('chat-composer-attachment-count')).toHaveTextContent(/^2$/)
+        })
+        expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+        expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+        hoisted.notifyWarningMock.mockClear()
+        await act(async () => fireEvent.click(screen.getByTestId('chat-composer-send-mock')))
+        expect(hoisted.notifyWarningMock).toHaveBeenCalledWith('Image unavailable')
+        expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+        expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+        await act(async () => fireEvent.click(screen.getByTestId('chat-composer-remove-1')))
+        expect(screen.getByTestId('chat-composer-attachment-count')).toHaveTextContent(/^1$/)
+        expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+        await act(async () => fireEvent.click(screen.getByTestId('chat-composer-send-mock')))
+        await waitFor(() => expect(hoisted.requestChatCompletionMock).toHaveBeenCalledTimes(1))
+        expect(hoisted.requestChatCompletionMock.mock.calls[0][0].messages.at(-1)).toMatchObject({
+          content: expect.stringContaining(text),
+          attachments: [good]
+        })
+        expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+        reopened.unmount()
+      } finally {
+        fetchSpy.mockRestore()
+        warnSpy.mockRestore()
+      }
+    }
+  )
+
+  it('backs up the merged refused draft before a pending blob read, even with an older backup', async () => {
+    configureImageOnlyTranslation()
+    const text = 'First message to keep'
+    const laterText = 'New text already saved'
+    const good = createImageAttachment('ready-before-close.png')
+    const pending = {
+      ...createImageAttachment('pending-before-close.png'),
+      url: 'blob:pending-before-close'
+    }
+    const initialSave = Promise.withResolvers<void>()
+    const blobRead = Promise.withResolvers<Response>()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockReturnValue(blobRead.promise)
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const page = renderChatPage()
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+      hoisted.saveSessionToDBGate.value = initialSave.promise
+      await dispatchNewSession({
+        skillId: BUILT_IN_PROMPT_TRANSLATION_SKILL_ID,
+        initialMessage: text,
+        initialAttachments: [good, pending]
+      })
+      const id = readCurrentSessionState()!.id
+      await waitFor(() => expect(hoisted.saveSessionToDBGateStarted.value).toBe(id))
+      const input = () => screen.getByTestId('chat-composer-input-mock')
+      fireEvent.change(input(), { target: { value: laterText } })
+      await act(async () => window.dispatchEvent(new Event('blur')))
+      const backup = () => hoisted.draftBackups.value[`runtime-flow:${id}`]?.draft
+      expect(backup()?.inputValue).toBe(laterText)
+
+      await act(async () => {
+        hoisted.saveSessionToDBGate.value = null
+        initialSave.resolve()
+      })
+      expect(hoisted.notifyWarningMock).toHaveBeenCalledWith('chat.no_model_status')
+      expect(fetchSpy).toHaveBeenCalledWith(pending.url)
+      expect(backup()).toMatchObject({
+        inputValue: `${text}\n${laterText}`,
+        pendingAttachments: [
+          good,
+          {
+            fileName: pending.fileName,
+            url: 'data:,',
+            metadata: { queuedAttachmentUnavailable: true }
+          }
+        ]
+      })
+      expect(readCurrentSessionState()?.messages).toEqual([])
+      await act(async () => window.dispatchEvent(new Event('beforeunload')))
+      page.unmount()
+      expect(backup()?.inputValue).toBe(`${text}\n${laterText}`)
+      const reopened = renderChatPage()
+      await waitFor(() => {
+        expect(readCurrentSessionState()?.id).toBe(id)
+        expect(input()).toHaveValue(`${text}${laterText}`)
+        expect(screen.getByTestId('chat-composer-attachment-names')).toHaveTextContent(
+          `${good.fileName}|${pending.fileName}`
+        )
+      })
+      expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+      expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+      reopened.unmount()
+    } finally {
+      hoisted.saveSessionToDBGate.value = null
+      await act(async () => {
+        initialSave.resolve()
+        blobRead.resolve(new Response(null, { status: 404 }))
+      })
+      fetchSpy.mockRestore()
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('does not replace an already serialized attachment with a placeholder during initial-send refusal', async () => {
+    configureImageOnlyTranslation()
+    const initialSave = Promise.withResolvers<void>()
+    const pendingRead = Promise.withResolvers<Response>()
+    const text = 'The refused first message'
+    const newerText = 'A draft edited while opening'
+    const old: ChatAttachment = {
+      type: 'file',
+      url: 'blob:already-serialized',
+      fileName: 'old.txt'
+    }
+    const pending: ChatAttachment = { type: 'file', url: 'blob:still-pending', fileName: 'new.txt' }
+    const durableOld = { ...old, url: 'data:application/octet-stream;base64,QUJD' }
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (url === old.url) return new Response('ABC')
+      if (url === pending.url) return pendingRead.promise
+      throw new Error('Unexpected fixture fetch')
+    })
+    const page = renderChatPage()
+    try {
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+      hoisted.saveSessionToDBGate.value = initialSave.promise
+      await dispatchNewSession({
+        skillId: BUILT_IN_PROMPT_TRANSLATION_SKILL_ID,
+        initialMessage: text,
+        initialAttachments: [pending]
+      })
+      const id = readCurrentSessionState()!.id
+      const backup = () => hoisted.draftBackups.value[`runtime-flow:${id}`]?.draft
+      await waitFor(() => expect(hoisted.saveSessionToDBGateStarted.value).toBe(id))
+      await act(async () => {
+        window.dispatchEvent(
+          new CustomEvent('send-to-agent', {
+            detail: { scope: 'runtime-flow', text: newerText, attachment: old }
+          })
+        )
+      })
+      expect(screen.getByTestId('chat-composer-attachment-names')).toHaveTextContent('old.txt')
+      await act(async () => {
+        window.dispatchEvent(new Event('blur'))
+        // Keep React's draft hydration in the same batch, after the backup has been written
+        // and the initial send can be refused. The next attachment read is still pending.
+        await vi.waitFor(() => expect(backup()?.pendingAttachments[0]?.url).toBe(durableOld.url))
+        hoisted.saveSessionToDBGate.value = null
+        initialSave.resolve()
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith(pending.url))
+        expect(backup()).toMatchObject({
+          inputValue: `${text}\n${newerText}`,
+          pendingAttachments: [
+            {
+              fileName: pending.fileName,
+              url: 'data:,',
+              metadata: { queuedAttachmentUnavailable: true }
+            },
+            durableOld
+          ]
+        })
+      })
+      expect(hoisted.notifyWarningMock).toHaveBeenCalledWith('chat.no_model_status')
+      expect(fetchMock.mock.calls.filter(([url]) => url === old.url)).toHaveLength(1)
+      await act(async () => window.dispatchEvent(new Event('beforeunload')))
+      page.unmount()
+      renderChatPage()
+      await waitFor(() => {
+        expect(readCurrentSessionState()?.id).toBe(id)
+        expect(backup()?.pendingAttachments[1]).toMatchObject(durableOld)
+        expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue(`${text}${newerText}`)
+        expect(screen.getByTestId('chat-composer-attachment-names')).toHaveTextContent(
+          'new.txt|old.txt'
+        )
+      })
+      expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+      expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+    } finally {
+      hoisted.saveSessionToDBGate.value = null
+      initialSave.resolve()
+      await act(async () => pendingRead.resolve(new Response(null, { status: 404 })))
+      fetchMock.mockRestore()
+    }
+  })
+
+  it('does not store an oversized inline file without size metadata in a refused initial draft', async () => {
+    configureImageOnlyTranslation()
+    const text = 'Keep this text without the oversized file'
+    const good = createImageAttachment('small-draft.png')
+    const file = {
+      type: 'file',
+      url: `data:application/pdf;base64,${'AAAA'.repeat(Math.ceil((10 * 1024 * 1024 + 1) / 3))}`,
+      fileName: 'oversized-inline.pdf'
+    } satisfies ChatAttachment
+    renderChatPage()
+    await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+    await dispatchNewSession({
+      skillId: BUILT_IN_PROMPT_TRANSLATION_SKILL_ID,
+      initialMessage: text,
+      initialAttachments: [good, file]
+    })
+    const id = readCurrentSessionState()?.id
+    expect(hoisted.notifyWarningMock).toHaveBeenCalledWith(
+      zhLocaleText('chat.draft_attachment_save_failed')
+    )
+    expect(hoisted.draftBackups.value[`runtime-flow:${id}`]?.draft).toMatchObject({
+      inputValue: text,
+      pendingAttachments: [
+        good,
+        { fileName: file.fileName, url: 'data:,', metadata: { queuedAttachmentUnavailable: true } }
+      ]
+    })
+    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps newer composer input without overfilling the draft on a refused initial send', async () => {
+    configureImageOnlyTranslation()
+    renderChatPage()
+    await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+    const previous = readCurrentSessionState()?.id
+    const existing = Array.from({ length: DEFAULT_CHAT_IMAGE_COUNT_LIMIT }, (_, index) =>
+      createImageAttachment(`already-chosen-${index}.png`)
+    )
+    const incoming = createImageAttachment('one-too-many.png')
+    let releaseSave!: () => void
+    hoisted.saveSessionToDBGate.value = new Promise<void>((resolve) => {
+      releaseSave = resolve
+    })
+    try {
+      await dispatchNewSession({
+        skillId: BUILT_IN_PROMPT_TRANSLATION_SKILL_ID,
+        initialMessage: 'Initial text',
+        initialAttachments: [incoming]
+      })
+      await waitFor(() => {
+        const id = readCurrentSessionState()?.id
+        expect(id).toBeTruthy()
+        expect(id).not.toBe(previous)
+        expect(hoisted.saveSessionToDBGateStarted.value).toBe(id)
+      })
+      await act(async () => {
+        window.dispatchEvent(
+          new CustomEvent('send-to-agent', {
+            detail: { targetScope: 'runtime-flow', attachments: existing, text: 'Newer text' }
+          })
+        )
+      })
+      expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue('Newer text')
+      expect(screen.getByTestId('chat-composer-attachment-count')).toHaveTextContent(
+        new RegExp(`^${DEFAULT_CHAT_IMAGE_COUNT_LIMIT}$`)
+      )
+      await act(async () => {
+        hoisted.saveSessionToDBGate.value = null
+        releaseSave()
+      })
+      expect(hoisted.notifyWarningMock).toHaveBeenCalledWith('chat.no_model_status')
+      expect(hoisted.notifyErrorMock).toHaveBeenCalledTimes(1)
+      // The mock's single-line input strips the separator; check it in storage below.
+      expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue('Initial textNewer text')
+      const id = readCurrentSessionState()?.id
+      await waitFor(() =>
+        expect(
+          hoisted.storedSessions.value.find((session) => session.id === id)?.draft
+        ).toMatchObject({
+          inputValue: 'Initial text\nNewer text',
+          pendingAttachments: existing
+        })
+      )
+      expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+      expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+    } finally {
+      hoisted.saveSessionToDBGate.value = null
+      releaseSave()
+    }
+  })
+
+  it('saves a refused initial send in its new conversation after switching away', async () => {
+    configureImageOnlyTranslation()
+    const other = {
+      id: 'other-initial-draft-fixture',
+      title: 'Other conversation',
+      messages: [],
+      draft: {
+        inputValue: 'Leave the other draft alone',
+        pendingAttachments: [createImageAttachment('other-draft.png')],
+        pendingHiddenContext: '',
+        updatedAt: 1
+      }
+    } satisfies ChatSession
+    hoisted.storedSessions.value = [other]
+    localStorage.setItem(scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'runtime-flow'), other.id)
+    const text = 'Keep this in its new conversation'
+    const attachment = createImageAttachment('new-draft.png')
+    renderChatPage()
+    const input = () => screen.getByTestId('chat-composer-input-mock')
+    await waitFor(() => expect(input()).toHaveValue(other.draft.inputValue))
+
+    let releaseSave!: () => void
+    hoisted.saveSessionToDBGate.value = new Promise<void>((resolve) => {
+      releaseSave = resolve
+    })
+    try {
+      await dispatchNewSession({
+        skillId: BUILT_IN_PROMPT_TRANSLATION_SKILL_ID,
+        initialMessage: text,
+        initialAttachments: [attachment]
+      })
+      const newSessionId = readCurrentSessionState()?.id
+      expect(newSessionId).toBeTruthy()
+      expect(newSessionId).not.toBe(other.id)
+      await waitFor(() => expect(hoisted.saveSessionToDBGateStarted.value).toBe(newSessionId))
+      await dispatchSwitchSession(other.id)
+      await waitFor(() => expect(input()).toHaveValue(other.draft.inputValue))
+      await act(async () => {
+        hoisted.saveSessionToDBGate.value = null
+        releaseSave()
+      })
+      expect(hoisted.notifyWarningMock).toHaveBeenCalledWith('chat.no_model_status')
+      expect(readCurrentSessionState()?.id).toBe(other.id)
+      expect(input()).toHaveValue(other.draft.inputValue)
+      expect(screen.getByTestId('chat-composer-attachment-names')).toHaveTextContent(
+        'other-draft.png'
+      )
+      await waitFor(() => {
+        const saved = hoisted.storedSessions.value.find(({ id }) => id === newSessionId)
+        expect(saved?.messages).toEqual([])
+        expect(saved?.draft).toMatchObject({ inputValue: text, pendingAttachments: [attachment] })
+      })
+      await dispatchSwitchSession(newSessionId!)
+      await waitFor(() => expect(input()).toHaveValue(text))
+      expect(screen.getByTestId('chat-composer-attachment-names')).toHaveTextContent(
+        'new-draft.png'
+      )
+      expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+      expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+    } finally {
+      hoisted.saveSessionToDBGate.value = null
+      releaseSave()
+    }
+  })
+
+  it('sends the initial message once when a qualified chat fallback is already available', async () => {
+    configureImageOnlyTranslation(true)
+    const text = 'Send to the available chat model'
+    const attachment = createImageAttachment('initial-success.png')
+    renderChatPage()
+    await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+    await dispatchNewSession({
+      skillId: BUILT_IN_PROMPT_TRANSLATION_SKILL_ID,
+      initialMessage: text,
+      initialAttachments: [attachment]
+    })
+    await waitFor(() => expect(hoisted.requestChatCompletionMock).toHaveBeenCalledTimes(1))
+    const request = hoisted.requestChatCompletionMock.mock.calls[0][0]
+    expect(request.profileId).toBe(chatFallback.id)
+    expect(request.messages.at(-1)).toMatchObject({
+      content: expect.stringContaining(text),
+      attachments: [attachment]
+    })
+    expect(screen.getByTestId('chat-composer-input-mock')).toHaveValue('')
+    expect(screen.getByTestId('chat-composer-attachment-count')).toHaveTextContent(/^0$/)
+    expect(hoisted.notifyWarningMock).not.toHaveBeenCalledWith('chat.no_model_status')
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+  })
+
+  it('uses a vision chat model for a member inheriting the old image-only selection', async () => {
+    const imageId = installImageRestoreProfiles('saved', chatFallback)
+    const lead: ChatSession = {
+      id: 'image-restore-lead',
+      title: 'Lead',
+      messages: [],
+      profileId: imageId
+    }
+    const member: ChatSession = {
+      id: 'image-restore-member',
+      title: 'Writer',
+      teamLeadId: lead.id,
+      teamMemberName: 'Writer',
+      messages: [],
+      sessionUrl: 'fixture-old-image-session',
+      sessionProfileId: chatFallback.id
+    }
+    hoisted.storedSessions.value = [lead, member]
+    localStorage.setItem(
+      scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'runtime-flow'),
+      member.id
+    )
+    renderChatPage({ team: true, rows: true })
+    await waitFor(() =>
+      expect(screen.getByTestId('chat-member-model-mock')).toHaveTextContent(
+        'inherited:Fixture chat'
+      )
+    )
+    expect(hoisted.requestChatCompletionMock).not.toHaveBeenCalled()
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
+      target: { value: 'Ask the member once' }
     })
     fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
-
     await waitFor(() => expect(hoisted.requestChatCompletionMock).toHaveBeenCalledTimes(1))
-    const firstCall = hoisted.requestChatCompletionMock.mock.calls[0]?.[0]
-    expect(firstCall.profileId).toBe('gpt-image-profile')
-    expect(firstCall.apiMode).toBeUndefined()
-    expect(firstCall.imageHistoryPolicy).toBe('all')
-    expect(
-      firstCall.messages.flatMap((message) =>
-        (message.attachments || []).filter((attachment) => attachment.type === 'image')
-      )
-    ).toHaveLength(11)
+    expect(hoisted.requestChatCompletionMock.mock.calls[0][0].profileId).toBe(chatFallback.id)
+    expect(hoisted.requestChatCompletionMock.mock.calls[0][0].sessionUrl).toBeUndefined()
+    expect(hoisted.requestChatCompletionStreamMock).not.toHaveBeenCalled()
   })
 
   it('ignores a stale manual image mode and retains reference attachments for the Agent', async () => {

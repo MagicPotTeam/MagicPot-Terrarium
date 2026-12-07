@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Box, IconButton, Tooltip, Typography } from '@mui/material'
-import { DeleteOutline } from '@mui/icons-material'
+import DeleteOutline from '@mui/icons-material/DeleteOutline'
 import { loadImage } from './utils/imageUtils'
 import { useTranslation } from 'react-i18next'
 import { ImageEditToolbar } from './components/ImageEditPanel/ImageEditToolbar'

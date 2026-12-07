@@ -71,7 +71,7 @@ vi.mock('@renderer/utils/windowUtils', () => ({
       importBytes: f.importBytes,
       ensureDerivative: f.ensureDerivative
     },
-    svcLLMProxy: { chat: f.request, chatStream: f.request, signHy3DModel: vi.fn() }
+    svcLLMProxy: { chat: f.request, chatStream: f.request }
   })
 }))
 // The real module with a per-test import timeout (read at call time through the getter).

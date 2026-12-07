@@ -32,11 +32,7 @@ import {
   type LLMProfileScope
 } from '@shared/api/svcLLMProxy'
 import type { ServerStreaming } from '@shared/api/apiUtils/streaming'
-import type {
-  LLMImageHistoryPolicy,
-  OpenAIImageGenerationOptions,
-  VideoGenerationOptions
-} from '@shared/llm/types'
+import type { LLMImageHistoryPolicy, OpenAIImageGenerationOptions } from '@shared/llm/types'
 import type { LLMReasoningEffort } from '@shared/llm/profileCapabilities'
 import { getAssistantRuntime } from '../assistantRuntime/runtime'
 import {
@@ -72,10 +68,9 @@ const CANVAS_SYNC_REMOVED_ERROR =
 const LEGACY_CHAT_ENDPOINTS = new Set(['/api/bot/message', '/api/bot/chat', '/api/message'])
 const DEFAULT_LLM_PROXY_BIND_HOST = '127.0.0.1'
 
-const getAllConfiguredLlmProfiles = (config: Config): LLMAPIProfile[] => [
-  ...(config.llm_config?.api_profiles || []),
-  ...(config.plugin_config?.api_profiles || [])
-]
+// Quick Apps share the Agent thread profiles; legacy plugin_config.api_profiles is not read.
+const getAllConfiguredLlmProfiles = (config: Config): LLMAPIProfile[] =>
+  config.llm_config?.api_profiles || []
 const buildProfileCompatibilityAlias = (profile: LLMAPIProfile) => {
   const modelUse = resolveProfileModelUse(profile)
   return {
@@ -811,7 +806,6 @@ type ProxyChatRequestData = {
   imageGenerationOptions?: OpenAIImageGenerationOptions
   imageRequest?: LLMChatReq['imageRequest']
   imageHistoryPolicy?: LLMImageHistoryPolicy
-  videoGenerationOptions?: VideoGenerationOptions
   comparisonRouting?: 'configured' | 'local'
   apiMode?: LLMOpenAIApiMode
   skillRuntime?: LLMChatSkillRuntime
@@ -988,9 +982,6 @@ const normalizeLegacyChatRequest = (reqData: Record<string, unknown>): ProxyChat
     reqData.imageHistoryPolicy === 'latest-user-turn' || reqData.imageHistoryPolicy === 'all'
       ? reqData.imageHistoryPolicy
       : undefined,
-  videoGenerationOptions: isRecord(reqData.videoGenerationOptions)
-    ? (reqData.videoGenerationOptions as VideoGenerationOptions)
-    : undefined,
   comparisonRouting:
     reqData.comparisonRouting === 'configured' || reqData.comparisonRouting === 'local'
       ? reqData.comparisonRouting
@@ -1072,7 +1063,6 @@ const buildProxyChatRequest = (
   imageGenerationOptions: reqData.imageGenerationOptions,
   imageRequest: reqData.imageRequest,
   imageHistoryPolicy: reqData.imageHistoryPolicy,
-  videoGenerationOptions: reqData.videoGenerationOptions,
   comparisonRouting: reqData.comparisonRouting,
   apiMode: reqData.apiMode,
   skillRuntime: reqData.skillRuntime,
@@ -1917,16 +1907,7 @@ export function startLLMProxyServer(): void {
         const streamCreated = Math.floor(Date.now() / 1000)
         const streamModel = reqData.model || 'unknown'
         try {
-          const config = getConfig()
-          const shouldUseQAppProfileScope =
-            reqData.profileScope === 'qapp' ||
-            (reqData.profileScope !== 'agent' &&
-              Boolean(
-                reqData.model &&
-                (config.plugin_config?.api_profiles || []).some(
-                  (profile) => profile.id === reqData.model
-                )
-              ))
+          const shouldUseQAppProfileScope = reqData.profileScope === 'qapp'
           const reasoningEffort = normalizeLegacyChatRequest({
             reasoningEffort: reqData.reasoning_effort ?? reqData.reasoningEffort
           }).reasoningEffort

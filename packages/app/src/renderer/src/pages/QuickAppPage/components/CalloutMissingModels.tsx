@@ -1,15 +1,14 @@
 import { Box, Button, Stack, Typography } from '@mui/material'
-import {
-  CloudDownload as CloudDownloadIcon,
-  FolderOpen as FolderOpenIcon,
-  OpenInNew as OpenInNewIcon
-} from '@mui/icons-material'
+import CloudDownloadIcon from '@mui/icons-material/CloudDownload'
+import FolderOpenIcon from '@mui/icons-material/FolderOpen'
+import OpenInNewIcon from '@mui/icons-material/OpenInNew'
 import { useConfig } from '@renderer/hooks/useConfig'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { api } from '@renderer/utils/windowUtils'
 import { getServiceErrorMessage } from '@shared/api/apiUtils/serviceValidation'
 import { DownloadFileProgressEvent, DownloadFileResp } from '@shared/api/svcShell'
 import { QAppRequiredModel } from '@shared/qApp/cfgTypes'
+import { checkRequiredModelEntry } from '@shared/qApp/requiredModelPolicy'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { checkRequiredModels, type MissingRequiredModel } from '../utils/qAppDependencyCheck'
@@ -97,6 +96,8 @@ const startModelDownload = (
       activeModelDownloads.delete(key)
       modelDownloadSettledVersion += 1
       emitModelDownloadChange()
+      // The quick-app side panel refreshes object_info on this, so the model shows in its lists.
+      window.dispatchEvent(new CustomEvent('comfy:models-changed'))
     })
     .catch(() => undefined)
 
@@ -231,6 +232,12 @@ export const CalloutMissingModels = ({ requiredModels }: CalloutMissingModelsPro
   }
 
   const openModelDir = async (item: MissingRequiredModel) => {
+    // Listing already skips unsafe entries; check again right before creating the folder.
+    const policy = checkRequiredModelEntry(item.model)
+    if (!policy.ok) {
+      notifyError(t('qapp.callout.open_directory_failed', { error: policy.reason }))
+      return
+    }
     try {
       await api().svcShell.ensureDirectory({ path: item.dirPath })
       const openError = await api().svcShell.openPath(item.dirPath)
@@ -243,6 +250,11 @@ export const CalloutMissingModels = ({ requiredModels }: CalloutMissingModelsPro
   }
 
   const downloadModel = async (item: MissingRequiredModel) => {
+    const policy = checkRequiredModelEntry(item.model)
+    if (!policy.ok) {
+      notifyError(t('qapp.callout.model_download_failed', { error: policy.reason }))
+      return
+    }
     const key = getModelKey(item)
     const { promise, started } = startModelDownload(item)
     if (!started) {

@@ -1,8 +1,9 @@
-import { Add } from '@mui/icons-material'
+import Add from '@mui/icons-material/Add'
 import { Divider, MenuItem } from '@mui/material'
+import { useTranslation } from 'react-i18next'
 import { QAppCfgAutoType, QAppCfgInputType } from '@shared/qApp/cfgTypes'
 import { qAppDesignAutoMap, qAppDesignInputMap, qAppDesignMetaMap } from './qAppDesignInputs'
-import { QAppCfgComponentNameMap } from '@shared/qApp/consts'
+import { getQAppComponentName } from './qAppDesignInputs/componentNames'
 import { DropdownButton } from '@renderer/components/DropdownButton'
 
 type ButtonAddInputItemProps = {
@@ -10,6 +11,7 @@ type ButtonAddInputItemProps = {
 }
 
 export const ButtonAddInputItem = ({ addInputItem }: ButtonAddInputItemProps) => {
+  const { t } = useTranslation()
   return (
     <DropdownButton
       variant="text"
@@ -27,7 +29,7 @@ export const ButtonAddInputItem = ({ addInputItem }: ButtonAddInputItemProps) =>
               handleClose()
             }}
           >
-            {QAppCfgComponentNameMap[key as 'Section' | 'Description']}
+            {getQAppComponentName(t, key as 'Section' | 'Description')}
           </MenuItem>
         )),
         <Divider key="divider" sx={{ my: 0.5 }} />,
@@ -39,7 +41,7 @@ export const ButtonAddInputItem = ({ addInputItem }: ButtonAddInputItemProps) =>
               handleClose()
             }}
           >
-            {QAppCfgComponentNameMap[key as QAppCfgInputType]}
+            {getQAppComponentName(t, key as QAppCfgInputType)}
           </MenuItem>
         ))
       ]}

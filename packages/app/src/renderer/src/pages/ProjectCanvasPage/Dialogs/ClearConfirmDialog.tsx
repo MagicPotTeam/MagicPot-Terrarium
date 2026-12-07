@@ -7,24 +7,29 @@ import {
   Button,
   Typography
 } from '@mui/material'
+import { useTranslation } from 'react-i18next'
 
+// Clear is an ordinary undoable edit: the text says how to bring the board back.
 export const ClearConfirmDialog: React.FC<{
   open: boolean
   onClose: () => void
   onConfirm: () => void
 }> = ({ open, onClose, onConfirm }) => {
+  const { t } = useTranslation()
   return (
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
-      <DialogTitle sx={{ fontWeight: 700, fontSize: 16 }}>清空画布</DialogTitle>
+      <DialogTitle sx={{ fontWeight: 700, fontSize: 16 }}>
+        {t('canvas.confirm_clear_title')}
+      </DialogTitle>
       <DialogContent>
         <Typography variant="body2" sx={{ color: 'text.secondary', mt: 1 }}>
-          确定要彻底清空当前画布吗？所有未保存的图片、标注等内容将被永久移除，无法撤销。
+          {t('canvas.confirm_clear_desc')}
         </Typography>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>取消</Button>
+        <Button onClick={onClose}>{t('settings.common.cancel')}</Button>
         <Button variant="contained" color="error" onClick={onConfirm}>
-          确定删除
+          {t('canvas.clear')}
         </Button>
       </DialogActions>
     </Dialog>

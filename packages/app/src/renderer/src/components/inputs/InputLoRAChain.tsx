@@ -12,7 +12,9 @@ import {
   TextField,
   Typography
 } from '@mui/material'
-import { Add, Delete, PlaylistAdd } from '@mui/icons-material'
+import Add from '@mui/icons-material/Add'
+import Delete from '@mui/icons-material/Delete'
+import PlaylistAdd from '@mui/icons-material/PlaylistAdd'
 import { ComfyUtils } from '@renderer/utils/comfyUtils'
 import { api } from '@renderer/utils/windowUtils'
 import { bytesToObjectUrl } from '@renderer/utils/fileUtils'
@@ -238,7 +240,7 @@ const InputLora: React.FC<InputLoraProps> = ({
             label={`Lora ${index}`}
             variant="outlined"
             size="small"
-            placeholder="输入搜索或选择..."
+            placeholder={t('input.lora.search_placeholder')}
           />
         )}
         ListboxProps={{
@@ -291,7 +293,7 @@ const InputLora: React.FC<InputLoraProps> = ({
           {/* 替换 InputSlider 为 LoraSlider */}
           <InputSlider
             value={currentLora.strength_model}
-            label={`Lora ${index} 模型强度`}
+            label={t('input.lora.strength_model', { index })}
             onChange={(v) =>
               handleUpdateByRowIdRef.current(rowId, {
                 strength_model: v
@@ -304,7 +306,7 @@ const InputLora: React.FC<InputLoraProps> = ({
           />
           <InputSlider
             value={currentLora.strength_clip}
-            label={`Lora ${index} CLIP强度`}
+            label={t('input.lora.strength_clip', { index })}
             onChange={(v) =>
               handleUpdateByRowIdRef.current(rowId, {
                 strength_clip: v
@@ -420,6 +422,7 @@ const InputLoRAChain: React.FC<InputLoRAChainProps> = ({
   onLoraSelected,
   onAppendLoraTriggerWords
 }) => {
+  const { t } = useTranslation()
   const rowIdsRef = useRef<string[]>([])
   const nextRowIdRef = useRef(0)
   const valueRef = useRef(value)
@@ -547,7 +550,7 @@ const InputLoRAChain: React.FC<InputLoRAChainProps> = ({
           <Card>
             <CardContent>
               <Typography variant="body2" color="text.secondary">
-                {placeholder || '请添加 Lora'}
+                {placeholder || t('input.lora.empty')}
               </Typography>
             </CardContent>
           </Card>

@@ -5,11 +5,13 @@ import {
   scopedStorageKey
 } from '../ChatPage/chatPageShared'
 import { resolveActiveAgentProfileId, resolveActiveAgentScope } from './canvasPageLocalStateUtils'
+import { normalizeCanvasWorkspaceView, type CanvasWorkspaceView } from './canvasComfyViewState'
 import type { CanvasGroup } from './types'
 import { useCanvasPageShellState } from './useCanvasPageShellState'
 import { useCanvasShortcutSettings } from './useCanvasShortcutSettings'
 
 const SHOW_GRID_STORAGE_PREFIX = 'canvas.showGrid.'
+const CANVAS_VIEW_STORAGE_PREFIX = 'canvas.view.'
 
 type UseProjectCanvasPageShellStateOptions = {
   canvasId: string
@@ -83,6 +85,20 @@ export function useProjectCanvasPageShellState({
     setShowGrid((current) => !current)
   }, [setShowGrid])
 
+  // Each canvas remembers whether it was showing the canvas or the ComfyUI web page.
+  const canvasViewStorageKey = `${CANVAS_VIEW_STORAGE_PREFIX}${canvasId}`
+  const [canvasView, setCanvasViewState] = useState<CanvasWorkspaceView>(() =>
+    normalizeCanvasWorkspaceView(readLocalStorageValue(canvasViewStorageKey))
+  )
+  const setCanvasView = useCallback(
+    (value: CanvasWorkspaceView) => {
+      const nextValue = normalizeCanvasWorkspaceView(value)
+      writeLocalStorageValue(canvasViewStorageKey, nextValue === 'canvas' ? null : nextValue)
+      setCanvasViewState(nextValue)
+    },
+    [canvasViewStorageKey]
+  )
+
   const getScopedSelectedProfileStorageKey = useCallback(
     (scope?: string) =>
       scopedStorageKey(STORAGE_KEY_SELECTED_PROFILE, scope || resolveActiveAgentScope(canvasId)),
@@ -110,12 +126,23 @@ export function useProjectCanvasPageShellState({
       showGrid,
       setShowGrid,
       toggleShowGrid,
+      canvasView,
+      setCanvasView,
       resolveDefaultProfileId: () => resolveActiveAgentProfileId(canvasId),
       resolveActiveProfileScope: (scope?: string) => scope || resolveActiveAgentScope(canvasId),
       readSelectedProfileId,
       writeSelectedProfileId
     }),
-    [canvasId, readSelectedProfileId, setShowGrid, showGrid, toggleShowGrid, writeSelectedProfileId]
+    [
+      canvasId,
+      canvasView,
+      readSelectedProfileId,
+      setCanvasView,
+      setShowGrid,
+      showGrid,
+      toggleShowGrid,
+      writeSelectedProfileId
+    ]
   )
 
   return {

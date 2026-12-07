@@ -1,5 +1,5 @@
 import React from 'react'
-import { HelpOutline } from '@mui/icons-material'
+import HelpOutline from '@mui/icons-material/HelpOutline'
 import { IconButton, SxProps, Theme, Tooltip } from '@mui/material'
 
 type QuestionTooltipProps = {

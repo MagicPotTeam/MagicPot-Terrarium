@@ -24,6 +24,44 @@ vi.mock(import('./buildEnv'), () => ({
   getBuildEnv: vi.fn()
 }))
 
+// File names in call logs, with the random temp-file part folded: config.json.<uuid>.tmp -> .tmp
+const fsCalls = vi.hoisted(() => ({
+  log: null as string[] | null,
+  label: (filePath: string): string =>
+    (filePath.split(/[\\/]/).pop() ?? filePath).replace(/\.[0-9a-f-]{36}\.tmp$/, '.tmp')
+}))
+
+// The same in-memory fs as the shared setup, with renameSync recorded for commit-order checks.
+vi.mock('node:fs', async () => {
+  const { fs: memfs } = await import('memfs')
+  const renameSync = (from: string, to: string): void => {
+    fsCalls.log?.push(`renameSync ${fsCalls.label(from)} -> ${fsCalls.label(to)}`)
+    memfs.renameSync(from, to)
+  }
+  const mocked = { ...memfs, renameSync }
+  return { ...mocked, default: mocked }
+})
+
+type ConfigFileHandle = Awaited<ReturnType<typeof fs.open>>
+
+/** Wraps a FileHandle so each method call is reported after it completes. */
+function observeHandle(
+  handle: ConfigFileHandle,
+  afterCall: (method: string) => void | Promise<void>
+): ConfigFileHandle {
+  return new Proxy(handle, {
+    get(target, property) {
+      const value = Reflect.get(target, property)
+      if (typeof value !== 'function') return value
+      return async (...args: unknown[]) => {
+        const result = await value.apply(target, args)
+        await afterCall(String(property))
+        return result
+      }
+    }
+  })
+}
+
 let tempDir = ''
 
 const createBuildEnv = (): BuildEnv => ({
@@ -419,21 +457,28 @@ describe('config', () => {
     }
   })
 
-  it('rechecks guarded main-only commits after asynchronous temp write and never persists a revoked scope', async () => {
+  it('rechecks guarded main-only commits after the flushed temp write and never persists a revoked scope', async () => {
     const configModule = await loadConfigModule()
     await configModule.initConfig()
-    const originalWrite = fs.writeFile.bind(fs),
+    const configPath = path.join(tempDir, 'config.json')
+    const originalOpen = fs.open.bind(fs),
       gate = Promise.withResolvers<void>()
     let active = true
     const guard = () => {
       if (!active) throw new Error('scope revoked before commit')
     }
-    const before = await fs.readFile(path.join(tempDir, 'config.json'), 'utf8'),
+    const before = await fs.readFile(configPath, 'utf8'),
       notify = vi.fn(),
       stop = configModule.onConfigCommitted(notify)
-    const writing = vi.spyOn(fs, 'writeFile').mockImplementationOnce(async (...args) => {
-      await originalWrite(...args)
-      await gate.promise
+    const flushed: string[] = []
+    // The first temp file is written and flushed, then held before the guarded commit.
+    const opening = vi.spyOn(fs, 'open').mockImplementationOnce(async (...args) => {
+      const handle = await originalOpen(...args)
+      return observeHandle(handle, async (method) => {
+        if (method !== 'sync') return
+        flushed.push(String(args[0]))
+        await gate.promise
+      })
     })
     try {
       const saving = configModule.saveConfig(
@@ -443,11 +488,14 @@ describe('config', () => {
         guard
       )
       const rejected = expect(saving).rejects.toThrow('scope revoked')
-      await vi.waitFor(() => expect(writing).toHaveBeenCalledOnce())
+      await vi.waitFor(() => expect(flushed).toHaveLength(1))
+      expect(flushed[0]).toMatch(/config\.json\.[0-9a-f-]+\.tmp$/)
+      expect(await fs.readFile(configPath, 'utf8')).toBe(before)
       active = false
       gate.resolve()
       await rejected
-      expect(await fs.readFile(path.join(tempDir, 'config.json'), 'utf8')).toBe(before)
+      expect(opening).toHaveBeenCalledOnce()
+      expect(await fs.readFile(configPath, 'utf8')).toBe(before)
       expect(configModule.getConfig().project_trace_config.agent_html_storage_epoch).toBe(
         DEFAULT_CONFIG.project_trace_config.agent_html_storage_epoch
       )
@@ -460,24 +508,27 @@ describe('config', () => {
         },
         guard
       )
-      expect(
-        JSON.parse(await fs.readFile(path.join(tempDir, 'config.json'), 'utf8'))
-          .project_trace_config.agent_html_storage_epoch
-      ).toBe('11111111-1111-4111-8111-111111111111')
+      const savedText = await fs.readFile(configPath, 'utf8')
+      expect(JSON.parse(savedText).project_trace_config.agent_html_storage_epoch).toBe(
+        '11111111-1111-4111-8111-111111111111'
+      )
+      expect(await fs.readFile(`${configPath}.prev`, 'utf8')).toBe(savedText)
       expect(notify).toHaveBeenCalledOnce()
+      expect((await fs.readdir(tempDir)).filter((name) => name.endsWith('.tmp'))).toEqual([])
     } finally {
       gate.resolve()
-      writing.mockRestore()
+      opening.mockRestore()
       stop()
     }
   })
-  it('writes config atomically through a temp file and rename', async () => {
+  it('writes config atomically through a flushed temp file and rename', async () => {
     const configPath = path.join(tempDir, 'config.json')
     await fs.writeFile(configPath, JSON.stringify(DEFAULT_CONFIG, null, 2), 'utf8')
 
     const configModule = await loadConfigModule()
     await configModule.initConfig()
 
+    const openSpy = vi.spyOn(fs, 'open')
     const writeFileSpy = vi.spyOn(fs, 'writeFile')
     const renameSpy = vi.spyOn(fs, 'rename')
 
@@ -486,19 +537,113 @@ describe('config', () => {
         use_remote_llm: !DEFAULT_CONFIG.use_remote_llm
       })
 
-      expect(writeFileSpy).toHaveBeenCalledTimes(1)
-      expect(writeFileSpy).toHaveBeenCalledWith(
+      expect(openSpy).toHaveBeenCalledTimes(2)
+      expect(openSpy).toHaveBeenNthCalledWith(
+        1,
         expect.stringMatching(/^.*config\.json\.[0-9a-f-]+\.tmp$/),
+        'w'
+      )
+      expect(openSpy).toHaveBeenNthCalledWith(
+        2,
+        expect.stringMatching(/^.*config\.json\.prev\.[0-9a-f-]+\.tmp$/),
+        'w'
+      )
+      const tempPath = String(openSpy.mock.calls[0][0])
+      const previousTempPath = String(openSpy.mock.calls[1][0])
+      // Each temp file is written through the handle that is then synced, never by path.
+      const handles = await Promise.all(openSpy.mock.results.map((result) => result.value))
+      expect(writeFileSpy).toHaveBeenCalledTimes(2)
+      expect(writeFileSpy).toHaveBeenNthCalledWith(
+        1,
+        handles[0],
         expect.stringContaining('"use_remote_llm"'),
         'utf-8'
       )
-      expect(renameSpy).toHaveBeenCalledTimes(1)
-      const tempPath = writeFileSpy.mock.calls[0][0]
-      expect(renameSpy).toHaveBeenCalledWith(tempPath, configPath)
+      expect(writeFileSpy).toHaveBeenNthCalledWith(
+        2,
+        handles[1],
+        writeFileSpy.mock.calls[0][1],
+        'utf-8'
+      )
+      expect(renameSpy).toHaveBeenCalledTimes(2)
+      expect(renameSpy).toHaveBeenNthCalledWith(1, tempPath, configPath)
+      expect(renameSpy).toHaveBeenNthCalledWith(2, previousTempPath, `${configPath}.prev`)
 
-      const savedConfig = JSON.parse(await fs.readFile(configPath, 'utf8'))
-      expect(savedConfig.use_remote_llm).toBe(!DEFAULT_CONFIG.use_remote_llm)
+      const savedText = await fs.readFile(configPath, 'utf8')
+      expect(JSON.parse(savedText).use_remote_llm).toBe(!DEFAULT_CONFIG.use_remote_llm)
+      expect(await fs.readFile(`${configPath}.prev`, 'utf8')).toBe(savedText)
     } finally {
+      openSpy.mockRestore()
+      writeFileSpy.mockRestore()
+      renameSpy.mockRestore()
+    }
+  })
+
+  it('flushes each temp file before its rename and runs the guard right before renameSync', async () => {
+    const configModule = await loadConfigModule()
+    await configModule.initConfig()
+    const log: string[] = []
+    const originalOpen = fs.open.bind(fs)
+    const originalWriteFile = fs.writeFile.bind(fs)
+    const originalRename = fs.rename.bind(fs)
+    const handleLabels = new WeakMap<object, string>()
+    const openSpy = vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+      const label = fsCalls.label(String(args[0]))
+      log.push(`open ${label}`)
+      const handle = observeHandle(await originalOpen(...args), (method) => {
+        log.push(`${method} ${label}`)
+      })
+      handleLabels.set(handle, label)
+      return handle
+    })
+    const writeFileSpy = vi.spyOn(fs, 'writeFile').mockImplementation(async (file, ...rest) => {
+      const label =
+        typeof file === 'object' && file !== null ? handleLabels.get(file) : String(file)
+      log.push(`writeFile ${label ?? 'unknown'}`)
+      await originalWriteFile(file, ...rest)
+    })
+    const renameSpy = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      log.push(`rename ${fsCalls.label(String(from))} -> ${fsCalls.label(String(to))}`)
+      await originalRename(from, to)
+    })
+    const flushedPrevious = [
+      'open config.json.prev.tmp',
+      'writeFile config.json.prev.tmp',
+      'sync config.json.prev.tmp',
+      'close config.json.prev.tmp',
+      'rename config.json.prev.tmp -> config.json.prev'
+    ]
+    fsCalls.log = log
+
+    try {
+      await configModule.saveConfig({ use_remote_llm: !DEFAULT_CONFIG.use_remote_llm }, () => {
+        log.push('assertCommit')
+      })
+      expect(log).toEqual([
+        // The queued save checks its guard once before any work.
+        'assertCommit',
+        'open config.json.tmp',
+        'writeFile config.json.tmp',
+        'sync config.json.tmp',
+        'close config.json.tmp',
+        'assertCommit',
+        'renameSync config.json.tmp -> config.json',
+        ...flushedPrevious
+      ])
+
+      log.length = 0
+      await configModule.saveConfig({ use_remote_llm: DEFAULT_CONFIG.use_remote_llm })
+      expect(log).toEqual([
+        'open config.json.tmp',
+        'writeFile config.json.tmp',
+        'sync config.json.tmp',
+        'close config.json.tmp',
+        'rename config.json.tmp -> config.json',
+        ...flushedPrevious
+      ])
+    } finally {
+      fsCalls.log = null
+      openSpy.mockRestore()
       writeFileSpy.mockRestore()
       renameSpy.mockRestore()
     }
@@ -543,8 +688,12 @@ describe('config', () => {
         access_token: 'second-token'
       }
       expect(configModule.getConfig().remote_llm_server_config).toEqual(expectedRemoteConfig)
-      expect(renameSpy).toHaveBeenCalledTimes(3)
-      expect(new Set(renameSpy.mock.calls.map(([tempPath]) => tempPath)).size).toBe(3)
+      // Each save also refreshes config.json.prev with its own rename.
+      const configPath = path.join(tempDir, 'config.json')
+      const configRenames = renameSpy.mock.calls.filter(([, target]) => target === configPath)
+      expect(configRenames).toHaveLength(3)
+      expect(new Set(configRenames.map(([tempPath]) => tempPath)).size).toBe(3)
+      expect(renameSpy).toHaveBeenCalledTimes(6)
       const savedConfig = JSON.parse(await fs.readFile(path.join(tempDir, 'config.json'), 'utf8'))
       expect(savedConfig.remote_llm_server_config).toEqual(expectedRemoteConfig)
     } finally {
@@ -827,6 +976,329 @@ describe('config', () => {
     expect(
       entries.some((entry) => entry.startsWith('config.json.broken-') && entry.endsWith('.bak'))
     ).toBe(true)
+    expect(configModule.consumeConfigRecoveryNotice()).toMatchObject({
+      kind: 'reset-to-defaults',
+      configPath
+    })
+  })
+
+  describe('recovery from config.json.prev', () => {
+    const savedProfile = {
+      id: 'saved-profile',
+      model_name: 'Saved Model',
+      base_url: 'https://saved.example/v1',
+      api_key: 'saved-key',
+      is_ollama: false
+    }
+    const savedConfigText = () =>
+      JSON.stringify(
+        {
+          ...DEFAULT_CONFIG,
+          use_remote_llm: !DEFAULT_CONFIG.use_remote_llm,
+          llm_config: { ...DEFAULT_CONFIG.llm_config, api_profiles: [savedProfile] }
+        },
+        null,
+        2
+      )
+    const configFile = () => path.join(tempDir, 'config.json')
+    const previousFile = () => path.join(tempDir, 'config.json.prev')
+    const backupFiles = async () =>
+      (await fs.readdir(tempDir))
+        .filter((name) => name.startsWith('config.json.broken-') && name.endsWith('.bak'))
+        .map((name) => path.join(tempDir, name))
+
+    it.each([
+      ['truncated', '{\n  "use_remote_llm": tr'],
+      ['zero-filled', '\0'.repeat(512)],
+      ['empty', '']
+    ])('restores a broken config.json (%s) from the previous copy once', async (_, text) => {
+      await fs.writeFile(configFile(), text, 'utf8')
+      await fs.writeFile(previousFile(), savedConfigText(), 'utf8')
+
+      const configModule = await loadConfigModule()
+      await configModule.initConfig()
+
+      expect(configModule.getConfig().use_remote_llm).toBe(!DEFAULT_CONFIG.use_remote_llm)
+      expect(configModule.getConfig().llm_config.api_profiles).toEqual([savedProfile])
+      const [backupPath] = await backupFiles()
+      expect(await fs.readFile(backupPath, 'utf8')).toBe(text)
+      expect(configModule.consumeConfigRecoveryNotice()).toEqual({
+        kind: 'restored-previous',
+        configPath: configFile(),
+        backupPath
+      })
+      expect(configModule.consumeConfigRecoveryNotice()).toBeNull()
+      // A copy of the broken file is kept, so the restored settings replace it now.
+      const restored = JSON.parse(await fs.readFile(configFile(), 'utf8'))
+      expect(restored.llm_config.api_profiles).toEqual([savedProfile])
+      expect(restored.use_remote_llm).toBe(!DEFAULT_CONFIG.use_remote_llm)
+    })
+
+    it('falls back to defaults and keeps both files when the previous copy is unusable too', async () => {
+      const broken = '{"use_remote_llm": true,\n'
+      const brokenPrevious = '\0'.repeat(64)
+      await fs.writeFile(configFile(), broken, 'utf8')
+      await fs.writeFile(previousFile(), brokenPrevious, 'utf8')
+
+      const configModule = await loadConfigModule()
+      await configModule.initConfig()
+
+      expect(configModule.getConfig().use_remote_llm).toBe(DEFAULT_CONFIG.use_remote_llm)
+      expect(configModule.getConfig().llm_config.api_profiles).toEqual(
+        DEFAULT_CONFIG.llm_config.api_profiles
+      )
+      expect(await fs.readFile(configFile(), 'utf8')).toBe(broken)
+      expect(await fs.readFile(previousFile(), 'utf8')).toBe(brokenPrevious)
+      const backups = await backupFiles()
+      expect(backups).toHaveLength(1)
+      expect(await fs.readFile(backups[0], 'utf8')).toBe(broken)
+      expect(configModule.consumeConfigRecoveryNotice()).toEqual({
+        kind: 'reset-to-defaults',
+        configPath: configFile(),
+        backupPath: backups[0]
+      })
+      expect(configModule.consumeConfigRecoveryNotice()).toBeNull()
+    })
+
+    it('ignores the previous copy and reports nothing when config.json is missing', async () => {
+      await fs.writeFile(previousFile(), savedConfigText(), 'utf8')
+
+      const configModule = await loadConfigModule()
+      await configModule.initConfig()
+
+      expect(configModule.getConfig().use_remote_llm).toBe(DEFAULT_CONFIG.use_remote_llm)
+      expect(configModule.getConfig().llm_config.api_profiles).toEqual(
+        DEFAULT_CONFIG.llm_config.api_profiles
+      )
+      expect(configModule.consumeConfigRecoveryNotice()).toBeNull()
+      expect(await backupFiles()).toEqual([])
+      // The discarded settings do not stay behind in the copy.
+      expect(await fs.readFile(previousFile(), 'utf8')).toBe(
+        await fs.readFile(configFile(), 'utf8')
+      )
+    })
+
+    it('keeps a valid previous copy and saves the restored settings plus the change', async () => {
+      await fs.writeFile(configFile(), '{"use_remote_llm": tr', 'utf8')
+      await fs.writeFile(previousFile(), savedConfigText(), 'utf8')
+
+      const configModule = await loadConfigModule()
+      await configModule.initConfig()
+      await configModule.saveConfig({
+        remote_llm_server_config: { server_origin: 'https://after-restore.example' }
+      })
+
+      const saved = JSON.parse(await fs.readFile(configFile(), 'utf8'))
+      expect(saved.llm_config.api_profiles).toEqual([savedProfile])
+      expect(saved.use_remote_llm).toBe(!DEFAULT_CONFIG.use_remote_llm)
+      expect(saved.remote_llm_server_config.server_origin).toBe('https://after-restore.example')
+      expect(JSON.parse(await fs.readFile(previousFile(), 'utf8'))).toEqual(saved)
+    })
+
+    it('uses the previous copy but leaves the broken file in place when it cannot be backed up', async () => {
+      const broken = '{"use_remote_llm": tr'
+      await fs.writeFile(configFile(), broken, 'utf8')
+      await fs.writeFile(previousFile(), savedConfigText(), 'utf8')
+      const copyFile = vi
+        .spyOn(fs, 'copyFile')
+        .mockRejectedValueOnce(new Error('synthetic copy failure'))
+
+      try {
+        const configModule = await loadConfigModule()
+        await configModule.initConfig()
+
+        expect(configModule.getConfig().llm_config.api_profiles).toEqual([savedProfile])
+        expect(await fs.readFile(configFile(), 'utf8')).toBe(broken)
+        expect(await backupFiles()).toEqual([])
+        expect(configModule.consumeConfigRecoveryNotice()).toEqual({
+          kind: 'restored-previous',
+          configPath: configFile()
+        })
+
+        // The next save replaces the broken file with the restored settings plus the change.
+        await configModule.saveConfig({ use_remote_llm: DEFAULT_CONFIG.use_remote_llm })
+        const saved = JSON.parse(await fs.readFile(configFile(), 'utf8'))
+        expect(saved.llm_config.api_profiles).toEqual([savedProfile])
+        expect(saved.use_remote_llm).toBe(DEFAULT_CONFIG.use_remote_llm)
+      } finally {
+        copyFile.mockRestore()
+      }
+    })
+
+    it('does not fail a save when the previous copy cannot be written', async () => {
+      const configModule = await loadConfigModule()
+      await configModule.initConfig()
+      const previousBefore = await fs.readFile(previousFile(), 'utf8')
+      const originalRename = fs.rename.bind(fs)
+      const renameSpy = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+        if (String(to).endsWith('.prev')) throw new Error('synthetic previous copy failure')
+        await originalRename(from, to)
+      })
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+      try {
+        await expect(
+          configModule.saveConfig({ use_remote_llm: !DEFAULT_CONFIG.use_remote_llm })
+        ).resolves.toBeUndefined()
+
+        expect(configModule.getConfig().use_remote_llm).toBe(!DEFAULT_CONFIG.use_remote_llm)
+        expect(JSON.parse(await fs.readFile(configFile(), 'utf8')).use_remote_llm).toBe(
+          !DEFAULT_CONFIG.use_remote_llm
+        )
+        expect(await fs.readFile(previousFile(), 'utf8')).toBe(previousBefore)
+        expect((await fs.readdir(tempDir)).filter((name) => name.endsWith('.tmp'))).toEqual([])
+        expect(warn).toHaveBeenCalledWith(
+          '[Config] Failed to refresh the previous config copy:',
+          expect.objectContaining({ message: 'synthetic previous copy failure' })
+        )
+      } finally {
+        renameSpy.mockRestore()
+        warn.mockRestore()
+      }
+    })
+
+    const busyError = () =>
+      Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })
+    /** config.json as earlier starts left it: normalised, so the next start leaves it as it is.
+     * (The second start still adds a few quick app fields.) */
+    const writeNormalizedConfig = async () => {
+      await (await loadConfigModule()).initConfig()
+      await (await loadConfigModule()).initConfig()
+      return fs.readFile(configFile(), 'utf8')
+    }
+
+    it('seeds a missing previous copy from a config.json that loads as it is', async () => {
+      const savedText = await writeNormalizedConfig()
+      await fs.rm(previousFile())
+
+      const configModule = await loadConfigModule()
+      await configModule.initConfig()
+
+      expect(await fs.readFile(configFile(), 'utf8')).toBe(savedText)
+      expect(await fs.readFile(previousFile(), 'utf8')).toBe(savedText)
+      expect((await fs.readdir(tempDir)).filter((name) => name.endsWith('.tmp'))).toEqual([])
+      expect(configModule.consumeConfigRecoveryNotice()).toBeNull()
+    })
+
+    it('does not rewrite an existing previous copy at startup', async () => {
+      const savedText = await writeNormalizedConfig()
+      // An older copy, one a crash right after a save did not refresh.
+      await fs.writeFile(previousFile(), savedConfigText(), 'utf8')
+
+      const configModule = await loadConfigModule()
+      await configModule.initConfig()
+
+      expect(await fs.readFile(configFile(), 'utf8')).toBe(savedText)
+      expect(await fs.readFile(previousFile(), 'utf8')).toBe(savedConfigText())
+    })
+
+    it('keeps an existing previous copy when it normalises config.json at startup', async () => {
+      // config.json still parses but lost the saved settings.
+      await fs.writeFile(configFile(), '{}', 'utf8')
+      await fs.writeFile(previousFile(), savedConfigText(), 'utf8')
+
+      const configModule = await loadConfigModule()
+      await configModule.initConfig()
+
+      const normalized = await fs.readFile(configFile(), 'utf8')
+      expect(normalized).not.toBe('{}')
+      expect(JSON.parse(normalized).llm_config.api_profiles).toEqual(
+        DEFAULT_CONFIG.llm_config.api_profiles
+      )
+      expect(await fs.readFile(previousFile(), 'utf8')).toBe(savedConfigText())
+      expect((await fs.readdir(tempDir)).filter((name) => name.endsWith('.tmp'))).toEqual([])
+      expect(configModule.consumeConfigRecoveryNotice()).toBeNull()
+    })
+
+    it('seeds a missing previous copy with the config.json it normalised at startup', async () => {
+      await fs.writeFile(configFile(), '{}', 'utf8')
+
+      const configModule = await loadConfigModule()
+      await configModule.initConfig()
+
+      const normalized = await fs.readFile(configFile(), 'utf8')
+      expect(normalized).not.toBe('{}')
+      expect(await fs.readFile(previousFile(), 'utf8')).toBe(normalized)
+    })
+
+    it('does not seed the previous copy when it cannot tell whether one exists', async () => {
+      await writeNormalizedConfig()
+      await fs.rm(previousFile())
+      const originalStat = fs.stat.bind(fs)
+      const stat = vi
+        .spyOn(fs, 'stat')
+        .mockImplementation(((...args: Parameters<typeof fs.stat>) =>
+          String(args[0]) === previousFile()
+            ? Promise.reject(busyError())
+            : originalStat(...args)) as typeof fs.stat)
+
+      try {
+        const configModule = await loadConfigModule()
+        await configModule.initConfig()
+      } finally {
+        stat.mockRestore()
+      }
+
+      await expect(fs.stat(previousFile())).rejects.toMatchObject({ code: 'ENOENT' })
+    })
+
+    it('keeps a previous copy it could not read out of every save that session', async () => {
+      await fs.writeFile(configFile(), '{"use_remote_llm": tr', 'utf8')
+      await fs.writeFile(previousFile(), savedConfigText(), 'utf8')
+      // An antivirus scan holds config.json.prev while the app starts.
+      const originalReadFile = fs.readFile.bind(fs)
+      const readFile = vi
+        .spyOn(fs, 'readFile')
+        .mockImplementation(((...args: Parameters<typeof fs.readFile>) =>
+          String(args[0]) === previousFile()
+            ? Promise.reject(busyError())
+            : originalReadFile(...args)) as typeof fs.readFile)
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+      try {
+        const configModule = await loadConfigModule()
+        await configModule.initConfig()
+        expect(configModule.consumeConfigRecoveryNotice()).toMatchObject({
+          kind: 'reset-to-defaults',
+          configPath: configFile()
+        })
+        expect(configModule.getConfig().llm_config.api_profiles).toEqual(
+          DEFAULT_CONFIG.llm_config.api_profiles
+        )
+
+        // The scan is over, but the copy may hold the last good settings: saves leave it alone.
+        readFile.mockRestore()
+        await configModule.saveConfig({
+          remote_llm_server_config: { server_origin: 'https://after-reset.example' }
+        })
+        await configModule.saveConfig({ use_remote_llm: !DEFAULT_CONFIG.use_remote_llm })
+
+        const saved = JSON.parse(await fs.readFile(configFile(), 'utf8'))
+        expect(saved.remote_llm_server_config.server_origin).toBe('https://after-reset.example')
+        expect(saved.use_remote_llm).toBe(!DEFAULT_CONFIG.use_remote_llm)
+        expect(await fs.readFile(previousFile(), 'utf8')).toBe(savedConfigText())
+        expect((await fs.readdir(tempDir)).filter((name) => name.endsWith('.tmp'))).toEqual([])
+      } finally {
+        readFile.mockRestore()
+        error.mockRestore()
+      }
+    })
+
+    it('refreshes a previous copy that was read but could not be parsed at the next save', async () => {
+      await fs.writeFile(configFile(), '{"use_remote_llm": tr', 'utf8')
+      await fs.writeFile(previousFile(), '\0'.repeat(64), 'utf8')
+
+      const configModule = await loadConfigModule()
+      await configModule.initConfig()
+      expect(configModule.consumeConfigRecoveryNotice()).toMatchObject({
+        kind: 'reset-to-defaults'
+      })
+      await configModule.saveConfig({ use_remote_llm: !DEFAULT_CONFIG.use_remote_llm })
+
+      const savedText = await fs.readFile(configFile(), 'utf8')
+      expect(JSON.parse(savedText).use_remote_llm).toBe(!DEFAULT_CONFIG.use_remote_llm)
+      expect(await fs.readFile(previousFile(), 'utf8')).toBe(savedText)
+    })
   })
 
   it('seeds quick app api profiles once when loading a legacy config without plugin api profiles', async () => {

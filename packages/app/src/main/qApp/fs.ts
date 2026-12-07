@@ -696,7 +696,8 @@ export class QAppFSCli {
     throw new Error(`QApp ${key} not found`)
   }
 
-  async renameQApp(key: string, name: string): Promise<void> {
+  /** Renames a quick app or folder in place and returns its new key. */
+  async renameQApp(key: string, name: string): Promise<string> {
     const qAppDir = await this.getWritableQAppDir()
     const { key: safeKey } = resolveQAppStoragePath(qAppDir, key)
     const { key: safeName } = resolveQAppStoragePath(qAppDir, name, 'name')
@@ -722,17 +723,25 @@ export class QAppFSCli {
     const newQAppPath = `${newBasePath}.qacfg.json`
     const newPromptPath = `${newBasePath}.prompt.json`
     const newManifestPath = `${newBasePath}.manifest.json`
+    // A rename that only changes case finds its own files under the new name where the file
+    // system ignores case (Windows, macOS); those are not another app's.
+    const isOwnFile = async (sourcePath: string, targetPath: string) =>
+      newKey !== safeKey &&
+      newKey.toLowerCase() === safeKey.toLowerCase() &&
+      (await isSameFile(sourcePath, targetPath))
+    const isTaken = async (sourcePath: string, targetPath: string) =>
+      (await exists(targetPath)) && !(await isOwnFile(sourcePath, targetPath))
     if (
-      (await exists(newQAppPath)) ||
-      (await exists(newPromptPath)) ||
-      (await exists(newManifestPath))
+      (await isTaken(qAppPath, newQAppPath)) ||
+      (await isTaken(workflowPath, newPromptPath)) ||
+      (await isTaken(manifestPath, newManifestPath))
     ) {
       throw new Error(`QApp ${newKey} already exists`)
     }
 
     if (isDirectory) {
       await fs.rename(basePath, newBasePath)
-      return
+      return newKey
     }
 
     const renames = [
@@ -763,5 +772,34 @@ export class QAppFSCli {
       }
       throw error
     }
+
+    // The manifest names the app too (an export is named after it and imports under it), so it
+    // follows the rename. The rename stands if that fails; only the old name stays inside.
+    if (renames.some((rename) => rename.targetPath === newManifestPath)) {
+      try {
+        const raw: unknown = JSON.parse(stripBom(await fs.readFile(newManifestPath, 'utf8')))
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+          await this.replaceFilesAtomically([
+            {
+              targetPath: newManifestPath,
+              contents: JSON.stringify({ ...raw, name: safeName }, null, 2)
+            }
+          ])
+        }
+      } catch (error) {
+        void error
+      }
+    }
+    return newKey
+  }
+}
+
+/** Whether two paths name the same file, as two spellings differing in case do on Windows. */
+async function isSameFile(first: string, second: string): Promise<boolean> {
+  try {
+    const [firstReal, secondReal] = await Promise.all([fs.realpath(first), fs.realpath(second)])
+    return firstReal === secondReal
+  } catch {
+    return false
   }
 }

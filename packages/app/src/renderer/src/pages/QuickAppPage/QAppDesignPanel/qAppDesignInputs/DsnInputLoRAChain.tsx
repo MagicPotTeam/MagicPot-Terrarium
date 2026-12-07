@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { QAppDesignComponent, QAppDesignProps } from './types'
 import DsnComponentLayout from './components/DsnComponentLayout'
 import { useInputLabel } from './components/InputLabel'
@@ -216,6 +218,41 @@ const calculateLoRAChain = (
   }
 }
 
+type Translate = TFunction<'translation'>
+
+const describeNode = (nodeId: string, node: WorkflowNode): string =>
+  node._meta?.title ? `${node._meta?.title} (#${nodeId})` : `${node.class_type} (#${nodeId})`
+
+/** Display text of a calculated chain slot: a field that receives the model or the CLIP. */
+const describeLoRASlot = (t: Translate, workflow: Workflow, slot: JsonPath): string => {
+  const pathFields = parseJsonPath(slot)
+  const nodeId = pathFields[0]
+  if (!nodeId || pathFields.length < 3) {
+    return t('qapp.design.editor.lora_invalid_path', { slot })
+  }
+
+  const node = workflow[nodeId]
+  if (!node) {
+    return t('qapp.design.editor.lora_node_missing', { slot, nodeId })
+  }
+
+  const field = pathFields[pathFields.length - 1]
+  return t('qapp.design.editor.lora_slot_field', { node: describeNode(nodeId, node), field })
+}
+
+/** Display text of a calculated chain input: the node output that provides the model or the CLIP. */
+const describeLoRARef = (t: Translate, workflow: Workflow, ref: WorkflowInputRef): string => {
+  const [nodeId, outIndex] = ref
+  const node = workflow[nodeId]
+  if (!node) {
+    return ''
+  }
+  return t('qapp.design.editor.lora_node_output', {
+    node: describeNode(nodeId, node),
+    index: outIndex
+  })
+}
+
 const DsnInputLoRAChain: QAppDesignComponent<'InputLoRAChain'> = ({
   workflow,
   objectInfos,
@@ -226,6 +263,7 @@ const DsnInputLoRAChain: QAppDesignComponent<'InputLoRAChain'> = ({
   setValue,
   onDelete
 }: QAppDesignProps<'InputLoRAChain'>) => {
+  const { t } = useTranslation()
   const { label, InputLabel } = useInputLabel(value?.label, id, 'InputLoRAChain', onDelete)
   // 这个是 Workflow 中的一个 LoRA 节点, 从这个节点推算出 LoRA 链
   const [nodeSlot, setNodeSlot] = useState<string | null>(() => {
@@ -307,39 +345,12 @@ const DsnInputLoRAChain: QAppDesignComponent<'InputLoRAChain'> = ({
   const [inputClipDisplay, setInputClipDisplay] = useState<string>('')
 
   const slotToDisplay = useCallback(
-    (slot: JsonPath) => {
-      const pathFields = parseJsonPath(slot)
-      const nodeId = pathFields[0]
-      if (!nodeId || pathFields.length < 3) {
-        return `${slot}（无效路径）`
-      }
-
-      const node = workflow[nodeId]
-      if (!node) {
-        return `${slot}（节点 ${nodeId} 不存在，请重新选择 LoRA 链节点）`
-      }
-      const nodeName = node._meta?.title
-        ? `${node._meta?.title} (#${nodeId})`
-        : `${node.class_type} (#${nodeId})`
-
-      const field = pathFields[pathFields.length - 1]
-      return `${nodeName} ${field} 字段`
-    },
-    [workflow]
+    (slot: JsonPath) => describeLoRASlot(t, workflow, slot),
+    [t, workflow]
   )
   const refToDisplay = useCallback(
-    (ref: WorkflowInputRef) => {
-      const [nodeId, outIndex] = ref
-      const node = workflow[nodeId]
-      if (!node) {
-        return ''
-      }
-      const nodeName = node._meta?.title
-        ? `${node._meta?.title} (#${nodeId})`
-        : `${node.class_type} (#${nodeId})`
-      return `${nodeName} 输出 ${outIndex}`
-    },
-    [workflow]
+    (ref: WorkflowInputRef) => describeLoRARef(t, workflow, ref),
+    [t, workflow]
   )
 
   useEffect(() => {
@@ -359,7 +370,7 @@ const DsnInputLoRAChain: QAppDesignComponent<'InputLoRAChain'> = ({
     <DsnComponentLayout>
       <InputLabel />
       <InputNodeSelect
-        label="选择一个LoRA链节点"
+        label={t('qapp.design.editor.lora_select_node')}
         value={nodeSlot}
         onChange={setNodeSlot}
         workflow={workflow}
@@ -368,31 +379,28 @@ const DsnInputLoRAChain: QAppDesignComponent<'InputLoRAChain'> = ({
         allowNodeCondition={conditionNodeLoRALoader}
       />
       <Alert severity="info" variant="outlined">
-        这里不会固定显示 LoRA 节点。用户在执行页选择 LoRA 后，生成时才会自动创建 LoraLoader；如果
-        API 流自带 LoRA，请选其中一个 LoraLoader，不选 LoRA 时会跳过原 LoRA。
+        {t('qapp.design.editor.lora_info')}
       </Alert>
       {!nodeSlot && (
-        <Typography variant="body1">
-          请先选择一个LoRA链节点, 自动计算得出工作流中的 LoRA 链
-        </Typography>
+        <Typography variant="body1">{t('qapp.design.editor.lora_select_first')}</Typography>
       )}
       {nodeSlot && (
         <>
-          <Typography variant="h6">计算得到的接受 Model 的字段:</Typography>
+          <Typography variant="h6">{t('qapp.design.editor.lora_model_fields')}</Typography>
           {outputModelSlotsDisplay.map((slot) => (
             <Typography variant="body1" key={slot}>
               {slot}
             </Typography>
           ))}
-          <Typography variant="h6">计算得到的接受 Clip 的字段:</Typography>
+          <Typography variant="h6">{t('qapp.design.editor.lora_clip_fields')}</Typography>
           {outputClipSlotsDisplay.map((slot) => (
             <Typography variant="body1" key={slot}>
               {slot}
             </Typography>
           ))}
-          <Typography variant="h6">计算得到的提供 Model 的节点:</Typography>
+          <Typography variant="h6">{t('qapp.design.editor.lora_model_provider')}</Typography>
           <Typography variant="body1">{inputModelDisplay}</Typography>
-          <Typography variant="h6">计算得到的提供 Clip 的节点:</Typography>
+          <Typography variant="h6">{t('qapp.design.editor.lora_clip_provider')}</Typography>
           <Typography variant="body1">{inputClipDisplay}</Typography>
         </>
       )}

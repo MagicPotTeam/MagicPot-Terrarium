@@ -1,11 +1,9 @@
 // packages/app/src/renderer/src/pages/Terminal/TerminalPage.tsx
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { Box, Paper, Typography, Button, Stack } from '@mui/material'
-import {
-  Terminal as TerminalIcon,
-  PlayArrow as PlayArrowIcon,
-  Stop as StopIcon
-} from '@mui/icons-material'
+import TerminalIcon from '@mui/icons-material/Terminal'
+import PlayArrowIcon from '@mui/icons-material/PlayArrow'
+import StopIcon from '@mui/icons-material/Stop'
 import { api } from '@renderer/utils/windowUtils'
 import { useComfyProcess } from '@renderer/store/hooks/comfyProcess'
 import { useLocation } from 'react-router-dom'

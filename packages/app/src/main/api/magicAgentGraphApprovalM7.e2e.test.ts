@@ -1,8 +1,13 @@
 import { mkdirSync, rmSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ app: { getPath: () => process.cwd() } }))
+
+// node:fs is memfs here, but the event store opens SQLite through node:sqlite on the real disk.
+// Its database therefore lives in a real temp folder that the real fs removes after each case.
+const realFs = await vi.importActual<typeof import('node:fs')>('node:fs')
 
 import type { MagicAgentGraphDefinition, MagicAgentGraphRunPublicEvent } from '@shared/magicAgent'
 import { AgentKernel } from '../agentKernel'
@@ -29,6 +34,7 @@ const route = { channel: 'generic', scopeType: 'dm', scopeId: 'm7-tool-approval'
 const sessionKey = 'generic:dm:m7-tool-approval'
 const toolArgs = { secret: 'never-public', value: 7 }
 const artifacts: string[] = []
+const realArtifacts: string[] = []
 let eventStore: MagicAgentGraphRunEventStore | undefined
 
 const graph: MagicAgentGraphDefinition = {
@@ -81,9 +87,11 @@ const waitFor = async (predicate: () => boolean): Promise<void> => {
 const makeHarness = (name: string) => {
   process.env['MAGICPOT_MAGICAGENT_PLATFORM'] = '1'
   const root = path.join(process.cwd(), `.tmp-m7-tool-approval-${name}-${Date.now()}`)
-  const databasePath = `${root}.sqlite3`
   mkdirSync(root, { recursive: true })
-  artifacts.push(root, databasePath)
+  artifacts.push(root)
+  const tmpDir = realFs.mkdtempSync(path.join(os.tmpdir(), 'magicpot-m7-approval-'))
+  realArtifacts.push(tmpDir)
+  const databasePath = path.join(tmpDir, 'events.sqlite3')
   const runStore = new MagicAgentGraphRunStore(root)
   eventStore = new MagicAgentGraphRunEventStore(databasePath)
   const callTool = vi.fn(async (request) => ({
@@ -149,6 +157,9 @@ afterEach(() => {
   clearMagicAgentTrustedRouteBindingsForTest()
   delete process.env['MAGICPOT_MAGICAGENT_PLATFORM']
   for (const artifact of artifacts.splice(0)) rmSync(artifact, { recursive: true, force: true })
+  // After eventStore.close(), so Windows has released the database file.
+  for (const dir of realArtifacts.splice(0))
+    realFs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 
 describe('M7 production Graph tool approval', () => {

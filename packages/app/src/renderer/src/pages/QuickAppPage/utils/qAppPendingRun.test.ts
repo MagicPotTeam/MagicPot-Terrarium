@@ -8,13 +8,13 @@ describe('qAppPendingRun', () => {
 
   it('writes and reads a pending run scoped by project and quick app', () => {
     writePendingQAppRun({
-      promptId: 'prompt-1',
+      promptId: 'task-1',
       qAppKey: 'qapp-1',
       projectId: 'canvas-1'
     })
 
     expect(readPendingQAppRun('qapp-1', 'canvas-1')).toMatchObject({
-      promptId: 'prompt-1',
+      promptId: 'task-1',
       qAppKey: 'qapp-1',
       projectId: 'canvas-1'
     })
@@ -22,7 +22,7 @@ describe('qAppPendingRun', () => {
 
   it('keeps different project scopes isolated', () => {
     writePendingQAppRun({
-      promptId: 'prompt-1',
+      promptId: 'task-1',
       qAppKey: 'qapp-1',
       projectId: 'canvas-1'
     })
@@ -32,7 +32,7 @@ describe('qAppPendingRun', () => {
 
   it('clears a persisted pending run', () => {
     writePendingQAppRun({
-      promptId: 'prompt-1',
+      promptId: 'task-1',
       qAppKey: 'qapp-1',
       projectId: 'canvas-1'
     })
@@ -40,5 +40,17 @@ describe('qAppPendingRun', () => {
     clearPendingQAppRun('qapp-1', 'canvas-1')
 
     expect(readPendingQAppRun('qapp-1', 'canvas-1')).toBeNull()
+  })
+
+  it('drops and clears a run an older build stored with a raw ComfyUI prompt id', () => {
+    writePendingQAppRun({
+      promptId: 'abc-123',
+      qAppKey: 'qapp-1',
+      projectId: 'canvas-1'
+    })
+    expect(localStorage.length).toBe(1)
+
+    expect(readPendingQAppRun('qapp-1', 'canvas-1')).toBeNull()
+    expect(localStorage.length).toBe(0)
   })
 })

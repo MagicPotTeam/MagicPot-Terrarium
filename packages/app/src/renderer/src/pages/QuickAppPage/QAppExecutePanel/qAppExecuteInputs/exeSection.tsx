@@ -1,7 +1,7 @@
 import React from 'react'
 import { QAppCfgSection } from '@shared/qApp/cfgTypes'
 import { Accordion, AccordionDetails, AccordionSummary, Box, Typography } from '@mui/material'
-import { ExpandMore } from '@mui/icons-material'
+import ExpandMore from '@mui/icons-material/ExpandMore'
 import { useQAppLabel } from '../../hooks/useQAppLabel'
 
 export type ExecuteSectionProps = {

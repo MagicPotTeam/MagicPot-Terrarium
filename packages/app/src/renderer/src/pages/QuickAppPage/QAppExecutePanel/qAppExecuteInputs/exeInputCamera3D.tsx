@@ -1,4 +1,5 @@
 import React from 'react'
+import { useTranslation } from 'react-i18next'
 import { getJsonPath, setJsonPath } from '@shared/utils/jsonPath'
 import { ExeInputBuilder, ExeInputProps } from './types'
 import { useImperativeHandle } from 'react'
@@ -22,6 +23,7 @@ const buildExeInputCamera3D: ExeInputBuilder<'InputCamera3D'> = (cfg, workflow) 
   const formKey = `${horizontalSlot}|${verticalSlot}|${zoomSlot}`
 
   const QAppInputCamera3D: React.FC<ExeInputProps> = ({ ref }) => {
+    const { t } = useTranslation()
     const [value, setValue] = useQAppInputState<Camera3DValue>(formKey, {
       horizontal: typeof defaultHorizontal === 'number' ? defaultHorizontal : 0,
       vertical: typeof defaultVertical === 'number' ? defaultVertical : 0,
@@ -50,7 +52,7 @@ const buildExeInputCamera3D: ExeInputBuilder<'InputCamera3D'> = (cfg, workflow) 
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
           <Box>
             <Typography variant="caption" color="text.secondary">
-              水平角度: {value.horizontal}°
+              {t('qapp.execute.camera_horizontal', { value: value.horizontal })}
             </Typography>
             <Slider
               value={value.horizontal}
@@ -63,7 +65,7 @@ const buildExeInputCamera3D: ExeInputBuilder<'InputCamera3D'> = (cfg, workflow) 
           </Box>
           <Box>
             <Typography variant="caption" color="text.secondary">
-              垂直角度: {value.vertical}°
+              {t('qapp.execute.camera_vertical', { value: value.vertical })}
             </Typography>
             <Slider
               value={value.vertical}
@@ -76,7 +78,7 @@ const buildExeInputCamera3D: ExeInputBuilder<'InputCamera3D'> = (cfg, workflow) 
           </Box>
           <Box>
             <Typography variant="caption" color="text.secondary">
-              缩放: {value.zoom}
+              {t('qapp.execute.camera_zoom', { value: value.zoom })}
             </Typography>
             <Slider
               value={value.zoom}

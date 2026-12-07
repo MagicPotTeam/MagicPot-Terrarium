@@ -37,7 +37,8 @@ vi.mock('electron', () => ({
 }))
 
 const url = 'file:///app/index.html#/workshop/plugins'
-const root = path.resolve('D:/owned-managed-output-integration/user/.chat_media')
+// memfs realpath returns a drive-less path, so the root must stay on the cwd drive on Windows.
+const root = path.resolve('/owned-managed-output-integration/user/.chat_media')
 const network = vi.fn(() => {
   throw new Error('No Provider or network in this fixture')
 })

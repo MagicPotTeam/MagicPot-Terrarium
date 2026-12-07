@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -184,7 +185,9 @@ const gate = () => {
 }
 
 beforeEach(async () => {
-  parent = await fs.mkdtemp(path.join(process.cwd(), '.figplugin-runtime-binding-test-'))
+  // The store rejects any linked ancestor, so use the temp folder's real path (no symlink or junction).
+  const tmp = await fs.realpath(os.tmpdir())
+  parent = await fs.mkdtemp(path.join(tmp, 'magicpot-figplugin-runtime-binding-test-'))
   root = path.join(parent, 'center')
   store = new FigPluginCenterStore(() => root)
   subscriptions = []
@@ -192,7 +195,7 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const unsubscribe of subscriptions) unsubscribe()
   vi.restoreAllMocks()
-  await fs.rm(parent, { recursive: true, force: true })
+  await fs.rm(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 
 describe('main-only FIGPLUGIN runtime descriptors', () => {

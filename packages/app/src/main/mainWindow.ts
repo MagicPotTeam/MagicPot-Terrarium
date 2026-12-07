@@ -15,7 +15,10 @@ import { attachRendererDiagnostics } from './rendererDiagnostics'
 import { getAuthoritativeMainWindow, winController } from './winControls'
 import { attachWindowStatePersistence, readWindowState, type WindowState } from './windowState'
 import { normalizeAllowedExternalUrl } from './utils/externalUrl'
-import { isTrustedRendererNavigation } from './utils/rendererNavigation'
+import {
+  isAllowedSubframeNavigation,
+  isTrustedRendererNavigation
+} from './utils/rendererNavigation'
 import { authorizeScopedLocalMediaPath } from './localMediaAccess'
 import { getLocalMediaTempRootPath } from './localMediaAllowedRoots'
 import {
@@ -148,7 +151,11 @@ function resolveInitialWindowState(statePath: string): {
   return { state, hasSavedState }
 }
 
-function resolveMainWindowRendererUrl(): string {
+/**
+ * The app's page: the dev server URL in development, else the packaged renderer's index file.
+ * Navigation and the session permission policy (appRuntime.ts) trust only this page.
+ */
+export function resolveMainWindowRendererUrl(): string {
   if (isDev() && process.env['ELECTRON_RENDERER_URL']) {
     return process.env['ELECTRON_RENDERER_URL']
   }
@@ -193,10 +200,18 @@ export function createMainWindow(onCreated?: (window: BrowserWindow) => void): B
   mainWindow.webContents.setMaxListeners(MAIN_WINDOW_WEB_CONTENTS_MAX_LISTENERS)
 
   const trustedRendererUrl = resolveMainWindowRendererUrl()
-  const disposeCatalogBinding = installInstalledCatalogReadBinding(mainWindow, trustedRendererUrl, () => winController.getMainWindow())
+  const disposeCatalogBinding = installInstalledCatalogReadBinding(
+    mainWindow,
+    trustedRendererUrl,
+    () => winController.getMainWindow()
+  )
   let disposeStorageBinding: (() => void) | undefined
   try {
-    disposeStorageBinding = installStartupStorageReadBinding(mainWindow, trustedRendererUrl, getAuthoritativeMainWindow)
+    disposeStorageBinding = installStartupStorageReadBinding(
+      mainWindow,
+      trustedRendererUrl,
+      getAuthoritativeMainWindow
+    )
     onCreated?.(mainWindow)
     ;(mainWindow as BrowserWindow & { [key: symbol]: boolean | undefined })[
       Symbol.for('magicpot.testWindowRuntime.skipTaskbar')
@@ -210,8 +225,14 @@ export function createMainWindow(onCreated?: (window: BrowserWindow) => void): B
       trustedWebContents: mainWindow.webContents
     })
     mainWindow.on('closed', () => {
-      try { disposeStorageBinding?.() } finally {
-        try { disposeCatalogBinding() } finally { unregisterMagicAgentTrustedRouteBinding(senderId) }
+      try {
+        disposeStorageBinding?.()
+      } finally {
+        try {
+          disposeCatalogBinding()
+        } finally {
+          unregisterMagicAgentTrustedRouteBinding(senderId)
+        }
       }
     })
 
@@ -233,6 +254,18 @@ export function createMainWindow(onCreated?: (window: BrowserWindow) => void): B
       console.warn('[App] blocked untrusted renderer navigation:', url)
     })
 
+    // Frames (the canvas's ComfyUI page and what it embeds) may load web pages and inline
+    // documents only: never a local file, local-media: or a protocol the operating system opens
+    // (search-ms:, ms-*:). The main frame is will-navigate's.
+    mainWindow.webContents.on('will-frame-navigate', (details) => {
+      if (details.isMainFrame || isAllowedSubframeNavigation(details.url)) {
+        return
+      }
+
+      details.preventDefault()
+      console.warn('[App] blocked frame navigation:', details.url.slice(0, 300))
+    })
+
     mainWindow.webContents.setWindowOpenHandler((details) => {
       try {
         shell.openExternal(normalizeAllowedExternalUrl(details.url))
@@ -247,8 +280,16 @@ export function createMainWindow(onCreated?: (window: BrowserWindow) => void): B
 
     return mainWindow
   } catch (error) {
-    try { disposeStorageBinding?.() } catch { /* Never skip the other independent owner. */ }
-    try { disposeCatalogBinding() } catch { /* Preserve the original setup failure, never repair authority here. */ }
+    try {
+      disposeStorageBinding?.()
+    } catch {
+      /* Never skip the other independent owner. */
+    }
+    try {
+      disposeCatalogBinding()
+    } catch {
+      /* Preserve the original setup failure, never repair authority here. */
+    }
     throw error
   }
 }

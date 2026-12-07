@@ -1,9 +1,18 @@
-import React, { useRef, useEffect, useMemo } from 'react'
+import React, { useRef, useEffect, useLayoutEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Box, IconButton } from '@mui/material'
-import { Close as CloseIcon, TouchApp as InteractiveIcon } from '@mui/icons-material'
+import CloseIcon from '@mui/icons-material/Close'
+import InteractiveIcon from '@mui/icons-material/TouchApp'
 import type { CanvasHtmlItem } from '../types'
-import { CANVAS_OCR_HOVER_EVENT, type CanvasOcrHoverDetail } from '../ocrCanvasUtils'
+import {
+  CANVAS_OCR_HOVER_EVENT,
+  OCR_RESULT_CSS,
+  type CanvasOcrHoverDetail
+} from '../ocrCanvasUtils'
 import { sanitizeHtmlOverlayContent } from './htmlOverlaySanitizer'
+
+// Class prefix of the OCR result view built by buildOcrResultHtml.
+const OCR_CLASS_PREFIX = 'mp-ocr-'
 
 interface HtmlOverlayProps {
   item: CanvasHtmlItem
@@ -28,16 +37,28 @@ const HtmlOverlay: React.FC<HtmlOverlayProps> = ({
   onUpdateItem,
   onDelete
 }) => {
+  const { t } = useTranslation()
   const boxRef = useRef<HTMLElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
 
   // Canvas coordinates (parent container handles translate + scale)
   const canvasW = item.width * item.scaleX
   const canvasH = item.height * item.scaleY
-  const sanitizedHtmlData = useMemo(
-    () => sanitizeHtmlOverlayContent(item.htmlData),
-    [item.htmlData]
-  )
+  // The sanitizer drops <style> from item HTML, so OCR views get their trusted stylesheet here.
+  const usesOcrStyles =
+    typeof item.htmlData === 'string' && item.htmlData.includes(OCR_CLASS_PREFIX)
+
+  // Insert freshly built, sanitized nodes. They are never serialised and parsed again, so the
+  // markup cannot mutate between sanitizing and rendering (mXSS). Inserting a fragment empties it,
+  // so every run builds a new one. Layout effects run before the is-active effect below.
+  useLayoutEffect(() => {
+    const root = contentRef.current
+    if (!root) {
+      return
+    }
+
+    root.replaceChildren(sanitizeHtmlOverlayContent(item.htmlData, root.ownerDocument))
+  }, [item.htmlData])
 
   // Sync overlay drag position (canvas coords)
   useEffect(() => {
@@ -203,20 +224,34 @@ const HtmlOverlay: React.FC<HtmlOverlayProps> = ({
               size="small"
               onClick={toggleInteractive}
               sx={{ p: 0.2 }}
-              title={item.interactive ? '禁用交互 (允许拖拽)' : '启用交互'}
+              title={
+                item.interactive
+                  ? t('canvas.html_overlay_disable_interaction')
+                  : t('canvas.html_overlay_enable_interaction')
+              }
             >
               <InteractiveIcon
                 sx={{ fontSize: 14, color: item.interactive ? '#6366f1' : '#999' }}
               />
             </IconButton>
-            <IconButton size="small" onClick={handleDelete} sx={{ p: 0.2 }}>
+            <IconButton
+              size="small"
+              onClick={handleDelete}
+              sx={{ p: 0.2 }}
+              title={t('canvas.html_overlay_delete')}
+              aria-label={t('canvas.html_overlay_delete')}
+            >
               <CloseIcon sx={{ fontSize: 14, color: '#ef4444' }} />
             </IconButton>
           </Box>
         </Box>
       )}
 
+      {/* Trusted static stylesheet for OCR views (same rules and order as buildOcrResultHtml) */}
+      {usesOcrStyles && <style data-html-overlay-stylesheet="ocr">{OCR_RESULT_CSS}</style>}
+
       {/* 渲染的主内容 */}
+      {/* Filled by the layout effect above, so it must have no React children */}
       <Box
         ref={contentRef}
         sx={{
@@ -225,7 +260,6 @@ const HtmlOverlay: React.FC<HtmlOverlayProps> = ({
           width: '100%',
           height: '100%'
         }}
-        dangerouslySetInnerHTML={{ __html: sanitizedHtmlData }}
       />
     </Box>
   )

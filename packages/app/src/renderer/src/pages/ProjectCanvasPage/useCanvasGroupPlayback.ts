@@ -203,9 +203,11 @@ export function useCanvasGroupPlayback({
           const selectedMemberIds = group.validItems
             .filter((item) => selectedIds.has(item.id))
             .map((item) => item.id)
+          // Groups without a selected member are dropped below, so skip their DOM measurement.
+          if (selectedMemberIds.length === 0) return null
           const bounds = getCanvasItemsVisualBounds(group.validItems)
 
-          return selectedMemberIds.length > 0 && bounds
+          return bounds
             ? {
                 ...group,
                 bounds,
@@ -303,14 +305,14 @@ export function useCanvasGroupPlayback({
       URL.revokeObjectURL(url)
       notifySuccess(
         t('canvas.export_gif_success', {
-          defaultValue: 'GIF \u5bfc\u51fa\u6210\u529f\u3002'
+          defaultValue: 'GIF exported successfully.'
         })
       )
     } catch (error) {
       console.error(error)
       notifyError(
         t('canvas.export_gif_failed', {
-          defaultValue: 'GIF \u5bfc\u51fa\u5931\u8d25\u3002'
+          defaultValue: 'GIF export failed.'
         })
       )
     }

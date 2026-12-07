@@ -41,6 +41,7 @@ import {
 } from './canvasAssetIntakeHelpers'
 import type { CanvasImageBatchImportProgress } from './useCanvasAssetIntake'
 import { readProjectCanvasBenchmarkSharedThumbnailCacheRoot } from './projectCanvasBenchmarkRuntime'
+import { isCanvasComfyViewActive } from './canvasComfyViewState'
 
 function createCanvasSessionSourceKey(): string {
   const cryptoApi = typeof globalThis.crypto !== 'undefined' ? globalThis.crypto : undefined
@@ -436,6 +437,12 @@ function isCanvasSceneFileDropOutsideCanvas(event: DragEvent): boolean {
 }
 
 function shouldBypassCanvasDocumentDrop(event: DragEvent): boolean {
+  // While the ComfyUI view covers the canvas, a drop anywhere (its toolbar strip, the app chrome)
+  // would land on a canvas the user cannot see, so the canvas takes none.
+  if (isCanvasComfyViewActive()) {
+    return true
+  }
+
   if (getDragEventTargetElement(event)?.closest(CANVAS_DOCUMENT_DROP_BYPASS_SELECTOR)) {
     return true
   }
@@ -1871,7 +1878,7 @@ export function useCanvasFileIntake({
         return
       }
 
-      if (!shouldRoutePasteToCanvas()) {
+      if (isCanvasComfyViewActive() || !shouldRoutePasteToCanvas()) {
         return
       }
 
@@ -1890,7 +1897,7 @@ export function useCanvasFileIntake({
 
   useEffect(() => {
     const handlePasteShortcut = (event: KeyboardEvent) => {
-      if (!isPasteShortcut(event)) {
+      if (!isPasteShortcut(event) || isCanvasComfyViewActive()) {
         return
       }
 

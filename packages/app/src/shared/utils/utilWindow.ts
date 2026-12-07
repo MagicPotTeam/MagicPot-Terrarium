@@ -96,4 +96,9 @@ export type WinBridge = {
   reportUnsavedSaveResult: (result: UnsavedSaveResult) => Promise<void>
   onRequestUnsavedSave: (cb: (requestId: string) => void) => () => void
   onMaximizeChanged: (cb: (isMax: boolean) => void) => () => void
+  /**
+   * Tells the main process the renderer's UI language ('en-US' / 'zh-CN'), so that its native
+   * dialogs use it. Optional: browser and test stand-ins of this bridge may not provide it.
+   */
+  setUiLanguage?: (language: string) => Promise<void>
 }

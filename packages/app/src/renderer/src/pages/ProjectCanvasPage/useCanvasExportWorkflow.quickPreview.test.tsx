@@ -381,6 +381,35 @@ describe('useCanvasExportWorkflow quick drag previews', () => {
     expect(context.translate).toHaveBeenCalledExactlyOnceWith(0, 0)
   })
 
+  it('shares one DOM measure pass across the synchronous key and entry loops only', async () => {
+    const back = createImageItem('pass-back', { zIndex: 1 })
+    const front = createImageItem('pass-front', { x: 180, zIndex: 2 })
+    const passes: unknown[] = []
+    const { result } = renderWorkflow([back, front], {
+      getCanvasItemVisualBounds: (item, measurePass) => {
+        passes.push(measurePass)
+        return { x: item.x, y: item.y, width: item.width, height: item.height }
+      }
+    })
+    let url: string | null = null
+    await act(async () => {
+      url = await result.current.prepareQuickCanvasItemsImageUrl([front, back])
+    })
+
+    expect(url).not.toBeNull()
+    // Key loop (2) + entry loop (2) share one pass; the queued render (2) measures with a fresh one.
+    expect(passes).toHaveLength(6)
+    expect(passes.every((pass) => typeof pass === 'object' && pass !== null)).toBe(true)
+    expect(new Set(passes.slice(0, 4)).size).toBe(1)
+    expect(new Set(passes.slice(4)).size).toBe(1)
+    expect(passes[4]).not.toBe(passes[0])
+
+    passes.length = 0
+    expect(result.current.getQuickCanvasItemsImageUrl([front, back])).toBe(url)
+    expect(passes).toHaveLength(2)
+    expect(passes[1]).toBe(passes[0])
+  })
+
   it('does not reuse the opposite stacking order for images with equal z-index', async () => {
     const first = createImageItem('z-last-alphabetically')
     const second = createImageItem('a-first-alphabetically')

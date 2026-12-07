@@ -4,6 +4,12 @@ import userEvent from '@testing-library/user-event'
 import { ThemeProvider, createTheme } from '@mui/material/styles'
 import { describe, expect, it, vi } from 'vitest'
 
+vi.mock('react-i18next', async () => {
+  const { localeTranslator } = await import('@renderer/testUtils/localeTranslator')
+  const t = localeTranslator('en-US')
+  return { useTranslation: () => ({ t, i18n: { language: 'en-US' } }) }
+})
+
 import type { CanvasTargetReport } from '@shared/canvasTarget'
 import type { TargetHistoryEntry } from '@shared/targetHistory'
 import type { TargetScheme } from '@shared/targetScheme'
@@ -233,11 +239,43 @@ describe('CanvasTargetDialog', () => {
     ).not.toThrow()
 
     expect(
-      screen.getByText(
-        'No enabled target scheme is available yet. Create one in the custom target workshop first.'
-      )
+      screen.getByText('No target scheme is available, so the target cannot be started.')
     ).toBeInTheDocument()
     expect(screen.queryByLabelText('Must follow 1')).not.toBeInTheDocument()
+  })
+
+  it('offers a scheme whose saved enabled flag is off and lets the target start', async () => {
+    const user = userEvent.setup()
+    const onRun = vi.fn()
+    const disabledScheme = {
+      ...buildSchemes()[0],
+      id: 'scheme-off',
+      name: 'Old scheme',
+      enabled: false
+    }
+
+    renderDialog({ report: null, schemes: [disabledScheme], selectedSchemeId: 'scheme-off', onRun })
+
+    expect(
+      screen.queryByText('No target scheme is available, so the target cannot be started.')
+    ).not.toBeInTheDocument()
+    expect(screen.getByText('Old scheme')).toBeInTheDocument()
+    const start = screen.getByRole('button', { name: 'Start target' })
+    expect(start).toBeEnabled()
+    await user.click(start)
+    expect(onRun).toHaveBeenCalledOnce()
+  })
+
+  it('says no scheme is available and keeps Start disabled when the list is empty', () => {
+    renderDialog({ report: null, schemes: [], selectedSchemeId: null })
+
+    const message = screen.getByText(
+      'No target scheme is available, so the target cannot be started.'
+    )
+    expect(message.closest('.MuiAlert-standardWarning')).not.toBeNull()
+    expect(screen.queryByText(/workshop/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/settings below/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start target' })).toBeDisabled()
   })
 
   it('shows and changes the control model reasoning effort when supported', async () => {

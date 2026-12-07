@@ -242,23 +242,24 @@ export class AgentLocalFilesSvcImpl implements AgentLocalFilesSvc {
           }),
           timeout
         ])
-        checkPending(pending)
-        if (this.authorize('choose', invocation, request.scope).parent !== parent) {
-          throw new AgentLocalFileError('GRANT_DENIED')
+        const checkSelection = () => {
+          checkPending(pending)
+          if (this.authorize('choose', invocation, request.scope).parent !== parent)
+            throw new AgentLocalFileError('GRANT_DENIED')
         }
+        checkSelection()
         if (result.canceled) return null
         if (result.filePaths.length !== 1 || !result.filePaths[0]) {
           throw new AgentLocalFileError('PATH_DENIED')
         }
         // This continuation must also revoke a grant that arrives AFTER the timeout race ends.
         const authorization = this.grants
-          .authorize(senderId, request.scope, result.filePaths[0], request.kind)
+          .authorize(senderId, request.scope, result.filePaths[0], request.kind, {
+            checkCurrent: checkSelection
+          })
           .then((grant) => {
             try {
-              checkPending(pending)
-              if (this.authorize('choose', invocation, request.scope).parent !== parent) {
-                throw new AgentLocalFileError('GRANT_DENIED')
-              }
+              checkSelection()
               return grant
             } catch (error) {
               this.grants.revoke(senderId, request.scope, { grantId: grant.id })

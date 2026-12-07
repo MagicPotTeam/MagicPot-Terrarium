@@ -10,6 +10,7 @@ import {
   app
 } from 'electron'
 import { normalizeShortcutForComparison } from '@shared/shortcutConflictUtils'
+import { mainText } from '../i18n/mainText'
 import { join } from 'path'
 import { writeFileSync, mkdirSync, existsSync, unlinkSync } from 'fs'
 import {
@@ -277,7 +278,9 @@ function cleanupTmpFiles(files: string[]): void {
 
 // ─── Overlay HTML（区域选择界面） ───
 // 注意：img src 使用相对路径引用同目录下的 capture.png
+// The hint is in the UI language at capture time (a fixed dictionary text, no markup).
 function getOverlayHTML(): string {
+  const hint = mainText('screenshot.overlayHint')
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -311,7 +314,7 @@ function getOverlayHTML(): string {
 <div id="overlay"></div>
 <div id="selection"></div>
 <div id="sizeLabel"></div>
-<div id="hint">拖拽选择截图区域 · ESC 取消</div>
+<div id="hint">${hint}</div>
 <script>
   const sel = document.getElementById('selection');
   const label = document.getElementById('sizeLabel');
@@ -742,7 +745,7 @@ function setupIPC(): void {
           })
           shortcutsRegistered = true
           console.warn(`[Screenshot] 快捷键 ${accelerator} 注册失败，已恢复原快捷键`)
-          return { success: false, error: '快捷键注册失败，可能被其他程序占用' }
+          return { success: false, error: mainText('screenshot.shortcutRegisterFailed') }
         }
       } catch (err) {
         console.error('[Screenshot] 设置快捷键失败:', err)

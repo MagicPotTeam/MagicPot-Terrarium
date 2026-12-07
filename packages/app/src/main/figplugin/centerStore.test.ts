@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -71,13 +72,15 @@ const execute = async (operation: unknown) => {
 }
 
 beforeEach(async () => {
-  parent = await fs.mkdtemp(path.join(process.cwd(), '.figplugin-store-test-'))
+  // The store rejects any linked ancestor, so use the temp folder's real path (no symlink or junction).
+  const tmp = await fs.realpath(os.tmpdir())
+  parent = await fs.mkdtemp(path.join(tmp, 'magicpot-figplugin-store-test-'))
   root = path.join(parent, 'figplugin-center')
   store = new FigPluginCenterStore(root)
 })
 afterEach(async () => {
   vi.restoreAllMocks()
-  await fs.rm(parent, { recursive: true, force: true })
+  await fs.rm(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 
 describe('FIGPLUGIN manifest-only store', () => {

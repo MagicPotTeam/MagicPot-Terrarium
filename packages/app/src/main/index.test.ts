@@ -7,10 +7,14 @@ type StartupPolicyLike = {
   windowMode: string | undefined
 }
 
+const recoverTeamRoster = vi.hoisted(() => vi.fn<() => void>())
+vi.mock('./api/agentTeamStore', () => ({ initializeAgentTeamStore: recoverTeamRoster }))
 const ownerShutdown = vi.hoisted(() => vi.fn<() => Promise<void>>(async () => undefined))
 const confirmQuit = vi.hoisted(() => vi.fn(async () => true))
 vi.mock('./winControls', () => ({ winController: { confirmAppQuit: confirmQuit } }))
-vi.mock('./llmProxy/providerDispatchOwner', () => ({ shutdownProviderDispatchOwner: ownerShutdown }))
+vi.mock('./llmProxy/providerDispatchOwner', () => ({
+  shutdownProviderDispatchOwner: ownerShutdown
+}))
 
 const {
   appMock,
@@ -44,7 +48,8 @@ const {
       return appMock
     }),
     quit: vi.fn(),
-    exit: vi.fn()
+    exit: vi.fn(),
+    requestSingleInstanceLock: vi.fn(() => true)
   }
 
   return {
@@ -204,6 +209,8 @@ describe('main process startup window opening', () => {
     appMock.on.mockClear()
     appMock.quit.mockClear()
     appMock.exit.mockClear()
+    appMock.requestSingleInstanceLock.mockReset().mockReturnValue(true)
+    appMock.isPackaged = false
     browserWindowMock.getAllWindows.mockReset()
     browserWindowMock.getAllWindows.mockReturnValue([])
     getAppStartupTestWindowPolicyMock.mockReset().mockReturnValue({
@@ -220,6 +227,22 @@ describe('main process startup window opening', () => {
   afterEach(() => {
     vi.clearAllMocks()
   })
+
+  it.each([false, true])(
+    'attempts team recovery before opening the window, even if recovery fails (%s)',
+    async (fail) => {
+      if (fail)
+        recoverTeamRoster.mockImplementationOnce(() => {
+          throw new Error('synthetic recovery failure')
+        })
+      await loadModule()
+      expect(recoverTeamRoster).toHaveBeenCalledOnce()
+      const [recovery] = recoverTeamRoster.mock.invocationCallOrder
+      expect(setupReadyAppRuntimeMock.mock.invocationCallOrder[0]).toBeLessThan(recovery)
+      expect(beforeShowMock.mock.invocationCallOrder[0]).toBeGreaterThan(recovery)
+      expect(createMainWindowMock.mock.invocationCallOrder[0]).toBeGreaterThan(recovery)
+    }
+  )
 
   it('uses the same open path when beforeShow falls back to window creation in interactive mode', async () => {
     const fallbackWindow = { id: 'fallback-window' }
@@ -300,7 +323,9 @@ describe('main process startup window opening', () => {
 
   it('starts local crash dumps before the app is ready and gives the diagnostics the created window', async () => {
     let ready!: () => void
-    appMock.whenReady.mockImplementationOnce(() => new Promise<void>((resolve) => (ready = resolve)))
+    appMock.whenReady.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (ready = resolve))
+    )
     const initialWindow = { id: 'diagnosed-window' }
     createMainWindowMock.mockReset()
     createMainWindowMock.mockReturnValue(initialWindow)
@@ -448,15 +473,24 @@ describe('main process startup window opening', () => {
   })
 
   it('does not retire dispatch ownership when a normal quit is declined', async () => {
-    confirmQuit.mockResolvedValueOnce(false); await loadModule()
-    const handler = appMock.on.mock.calls.find(([event]) => event === 'before-quit')?.[1] as (event: { preventDefault(): void }) => Promise<void>
+    confirmQuit.mockResolvedValueOnce(false)
+    await loadModule()
+    const handler = appMock.on.mock.calls.find(
+      ([event]) => event === 'before-quit'
+    )?.[1] as (event: { preventDefault(): void }) => Promise<void>
     await handler({ preventDefault: vi.fn() })
-    expect(confirmQuit).toHaveBeenCalledOnce(); expect(ownerShutdown).not.toHaveBeenCalled(); expect(beforeQuitMock).not.toHaveBeenCalled(); expect(appMock.exit).not.toHaveBeenCalled()
+    expect(confirmQuit).toHaveBeenCalledOnce()
+    expect(ownerShutdown).not.toHaveBeenCalled()
+    expect(beforeQuitMock).not.toHaveBeenCalled()
+    expect(appMock.exit).not.toHaveBeenCalled()
   })
   it('tells renderer recovery that the app is quitting only once the quit is confirmed', async () => {
-    confirmQuit.mockResolvedValueOnce(false); await loadModule()
+    confirmQuit.mockResolvedValueOnce(false)
+    await loadModule()
     const quitState = await import('./appQuitState')
-    const handler = appMock.on.mock.calls.find(([event]) => event === 'before-quit')?.[1] as (event: { preventDefault(): void }) => Promise<void>
+    const handler = appMock.on.mock.calls.find(
+      ([event]) => event === 'before-quit'
+    )?.[1] as (event: { preventDefault(): void }) => Promise<void>
     await handler({ preventDefault: vi.fn() })
     expect(quitState.isAppQuitting()).toBe(false)
     await handler({ preventDefault: vi.fn() })
@@ -466,21 +500,38 @@ describe('main process startup window opening', () => {
     ownerShutdown.mockRejectedValueOnce(new Error('Closure remains quarantined'))
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     await loadModule()
-    const handler = appMock.on.mock.calls.find(([event]) => event === 'before-quit')?.[1] as (event: { preventDefault(): void }) => Promise<void>
+    const handler = appMock.on.mock.calls.find(
+      ([event]) => event === 'before-quit'
+    )?.[1] as (event: { preventDefault(): void }) => Promise<void>
     await handler({ preventDefault: vi.fn() })
-    expect(ownerShutdown).toHaveBeenCalledOnce(); expect(beforeQuitMock).toHaveBeenCalledOnce(); expect(appMock.exit).toHaveBeenCalledWith(0)
-    expect(ownerShutdown.mock.invocationCallOrder[0]).toBeLessThan(beforeQuitMock.mock.invocationCallOrder[0]); expect(error).toHaveBeenCalled()
+    expect(ownerShutdown).toHaveBeenCalledOnce()
+    expect(beforeQuitMock).toHaveBeenCalledOnce()
+    expect(appMock.exit).toHaveBeenCalledWith(0)
+    expect(ownerShutdown.mock.invocationCallOrder[0]).toBeLessThan(
+      beforeQuitMock.mock.invocationCallOrder[0]
+    )
+    expect(error).toHaveBeenCalled()
   })
   it('waits for dispatch owner retirement before update subprocess cleanup', async () => {
     isAppUpdateInstallInProgressMock.mockReturnValue(true)
     let retire!: () => void
-    ownerShutdown.mockImplementationOnce(() => new Promise<void>(resolve => { retire = resolve }))
+    ownerShutdown.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          retire = resolve
+        })
+    )
     await loadModule()
-    const handler = appMock.on.mock.calls.find(([event]) => event === 'before-quit')?.[1] as (event: { preventDefault(): void }) => Promise<void>
+    const handler = appMock.on.mock.calls.find(
+      ([event]) => event === 'before-quit'
+    )?.[1] as (event: { preventDefault(): void }) => Promise<void>
     const pending = handler({ preventDefault: vi.fn() })
-    expect(ownerShutdown).toHaveBeenCalledOnce(); expect(cleanupSubProcessesMock).not.toHaveBeenCalled()
-    retire(); await pending
-    expect(cleanupSubProcessesMock).toHaveBeenCalledOnce(); expect(appMock.quit).toHaveBeenCalledOnce()
+    expect(ownerShutdown).toHaveBeenCalledOnce()
+    expect(cleanupSubProcessesMock).not.toHaveBeenCalled()
+    retire()
+    await pending
+    expect(cleanupSubProcessesMock).toHaveBeenCalledOnce()
+    expect(appMock.quit).toHaveBeenCalledOnce()
   })
   it('intercepts update quit until subprocess cleanup completes', async () => {
     isAppUpdateInstallInProgressMock.mockReturnValue(true)
@@ -501,5 +552,151 @@ describe('main process startup window opening', () => {
     expect(appMock.quit).toHaveBeenCalledTimes(1)
     expect(cleanupScreenshotManagerMock).toHaveBeenCalled()
     expect(stopQAppWatcherMock).toHaveBeenCalled()
+  })
+})
+
+describe('one app instance per data folder', () => {
+  beforeEach(async () => {
+    await settle()
+    vi.clearAllMocks()
+    createMainWindowMock.mockReset().mockReturnValue({ id: 'initial-window' })
+    beforeShowMock.mockReset().mockResolvedValue(undefined)
+    isAppUpdateInstallInProgressMock.mockReset().mockReturnValue(false)
+    startLauncherSmokeTestMock.mockReset().mockReturnValue(false)
+    confirmLauncherHealthMock.mockReset().mockResolvedValue(false)
+    appMock.requestSingleInstanceLock.mockReset().mockReturnValue(true)
+    appMock.isPackaged = true
+    browserWindowMock.getAllWindows.mockReset().mockReturnValue([])
+    getAppStartupTestWindowPolicyMock.mockReset().mockReturnValue({
+      automatedRun: false,
+      windowMode: undefined
+    })
+  })
+
+  afterEach(() => {
+    appMock.isPackaged = false
+  })
+
+  const registeredEvents = () => appMock.on.mock.calls.map(([event]) => event)
+
+  function createRunningWindow(state: { minimized?: boolean; visible?: boolean } = {}) {
+    const calls: string[] = []
+    return {
+      id: 'running-window',
+      calls,
+      isDestroyed: vi.fn(() => false),
+      isVisible: vi.fn(() => state.visible ?? true),
+      isMinimized: vi.fn(() => state.minimized ?? false),
+      restore: vi.fn(() => calls.push('restore')),
+      show: vi.fn(() => calls.push('show')),
+      focus: vi.fn(() => calls.push('focus'))
+    }
+  }
+
+  async function secondLaunch(): Promise<void> {
+    const handler = appMock.on.mock.calls.find(([event]) => event === 'second-instance')?.[1]
+    expect(handler).toBeTypeOf('function')
+    expect(() => handler?.({}, ['MagicPot.exe'], 'C:\\')).not.toThrow()
+  }
+
+  it('takes the lock in packaged builds once the data folder is set, before anything starts', async () => {
+    await loadModule()
+    await settle()
+
+    expect(appMock.requestSingleInstanceLock).toHaveBeenCalledOnce()
+    const userDataSet = appMock.setPath.mock.calls.findIndex(([name]) => name === 'userData')
+    expect(appMock.setPath.mock.invocationCallOrder[userDataSet]).toBeLessThan(
+      appMock.requestSingleInstanceLock.mock.invocationCallOrder[0]
+    )
+    expect(appMock.requestSingleInstanceLock.mock.invocationCallOrder[0]).toBeLessThan(
+      initializeMainProcessRuntimeMock.mock.invocationCallOrder[0]
+    )
+    expect(appMock.exit).not.toHaveBeenCalled()
+    expect(createMainWindowMock).toHaveBeenCalledOnce()
+    expect(registeredEvents()).toEqual(
+      expect.arrayContaining(['second-instance', 'window-all-closed', 'before-quit'])
+    )
+  })
+
+  it('exits at once, starting and registering nothing, when another instance has the folder', async () => {
+    appMock.requestSingleInstanceLock.mockReturnValue(false)
+
+    await loadModule()
+    await settle()
+
+    expect(appMock.exit).toHaveBeenCalledExactlyOnceWith(0)
+    // Never a quit: before-quit cleanup would run on the folder the running instance uses.
+    expect(appMock.quit).not.toHaveBeenCalled()
+    expect(initializeMainProcessRuntimeMock).not.toHaveBeenCalled()
+    expect(registerLocalMediaFileIntakeIpcMock).not.toHaveBeenCalled()
+    expect(appMock.whenReady).not.toHaveBeenCalled()
+    expect(setupReadyAppRuntimeMock).not.toHaveBeenCalled()
+    expect(beforeShowMock).not.toHaveBeenCalled()
+    expect(createMainWindowMock).not.toHaveBeenCalled()
+    expect(registeredEvents()).toEqual([])
+  })
+
+  it.each([
+    ['the launcher update smoke test', 'smoke'],
+    ['an automated test run', 'automated'],
+    ['an unpackaged (dev) run', 'unpackaged']
+  ] as const)('never asks for the lock in %s', async (_label, mode) => {
+    if (mode === 'smoke') startLauncherSmokeTestMock.mockReturnValue(true)
+    if (mode === 'automated') {
+      getAppStartupTestWindowPolicyMock.mockReturnValue({
+        automatedRun: true,
+        windowMode: 'offscreen'
+      })
+    }
+    if (mode === 'unpackaged') appMock.isPackaged = false
+
+    await loadModule()
+    await settle()
+
+    expect(appMock.requestSingleInstanceLock).not.toHaveBeenCalled()
+    expect(appMock.exit).not.toHaveBeenCalled()
+    if (mode !== 'smoke') expect(createMainWindowMock).toHaveBeenCalledOnce()
+  })
+
+  it('restores a minimized window, then shows and focuses it, on a second launch', async () => {
+    const window = createRunningWindow({ minimized: true })
+    createMainWindowMock.mockReset().mockReturnValue(window)
+    await loadModule()
+    await settle()
+
+    await secondLaunch()
+
+    expect(window.calls).toEqual(['restore', 'show', 'focus'])
+  })
+
+  it('shows and focuses a window that is not minimized without restoring it', async () => {
+    const window = createRunningWindow()
+    createMainWindowMock.mockReset().mockReturnValue(window)
+    await loadModule()
+    await settle()
+
+    await secondLaunch()
+
+    expect(window.calls).toEqual(['show', 'focus'])
+  })
+
+  it('leaves a window that is not shown yet or destroyed alone, and copes with no window', async () => {
+    const starting = createRunningWindow({ visible: false })
+    createMainWindowMock.mockReset().mockReturnValue(starting)
+    await loadModule()
+    await settle()
+    await secondLaunch()
+    expect(starting.calls).toEqual([])
+
+    starting.isDestroyed.mockReturnValue(true)
+    starting.isVisible.mockReturnValue(true)
+    await secondLaunch()
+    expect(starting.calls).toEqual([])
+
+    // Before the app is ready there is no window at all.
+    appMock.on.mockClear()
+    appMock.whenReady.mockImplementationOnce(() => new Promise<void>(() => undefined))
+    await loadModule()
+    await secondLaunch()
   })
 })

@@ -18,10 +18,17 @@ import {
   type HelperInvocationHandle
 } from './useHelperInvocationObserver'
 import { createTeamLiveActivity } from './teamLiveActivity'
-import { useAgentTeamRosterImport } from './agentTeamRoster'
+import { teamStatusForDisplay, useAgentTeamRosterImport } from './agentTeamRoster'
 import { registerTeamApprovalSurface } from '../../components/teamApprovalSurface'
 import { AgentTeamMemberImages } from './components/AgentTeamTree'
 import { useTeamImagePlacement } from './components/useTeamImagePlacement'
+import { dispatchCanvasTargetMediaAttachmentToCanvas } from '../ProjectCanvasPage/canvasTargetMediaDispatch'
+import {
+  CANVAS_SELECTION_SUMMARY_EVENT,
+  readCanvasSelectionCount,
+  requestSendCanvasSelectionToAgent,
+  type CanvasSelectionSummary
+} from '../ProjectCanvasPage/canvasSelectionAgentBridge'
 import {
   readMemberModelChoice,
   resolveTeamRecipient,
@@ -63,7 +70,10 @@ import { useRuntimeMcpStatus } from '@renderer/hooks/useRuntimeMcpStatus'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { api } from '@renderer/utils/windowUtils'
 import { purgeReportBundlesOfDeletedConversation } from './reportBundlePurge'
-import { resolveAvailableChatProfileId } from '@renderer/utils/llmProfileUtils'
+import {
+  isImageOnlyChatSelection,
+  resolveAvailableChatProfileId
+} from '@renderer/utils/llmProfileUtils'
 import { DccBridgeTarget, isSupportedDccBridgeModelSourceFormat } from '@shared/api/svcDccBridge'
 import {
   cliFromProfile,
@@ -79,12 +89,14 @@ import {
   resolveProfileProvider
 } from '@shared/llm'
 import { DEFAULT_CHAT_IMAGE_COUNT_LIMIT } from '@shared/llm/chatImageCountLimit'
+import { isImageOnlyChatProfile } from '@shared/llm/imageOnlyChatModel'
 import { isThreadImageReviewPrompt } from '@shared/llm/threadImageReviewIntent'
 import {
   collectThreadImageHistory,
   selectMessagesForImageHistoryPolicy
 } from '@shared/llm/imageHistory'
 import { shouldUseOpenAIImageGeneration } from '@shared/llm/openaiResponses'
+import { resolveExplicitCodexImageCapability } from '@shared/extensions/codexImageProfile'
 import type { AgentRouteLike } from '@shared/agent'
 import type { ProjectTraceEventStatus } from '@shared/projectTrace'
 import { startScopedChatPageRun } from '@shared/chatPageRunLifecycle'
@@ -130,7 +142,11 @@ import {
   type InlineAttachmentReplacement,
   type InlineAttachmentsImported
 } from './chatInlineAttachmentGuard'
-import { importQueuedImages, serializeDraftAttachments } from './chatDraftAttachments'
+import {
+  exceedsRefusedDraftAttachmentLimit,
+  importQueuedImages,
+  serializeDraftAttachments
+} from './chatDraftAttachments'
 import {
   isBenignSaveSupersede,
   isPermanentSaveConflict,
@@ -140,14 +156,12 @@ import {
 import {
   buildAutoSavedChatImageKey,
   generateUUID,
-  buildHy3dProfileId,
   getBaseProfileId,
   getDownloadFileNameFromUrl,
   hasAutoSavedChatImageKey,
   migrateLegacyChatMediaMessages,
   normalizeLocalMediaUrl,
   resolveLocalMediaPathFromUrl,
-  HUNYUAN_3D_PROFILE_ID,
   normalizeChatProfileIdForStorage,
   readScopedActiveLoadingSessionIds,
   readScopedExternalLoadingSessionIds,
@@ -179,6 +193,7 @@ import {
   type ChatContextTokenCalibration
 } from './chatContextCompression'
 import type { ChatLoadingStatus } from './chatLoadingStatus'
+import { resolveMessageReasoning } from './chatReasoningDisplay'
 import {
   buildAssistantMessageFromResult,
   normalizeChatToolHistory,
@@ -189,6 +204,7 @@ import {
   appendAssistantPlaceholderToSession,
   applyUserMessageToSession,
   createChatSession,
+  ordinarySessionPreset,
   collectAssistantImageUrls,
   filterVisibleSessions,
   mergeLoadedSessionsWithLocal,
@@ -199,6 +215,7 @@ import {
   normalizeRestoredSkillSelection,
   sortSessionsByRecencyDesc
 } from './chatSessionUtils'
+import { localFileErrorCode, redactChangedReadHistory } from './localFileError'
 import { getLocalizedConversationTitle } from './chatLocaleUtils'
 import {
   preflightChatRequestImages,
@@ -209,7 +226,10 @@ import {
   requestChatCompletionStream,
   isInvalidSessionContinuationError,
   isIncompleteChatStreamError,
-  resolveChatRequestRouteFingerprint,
+  matchesChatContinuationRoute,
+  resolveLocalChatRouteFingerprint,
+  resolveRemoteChatContinuationFingerprint,
+  resolveRemoteChatStreamDestination,
   resolveChatPageRequestExecutionImagePolicy,
   resolveAttachmentBatchCapability,
   supportsStreamingChatCompletion,
@@ -230,13 +250,6 @@ import { shouldShowNoApiWarning } from './chatAvailability'
 import { inspectSkillAttachmentSupport } from './chatSkillAttachmentSupport'
 import { augmentAttachmentsWithVideoBoundaryFrames } from './chatVideoAttachmentUtils'
 import { normalizeFileMimeType } from '@renderer/utils/fileDisplay'
-import {
-  buildHy3dSubmissionContent,
-  getHy3dMissingInputMessage,
-  getHy3dParams,
-  getHy3dSubmissionConflictMessage,
-  saveHy3dParams
-} from './hy3d/types'
 import {
   buildAttachmentBatchEntries,
   buildAttachmentBatchPrompt,
@@ -370,7 +383,11 @@ import ChatMessageList, {
   type ChatPendingConfirmation
 } from './components/ChatMessageList'
 import ChatTranscriptEmptyState from './components/ChatTranscriptEmptyState'
-import { getAgentColumnTokens } from '../../components/agentColumnTokens'
+import { AGENT_COLUMN_MONO_FONT, getAgentColumnTokens } from '../../components/agentColumnTokens'
+import type {
+  TeamTopologyMemberNode,
+  TeamTopologyTaskNode
+} from './components/AgentTeamTopologyCard'
 import AgentThreadHtmlPanel from './components/AgentThreadHtmlPanel'
 import { isAgentBasicCommand, parseAgentBasicCommand } from './agentBasicCommand'
 import { formatAgentTriggers } from './agentTriggersList'
@@ -440,6 +457,7 @@ import ChatQueueStrip, { type ChatQueueStripItem } from './components/ChatQueueS
 import {
   adoptStoredQueuedAttachments,
   isUnavailableQueuedAttachment,
+  markQueuedAttachmentUnavailable,
   restoreQueuedSends,
   serializeQueuedSends,
   type QueuedSendStoredAttachments
@@ -522,7 +540,11 @@ type CommandTailTarget =
   | { path: string; state: unknown }
   | { job: 'read' | 'stop'; id: string }
   | { process: 'stdout' | 'stderr' | 'stop'; id: string }
-type CommandTailJobTarget = Exclude<CommandTailTarget, { path: string }>
+  | { switchSessionId: string }
+type CommandTailJobTarget = Exclude<
+  CommandTailTarget,
+  { path: string } | { switchSessionId: string }
+>
 
 /** Helper jobs that ended with a result to read (not stopped, not failed). */
 const JOB_RESULT_STATUSES: ReadonlySet<string> = new Set([
@@ -560,7 +582,6 @@ type SendMessageOverrides = {
   targetSessionId?: string
   forcedSkillId?: string | null
   forcedProfileId?: string | null
-  hy3dParams?: ReturnType<typeof getHy3dParams>
   queueKey?: string
   queuedAttachmentTypes?: ChatAttachment['type'][]
   /** Renderer initiated a member request, not proof the provider received it. */
@@ -571,6 +592,8 @@ type SendMessageOverrides = {
   onComposerSubmissionAccepted?: () => void
   /** Guard for one in-memory queued composer item; never an IPC or delivery token. */
   isQueuedComposerCurrent?: () => boolean
+  /** The initial send of a new conversation was refused before any chat model was called. */
+  onNoChatModel?: () => void
   /** The image or report preflight refused this send before its text was given up. */
   onPreflightRefused?: () => void
   onQueuedComposerAccepted?: () => void
@@ -651,9 +674,10 @@ type ChatContextCompactActivityType =
 type ChatContextCompactSkipReason =
   'no_session' | 'too_short' | 'busy' | 'cooldown' | 'stale' | 'aborted' | 'failed'
 
-const HY3D_SIGNED_URL_REFRESH_BUFFER_MS = 5 * 60 * 1000
 const CHAT_INPUT_STATE_COMMIT_DELAY_MS = 80
 const CHAT_DRAFT_PERSIST_DELAY_MS = 200
+// Streamed text deltas reach sessionsRef at once; React commits them at most once per window.
+const CHAT_STREAM_DELTA_COMMIT_INTERVAL_MS = 32
 /**
  * Longest the guard's background import of one oversized inline image may take before the image
  * stays inline (no save waits for it: it runs outside the save chain).
@@ -665,14 +689,6 @@ const STORAGE_KEY_REASONING_EFFORT = 'chat.reasoningEffort'
 const CHAT_REASONING_EFFORT_SYNC_EVENT = 'chat:reasoning-effort-sync'
 const AUTO_CONTEXT_COMPRESSION_TRIGGER_PERCENT = 80
 const CHAT_CONTEXT_COMPACT_COOLDOWN_MS = 30_000
-const HY3D_POST_PROCESS_ACTIONS = new Set([
-  'SubmitHunyuan3DPartJob',
-  'SubmitReduceFaceJob',
-  'SubmitHunyuanTo3DUVJob',
-  'SubmitTextureTo3DJob',
-  'Convert3DFormat'
-])
-
 const shouldUseExplicitAttachmentBatching = (
   attachments: ChatAttachment[] | undefined,
   skillId: string | null,
@@ -740,17 +756,6 @@ function summarizeChatAttachmentKindsForTrace(attachments?: ChatAttachment[]): s
   return Array.from(new Set((attachments || []).map((attachment) => attachment.type))).slice(0, 12)
 }
 
-const getFriendlyHy3dRuntimeError = (error: unknown): string => {
-  const message = error instanceof Error ? error.message : String(error || '')
-  if (
-    message.includes("No handler registered for 'svcLLMProxy.uploadHy3DModel'") ||
-    message.includes("No handler registered for 'svcLLMProxy.signHy3DModel'")
-  ) {
-    return '当前运行中的主进程还是旧版本，Hy3D 本地上传能力尚未加载。请完全退出应用后重新启动一次。'
-  }
-  return message || 'Hy3D 模型链接处理失败'
-}
-
 const resolvePreferredSessionDraft = (
   sessionId: string | null,
   sessionDraft: ChatSessionDraft | undefined,
@@ -770,8 +775,9 @@ const createDraftRecoverySession = (options: {
   skillId?: string | null
   draft?: ChatSessionDraft
 }): ChatSession => ({
-  ...createChatSession(options.title, options.profileId, options.skillId),
-  id: options.sessionId,
+  ...createChatSession(options.title, options.profileId, options.skillId, {
+    recoveredId: options.sessionId
+  }),
   ...(options.draft ? { draft: cloneChatSessionDraft(options.draft) } : {})
 })
 
@@ -1173,6 +1179,63 @@ const buildChatAttachmentFromDroppedFile = async (
   })
 }
 
+function CanvasSelectionBar({
+  canvasId,
+  storageScope
+}: {
+  canvasId: string
+  storageScope: string
+}) {
+  const { t } = useTranslation()
+  const theme = useTheme()
+  const subscribe = useCallback(
+    (changed: () => void) => {
+      const onSummary = (event: Event) => {
+        if ((event as CustomEvent<CanvasSelectionSummary>).detail?.canvasId === canvasId) changed()
+      }
+      window.addEventListener(CANVAS_SELECTION_SUMMARY_EVENT, onSummary)
+      return () => window.removeEventListener(CANVAS_SELECTION_SUMMARY_EVENT, onSummary)
+    },
+    [canvasId]
+  )
+  const canvasSelectionCount = React.useSyncExternalStore(subscribe, () =>
+    readCanvasSelectionCount(canvasId)
+  )
+  if (!canvasSelectionCount) return null
+
+  const tokens = getAgentColumnTokens(theme)
+  return (
+    <Box
+      data-testid="chat-canvas-selection-bar"
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        mx: '8px',
+        mb: '4px',
+        px: '10px',
+        py: '4px',
+        borderRadius: `${tokens.radius.pill}px`,
+        bgcolor: tokens.toolTint.header,
+        border: `1px solid ${tokens.toolTint.hairline}`,
+        color: tokens.text,
+        fontSize: tokens.fontSize.small
+      }}
+    >
+      <span>{t('chat.canvas_selection.count', { count: canvasSelectionCount })}</span>
+      <Button
+        type="button"
+        size="small"
+        data-testid="chat-canvas-selection-attach-btn"
+        onClick={() => requestSendCanvasSelectionToAgent(canvasId, storageScope)}
+        sx={{ minWidth: 0, px: '6px', py: 0, fontSize: 'inherit', textTransform: 'none' }}
+      >
+        {t('chat.canvas_selection.attach')}
+      </Button>
+    </Box>
+  )
+}
+
 const ChatPage: React.FC<ChatPageProps> = ({
   compact = false,
   storageScope = 'default',
@@ -1326,6 +1389,17 @@ const ChatPage: React.FC<ChatPageProps> = ({
   /** The scope whose sessions are loaded in sessionsRef; null while a load is running. */
   const sessionsLoadedScopeRef = useRef<string | null>(null)
   const [sessionLoadError, setSessionLoadError] = useState<string | null>(null)
+  const imageRequestRef = useRef<{ conversationId: string; cancellationId: string } | null>(null)
+  const [explicitImageBusy, setExplicitImageBusy] = useState(false)
+  const cancelImageRequest = useCallback(() => {
+    const request = imageRequestRef.current
+    if (!request) return
+    imageRequestRef.current = null
+    setExplicitImageBusy(false)
+    void api()
+      .svcLLMProxy.cancelConversation(request)
+      .catch(() => undefined)
+  }, [])
   const [sessionSaveError, setSessionSaveError] = useState<string | null>(null)
   const storageScopeRef = useRef(storageScope)
   const committedRunScopeRef = useRef(storageScope)
@@ -1466,7 +1540,21 @@ const ChatPage: React.FC<ChatPageProps> = ({
   const memberModelChoicePendingRef = useRef(new Set<string>())
   const [memberModelChoiceRevision, setMemberModelChoiceRevision] = useState(0)
   const teamLifecycleRefreshRef = useRef(new Map<string, number>())
-  const setSessions = useCallback<React.Dispatch<React.SetStateAction<ChatSession[]>>>((value) => {
+  // A pending throttled commit of streamed deltas, and when the last such commit happened.
+  const deferredSessionsCommitRef = useRef<{
+    timer: ReturnType<typeof setTimeout> | null
+    committedAt: number | null
+  }>({ timer: null, committedAt: null })
+  const cancelDeferredSessionsCommit = useCallback(() => {
+    const deferred = deferredSessionsCommitRef.current
+    if (deferred.timer !== null) {
+      clearTimeout(deferred.timer)
+      deferred.timer = null
+    }
+  }, [])
+  // Everything a sessions write does except the React commit: the refs, the mutation epochs and
+  // the team-authority bookkeeping. Every reader of sessionsRef sees the write at once.
+  const applySessionsUpdate = useCallback((value: React.SetStateAction<ChatSession[]>) => {
     const previous = sessionsRef.current
     const next = typeof value === 'function' ? value(previous) : value
     let teamAuthorityChanged = false
@@ -1512,8 +1600,43 @@ const ChatPage: React.FC<ChatPageProps> = ({
       gatedMutationCountRef.current += 1
     }
     sessionsRef.current = next
-    setSessionsState(next)
+    return next
   }, [])
+  const setSessions = useCallback<React.Dispatch<React.SetStateAction<ChatSession[]>>>(
+    (value) => {
+      const next = applySessionsUpdate(value)
+      // This commit carries every deferred delta too: the newest sessionsRef.
+      cancelDeferredSessionsCommit()
+      setSessionsState(next)
+    },
+    [applySessionsUpdate, cancelDeferredSessionsCommit]
+  )
+  // For streamed text deltas only. The data path stays synchronous (sessionsRef, epochs); only
+  // the React commit is throttled, on both edges: a delta after a quiet window commits at once,
+  // later ones within the window commit together at its end. Any setSessions, a scope switch
+  // and unmount supersede or cancel the pending commit, which only ever commits the newest
+  // sessionsRef, so it can neither duplicate nor reorder text.
+  const setSessionsDeferred = useCallback(
+    (value: React.SetStateAction<ChatSession[]>) => {
+      const next = applySessionsUpdate(value)
+      const deferred = deferredSessionsCommitRef.current
+      if (deferred.timer !== null) return
+      const now = Date.now()
+      const elapsed = deferred.committedAt === null ? Infinity : now - deferred.committedAt
+      if (elapsed < 0 || elapsed >= CHAT_STREAM_DELTA_COMMIT_INTERVAL_MS) {
+        deferred.committedAt = now
+        setSessionsState(next)
+        return
+      }
+      deferred.timer = setTimeout(() => {
+        deferred.timer = null
+        if (!isMountedRef.current) return
+        deferred.committedAt = Date.now()
+        setSessionsState(sessionsRef.current)
+      }, CHAT_STREAM_DELTA_COMMIT_INTERVAL_MS - elapsed)
+    },
+    [applySessionsUpdate]
+  )
   useLayoutEffect(() => {
     chatSaveBaselineRef.current.setStoredForm({
       // Never waits: the user's message and the reply reach storage at once. Images imported
@@ -1977,6 +2100,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     }
   })
   const currentSessionIdRef = useRef<string | null>(currentSessionId)
+  currentSessionIdRef.current = currentSessionId
   // Synchronously invalidates captured cross-conversation UI actions on A→B→A,
   // even if React batches both session selections into a single render.
   const sessionSelectionEpochRef = useRef(0)
@@ -1992,8 +2116,14 @@ const ChatPage: React.FC<ChatPageProps> = ({
     const compactAbortControllers = contextCompactAbortControllersRef.current
     const compactingSessionIds = compactingSessionIdsRef.current
     const pendingDeleteRetryTimers = pendingDeleteRetryTimersRef.current
+    const deferredSessionsCommit = deferredSessionsCommitRef.current
     return () => {
       isMountedRef.current = false
+      // A pending delta commit is dropped, which is safe: every save reads sessionsRef.
+      if (deferredSessionsCommit.timer !== null) {
+        clearTimeout(deferredSessionsCommit.timer)
+        deferredSessionsCommit.timer = null
+      }
       attachmentDropTargetEpochRef.current += 1
       compactAbortControllers.forEach((controller) => {
         controller.abort('Chat page unmounted.')
@@ -2530,6 +2660,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
         }
         if (helperHandlesRef.current.get(id) === entry) helperHandlesRef.current.delete(id)
       }
+    // The old scope's pending delta commit is dropped: the scope load replaces the sessions, and
+    // every save of the old run reads sessionsRef, not the rendered state.
+    cancelDeferredSessionsCommit()
     activeRunIdBySessionRef.current.clear()
     lifecycleRunIdBySessionRef.current.clear()
     const controllers = [...sessionAbortControllersRef.current.values()]
@@ -2555,7 +2688,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     updateQueuedSessionSends(restoredQueues)
     for (const controller of [...controllers, ...compactControllers])
       controller.abort('Chat storage scope changed.')
-  }, [storageScope, syncSendingSessionIds, updateQueuedSessionSends])
+  }, [storageScope, syncSendingSessionIds, updateQueuedSessionSends, cancelDeferredSessionsCommit])
   useEffect(() => {
     externalLoadingSessionIdsRef.current = externalLoadingSessionIds
   }, [externalLoadingSessionIds])
@@ -3354,7 +3487,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
   // Retain unconfirmed composer snapshots only in this mounted instance; they are not a durable backup.
   // Keep them separately from sessions so generic autosave never persists transient Blob URLs.
   const transientDraftsRef = useRef(
-    new Map<string, { updatedAt: number; draft?: ChatSessionDraft }>()
+    new Map<string, { updatedAt: number; draft?: ChatSessionDraft; recoveringInitialSend?: true }>()
   )
   const draftScopeOwnerRef = useRef(storageScope)
   if (draftScopeOwnerRef.current !== storageScope) {
@@ -3441,7 +3574,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
   )
 
   const persistDraftSnapshot = useCallback(
-    async (sessionId: string | null, snapshot?: ChatSessionDraft) => {
+    async (sessionId: string | null, snapshot?: ChatSessionDraft, recoverInitialSend = false) => {
       if (!sessionId) {
         return
       }
@@ -3487,14 +3620,35 @@ const ChatPage: React.FC<ChatPageProps> = ({
       // A clear marker fences older in-flight serialization by identity, not wall-clock order.
       if (currentTransientDraft?.draft && currentTransientDraft.updatedAt > transientUpdatedAt)
         return
+      // A blur, switch or edit can supersede the first recovery save while a blob is being
+      // read. Keep this policy only until the affected draft is stored or explicitly cleared.
+      const recoveringInitialSend =
+        containsTransientAttachment &&
+        (recoverInitialSend || currentTransientDraft?.recoveringInitialSend === true)
+      const draftEditCount = composerDraftEditCountRef.current.get(sessionId)
       transientDraftsRef.current.set(transientKey, {
         updatedAt: transientUpdatedAt,
-        draft: cloneChatSessionDraft(normalizedSnapshot)
+        draft: cloneChatSessionDraft(normalizedSnapshot),
+        ...(recoveringInitialSend ? { recoveringInitialSend: true } : {})
       })
       const expectedTransientDraft = transientDraftsRef.current.get(transientKey)
-      // Keep the last recoverable backup until every transient attachment has been serialized.
-      // A blob URL is only useful inside this renderer and must not replace durable draft data.
-      if (!containsTransientAttachment) {
+      if (recoveringInitialSend && normalizedSnapshot) {
+        // The merged refusal is newer than any earlier composer-only backup. Preserve its text
+        // and its durable attachments before awaiting reads; a blob itself cannot survive close.
+        writeSessionDraftBackup(
+          sessionId,
+          draftUpdatedAt,
+          {
+            ...normalizedSnapshot,
+            pendingAttachments: normalizedSnapshot.pendingAttachments.map((attachment) =>
+              attachment.url.startsWith('blob:')
+                ? markQueuedAttachmentUnavailable(attachment)
+                : attachment
+            )
+          },
+          storageScope
+        )
+      } else if (!containsTransientAttachment) {
         writeSessionDraftBackup(
           sessionId,
           normalizedSnapshot?.updatedAt ?? Date.now(),
@@ -3502,8 +3656,17 @@ const ChatPage: React.FC<ChatPageProps> = ({
           storageScope
         )
       }
+      let attachmentUnavailable = false
       const serializedAttachments = normalizedSnapshot
-        ? await serializeDraftAttachments(normalizedSnapshot.pendingAttachments)
+        ? await serializeDraftAttachments(
+            normalizedSnapshot.pendingAttachments,
+            recoveringInitialSend
+              ? (attachment) => {
+                  attachmentUnavailable = true
+                  return markQueuedAttachmentUnavailable(attachment)
+                }
+              : undefined
+          )
         : []
       if (
         normalizedSnapshot &&
@@ -3531,7 +3694,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
         (isMountedRef.current && sessionLoadEpochRef.current !== draftScopeEpoch) ||
         transientDraftsRef.current.get(transientKey) !== expectedTransientDraft ||
         hasSessionDeleteTombstone(sessionId, storageScope) ||
-        deletedSessionKeysRef.current.has(getSessionStorageKey(storageScope, sessionId)) ||
+        deletedSessionKeysRef.current.has(transientKey) ||
+        (recoveringInitialSend &&
+          composerDraftEditCountRef.current.get(sessionId) !== draftEditCount) ||
         isStaleCurrentComposerSnapshot(draftUpdatedAt)
       ) {
         return
@@ -3543,6 +3708,31 @@ const ChatPage: React.FC<ChatPageProps> = ({
         persistedDraft,
         storageScope
       )
+      if (
+        containsTransientAttachment &&
+        isMountedRef.current &&
+        currentSessionIdRef.current === sessionId &&
+        composerDraftSessionIdRef.current === sessionId &&
+        composerDraftEditCountRef.current.get(sessionId) === draftEditCount &&
+        (recoveringInitialSend ||
+          (serializedAttachments.every((attachment) => !attachment.url.startsWith('blob:')) &&
+            areChatComposerDraftsEqual(
+              normalizedSnapshot,
+              buildCurrentDraftSnapshot(draftUpdatedAt)
+            )))
+      ) {
+        // Adopt the exact saved projection before a refusal or blur reads the live refs.
+        // An already serialized blob must not replace its usable backup with a placeholder
+        // while React is still waiting to hydrate the saved draft.
+        applyDraftToComposerState(persistedDraft, sessionId)
+      }
+      if (
+        attachmentUnavailable &&
+        isMountedRef.current &&
+        currentSessionIdRef.current === sessionId
+      ) {
+        notifyWarningRef.current(t('chat.draft_attachment_save_failed'))
+      }
 
       let completedTransientDraft = expectedTransientDraft
       if (completedTransientDraft) {
@@ -3592,6 +3782,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
         sessionMutationEpochRef.current += 1
       }
       if (isMountedRef.current) {
+        cancelDeferredSessionsCommit()
         setSessionsState(nextSessions)
       }
 
@@ -3624,6 +3815,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
       }
     },
     [
+      applyDraftToComposerState,
+      buildCurrentDraftSnapshot,
+      cancelDeferredSessionsCommit,
       clearDirtySessionSnapshotIfCurrent,
       getSessionStorageKey,
       persistSessionWithBaseline,
@@ -4097,7 +4291,36 @@ const ChatPage: React.FC<ChatPageProps> = ({
     }
   }, [reasoningEffortByProfileId, reasoningEffortStorageKey])
   // ==================== Hooks ====================
-  const { availableProfiles } = useChatProfiles(config, isReady, active)
+  const { availableProfiles, remoteProfiles, imageOnlyBaseProfileIds } = useChatProfiles(
+    config,
+    isReady,
+    active
+  )
+  // Match the order in which the local request builder resolves explicitly named models.
+  // In remote mode the destination's catalog is the only authority for that ID.
+  const knownChatProfiles = useMemo(
+    () => (config.use_remote_llm ? remoteProfiles : config.llm_config.api_profiles),
+    [config.use_remote_llm, config.llm_config.api_profiles, remoteProfiles]
+  )
+  const chatProfilesUnavailableForRestore =
+    !isReady ||
+    (config.use_remote_llm && remoteProfiles.length === 0 && availableProfiles.length === 0)
+  const isImageOnlySelection = useCallback(
+    (profileId: string | null | undefined) =>
+      isImageOnlyChatSelection(
+        profileId,
+        availableProfiles,
+        knownChatProfiles,
+        config.use_remote_llm,
+        imageOnlyBaseProfileIds
+      ),
+    [availableProfiles, config.use_remote_llm, imageOnlyBaseProfileIds, knownChatProfiles]
+  )
+  // An image-only configuration can still have conversations and unsent drafts. Keep
+  // the composer available without admitting an image backend to ordinary chat.
+  const hasLocalImageOnlyProfiles =
+    !config.use_remote_llm &&
+    (Boolean(imageOnlyBaseProfileIds?.size) || knownChatProfiles.some(isImageOnlyChatProfile))
   const persistedCustomSkills = useMemo(() => config?.llm_config?.customSkills || [], [config])
   const customSkills = useMemo(
     () =>
@@ -4151,35 +4374,57 @@ const ChatPage: React.FC<ChatPageProps> = ({
       resolveAvailableChatProfileId(
         availableProfiles,
         profileId,
-        config?.use_remote_llm ? [] : config?.llm_config?.api_profiles
+        knownChatProfiles,
+        config.use_remote_llm,
+        imageOnlyBaseProfileIds
       ),
-    [availableProfiles, config?.use_remote_llm, config?.llm_config?.api_profiles]
+    [availableProfiles, config.use_remote_llm, imageOnlyBaseProfileIds, knownChatProfiles]
   )
   const qappPromptSettings = useMemo(() => getQAppPromptSettings(config), [config])
-  const resolveConfiguredProfileIdForSkill = useCallback(
-    (skillId: string | null | undefined): string | null => {
+  const resolveLegacyTeamProfileId = useCallback(
+    (profileId: string | null) =>
+      isImageOnlySelection(profileId) ? resolveAvailableProfileId(profileId) : profileId,
+    [isImageOnlySelection, resolveAvailableProfileId]
+  )
+  const getConfiguredProfileIdForSkill = useCallback(
+    (skillId: string | null | undefined): string | null | undefined => {
       switch (skillId) {
         case BUILT_IN_IMAGE_INTERROGATION_SKILL_ID:
-          return resolveAvailableProfileId(qappPromptSettings.imageInterrogationProfileId)
+          return qappPromptSettings.imageInterrogationProfileId
         case BUILT_IN_PROMPT_TRANSLATION_SKILL_ID:
-          return resolveAvailableProfileId(qappPromptSettings.promptTranslationProfileId)
+          return qappPromptSettings.promptTranslationProfileId
         default:
           return null
       }
     },
-    [
-      qappPromptSettings.imageInterrogationProfileId,
-      qappPromptSettings.promptTranslationProfileId,
-      resolveAvailableProfileId
-    ]
+    [qappPromptSettings.imageInterrogationProfileId, qappPromptSettings.promptTranslationProfileId]
+  )
+  const getImageOnlySkillDefault = useCallback(
+    (skillId: string | null | undefined): string | null => {
+      const configuredId = getConfiguredProfileIdForSkill(skillId)
+      return configuredId && isImageOnlySelection(configuredId) ? configuredId : null
+    },
+    [getConfiguredProfileIdForSkill, isImageOnlySelection]
+  )
+  const resolveConfiguredProfileIdForSkill = useCallback(
+    (skillId: string | null | undefined): string | null => {
+      const configuredId = getConfiguredProfileIdForSkill(skillId)
+      return configuredId === null ? null : resolveAvailableProfileId(configuredId)
+    },
+    [getConfiguredProfileIdForSkill, resolveAvailableProfileId]
   )
   const resolveProfileIdForSkill = useCallback(
     (
       skillId: string | null | undefined,
       profileId: string | null | undefined,
       options?: { preferConfiguredProfile?: boolean }
-    ): string | null =>
-      resolveTaggingSkillProfileId({
+    ): string | null => {
+      const imageOnlyDefault = getImageOnlySkillDefault(skillId)
+      if (imageOnlyDefault && (!profileId || options?.preferConfiguredProfile)) {
+        // Null after this lookup means no qualified chat fallback, not an unset preference.
+        return resolveAvailableProfileId(imageOnlyDefault)
+      }
+      return resolveTaggingSkillProfileId({
         skillId,
         currentProfileId: normalizeProfileIdForSkill(
           customSkills,
@@ -4188,8 +4433,52 @@ const ChatPage: React.FC<ChatPageProps> = ({
         ),
         configuredProfileId: resolveConfiguredProfileIdForSkill(skillId),
         preferConfiguredProfile: options?.preferConfiguredProfile
-      }),
-    [customSkills, resolveAvailableProfileId, resolveConfiguredProfileIdForSkill]
+      })
+    },
+    [
+      customSkills,
+      getImageOnlySkillDefault,
+      resolveAvailableProfileId,
+      resolveConfiguredProfileIdForSkill
+    ]
+  )
+  const resolveRestoredSessionProfile = useCallback(
+    (sessionProfileId: string | undefined, skillId: string | null) => {
+      if (chatProfilesUnavailableForRestore) {
+        // An opaque ID cannot be classified before this destination's catalog arrives.
+        // Keep the pane preference, but don't copy an unverified default into the conversation.
+        return {
+          profileId: sessionProfileId || selectedProfileId,
+          storedProfileId: sessionProfileId || null,
+          previousImageSelection: false,
+          resetContinuation: false
+        }
+      }
+      const savedProfileId =
+        sessionProfileId || (isImageOnlySelection(selectedProfileId) ? selectedProfileId : null)
+      const oldImageProfileId = savedProfileId
+        ? isImageOnlySelection(savedProfileId)
+          ? savedProfileId
+          : null
+        : getImageOnlySkillDefault(skillId)
+      const profileId = oldImageProfileId
+        ? resolveAvailableProfileId(oldImageProfileId)
+        : resolveProfileIdForSkill(skillId, savedProfileId)
+      return {
+        profileId,
+        storedProfileId: oldImageProfileId ? (profileId ?? savedProfileId) : profileId,
+        previousImageSelection: Boolean(oldImageProfileId),
+        resetContinuation: Boolean(oldImageProfileId && profileId)
+      }
+    },
+    [
+      chatProfilesUnavailableForRestore,
+      getImageOnlySkillDefault,
+      isImageOnlySelection,
+      resolveAvailableProfileId,
+      resolveProfileIdForSkill,
+      selectedProfileId
+    ]
   )
   const resolveAvailableSkillId = useCallback(
     (skillId: string | null | undefined): string | null =>
@@ -4255,45 +4544,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
     return resolveChatImageBatchBudget(pendingAttachmentsRef.current, incomingBytes)
   }
 
-  const refreshHy3dModelUrlIfNeeded = useCallback(
-    async (params: ReturnType<typeof getHy3dParams>) => {
-      if (!HY3D_POST_PROCESS_ACTIONS.has(params.apiAction)) {
-        return params
-      }
-
-      if (!params.modelStorageKey || !params.modelStorageBucket || !params.modelStorageRegion) {
-        return params
-      }
-
-      const expiresAtMs = Date.parse(params.modelSignedUrlExpiresAt || '')
-      if (
-        params.modelUrl &&
-        Number.isFinite(expiresAtMs) &&
-        expiresAtMs > Date.now() + HY3D_SIGNED_URL_REFRESH_BUFFER_MS
-      ) {
-        return params
-      }
-
-      const signed = await api().svcLLMProxy.signHy3DModel({
-        key: params.modelStorageKey,
-        bucket: params.modelStorageBucket,
-        region: params.modelStorageRegion
-      })
-
-      const nextParams = {
-        ...params,
-        modelUrl: signed.url,
-        modelSignedUrlExpiresAt: signed.expiresAt
-      }
-
-      saveHy3dParams(nextParams)
-      window.dispatchEvent(
-        new CustomEvent('hy3d:params-updated', { detail: { params: nextParams } })
-      )
-      return nextParams
-    },
-    []
-  )
   const currentSession = useMemo(
     () => sessions.find((s) => s.id === currentSessionId),
     [sessions, currentSessionId]
@@ -5147,11 +5397,13 @@ const ChatPage: React.FC<ChatPageProps> = ({
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
-            width: 24,
+            width: compact ? 'auto' : 24,
+            minWidth: compact ? 22 : 24,
             height: 24,
-            p: 0,
+            px: compact ? '4px' : 0,
+            gap: compact ? '4px' : 0,
             border: 'none',
-            borderRadius: '50%',
+            borderRadius: compact ? '4px' : '50%',
             bgcolor: 'transparent',
             cursor: 'default',
             transition: 'background-color 0.2s ease',
@@ -5160,28 +5412,58 @@ const ChatPage: React.FC<ChatPageProps> = ({
             }
           }}
         >
-          <CircularProgress
-            variant="determinate"
-            value={Math.max(4, usagePercent)}
-            size={18}
-            thickness={5}
-            sx={{
-              color: indicatorColor
-            }}
-          />
           <Box
             sx={{
-              position: 'absolute',
-              width: 5,
-              height: 5,
-              borderRadius: '50%',
-              bgcolor: indicatorColor
+              position: 'relative',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: compact ? 14 : 18,
+              height: compact ? 14 : 18,
+              flexShrink: 0
             }}
-          />
+          >
+            <CircularProgress
+              variant="determinate"
+              value={Math.max(4, usagePercent)}
+              size={compact ? 14 : 18}
+              thickness={5}
+              sx={{
+                color: indicatorColor
+              }}
+            />
+            <Box
+              sx={{
+                position: 'absolute',
+                width: compact ? 4 : 5,
+                height: compact ? 4 : 5,
+                borderRadius: '50%',
+                bgcolor: indicatorColor
+              }}
+            />
+          </Box>
+          {compact ? (
+            <Box
+              component="span"
+              data-testid="chat-context-token-readout"
+              sx={{
+                fontFamily: AGENT_COLUMN_MONO_FONT,
+                fontSize: '0.68rem',
+                fontWeight: 500,
+                lineHeight: 1,
+                letterSpacing: '-0.02em',
+                color: indicatorColor === 'text.secondary' ? 'text.secondary' : indicatorColor,
+                whiteSpace: 'nowrap'
+              }}
+            >
+              {`${formatCompactTokenCount(displayTokens)}/${formatCompactTokenCount(contextWindowTokens)}`}
+            </Box>
+          ) : null}
         </Box>
       </Tooltip>
     )
   }, [
+    compact,
     contextCompressionPreview.contextBudgetTokens,
     contextCompressionPreview.contextWindowTokens,
     contextCompressionPreview.estimatedCompressedInputTokens,
@@ -5196,17 +5478,27 @@ const ChatPage: React.FC<ChatPageProps> = ({
   const imagePreview = useImagePreview(aiImageList, active)
   const speechRecognition = useSpeechRecognition(setInputValue, t, active)
 
-  // A team member's selection is derived by the selection sync effect from its own choice or the lead's
-  // model, and null means "unavailable" (its sends fail closed). Never replace it with another profile:
-  // that would show a model the member will not use and ping-pong with the sync effect forever.
+  // Session sync owns member selections and legacy image-only selections (including skill
+  // defaults). In those cases null means "unavailable", not "pick the first item".
   const currentIsTeamMember = Boolean(currentSession?.teamLeadId)
+  const hasLegacyImageSelection =
+    isImageOnlySelection(currentSession?.profileId ?? selectedProfileId) ||
+    (!currentSession?.profileId &&
+      Boolean(getImageOnlySkillDefault(currentSession ? currentSession.skillId : selectedSkillId)))
+  const keepComposerForImageSetup = hasLocalImageOnlyProfiles || hasLegacyImageSelection
   useEffect(() => {
-    if (currentIsTeamMember) return
+    if (currentIsTeamMember || hasLegacyImageSelection || chatProfilesUnavailableForRestore) return
     const normalizedProfileId = resolveAvailableProfileId(selectedProfileId)
     if (normalizedProfileId !== selectedProfileId) {
       setSelectedProfileId(normalizedProfileId)
     }
-  }, [currentIsTeamMember, resolveAvailableProfileId, selectedProfileId])
+  }, [
+    currentIsTeamMember,
+    hasLegacyImageSelection,
+    chatProfilesUnavailableForRestore,
+    resolveAvailableProfileId,
+    selectedProfileId
+  ])
 
   useEffect(() => {
     const normalizedSkillId = resolveAvailableSkillId(selectedSkillId)
@@ -5615,6 +5907,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
         sessionPersistenceRetryTimerRef.current = setTimeout(() => {
           sessionPersistenceRetryTimerRef.current = null
           if (isSaveScopeCurrent()) {
+            cancelDeferredSessionsCommit()
             setSessionsState([...sessionsRef.current])
           }
         }, retryDelayMs)
@@ -5623,6 +5916,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     latestDebouncedSaveOptionsRef.current = { scope: storageScope, options: saveOptions }
     debouncedSaveSessions(sessionsToSave, 500, storageScope, saveOptions)
   }, [
+    cancelDeferredSessionsCommit,
     clearDirtySessionSnapshotIfCurrent,
     getDirtySessionIds,
     getSessionStorageKey,
@@ -5648,7 +5942,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
         try {
           const effective = resolveTeamRequestSettings(session, lead)
           const skillSelection = normalizeRestoredSkillSelection(customSkills, effective.skillId)
-          if (selectedProfileId !== effective.profileId) setSelectedProfileId(effective.profileId)
+          const effectiveProfileId = resolveLegacyTeamProfileId(effective.profileId)
+          if (selectedProfileId !== effectiveProfileId) setSelectedProfileId(effectiveProfileId)
           if (selectedSkillId !== skillSelection.skillId) setSelectedSkillId(skillSelection.skillId)
           if (selectedSkillCategory !== skillSelection.skillCategory)
             setSelectedSkillCategory(skillSelection.skillCategory)
@@ -5660,7 +5955,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
         return
       }
       const skillSelection = normalizeRestoredSkillSelection(customSkills, session.skillId)
-      const profileId = resolveProfileIdForSkill(skillSelection.skillId, session.profileId)
+      const { profileId, storedProfileId, previousImageSelection, resetContinuation } =
+        resolveRestoredSessionProfile(session.profileId, skillSelection.skillId)
       const isPendingSkillCategorySelection =
         !session.skillId && !selectedSkillId && selectedSkillCategory !== NO_SKILL_VALUE
 
@@ -5677,18 +5973,28 @@ const ChatPage: React.FC<ChatPageProps> = ({
         }
       }
 
-      if (
-        !isPendingSkillCategorySelection &&
-        ((session.profileId || null) !== profileId ||
-          (session.skillId || null) !== skillSelection.skillId)
-      ) {
+      // A pending skill selection doesn't own the legacy model migration. Keep the
+      // old opaque ID on the session if there was no usable fallback.
+      const updateProfile =
+        (previousImageSelection || !isPendingSkillCategorySelection) &&
+        (session.profileId || null) !== storedProfileId
+      const updateSkill =
+        !isPendingSkillCategorySelection && (session.skillId || null) !== skillSelection.skillId
+      if (updateProfile || updateSkill) {
         setSessions((prev) =>
           prev.map((s) =>
             s.id === sessionId
               ? {
                   ...s,
-                  profileId: profileId ?? undefined,
-                  skillId: skillSelection.skillId ?? undefined
+                  ...(updateProfile ? { profileId: storedProfileId ?? undefined } : {}),
+                  ...(updateSkill ? { skillId: skillSelection.skillId ?? undefined } : {}),
+                  ...(updateProfile && resetContinuation
+                    ? {
+                        sessionUrl: undefined,
+                        sessionProfileId: undefined,
+                        sessionRouteFingerprint: undefined
+                      }
+                    : {})
                 }
               : s
           )
@@ -5726,8 +6032,11 @@ const ChatPage: React.FC<ChatPageProps> = ({
       }
     }
 
+    const current = sessions.find((session) => session.id === currentSessionId)
     if (
-      !sessions.find((session) => session.id === currentSessionId)?.teamLeadId &&
+      !current?.teamLeadId &&
+      !hasLegacyImageSelection &&
+      !chatProfilesUnavailableForRestore &&
       availableProfiles.length > 0 &&
       !selectedProfileId &&
       !isAgentSkillSelected
@@ -5753,8 +6062,11 @@ const ChatPage: React.FC<ChatPageProps> = ({
     isExistingConversationProtected,
     existingConversationProtection,
     isAgentSkillSelected,
-    resolveAvailableProfileId,
+    chatProfilesUnavailableForRestore,
+    hasLegacyImageSelection,
+    resolveLegacyTeamProfileId,
     resolveProfileIdForSkill,
+    resolveRestoredSessionProfile,
     resolveConfiguredProfileIdForSkill,
     resolveAvailableSkillId,
     selectedProfileId,
@@ -5769,13 +6081,20 @@ const ChatPage: React.FC<ChatPageProps> = ({
   useEffect(() => {
     if (!sessionsLoaded || sessionLoadError || isExistingConversationProtected()) return
     const canCreateSession =
-      availableProfiles.length > 0 || config?.use_remote_llm || hasExternalAgentSkills
+      availableProfiles.length > 0 ||
+      config?.use_remote_llm ||
+      hasExternalAgentSkills ||
+      keepComposerForImageSetup
     if (sessions.length === 0 && canCreateSession) {
       try {
         setSessions((prev) => {
           if (prev.length > 0 || isExistingConversationProtected()) return prev
-          const initialProfileId =
-            resolveAvailableProfileId(selectedProfileId) || availableProfiles[0]?.id || null
+          const resolvedProfileId = resolveAvailableProfileId(selectedProfileId)
+          const initialProfileId = chatProfilesUnavailableForRestore
+            ? null
+            : isImageOnlySelection(selectedProfileId)
+              ? (resolvedProfileId ?? selectedProfileId)
+              : (resolvedProfileId ?? availableProfiles[0]?.id ?? null)
           const restoredSessionId = currentSessionIdRef.current
           const restoredDraft = resolvePreferredSessionDraft(
             restoredSessionId,
@@ -5790,9 +6109,11 @@ const ChatPage: React.FC<ChatPageProps> = ({
                   profileId: initialProfileId,
                   draft: restoredDraft
                 })
-              : createChatSession(t('chat.new_conversation'), initialProfileId)
+              : createChatSession(t('chat.new_conversation'), initialProfileId, null, {
+                  localOrdinary: config?.use_remote_llm === false
+                })
           setActiveSessionId(newSession.id)
-          setSelectedProfileId(newSession.profileId || null)
+          if (!chatProfilesUnavailableForRestore) setSelectedProfileId(newSession.profileId || null)
           setSelectedSkillId(newSession.skillId || null)
           setSelectedSkillCategory(NO_SKILL_VALUE)
           return [newSession]
@@ -5805,8 +6126,11 @@ const ChatPage: React.FC<ChatPageProps> = ({
     availableProfiles,
     config?.use_remote_llm,
     hasExternalAgentSkills,
+    keepComposerForImageSetup,
     isExistingConversationProtected,
     existingConversationProtection,
+    isImageOnlySelection,
+    chatProfilesUnavailableForRestore,
     resolveAvailableProfileId,
     selectedProfileId,
     setSessions,
@@ -6438,7 +6762,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
 
   // ==================== Session 操作 ====================
   const activateNewSession = useCallback(
-    async (newSession: ChatSession) => {
+    async (newSession: ChatSession, hasExplicitInitialSend = false) => {
+      const creationEpoch = committedRunScopeEpochRef.current
       void flushSessionDraft(currentSessionIdRef.current)
       const skillSelection = normalizeRestoredSkillSelection(customSkills, newSession.skillId)
 
@@ -6469,7 +6794,29 @@ const ChatPage: React.FC<ChatPageProps> = ({
         }
       }
       setActiveSessionId(newSession.id)
-      await persistSessionWithBaseline(newSession, storageScope)
+      try {
+        await persistSessionWithBaseline(newSession, storageScope)
+      } catch (error) {
+        // A draft flush can replace a just-created session while its first guarded write
+        // is pending. Finish creating it from the current draft before handling the explicit
+        // send, but never retry a storage conflict, a deletion or a change of scope.
+        const latest = sessionsRef.current.find(({ id }) => id === newSession.id)
+        if (
+          !hasExplicitInitialSend ||
+          !isBenignSaveSupersede(error) ||
+          !isMountedRef.current ||
+          storageScopeRef.current !== storageScope ||
+          committedRunScopeEpochRef.current !== creationEpoch ||
+          hasSessionDeleteTombstone(newSession.id, storageScope) ||
+          !latest ||
+          latest.archived ||
+          latest.messages !== newSession.messages ||
+          !sameTeamLifecycle(newSession, latest)
+        ) {
+          throw error
+        }
+        await persistSessionWithBaseline(latest, storageScope)
+      }
       emitPreviewRefresh()
     },
     [
@@ -6492,6 +6839,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
       profileId?: string | null
       skillId?: string | null
       initialMessages?: ExternalInitialChatMessage[]
+      hasExplicitInitialSend?: boolean
+      hasInitialSend?: boolean
     }) => {
       const skillIdToUse = resolveAvailableSkillId(options?.skillId ?? selectedSkillId)
       const profileIdToUse = resolveProfileIdForSkill(
@@ -6502,7 +6851,15 @@ const ChatPage: React.FC<ChatPageProps> = ({
       const newSession = createChatSession(
         options?.title?.trim() || t('chat.new_conversation'),
         profileIdToUse,
-        skillIdToUse
+        skillIdToUse,
+        {
+          localOrdinary:
+            config?.use_remote_llm === false &&
+            !options?.hasExplicitInitialSend &&
+            !options?.hasInitialSend &&
+            !options?.initialMessages?.length &&
+            !(options?.skillId ?? selectedSkillId)
+        }
       )
       const initialMessages = (options?.initialMessages ?? []).filter(
         (message) =>
@@ -6533,11 +6890,12 @@ const ChatPage: React.FC<ChatPageProps> = ({
               }
         )
       }
-      await activateNewSession(newSession)
+      await activateNewSession(newSession, options?.hasExplicitInitialSend)
       return newSession
     },
     [
       activateNewSession,
+      config?.use_remote_llm,
       resolveAvailableSkillId,
       resolveProfileIdForSkill,
       selectedProfileId,
@@ -6643,36 +7001,120 @@ const ChatPage: React.FC<ChatPageProps> = ({
       } else if (!active) {
         return
       }
+      const creationScopeEpoch = committedRunScopeEpochRef.current
+      const initialMessage = customEvent.detail?.initialMessage ?? ''
+      const initialAttachments = customEvent.detail?.initialAttachments
+      const hasExplicitInitialSend = Boolean(initialMessage.trim() || initialAttachments?.length)
       void createNewSession({
+        hasInitialSend: hasExplicitInitialSend,
         title: customEvent.detail?.title,
         profileId: customEvent.detail?.profileId,
         skillId: customEvent.detail?.skillId,
-        initialMessages: customEvent.detail?.initialMessages
-      }).then((session) => {
-        window.dispatchEvent(
-          new CustomEvent('chat:session-created', {
-            detail: {
-              scope: storageScope,
-              sessionId: session.id,
-              requestId: customEvent.detail?.requestId
+        initialMessages: customEvent.detail?.initialMessages,
+        hasExplicitInitialSend
+      })
+        .then(async (session) => {
+          window.dispatchEvent(
+            new CustomEvent('chat:session-created', {
+              detail: {
+                scope: storageScope,
+                sessionId: session.id,
+                requestId: customEvent.detail?.requestId
+              }
+            })
+          )
+
+          if (
+            !hasExplicitInitialSend ||
+            !isMountedRef.current ||
+            storageScopeRef.current !== storageScope ||
+            committedRunScopeEpochRef.current !== creationScopeEpoch ||
+            hasSessionDeleteTombstone(session.id, storageScope)
+          )
+            return
+
+          await sendMessageRef.current?.({
+            content: initialMessage.trim(),
+            attachments: initialAttachments,
+            targetSessionId: session.id,
+            forcedSkillId: customEvent.detail?.skillId ?? session.skillId ?? null,
+            forcedProfileId: customEvent.detail?.profileId ?? null,
+            onNoChatModel: () => {
+              if (
+                !isMountedRef.current ||
+                storageScopeRef.current !== storageScope ||
+                committedRunScopeEpochRef.current !== creationScopeEpoch ||
+                hasSessionDeleteTombstone(session.id, storageScope)
+              )
+                return
+              const target = sessionsRef.current.find(({ id }) => id === session.id)
+              if (!target || target.archived) return
+
+              // These overrides were never in the composer. Keep them in this session, ahead
+              // of anything already typed while the new session was being saved.
+              const transient = transientDraftsRef.current.get(
+                getSessionStorageKey(storageScope, session.id)
+              )
+              const isLiveDraft =
+                currentSessionIdRef.current === session.id &&
+                composerDraftSessionIdRef.current === session.id
+              const liveUpdatedAt = isLiveDraft ? composerDraftMutationRef.current.updatedAt : 0
+              const previousDraft = isLiveDraft
+                ? buildCurrentDraftSnapshot(liveUpdatedAt)
+                : transient
+                  ? transient.draft
+                  : resolvePreferredSessionDraft(session.id, target.draft, storageScope)
+              const previousAttachments = previousDraft?.pendingAttachments ?? []
+              let recoveredAttachments: ChatAttachment[] = []
+              try {
+                const incoming = initialAttachments ?? []
+                assertNoUnverifiedPrimaryReports([{ attachments: incoming }])
+                assertExplicitUserImageCount([...previousAttachments, ...incoming])
+                recoveredAttachments = incoming.map((attachment) =>
+                  !attachment.url ||
+                  attachment.binary ||
+                  exceedsRefusedDraftAttachmentLimit(attachment)
+                    ? markQueuedAttachmentUnavailable(attachment)
+                    : attachment
+                )
+              } catch (error) {
+                // Refuse the new attachment batch without discarding text or the existing draft.
+                notifyErrorRef.current(error instanceof Error ? error.message : String(error))
+              }
+              if (recoveredAttachments.some(isUnavailableQueuedAttachment)) {
+                notifyWarningRef.current(t('chat.draft_attachment_save_failed'))
+              }
+              const draft: ChatSessionDraft = {
+                inputValue: [initialMessage, previousDraft?.inputValue].filter(Boolean).join('\n'),
+                pendingAttachments: [...recoveredAttachments, ...previousAttachments],
+                pendingHiddenContext: previousDraft?.pendingHiddenContext ?? '',
+                updatedAt: Math.max(
+                  Date.now(),
+                  1 +
+                    Math.max(
+                      liveUpdatedAt,
+                      transient?.updatedAt ?? 0,
+                      target.draft?.updatedAt ?? 0,
+                      readSessionDraftBackup(session.id, storageScope)?.updatedAt ?? 0,
+                      previousDraft?.updatedAt ?? 0
+                    )
+                )
+              }
+              applyDraftToComposerState(draft, session.id)
+              void persistDraftSnapshot(session.id, draft, true)
             }
           })
-        )
-
-        const initialMessage = customEvent.detail?.initialMessage?.trim()
-        const initialAttachments = customEvent.detail?.initialAttachments
-        if (!initialMessage && (!initialAttachments || initialAttachments.length === 0)) {
-          return
-        }
-
-        void sendMessageRef.current?.({
-          content: initialMessage || '',
-          attachments: initialAttachments,
-          targetSessionId: session.id,
-          forcedSkillId: customEvent.detail?.skillId ?? session.skillId ?? null,
-          forcedProfileId: customEvent.detail?.profileId ?? null
         })
-      })
+        .catch((error: unknown) => {
+          if (
+            !isMountedRef.current ||
+            storageScopeRef.current !== storageScope ||
+            committedRunScopeEpochRef.current !== creationScopeEpoch ||
+            isBenignSaveSupersede(error)
+          )
+            return
+          notifyErrorRef.current(error instanceof Error ? error.message : String(error))
+        })
     }
     const handleToggleHistory = (event: Event): void => {
       const customEvent = event as CustomEvent<{ scope?: string }>
@@ -6713,7 +7155,17 @@ const ChatPage: React.FC<ChatPageProps> = ({
       window.removeEventListener('chat:switchSession', handleSwitchSession)
       window.removeEventListener('chat:deleteSession', handleDeleteSession)
     }
-  }, [active, compact, createNewSession, storageScope])
+  }, [
+    active,
+    applyDraftToComposerState,
+    buildCurrentDraftSnapshot,
+    compact,
+    createNewSession,
+    getSessionStorageKey,
+    persistDraftSnapshot,
+    storageScope,
+    t
+  ])
 
   // A session removed for good: its events expire in MAIN. Only removes work; a failure leaves the
   // events to their TTL (they never re-create a session). A stopped session is not removed.
@@ -6918,31 +7370,15 @@ const ChatPage: React.FC<ChatPageProps> = ({
         [targetSessionId]: {
           sessionId: targetSessionId,
           requestId,
-          prompt:
-            customEvent.detail?.prompt ||
-            t('chat.external_confirmation_prompt', {
-              defaultValue: '请确认是否继续执行。'
-            }),
-          confirmLabel:
-            customEvent.detail?.confirmLabel ||
-            t('chat.external_confirmation_confirm', {
-              defaultValue: '确认执行'
-            }),
-          cancelLabel:
-            customEvent.detail?.cancelLabel ||
-            t('chat.external_confirmation_cancel', {
-              defaultValue: '取消'
-            }),
+          prompt: customEvent.detail?.prompt || t('chat.external_confirmation_prompt'),
+          confirmLabel: customEvent.detail?.confirmLabel || t('chat.external_confirmation_confirm'),
+          cancelLabel: customEvent.detail?.cancelLabel || t('chat.external_confirmation_cancel'),
           confirmedUserContent:
             customEvent.detail?.confirmedUserContent ||
-            t('chat.external_confirmation_confirmed_user_content', {
-              defaultValue: '确认执行'
-            }),
+            t('chat.external_confirmation_confirmed_user_content'),
           cancelledUserContent:
             customEvent.detail?.cancelledUserContent ||
-            t('chat.external_confirmation_cancelled_user_content', {
-              defaultValue: '取消执行'
-            })
+            t('chat.external_confirmation_cancelled_user_content')
         }
       }))
       emitPreviewRefresh('preview-only')
@@ -7051,7 +7487,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
           const newSession = createChatSession(
             t('chat.new_conversation'),
             profileIdToUse,
-            skillIdToUse
+            skillIdToUse,
+            { localOrdinary: config?.use_remote_llm === false && !selectedSkillId }
           )
           setSelectedProfileId(newSession.profileId || null)
           const skillSelection = normalizeRestoredSkillSelection(customSkills, newSession.skillId)
@@ -7090,7 +7527,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       try {
         const effective = resolveTeamRequestSettings(member, lead)
         const skillSelection = normalizeRestoredSkillSelection(customSkills, effective.skillId)
-        setSelectedProfileId(effective.profileId)
+        setSelectedProfileId(resolveLegacyTeamProfileId(effective.profileId))
         setSelectedSkillId(skillSelection.skillId)
         setSelectedSkillCategory(skillSelection.skillCategory)
       } catch {
@@ -7102,13 +7539,16 @@ const ChatPage: React.FC<ChatPageProps> = ({
     }
     const session = member
     const skillSelection = normalizeRestoredSkillSelection(customSkills, session?.skillId)
-    const profileId = resolveProfileIdForSkill(skillSelection.skillId, session?.profileId)
+    const { profileId, storedProfileId, resetContinuation } = resolveRestoredSessionProfile(
+      session?.profileId,
+      skillSelection.skillId
+    )
     setSelectedProfileId(profileId)
     setSelectedSkillId(skillSelection.skillId)
     setSelectedSkillCategory(skillSelection.skillCategory)
     if (
       session &&
-      ((session.profileId || null) !== profileId ||
+      ((session.profileId || null) !== storedProfileId ||
         (session.skillId || null) !== skillSelection.skillId)
     ) {
       setSessions((previous) =>
@@ -7116,8 +7556,15 @@ const ChatPage: React.FC<ChatPageProps> = ({
           s.id === sessionId
             ? {
                 ...s,
-                profileId: profileId ?? undefined,
-                skillId: skillSelection.skillId ?? undefined
+                profileId: storedProfileId ?? undefined,
+                skillId: skillSelection.skillId ?? undefined,
+                ...(resetContinuation
+                  ? {
+                      sessionUrl: undefined,
+                      sessionProfileId: undefined,
+                      sessionRouteFingerprint: undefined
+                    }
+                  : {})
               }
             : s
         )
@@ -7125,6 +7572,14 @@ const ChatPage: React.FC<ChatPageProps> = ({
     }
   }
   selectSessionRef.current = selectSession
+  // Stable handlers for the memoised sidebar rows; a click runs the latest render's handler.
+  const stableSelectSession = useCallback(
+    (sessionId: string) => selectSessionRef.current(sessionId),
+    []
+  )
+  const stableDeleteSession = useCallback((sessionId: string) => {
+    deleteSessionRef.current?.(sessionId)
+  }, [])
   useExistingConversationOpen({
     input: existingConversationOpen,
     storageScope,
@@ -7167,7 +7622,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
           if (session.id !== targetId) return session
           const previousBaseProfileId = normalizeChatProfileIdForStorage(session.profileId)
           const nextBaseProfileId = normalizeChatProfileIdForStorage(nextProfileId)
-          const profileChanged = previousBaseProfileId !== nextBaseProfileId
+          const profileChanged =
+            previousBaseProfileId !== nextBaseProfileId || isImageOnlySelection(session.profileId)
           return {
             ...session,
             profileId: nextProfileId ?? undefined,
@@ -7182,7 +7638,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
         })
       )
     },
-    [resolveAvailableProfileId, setSessions]
+    [isImageOnlySelection, resolveAvailableProfileId, setSessions]
   )
   const selectReasoningEffort = useCallback(
     (effort: LLMReasoningEffort | undefined) => {
@@ -7207,7 +7663,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
   const isSelectableMemberProfile = useCallback(
     (profileId: string): boolean =>
       availableProfiles.some((profile) => profile.id === profileId) &&
-      getBaseProfileId(profileId) !== HUNYUAN_3D_PROFILE_ID &&
       resolveAvailableProfileId(profileId) === profileId,
     [availableProfiles, resolveAvailableProfileId]
   )
@@ -7334,7 +7789,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
     let profileId: string | null
     let choice: string | null
     try {
-      profileId = resolveTeamRequestSettings(currentSession, lead).profileId
+      profileId = resolveLegacyTeamProfileId(
+        resolveTeamRequestSettings(currentSession, lead).profileId
+      )
       choice = readMemberModelChoice(currentSession)
     } catch {
       // A changed team, a legacy team selection or a marker this build cannot read stays
@@ -7393,6 +7850,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     isLoading,
     isSelectableMemberProfile,
     memberModelChoiceRevision,
+    resolveLegacyTeamProfileId,
     selectMemberProfile,
     sessionLoadError,
     sessions,
@@ -7403,13 +7861,12 @@ const ChatPage: React.FC<ChatPageProps> = ({
   const selectedMemberProfile = useMemo(() => {
     if (!currentSession?.teamLeadId || selectedMemberModel?.state === 'unavailable') return null
     try {
-      const lead = sessions.find((session) => session.id === currentSession.teamLeadId)
-      const { profileId } = resolveTeamRequestSettings(currentSession, lead)
+      const { profileId } = selectedMemberModel ?? {}
       return availableProfiles.find((profile) => profile.id === profileId) ?? null
     } catch {
       return null
     }
-  }, [availableProfiles, currentSession, selectedMemberModel, sessions])
+  }, [availableProfiles, currentSession, selectedMemberModel])
   const memberProfileCapabilities = useMemo(
     () => resolveChatProfileCapabilities(selectedMemberProfile),
     [selectedMemberProfile]
@@ -7445,7 +7902,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
       )
         return
       try {
-        const { profileId } = resolveTeamRequestSettings(member, lead)
+        const { profileId: savedProfileId } = resolveTeamRequestSettings(member, lead)
+        const profileId = resolveLegacyTeamProfileId(savedProfileId)
         const profile = availableProfiles.find((item) => item.id === profileId)
         if (!profile) return
         const capabilities = resolveChatProfileCapabilities(profile)
@@ -7499,6 +7957,127 @@ const ChatPage: React.FC<ChatPageProps> = ({
     },
     [availableProfiles]
   )
+
+  // Service choices are configured identities, not models. Keep the source of an
+  // explicit chat binding when dispatching so MAIN can revalidate the binding.
+  const imageServices = useMemo(() => {
+    if (!isReady || !config || config.use_remote_llm) return []
+    const profiles = config.llm_config.api_profiles
+    const bound = resolveExplicitCodexImageCapability(config, selectedProfileId)
+    return profiles.flatMap((profile, index) => {
+      if (bound?.imageProfileId === profile.id)
+        return [{ id: selectedProfileId!, number: index + 1 }]
+      const direct = resolveExplicitCodexImageCapability(config, profile.id)
+      return direct?.imageProfileId === profile.id ? [{ id: profile.id, number: index + 1 }] : []
+    })
+  }, [config, isReady, selectedProfileId])
+  const imageHistory = useMemo(
+    () => collectThreadImageHistory(currentSession?.messages ?? []),
+    [currentSession?.messages]
+  )
+  const firstUnavailable = imageHistory.indexOf(null)
+  const imageReferenceLimit = firstUnavailable < 0 ? imageHistory.length : firstUnavailable
+  const imageSurface =
+    active &&
+    currentSession &&
+    !currentSession.archived &&
+    !currentSession.teamEnded &&
+    !currentSession.teamLeadId &&
+    currentSession.teamGeneration === undefined &&
+    !selectedSkillId &&
+    !currentSession.skillId &&
+    !sessions.some((item) => item.teamLeadId === currentSessionId) &&
+    currentSessionId &&
+    route?.channel === 'canvas' &&
+    route.scopeType === 'thread' &&
+    route.scopeId &&
+    route.threadId &&
+    imageServices.length
+      ? JSON.stringify([
+          storageScope,
+          route.scopeId,
+          route.threadId,
+          currentSessionId,
+          sessionSelectionEpoch,
+          selectedProfileId,
+          imageServices
+        ])
+      : null
+  useLayoutEffect(() => cancelImageRequest, [imageSurface, cancelImageRequest])
+
+  const generateThreadImage = async (
+    profileId: string,
+    rawPrompt: string,
+    referenceCount?: number
+  ) => {
+    const prompt = rawPrompt.trim()
+    const session = sessionsRef.current.find((candidate) => candidate.id === currentSessionId)
+    if (
+      !managedImagePane ||
+      !imageSurface ||
+      !route ||
+      !session ||
+      !prompt ||
+      prompt.length > 16000 ||
+      isLoading ||
+      session.id !== currentSessionIdRef.current ||
+      imageRequestRef.current ||
+      !imageServices.some((service) => service.id === profileId)
+    )
+      return
+    const references =
+      referenceCount === undefined ? undefined : imageHistory.slice(0, referenceCount)
+    if (
+      referenceCount !== undefined &&
+      (!Number.isInteger(referenceCount) ||
+        referenceCount < 1 ||
+        referenceCount > imageReferenceLimit ||
+        session.messages !== currentSession?.messages)
+    )
+      return
+    const request = { conversationId: session.id, cancellationId: crypto.randomUUID() }
+    const epoch = sessionSelectionEpochRef.current
+    imageRequestRef.current = request
+    setExplicitImageBusy(true)
+    try {
+      const response = await api().svcLLMProxy.generateThreadImage({
+        scope: { route: managedImagePane.route, conversationId: session.id },
+        profileId,
+        prompt,
+        cancellationId: request.cancellationId,
+        ...(references ? { referenceCount, threadImageHistory: references } : {})
+      })
+      if (
+        imageRequestRef.current !== request ||
+        session.id !== currentSessionIdRef.current ||
+        epoch !== sessionSelectionEpochRef.current ||
+        storageScopeRef.current !== storageScope ||
+        response.finishReason === 'cancelled'
+      )
+        return
+      const reply = buildAssistantMessageFromResult(response)
+      setSessions((previous) =>
+        previous.map((item) =>
+          item.id !== session.id
+            ? item
+            : {
+                ...item,
+                updatedAt: Date.now(),
+                messages: [...item.messages, { role: 'user', content: prompt }, reply]
+              }
+        )
+      )
+      await persistCurrentSessionSnapshot(session.id, 'explicit-image')
+    } catch (error) {
+      if (imageRequestRef.current === request)
+        notifyError(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (imageRequestRef.current === request) {
+        imageRequestRef.current = null
+        setExplicitImageBusy(false)
+      }
+    }
+  }
 
   const chatComposerControlSlot = useMemo(
     () => (
@@ -7835,6 +8414,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       }
 
       let inheritedTeamSettings: ReturnType<typeof resolveTeamRequestSettings> | undefined
+      let effectiveTeamProfileId: string | null = null
       if (cs.teamLeadId) {
         try {
           if (
@@ -7843,14 +8423,23 @@ const ChatPage: React.FC<ChatPageProps> = ({
           )
             throw new Error('Deleted team session')
           inheritedTeamSettings = resolveTeamRequestSettings(cs, liveTeamLead)
+          effectiveTeamProfileId = resolveLegacyTeamProfileId(inheritedTeamSettings.profileId)
           if (
-            !inheritedTeamSettings.profileId ||
-            getBaseProfileId(inheritedTeamSettings.profileId) === HUNYUAN_3D_PROFILE_ID ||
-            !availableProfiles.some((profile) => profile.id === inheritedTeamSettings!.profileId) ||
-            resolveAvailableProfileId(inheritedTeamSettings.profileId) !==
-              inheritedTeamSettings.profileId
-          )
+            !effectiveTeamProfileId ||
+            !availableProfiles.some((profile) => profile.id === effectiveTeamProfileId) ||
+            resolveAvailableProfileId(effectiveTeamProfileId) !== effectiveTeamProfileId
+          ) {
+            if (isImageOnlySelection(inheritedTeamSettings.profileId)) {
+              notifyWarning(
+                t('chat.no_model_status', {
+                  settings: t('menu.settings'),
+                  tab: t('settings.tabs.llm')
+                })
+              )
+              return
+            }
             throw new Error('Team model unavailable')
+          }
           const [storedLead, storedMember] = await Promise.all([
             loadSessionFromDB(cs.teamLeadId, storageScope),
             loadSessionFromDB(cs.id, storageScope)
@@ -7879,6 +8468,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
       const requestedSkillId = inheritedTeamSettings
         ? inheritedTeamSettings.skillId
         : (overrides?.forcedSkillId ?? cs.skillId ?? selectedSkillId)
+      const assistantPreset = !config.use_remote_llm
+        ? ordinarySessionPreset(cs, requestedSkillId, sessionsRef.current)
+        : undefined
       const activeSkillId = resolveAvailableSkillId(requestedSkillId)
       const activeSkill = findCustomSkillById(customSkills, activeSkillId)
       let rawAttachments =
@@ -7965,26 +8557,51 @@ const ChatPage: React.FC<ChatPageProps> = ({
         overrideBaseMessages: overrides?.baseMessages,
         sessionUrl: cs?.sessionUrl
       })
-      let profileId = inheritedTeamSettings
+      const forcedProfileId = overrides?.forcedProfileId
+      const inheritedSkillDefault =
+        !inheritedTeamSettings && !forcedProfileId && (!cs.profileId || overrides?.forcedSkillId)
+          ? getImageOnlySkillDefault(activeSkillId)
+          : null
+      const originalProfileId = inheritedTeamSettings
         ? inheritedTeamSettings.profileId
-        : (overrides?.forcedProfileId ??
-          (activeExternalAgentSkill
+        : (forcedProfileId ?? inheritedSkillDefault ?? cs.profileId ?? selectedProfileId)
+      const previousImageSelection = isImageOnlySelection(originalProfileId)
+      const profileId = inheritedTeamSettings
+        ? effectiveTeamProfileId
+        : forcedProfileId && !previousImageSelection
+          ? forcedProfileId
+          : activeExternalAgentSkill
             ? null
-            : resolveProfileIdForSkill(activeSkillId, cs.profileId || selectedProfileId, {
-                preferConfiguredProfile: Boolean(overrides?.forcedSkillId)
-              })))
-      let baseProfileId = getBaseProfileId(profileId)
-      if (goalProgressToken && profileId !== overrides?.goalProgressProfileId) {
-        notifyWarning(t('chat.agent_goal.share_unavailable'))
-        return
-      }
+            : previousImageSelection
+              ? resolveAvailableProfileId(originalProfileId)
+              : resolveProfileIdForSkill(activeSkillId, originalProfileId, {
+                  preferConfiguredProfile: Boolean(overrides?.forcedSkillId)
+                })
       let remoteRequestProfile = config.use_remote_llm
         ? availableProfiles.find((profile) => profile.id === profileId)
         : undefined
-      if (config.use_remote_llm && !activeExternalAgentSkill && !remoteRequestProfile) {
-        notifyError(
-          'Remote profile metadata is unavailable. Refresh the remote profiles before sending.'
+      const refuseNoChatModel = () => {
+        // A failed queued send already keeps its payload in the queue; don't copy it twice.
+        if (!overrides?.isQueuedComposerCurrent && isPreflightCurrent())
+          overrides?.onNoChatModel?.()
+        notifyWarning(
+          t('chat.no_model_status', { settings: t('menu.settings'), tab: t('settings.tabs.llm') })
         )
+      }
+      if (
+        !activeExternalAgentSkill &&
+        (!profileId ||
+          isImageOnlySelection(profileId) ||
+          (config.use_remote_llm ? !remoteRequestProfile : availableProfiles.length === 0))
+      ) {
+        // The composer can be visible without a chat model. Do not pass a blank
+        // ID to MAIN, or an opaque ID before this remote catalog qualifies it.
+        refuseNoChatModel()
+        return
+      }
+      let baseProfileId = getBaseProfileId(profileId)
+      if (goalProgressToken && profileId !== overrides?.goalProgressProfileId) {
+        notifyWarning(t('chat.agent_goal.share_unavailable'))
         return
       }
 
@@ -8066,8 +8683,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       // generation endpoint. MAIN verifies visual input support on the chat path.
       if (
         localReviewIntent &&
-        (baseProfileId === HUNYUAN_3D_PROFILE_ID ||
-          provisionalActiveProfile?.api_mode === 'images' ||
+        (provisionalActiveProfile?.api_mode === 'images' ||
           !provisionalModelUse ||
           !['agent', 'chat', 'vision', 'multimodal'].includes(provisionalModelUse))
       ) {
@@ -8090,20 +8706,28 @@ const ChatPage: React.FC<ChatPageProps> = ({
           }))
       const historyMessages = executionContext.historyMessages
       const currentSessionUrl = executionContext.sessionUrl
-      const provisionalContinuationProfileId = normalizeChatProfileIdForStorage(baseProfileId)
-      const provisionalRouteFingerprint = resolveChatRequestRouteFingerprint(
-        config,
-        profileId,
-        remoteRequestProfile
-      )
-      const provisionalContinuationMatches =
+      const provisionalRemoteProfile = remoteRequestProfile
+      const provisionalRemoteFingerprint = config.use_remote_llm
+        ? await resolveRemoteChatContinuationFingerprint(config, provisionalRemoteProfile)
+        : undefined
+      if (config.use_remote_llm && !isPreflightCurrent()) return
+      const matchesStoredContinuation = (
+        continuationProfileId: string | undefined,
+        routeFingerprint?: string
+      ): boolean =>
         !currentSessionUrl ||
-        (Boolean(cs.sessionProfileId) &&
-          normalizeChatProfileIdForStorage(cs.sessionProfileId) ===
-            provisionalContinuationProfileId &&
-          (!config.use_remote_llm ||
-            (Boolean(cs.sessionRouteFingerprint) &&
-              cs.sessionRouteFingerprint === provisionalRouteFingerprint)))
+        (!previousImageSelection &&
+          Boolean(cs.sessionProfileId) &&
+          normalizeChatProfileIdForStorage(cs.sessionProfileId) === continuationProfileId &&
+          matchesChatContinuationRoute(
+            config.use_remote_llm,
+            cs.sessionRouteFingerprint,
+            routeFingerprint
+          ))
+      const provisionalContinuationMatches = matchesStoredContinuation(
+        normalizeChatProfileIdForStorage(baseProfileId),
+        provisionalRemoteFingerprint
+      )
       const provisionalImageHistoryPolicy = resolveChatPageRequestExecutionImagePolicy({
         supportsSessionContinuation: provisionalCapabilities.supportsSessionContinuation,
         hasUsableSessionContinuation: Boolean(
@@ -8230,32 +8854,12 @@ const ChatPage: React.FC<ChatPageProps> = ({
         if (resolvedReportPreflight !== true && !(await resolvedReportPreflight)) return
       }
 
-      if (getBaseProfileId(profileId) === HUNYUAN_3D_PROFILE_ID) {
-        const hp = overrides?.hy3dParams
-          ? await refreshHy3dModelUrlIfNeeded(overrides.hy3dParams)
-          : await refreshHy3dModelUrlIfNeeded(getHy3dParams())
-        if (!isPreflightCurrent()) return
-        profileId = buildHy3dProfileId(hp)
-
-        if (HY3D_POST_PROCESS_ACTIONS.has(hp.apiAction) && hp.modelUrl) {
-          const urlPrefix = hp.modelUrl.trim()
-          if (urlPrefix && !requestContent.includes(urlPrefix)) {
-            requestContent = `${urlPrefix}\n${requestContent}`.trim()
-          }
-        }
-        if (hp.apiAction === 'SubmitTextureTo3DJob' && !msgContent && hp.texturePrompt) {
-          requestContent = `${hp.modelUrl || ''}\n${hp.texturePrompt}`.trim()
-        }
-      }
-
       baseProfileId = getBaseProfileId(profileId)
       remoteRequestProfile = config.use_remote_llm
         ? availableProfiles.find((profile) => profile.id === profileId)
         : undefined
       if (config.use_remote_llm && !activeExternalAgentSkill && !remoteRequestProfile) {
-        notifyError(
-          'Remote profile metadata is unavailable. Refresh the remote profiles before sending.'
-        )
+        refuseNoChatModel()
         return
       }
 
@@ -8297,18 +8901,21 @@ const ChatPage: React.FC<ChatPageProps> = ({
             modelUse: activeProfileModelUse
           }))
       const activeContinuationProfileId = normalizeChatProfileIdForStorage(baseProfileId)
-      const routeFingerprint = resolveChatRequestRouteFingerprint(
-        config,
-        profileId,
-        remoteRequestProfile
+      let remoteRouteFingerprint = provisionalRemoteFingerprint
+      if (config.use_remote_llm && remoteRequestProfile !== provisionalRemoteProfile) {
+        remoteRouteFingerprint = await resolveRemoteChatContinuationFingerprint(
+          config,
+          remoteRequestProfile
+        )
+        if (!isPreflightCurrent()) return
+      }
+      const routeFingerprint = config.use_remote_llm
+        ? remoteRouteFingerprint
+        : resolveLocalChatRouteFingerprint(profileId)
+      const continuationProfileMatches = matchesStoredContinuation(
+        activeContinuationProfileId,
+        remoteRouteFingerprint
       )
-      const continuationProfileMatches =
-        !currentSessionUrl ||
-        (Boolean(cs.sessionProfileId) &&
-          normalizeChatProfileIdForStorage(cs.sessionProfileId) === activeContinuationProfileId &&
-          (!config.use_remote_llm ||
-            (Boolean(cs.sessionRouteFingerprint) &&
-              cs.sessionRouteFingerprint === routeFingerprint)))
       const reviewLastOutput = localReviewIntent && !rawAttachments.length
       const currentTurnImagesOnly = ordinaryCanvasChat && (useThreadImageTool || reviewLastOutput)
       const preflightImageHistoryPolicy = resolveChatPageRequestExecutionImagePolicy({
@@ -8465,9 +9072,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
         activeProfileCapabilities.supportsSessionContinuation && continuationProfileMatches
           ? currentSessionUrl?.trim() || undefined
           : undefined
-      if (currentSessionUrl && !continuationProfileMatches) {
-        shouldDiscardSessionUrlForContextCompact = true
-      }
+      let discardPreviousContinuation = Boolean(currentSessionUrl && !continuationProfileMatches)
       if (overrides?.isQueuedComposerCurrent && !overrides.isQueuedComposerCurrent()) return
       let requestHistoryMessages = historyMessages
       const runId = ++runIdRef.current
@@ -8652,12 +9257,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
       )
       setSessions(placeholderUpdater)
       updateLoadingStatus(
-        t('chat.loading_prepare_request', {
-          defaultValue: '准备请求'
-        }),
-        t('chat.loading_prepare_request_detail', {
-          defaultValue: '正在整理消息、附件和技能上下文'
-        }),
+        t('chat.loading_prepare_request'),
+        t('chat.loading_prepare_request_detail'),
         1
       )
 
@@ -8822,20 +9423,13 @@ const ChatPage: React.FC<ChatPageProps> = ({
 
         updateLoadingStatus(
           compressionPlan.shouldCompress
-            ? t('chat.loading_compress_context', {
-                defaultValue: '压缩上下文'
-              })
-            : t('chat.loading_send_request', {
-                defaultValue: '发送请求'
-              }),
+            ? t('chat.loading_compress_context')
+            : t('chat.loading_send_request'),
           compressionPlan.shouldCompress
             ? t('chat.loading_compress_context_detail', {
-                defaultValue: '已压缩较早对话，压缩前约 {{before}} 标记',
                 before: formatCompactTokenCount(compressionPlan.estimatedInputTokens)
               })
-            : t('chat.loading_send_request_detail', {
-                defaultValue: '正在将当前消息发送给模型'
-              }),
+            : t('chat.loading_send_request_detail'),
           2
         )
 
@@ -8899,9 +9493,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
       const resolvePersistedSessionUrl = (sessionUrl?: string): string | null | undefined =>
         shouldDiscardSessionUrlForContextCompact ||
         !executionContext.shouldPersistSessionUrl ||
-        !activeProfileCapabilities.supportsSessionContinuation
+        !activeProfileCapabilities.supportsSessionContinuation ||
+        (config.use_remote_llm && !remoteRouteFingerprint)
           ? null
-          : sessionUrl?.trim() || undefined
+          : sessionUrl?.trim() || (discardPreviousContinuation ? null : undefined)
 
       const maybeStartContextCompactFromUsage = (usage?: RequestChatTokenUsage): void => {
         const observedInputTokens = usage?.promptTokens ?? usage?.totalTokens
@@ -8953,9 +9548,25 @@ const ChatPage: React.FC<ChatPageProps> = ({
         externalAgentSkill: activeExternalAgentSkill
       })
       let streamedResponse = ''
+      let streamedReasoning = ''
+      let reasoningStartedAt: number | undefined
+      let reasoningDurationMs: number | undefined
+      const finishReasoning = () => {
+        if (reasoningStartedAt !== undefined && reasoningDurationMs === undefined) {
+          reasoningDurationMs = Math.max(0, Date.now() - reasoningStartedAt)
+        }
+      }
+      const changedFileHint =
+        !config.use_remote_llm && !activeExternalAgentSkill
+          ? t('chat.local_files.errors.FILE_CHANGED')
+          : undefined
+      const isChangedLocalFile = (error: unknown) =>
+        changedFileHint !== undefined && localFileErrorCode(error) === 'FILE_CHANGED'
+      const canRestartExpiredContinuation = (error: unknown) =>
+        !isChangedLocalFile(error) && isInvalidSessionContinuationError(error, true)
       let streamedToolHistory: ChatMessage['toolHistory']
       let streamedAttachments: ChatAttachment[] = []
-      let streamedSessionUrl = currentSessionUrl
+      let streamedSessionUrl = requestContinuationUrl
       let streamedOcrResult: ChatMessage['ocrResult']
       const seenStreamAttachmentKeys = new Set<string>()
 
@@ -8977,12 +9588,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
       ) => {
         const requestState = buildRequestExecutionState(requestMessage, sessionUrl)
         updateLoadingStatus(
-          t('chat.loading_wait_response', {
-            defaultValue: '等待模型响应'
-          }),
-          t('chat.loading_wait_response_detail', {
-            defaultValue: '请求已发送，正在等待模型返回结果'
-          }),
+          t('chat.loading_wait_response'),
+          t('chat.loading_wait_response_detail'),
           3
         )
         const dispatchCompletion = async (state: ReturnType<typeof buildRequestExecutionState>) => {
@@ -8997,6 +9604,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
             route,
             profileId,
             remoteProfile: remoteRequestProfile,
+            assistantPreset,
             systemPrompt: activeSystemPrompt,
             reasoningEffort: requestReasoningEffort,
             imageHistoryPolicy: state.imageHistoryPolicy,
@@ -9049,12 +9657,12 @@ const ChatPage: React.FC<ChatPageProps> = ({
             // The event's lease is used once: a re-dispatch could never present it again.
             overrides?.threadEvent ||
             !requestState.sessionUrl ||
-            !isInvalidSessionContinuationError(error, true)
+            !canRestartExpiredContinuation(error)
           ) {
             throw error
           }
           requestContinuationUrl = undefined
-          shouldDiscardSessionUrlForContextCompact = true
+          discardPreviousContinuation = true
           completedRequestState = buildRequestExecutionState(requestMessage, undefined)
           result = await dispatchCompletion(completedRequestState)
         }
@@ -9079,6 +9687,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
         let response = result.content
         const hasStructuredResponse =
           Boolean(response?.trim()) ||
+          Boolean(result.reasoningContent?.trim()) ||
           Boolean(result.attachments?.length) ||
           Boolean(result.ocrResult)
 
@@ -9089,12 +9698,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
 
         response = response.replace(/file:\/\/\//g, 'local-media:///')
         updateLoadingStatus(
-          t('chat.loading_finalize_response', {
-            defaultValue: '整理结果'
-          }),
-          t('chat.loading_finalize_response_detail', {
-            defaultValue: '正在整理回复内容和附件'
-          }),
+          t('chat.loading_finalize_response'),
+          t('chat.loading_finalize_response_detail'),
           4
         )
 
@@ -9110,32 +9715,35 @@ const ChatPage: React.FC<ChatPageProps> = ({
       ) => {
         streamedResponse = ''
         streamedAttachments = []
-        streamedSessionUrl = sessionUrl
         streamedOcrResult = undefined
         seenStreamAttachmentKeys.clear()
 
         const requestState = buildRequestExecutionState(requestMessage, sessionUrl)
+        streamedSessionUrl = requestState.sessionUrl
         updateLoadingStatus(
-          t('chat.loading_wait_response', {
-            defaultValue: '等待模型响应'
-          }),
-          t('chat.loading_wait_response_detail', {
-            defaultValue: '请求已发送，正在等待模型返回首个结果'
-          }),
+          t('chat.loading_wait_response'),
+          t('chat.loading_wait_response_detail'),
           3
         )
         let hasMarkedStreamingOutput = false
+        const expectedStreamDestination = activeExternalAgentSkill
+          ? undefined
+          : config.use_remote_llm
+            ? await resolveRemoteChatStreamDestination(config)
+            : 'local'
         await assertPersistedTeamAuthority()
         assertCurrentRun()
         if (overrides?.isTeamMessageCurrent && !overrides.isTeamMessageCurrent())
           throw new Error('Team message is no longer available.')
         const streamedResultPromise = requestChatCompletionStream({
           config,
+          expectedStreamDestination,
           messages: requestState.requestMessages,
           storageScope,
           route,
           profileId,
           remoteProfile: remoteRequestProfile,
+          assistantPreset,
           systemPrompt: activeSystemPrompt,
           reasoningEffort: requestReasoningEffort,
           imageHistoryPolicy: requestState.imageHistoryPolicy,
@@ -9224,6 +9832,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
               )
               if (checkpoint) {
                 streamedToolHistory = checkpoint
+                const visibleHistory = redactChangedReadHistory(checkpoint, changedFileHint)
                 // Save actual call arguments while running and checkpoint terminal
                 // results before waiting for the model's next response. An unfinished
                 // receipt is displayed as unknown after the request stops.
@@ -9236,7 +9845,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
                       ...session,
                       messages: [
                         ...session.messages.slice(0, -1),
-                        { ...last, toolHistory: checkpoint }
+                        { ...last, toolHistory: visibleHistory }
                       ]
                     }
                   })
@@ -9274,16 +9883,17 @@ const ChatPage: React.FC<ChatPageProps> = ({
               return
             }
 
-            if (event.type === 'text-delta' && event.delta) {
-              if (!hasMarkedStreamingOutput) {
+            if (event.type === 'done') {
+              finishReasoning()
+              return
+            }
+
+            if (event.type === 'text-delta' && (event.reasoningDelta || event.delta)) {
+              if (!hasMarkedStreamingOutput && event.delta) {
                 hasMarkedStreamingOutput = true
                 updateLoadingStatus(
-                  t('chat.loading_generate_answer', {
-                    defaultValue: '生成回答'
-                  }),
-                  t('chat.loading_generate_answer_detail', {
-                    defaultValue: '正在接收模型输出'
-                  }),
+                  t('chat.loading_generate_answer'),
+                  t('chat.loading_generate_answer_detail'),
                   4
                 )
               }
@@ -9294,12 +9904,33 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 return
               }
               streamedResponse += event.delta
-              setSessions((prev) =>
-                appendAssistantDeltaToSession(prev, {
-                  sessionId: targetSessionId,
-                  delta: event.delta
+              if (event.reasoningDelta) streamedReasoning += event.reasoningDelta
+              if (
+                reasoningStartedAt === undefined &&
+                (event.reasoningDelta || /^\s*<think>/.test(streamedResponse))
+              ) {
+                reasoningStartedAt = Date.now()
+              }
+              if (
+                event.delta &&
+                reasoningStartedAt !== undefined &&
+                reasoningDurationMs === undefined
+              ) {
+                const { visibleContent } = resolveMessageReasoning({
+                  content: streamedResponse,
+                  isStreaming: true
                 })
-              )
+                // The opening tag itself can be split across answer-channel deltas.
+                if (visibleContent.trim() && !'<think>'.startsWith(streamedResponse.trimStart()))
+                  finishReasoning()
+              }
+              const update = {
+                sessionId: targetSessionId,
+                delta: event.delta,
+                reasoningDelta: event.reasoningDelta,
+                reasoningDurationMs
+              }
+              setSessionsDeferred((prev) => appendAssistantDeltaToSession(prev, update))
               return
             }
 
@@ -9311,12 +9942,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 return
               }
               updateLoadingStatus(
-                t('chat.loading_collect_attachments', {
-                  defaultValue: '整理结果'
-                }),
-                t('chat.loading_collect_attachments_detail', {
-                  defaultValue: '正在接收生成的附件'
-                }),
+                t('chat.loading_collect_attachments'),
+                t('chat.loading_collect_attachments_detail'),
                 4
               )
               rememberStreamAttachment(event.attachment)
@@ -9345,15 +9972,16 @@ const ChatPage: React.FC<ChatPageProps> = ({
             // The event's lease is used once: a re-dispatch could never present it again.
             overrides?.threadEvent ||
             !requestState.sessionUrl ||
-            !isInvalidSessionContinuationError(error, true) ||
+            !canRestartExpiredContinuation(error) ||
             streamedResponse ||
+            streamedReasoning ||
             streamedAttachments.length > 0 ||
             Boolean(streamedToolHistory?.length)
           ) {
             throw error
           }
           requestContinuationUrl = undefined
-          shouldDiscardSessionUrlForContextCompact = true
+          discardPreviousContinuation = true
           if (liveToolStarted) liveToolActivity.retry(liveToolRun)
           return requestStreamedCompletionForUserMessage(requestMessage, undefined)
         }
@@ -9376,8 +10004,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
             }
           )
         )
+        finishReasoning()
         const response = streamedResult.response.replace(/file:\/\/\//g, 'local-media:///')
         streamedResponse = response
+        streamedReasoning = streamedResult.result.reasoningContent ?? streamedReasoning
         streamedSessionUrl = streamedResult.result.sessionUrl || streamedSessionUrl
         streamedOcrResult = streamedResult.result.ocrResult
         for (const attachment of streamedResult.result.attachments || []) {
@@ -9385,7 +10015,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
         }
 
         const hasStructuredResponse =
-          Boolean(response?.trim()) || streamedAttachments.length > 0 || Boolean(streamedOcrResult)
+          Boolean(response?.trim() || streamedReasoning.trim()) ||
+          streamedAttachments.length > 0 ||
+          Boolean(streamedOcrResult)
 
         if (!hasStructuredResponse) {
           console.error('[ChatPage] Empty streamed response returned from LLM')
@@ -9394,12 +10026,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
 
         if (liveToolStarted) liveToolActivity.retry(liveToolRun)
         updateLoadingStatus(
-          t('chat.loading_finalize_response', {
-            defaultValue: '整理结果'
-          }),
-          t('chat.loading_finalize_response_detail', {
-            defaultValue: '正在整理回复内容和附件'
-          }),
+          t('chat.loading_finalize_response'),
+          t('chat.loading_finalize_response_detail'),
           4
         )
 
@@ -9407,6 +10035,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
           result: {
             ...streamedResult.result,
             content: response,
+            reasoningContent: streamedReasoning,
             attachments: streamedAttachments.length > 0 ? streamedAttachments : undefined,
             sessionUrl: streamedSessionUrl,
             ocrResult: streamedOcrResult
@@ -9508,12 +10137,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
         }
         if (explicitToolCommand) {
           updateLoadingStatus(
-            t('chat.loading_execute_tool', {
-              defaultValue: '执行工具'
-            }),
-            t('chat.loading_execute_tool_detail', {
-              defaultValue: '正在调用绑定工具并等待返回结果'
-            }),
+            t('chat.loading_execute_tool'),
+            t('chat.loading_execute_tool_detail'),
             3,
             false
           )
@@ -9528,12 +10153,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
           })
           assertCurrentRun()
           updateLoadingStatus(
-            t('chat.loading_finalize_response', {
-              defaultValue: '整理结果'
-            }),
-            t('chat.loading_finalize_response_detail', {
-              defaultValue: '正在整理回复内容和附件'
-            }),
+            t('chat.loading_finalize_response'),
+            t('chat.loading_finalize_response_detail'),
             4
           )
           const responseUpdater = withLatestContextCompression((prev: ChatSession[]) =>
@@ -9574,7 +10195,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
             attachmentBatchEntries,
             maxAttachmentsPerRequest
           )
-          let returnedSessionUrl: string | undefined = requestContinuationUrl
           const executeSingleAttachmentEntry = async (
             entry: (typeof attachmentBatchEntries)[number]
           ) => {
@@ -9593,7 +10213,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
             if (activeProfileCapabilities.supportsSessionContinuation) {
               requestContinuationUrl = singleResult.result.sessionUrl || requestContinuationUrl
             }
-            returnedSessionUrl = requestContinuationUrl || returnedSessionUrl
             completedAssistantMessages.push({
               ...buildAssistantMessageFromResult(
                 {
@@ -9601,6 +10220,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
                     runtime: activeSkillRuntime,
                     content: singleResult.response
                   }),
+                  reasoningContent: singleResult.result.reasoningContent,
                   attachments: singleResult.result.attachments,
                   ocrResult: singleResult.result.ocrResult,
                   metadata: singleResult.result.metadata
@@ -9643,7 +10263,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
             if (parsedBatchResponses) {
               requestHistoryMessages = [...requestHistoryMessages, chunkUserMessage]
               requestContinuationUrl = candidateContinuationUrl
-              returnedSessionUrl = requestContinuationUrl || returnedSessionUrl
               completedAssistantMessages.push(
                 ...parsedBatchResponses.map((responseContent, index) => ({
                   ...buildAssistantMessageFromResult(
@@ -9652,7 +10271,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
                         runtime: activeSkillRuntime,
                         content: responseContent
                       }),
-                      ...(index === 0 ? { metadata: result.metadata } : {})
+                      ...(index === 0
+                        ? { metadata: result.metadata, reasoningContent: result.reasoningContent }
+                        : {})
                     },
                     responseModelName,
                     {
@@ -9688,9 +10309,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
             replaceLastMessageWithMessagesInSession(prev, {
               sessionId: targetSessionId,
               messages: completedAssistantMessages,
-              sessionUrl: resolvePersistedSessionUrl(returnedSessionUrl),
-              sessionProfileId: returnedSessionUrl ? activeContinuationProfileId : null,
-              sessionRouteFingerprint: returnedSessionUrl ? routeFingerprint : null
+              sessionUrl: resolvePersistedSessionUrl(requestContinuationUrl),
+              sessionProfileId: requestContinuationUrl ? activeContinuationProfileId : null,
+              sessionRouteFingerprint: requestContinuationUrl ? routeFingerprint : null
             })
           )
 
@@ -9714,6 +10335,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
                     runtime: activeSkillRuntime,
                     content: response
                   }),
+                  reasoningContent: result.reasoningContent,
+                  reasoningDurationMs,
                   attachments: result.attachments,
                   ocrResult: result.ocrResult,
                   // A validated stream checkpoint is already part of this assistant
@@ -9764,18 +10387,32 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 partialResult?: { content?: string; metadata?: Record<string, unknown> }
               })
             : undefined
-        const failedToolHistory = normalizeChatToolHistory(
-          failedResult?.metadata?.toolHistory ??
-            failedResult?.partialResult?.metadata?.toolHistory ??
-            streamedToolHistory
+        const fileChanged = isChangedLocalFile(error)
+        const failedToolHistory = redactChangedReadHistory(
+          normalizeChatToolHistory(
+            failedResult?.metadata?.toolHistory ??
+              failedResult?.partialResult?.metadata?.toolHistory ??
+              streamedToolHistory
+          ),
+          changedFileHint,
+          fileChanged
         )
         const wasCancelled = Boolean(
           targetSessionId && cancelledSessionsRef.current.has(targetSessionId)
         )
+        finishReasoning()
+        const partial = resolveMessageReasoning({
+          content: fileChanged ? '' : failedResult?.partialResult?.content || streamedResponse,
+          reasoningContent: fileChanged ? undefined : streamedReasoning
+        })
+        const partialReasoning = {
+          ...(partial.reasoningText ? { reasoningContent: partial.reasoningText } : {}),
+          ...(reasoningDurationMs !== undefined ? { reasoningDurationMs } : {})
+        }
         if (wasCancelled) {
           lifecycleEvent('cancelled')
           const hasPartialStreamedResponse =
-            Boolean(streamedResponse.trim()) ||
+            Boolean(streamedResponse.trim() || streamedReasoning.trim()) ||
             streamedAttachments.length > 0 ||
             Boolean(streamedOcrResult) ||
             Boolean(failedToolHistory?.length)
@@ -9795,7 +10432,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 sessionId: targetSessionId,
                 message: {
                   role: 'assistant',
-                  content: streamedResponse,
+                  content: partial.visibleContent,
+                  ...partialReasoning,
                   ...(failedToolHistory ? { toolHistory: failedToolHistory } : {}),
                   ...(streamedAttachments.length > 0 ? { attachments: streamedAttachments } : {}),
                   ...(streamedOcrResult ? { ocrResult: streamedOcrResult } : {}),
@@ -9828,18 +10466,25 @@ const ChatPage: React.FC<ChatPageProps> = ({
         } else {
           lifecycleEvent('failed')
           if (error === staleRunError || !isCurrentRun()) return
-          console.error('[ChatPage] Send message error:', error)
-          const interrupted = isIncompleteChatStreamError(error)
-          if (!interrupted) notifyError(error instanceof Error ? error.message : String(error))
+          const publicErrorMessage = fileChanged
+            ? changedFileHint!
+            : error instanceof Error
+              ? error.message
+              : String(error)
+          console.error('[ChatPage] Send message error:', fileChanged ? 'FILE_CHANGED' : error)
+          const interrupted = !fileChanged && isIncompleteChatStreamError(error)
+          if (!interrupted) notifyError(publicErrorMessage)
           const runId = targetSessionId || null
-          const rawErrorMessage = error instanceof Error ? error.message : String(error)
-          const decoratedErrorMessage = formatChatFailureMessage(rawErrorMessage, runId)
+          const decoratedErrorMessage = fileChanged
+            ? publicErrorMessage
+            : formatChatFailureMessage(publicErrorMessage, runId)
           const errorMessage: ChatMessage = {
             role: 'assistant',
+            ...partialReasoning,
             content: interrupted
-              ? failedResult?.partialResult?.content || streamedResponse || ''
+              ? partial.visibleContent
               : [
-                  failedResult?.partialResult?.content || streamedResponse,
+                  partial.visibleContent,
                   t('chat.error_message', {
                     error: decoratedErrorMessage
                   })
@@ -9861,8 +10506,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
             sessionId: runId,
             profileId,
             skillId: activeSkillRuntime.skill?.id ?? null,
-            error: rawErrorMessage,
-            userMessage,
+            error: publicErrorMessage,
+            userMessage: fileChanged ? undefined : userMessage,
             timestamp: Date.now()
           })
           void persistChatFailureArchive({
@@ -9873,7 +10518,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
             runId,
             payload: archivePayload
           })
-          const errorSessionUrl = shouldDiscardSessionUrlForContextCompact ? null : undefined
+          const errorSessionUrl =
+            shouldDiscardSessionUrlForContextCompact || discardPreviousContinuation
+              ? null
+              : undefined
           const errorSessionProfileId = errorSessionUrl ? activeContinuationProfileId : null
           const errorSessionRouteFingerprint = errorSessionUrl ? routeFingerprint : null
           assertCurrentRun()
@@ -9982,7 +10630,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
       customSkills,
       emitChatActivity,
       emitPreviewRefresh,
+      getImageOnlySkillDefault,
       loadingIdsStorageKey,
+      isImageOnlySelection,
       markTransientDraftCleared,
       mergeHiddenContext,
       prepareOutgoingUserMessage,
@@ -9991,8 +10641,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
       replacePersistedSessions,
       resolveAvailableSkillId,
       resolveAvailableProfileId,
+      resolveLegacyTeamProfileId,
       resolveProfileIdForSkill,
-      refreshHy3dModelUrlIfNeeded,
       runtimeMcpStatus,
       buildEnv.pathMap.data,
       selectedProfileId,
@@ -10004,6 +10654,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       setPendingHiddenContext,
       setSessionLoadingStatus,
       setSessions,
+      setSessionsDeferred,
       storageScope,
       t,
       notifyError,
@@ -10535,9 +11186,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
     useRemoteLlm: Boolean(config?.use_remote_llm),
     hasExternalAgentSkills
   })
+  const showOnlyNoApiWarning = showNoApiWarning && !keepComposerForImageSetup
   // Identity DATA for this visible original pane only. No execution entry is
   // connected to the returned token; ordinary chat/skills/sides keep their owners.
-  useManagedFirstRunPane({
+  const managedImagePane = useManagedFirstRunPane({
     route,
     conversationId: currentSessionId || undefined,
     boundaryKey: storageScope,
@@ -10545,7 +11197,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       active &&
       isReady &&
       config?.use_remote_llm === false &&
-      !showNoApiWarning &&
+      (!showNoApiWarning || Boolean(imageSurface)) &&
       sessionsLoaded &&
       !!currentSession &&
       !sessionLoadError &&
@@ -10556,6 +11208,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       !deletedSessionKeysRef.current.has(getSessionStorageKey(storageScope, currentSessionId)) &&
       !hasSessionDeleteTombstone(currentSessionId, storageScope)
   })
+  useLayoutEffect(() => cancelImageRequest, [managedImagePane, cancelImageRequest])
   // The side owner reports visibility in its layout lifecycle, including scoped restores.
   useEffect(() => {
     setSkillDetailsOpen(false)
@@ -10578,7 +11231,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     isReady && !config.use_remote_llm && route?.channel === 'canvas' && route.scopeType === 'thread'
   const teamEnabled = active && teamDeliveryEnabled
   // S6-1: MAIN imports this team's stored fields once into its roster (the fields stay as they are).
-  // Nothing reads the roster yet: the rows below still come from the stored team (S6-4 switches them).
+  // The thread rows still come from the stored conversations; /status only reads a roster snapshot.
   useAgentTeamRosterImport({
     enabled: teamDeliveryEnabled,
     storageScope,
@@ -10591,8 +11244,15 @@ const ChatPage: React.FC<ChatPageProps> = ({
     key: '',
     ids: ''
   })
+  // Presentation only: a notice carries neither a delivery ID nor an operation that could replay it.
+  const [unconfirmedTeamMessages, setUnconfirmedTeamMessages] = useState<{
+    key: string
+    owner: symbol
+    recipients: ReadonlyMap<string, symbol>
+  } | null>(null)
   const teamMessageDispatcherRef = useRef<{
     dispatcher: TeamMessageDispatcher
+    noticeOwner: symbol
     wake: () => void
   } | null>(null)
   const messageLeadId = teamLead?.id
@@ -10799,6 +11459,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       generation = messageGeneration
     const scopeEpoch = sessionLoadEpochRef.current
     const key = messageKey
+    const noticeOwner = Symbol(key)
     let alive = true,
       polling = false
     const scopeRoute = {
@@ -10868,7 +11529,29 @@ const ChatPage: React.FC<ChatPageProps> = ({
           onTeamResponseReceived: () => stage('response_received')
         })
       },
-      (entries) => {
+      (entries, unknownMember) => {
+        if (unknownMember && isCurrent() && isMember(unknownMember)) {
+          const ticket = Symbol()
+          const members = new Set(
+            sessionsRef.current
+              .filter(
+                (s) =>
+                  s.teamLeadId === leadId &&
+                  !s.archived &&
+                  (s.teamMemberGeneration ?? 0) === generation
+              )
+              .map((s) => s.id)
+          )
+          setUnconfirmedTeamMessages((previous) => {
+            const recipients =
+              previous?.owner === noticeOwner
+                ? new Map(previous.recipients)
+                : new Map<string, symbol>()
+            for (const id of recipients.keys()) if (!members.has(id)) recipients.delete(id)
+            recipients.set(unknownMember, ticket)
+            return { key, owner: noticeOwner, recipients }
+          })
+        }
         const ids = [
           ...new Set(
             entries.flatMap((entry) =>
@@ -10962,11 +11645,12 @@ const ChatPage: React.FC<ChatPageProps> = ({
       pump()
       void tick()
     })
-    teamMessageDispatcherRef.current = { dispatcher, wake: poller.wake }
+    teamMessageDispatcherRef.current = { dispatcher, noticeOwner, wake: poller.wake }
     return () => {
       alive = false
       poller.stop()
       dispatcher.end()
+      setUnconfirmedTeamMessages((previous) => (previous?.owner === noticeOwner ? null : previous))
       if (teamMessageDispatcherRef.current?.dispatcher === dispatcher)
         teamMessageDispatcherRef.current = null
     }
@@ -11158,8 +11842,18 @@ const ChatPage: React.FC<ChatPageProps> = ({
         ...teamMembers.map((member) => [member.id, member.teamMemberName ?? member.title] as const)
       ]),
       onWaiting: (ids) => {
+        // Keep the same state when nothing changed, so a repeated report does not re-render the page.
         if (approvalSurfaceRef.current === token)
-          setTeamWaitingState({ key: approvalSurfaceKey, token, host: teamApprovalHost, ids })
+          setTeamWaitingState((prev) =>
+            prev &&
+            prev.key === approvalSurfaceKey &&
+            prev.token === token &&
+            prev.host === teamApprovalHost &&
+            prev.ids.size === ids.size &&
+            [...ids].every((id) => prev.ids.has(id))
+              ? prev
+              : { key: approvalSurfaceKey, token, host: teamApprovalHost, ids }
+          )
       }
     })
     return () => {
@@ -11198,7 +11892,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
   } | null>(null)
   const [configurationView, setConfigurationView] = useState<{
     scope: string
-    kind: 'plugin' | 'module' | 'video_gen'
+    kind: 'module'
   } | null>(null)
   const [inspectionView, setInspectionView] = useState<{
     scope: string
@@ -11206,6 +11900,28 @@ const ChatPage: React.FC<ChatPageProps> = ({
     text: string
   } | null>(null)
   const inspectionScope = JSON.stringify({ route, conversationId: currentSessionId, storageScope })
+  const teamStatusOwner =
+    teamEnabled &&
+    !currentSession?.teamLeadId &&
+    route?.threadId &&
+    currentSession &&
+    !currentSession.archived &&
+    (currentSession.teamGeneration !== undefined ||
+      teamMembers.length > 0 ||
+      currentSession.teamEnded)
+      ? JSON.stringify([
+          inspectionScope,
+          currentSession.teamGeneration ?? 0,
+          !!currentSession.teamEnded
+        ])
+      : null
+  const teamStatusOwnerRef = useRef(teamStatusOwner)
+  useLayoutEffect(() => {
+    teamStatusOwnerRef.current = teamStatusOwner
+    return () => {
+      teamStatusOwnerRef.current = null
+    }
+  }, [teamStatusOwner])
   // The Agent column shows the result of a command as a card at the end of the transcript.
   // Cards are view state of the open conversation: kept in order, never stored. A card stays
   // after the message that was the last one when the command ran (its anchor).
@@ -11407,51 +12123,31 @@ const ChatPage: React.FC<ChatPageProps> = ({
   const openCommandTailTarget = useCallback(
     (target: CommandTailTarget) => {
       if ('path' in target) navigate(target.path, { state: target.state })
+      else if ('switchSessionId' in target) selectSessionRef.current(target.switchSessionId)
       else void jobTailActionRef.current(target)
     },
     [navigate]
   )
-  const configurationTailCard = (
-    kind: 'plugin' | 'module' | 'video_gen'
-  ): ChatTailCardDraft<CommandTailTarget> => ({
+  const configurationTailCard = (kind: 'module'): ChatTailCardDraft<CommandTailTarget> => ({
     kind: 'links',
     command: `/${kind}`,
     text: t(`chat.command_card.${kind}_hint`),
-    links:
-      kind === 'video_gen'
-        ? [
-            {
-              key: 'video',
-              label: t('chat.open_video_generation_workspace', {
-                defaultValue: 'Open video generation workspace'
-              }),
-              target: { path: '/qappexecute', state: { magicpotOpenVideoGeneration: true } }
-            }
-          ]
-        : kind === 'plugin'
-          ? [
-              {
-                key: 'plugins',
-                label: t('chat.open_plugin_center', { defaultValue: 'Open plugin center' }),
-                target: { path: '/workshop/plugins', state: null }
-              }
-            ]
-          : [
-              {
-                key: 'environment',
-                label: t('chat.open_tool_environment_settings', {
-                  defaultValue: 'Open tool environment settings'
-                }),
-                target: { path: '/settings?tab=environment', state: null }
-              },
-              {
-                key: 'mcp',
-                label: t('chat.open_mcp_client_settings', {
-                  defaultValue: 'Open MCP client settings'
-                }),
-                target: { path: '/settings?tab=mcp', state: null }
-              }
-            ]
+    links: [
+      {
+        key: 'environment',
+        label: t('chat.open_tool_environment_settings', {
+          defaultValue: 'Open tool environment settings'
+        }),
+        target: { path: '/settings?tab=environment', state: null }
+      },
+      {
+        key: 'mcp',
+        label: t('chat.open_mcp_client_settings', {
+          defaultValue: 'Open MCP client settings'
+        }),
+        target: { path: '/settings?tab=mcp', state: null }
+      }
+    ]
   })
   const scratchpadCommandNameRef = useRef('/scratchpad')
   const handleScratchpadResult = useCallback(
@@ -11544,7 +12240,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
   const composerCommandsRemote = Boolean(config?.use_remote_llm)
   const composerCommandsCanvasThread = route?.channel === 'canvas' && route.scopeType === 'thread'
   const composerCommandsTeamMember = Boolean(currentSession?.teamLeadId)
-  const composerCommandsBoundTools = selectedSkillToolHelpItems.length > 0
+  const composerCommandsBoundTools =
+    selectedSkillToolHelpItems.length > 0 ||
+    (composerCommandsCanvasThread && !composerCommandsRemote)
   const composerSuggestionCommands = useMemo(
     () =>
       composerCommandsReady
@@ -11578,6 +12276,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     [compact, composerCommandsReady, customSkills]
   )
   const handleSendCurrentMessage = useCallback(() => {
+    if (imageRequestRef.current) return
     if (
       currentSessionIdRef.current &&
       cappedComposerSessionsRef.current.has(currentSessionIdRef.current)
@@ -11773,12 +12472,191 @@ const ChatPage: React.FC<ChatPageProps> = ({
             null,
             2
           )
-          if (compact)
-            appendTailCard(inspectionScope, { kind: 'text', command: '/status', text, mono: true })
-          else setInspectionView({ scope: inspectionScope, title: '/status', text })
-        } else if (command === 'video_gen') {
-          if (compact) appendTailCard(inspectionScope, configurationTailCard('video_gen'))
-          else setConfigurationView({ scope: inspectionScope, kind: 'video_gen' })
+          const show = (detail?: string) => {
+            const content = detail ? `${text}\n\n${detail}` : text
+            if (compact)
+              appendTailCard(inspectionScope, {
+                kind: 'text',
+                command: '/status',
+                text: content,
+                mono: true
+              })
+            else setInspectionView({ scope: inspectionScope, title: '/status', text: content })
+          }
+          if (!teamStatusOwner || !route?.threadId) show()
+          else {
+            // Only the lead's explicit local /status asks MAIN; a UI row is not proof of liveness.
+            const team = { scope: storageScope, thread: route.threadId, lead: id }
+            const generation = session.teamGeneration ?? 0
+            const epoch = sessionSelectionEpochRef.current
+            const visibleEpoch = teamVisibilityRef.current.epoch
+            const current = () =>
+              teamStatusOwnerRef.current === teamStatusOwner &&
+              currentSessionIdRef.current === id &&
+              sessionSelectionEpochRef.current === epoch &&
+              teamVisibilityRef.current.epoch === visibleEpoch
+            void Promise.resolve()
+              .then(async () => {
+                if (!current()) return
+                const { team: view } = await api().svcLLMProxy.getAgentTeam({
+                  route,
+                  conversationId: id,
+                  team
+                })
+                if (!current()) return
+                const roster = teamStatusForDisplay(view, team, generation)
+                const summary = roster.ended
+                  ? t('chat.team_status_ended')
+                  : roster.members.length
+                    ? roster.members
+                        .map(({ name, state }) => `${name} · ${t(`chat.team_status_${state}`)}`)
+                        .join('\n')
+                    : t('chat.team_status_empty')
+                show(`${t('chat.team_status_snapshot')}\n${summary}`)
+              })
+              .catch(() => {
+                if (current()) show(t('chat.team_status_unknown'))
+              })
+          }
+        } else if (command === 'team') {
+          const leadSession = session.teamLeadId
+            ? sessionsRef.current.find((item) => item.id === session.teamLeadId) || session
+            : session
+          const generation = leadSession.teamGeneration ?? 0
+          const storedMembers = sessionsRef.current.filter(
+            (item) =>
+              item.teamLeadId === leadSession.id &&
+              item.id !== leadSession.id &&
+              !item.archived &&
+              (item.teamMemberGeneration ?? 0) === generation
+          )
+          const roleByMemberId = new Map(storedMembers.map((m) => [m.id, m.teamRole]))
+          const roleByMemberName = new Map(
+            storedMembers.map((m) => [m.teamMemberName || m.title || m.id, m.teamRole])
+          )
+          const memberIdByName = new Map(
+            storedMembers.map((m) => [m.teamMemberName || m.title || m.id, m.id])
+          )
+          const memberNameById = new Map(
+            storedMembers.map((m) => [m.id, m.teamMemberName || m.title || m.id])
+          )
+          const titleByTaskId = new Map(
+            (leadSession.teamTasks ?? []).map((task) => [task.id, task.title])
+          )
+          const leadLabel = leadSession.title || t('chat.team_graph.lead', { defaultValue: 'Lead' })
+          const topologyTasks: TeamTopologyTaskNode[] = (leadSession.teamTasks ?? []).map(
+            (task) => ({
+              id: task.id,
+              title: task.title,
+              ownerName:
+                task.ownerId === leadSession.id
+                  ? leadLabel
+                  : memberNameById.get(task.ownerId) || task.ownerId,
+              status: task.status,
+              dependsOnTitles: task.dependsOn.map((depId) => titleByTaskId.get(depId) || depId),
+              ...(task.lastOutcome ? { lastOutcome: task.lastOutcome } : {})
+            })
+          )
+          const fallbackMembers: TeamTopologyMemberNode[] = storedMembers.map((member) => ({
+            id: member.id,
+            name: member.teamMemberName || member.title || member.id,
+            role: member.teamRole,
+            state: leadSession.teamEnded ? 'stopped' : 'live'
+          }))
+          const sessionIdsSet = new Set([leadSession.id, ...storedMembers.map((m) => m.id)])
+          const renderTopology = (
+            ended: boolean,
+            topologyMembers: readonly TeamTopologyMemberNode[]
+          ) => {
+            const channelCount = leadSession.teamChannel?.length ?? 0
+            if (compact) {
+              const sessionTargets: Record<string, CommandTailTarget> = {
+                [leadSession.id]: { switchSessionId: leadSession.id }
+              }
+              for (const node of topologyMembers) {
+                if (sessionIdsSet.has(node.id)) {
+                  sessionTargets[node.id] = { switchSessionId: node.id }
+                }
+              }
+              appendTailCard(inspectionScope, {
+                kind: 'team-graph',
+                command: '/team',
+                title: '/team',
+                leadId: leadSession.id,
+                leadTitle: leadLabel,
+                currentSessionId: id,
+                ended,
+                members: topologyMembers,
+                tasks: topologyTasks,
+                channelCount,
+                sessionTargets
+              })
+            } else {
+              const lines = [
+                `${t('chat.team_graph.lead')}: ${leadLabel}${ended ? ` (${t('chat.team_graph.ended')})` : ''}`,
+                ...topologyMembers.map(
+                  (m) =>
+                    `  - ${m.name} [${t(`chat.team_status_${m.state}`)}]${m.role ? ` · ${m.role}` : ''}`
+                ),
+                ...(topologyTasks.length
+                  ? [
+                      '',
+                      t('chat.team_graph.tasks_heading'),
+                      ...topologyTasks.map((task) => `  - [${task.status}] ${task.title}`)
+                    ]
+                  : [])
+              ]
+              setInspectionView({
+                scope: inspectionScope,
+                title: '/team',
+                text: lines.join('\n')
+              })
+            }
+          }
+
+          if (!teamStatusOwner || !route?.threadId) {
+            renderTopology(Boolean(leadSession.teamEnded), fallbackMembers)
+          } else {
+            const team = { scope: storageScope, thread: route.threadId, lead: leadSession.id }
+            const epoch = sessionSelectionEpochRef.current
+            const visibleEpoch = teamVisibilityRef.current.epoch
+            const current = () =>
+              teamStatusOwnerRef.current === teamStatusOwner &&
+              currentSessionIdRef.current === id &&
+              sessionSelectionEpochRef.current === epoch &&
+              teamVisibilityRef.current.epoch === visibleEpoch
+            void Promise.resolve()
+              .then(async () => {
+                if (!current()) return
+                const { team: view } = await api().svcLLMProxy.getAgentTeam({
+                  route,
+                  conversationId: id,
+                  team
+                })
+                if (!current()) return
+                const roster = teamStatusForDisplay(view, team, generation)
+                const rawByName = new Map(
+                  (view?.roster?.members ?? [])
+                    .filter((m) => m.state !== 'removed')
+                    .map((m) => [m.name, m])
+                )
+                const nodes: TeamTopologyMemberNode[] = roster.members.map(({ name, state }) => {
+                  const raw = rawByName.get(name)
+                  const nodeId = raw?.id || memberIdByName.get(name) || name
+                  return {
+                    id: nodeId,
+                    name,
+                    role: roleByMemberId.get(nodeId) || roleByMemberName.get(name),
+                    state,
+                    ...(raw?.heldBy ? { heldBy: raw.heldBy } : {})
+                  }
+                })
+                renderTopology(roster.ended, nodes)
+              })
+              .catch(() => {
+                if (current()) renderTopology(Boolean(leadSession.teamEnded), fallbackMembers)
+              })
+          }
         } else if (command === 'triggers') {
           // KohakuTerrarium's /triggers: a read-only list, answered here without a model turn. Only
           // the user's own composer reaches this; model and event text never run a command.
@@ -12199,7 +13077,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
           isAgentConfigurationCommand(input)
             ? t('chat.use_configuration_command', {
                 defaultValue:
-                  'Use /plugin [configure] or /module [configure]. Change switches and parameters in the existing editor.'
+                  'Use /module [configure]. Change switches and parameters in the existing editor.'
               })
             : t('chat.use_inspection_commands', {
                 defaultValue: 'Use /env or /system_prompt without arguments.'
@@ -12304,6 +13182,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     teamMembers,
     sendMessage,
     isAutoContextCompressionAvailable,
+    teamStatusOwner,
     inspectionScope,
     appendTailCard,
     showTailPanel,
@@ -12670,6 +13549,56 @@ const ChatPage: React.FC<ChatPageProps> = ({
       answerTailConfirmRef.current(card, confirmed),
     []
   )
+  // The message list's regenerate button. Stable, so it does not defeat the list's memo on every
+  // render; the latest render's body runs through the ref, and the render still decides whether
+  // the button is offered at all.
+  const regenerateLatestReplyRef = useRef<() => void>(() => undefined)
+  regenerateLatestReplyRef.current = () => {
+    const id = currentSessionIdRef.current
+    const session = sessionsRef.current.find((item) => item.id === id)
+    if (
+      !id ||
+      !session ||
+      config.use_remote_llm ||
+      session.teamLeadId ||
+      loadingSessionIdsRef.current.has(id)
+    ) {
+      return
+    }
+    try {
+      const command = { kind: 'regen' as const }
+      planReplay(session.messages, command)
+      const view = {
+        scope: inspectionScope,
+        session,
+        command,
+        modelConfig: config.llm_config,
+        profileId: selectedProfileId,
+        skillId: selectedSkillId
+      }
+      if (compact) {
+        const cardId = appendTailCard(inspectionScope, {
+          kind: 'confirm',
+          command: '/regen',
+          title: t('chat.command_card.confirm_title'),
+          prompt: t('chat.command_card.regen_prompt'),
+          confirmLabel: t('chat.command_card.new_conversation'),
+          cancelLabel: t('chat.command_card.cancel')
+        })
+        if (cardId !== null) tailConfirmActionsRef.current.set(cardId, { type: 'replay', view })
+      } else {
+        setReplayView(view)
+      }
+    } catch {
+      notifyWarning(
+        t('chat.use_replay_commands', {
+          defaultValue:
+            'Use /branch, /regen or /edit <message number> <text>. Tool/attachment replay requires the existing editor and review.'
+        })
+      )
+    }
+  }
+  const handleRegenerateLatestReply = useCallback(() => regenerateLatestReplyRef.current(), [])
   // Memoised: the message list is, and must not re-render with every render of the page.
   // Cards made after the last message are the tail; the others stay with the message they followed.
   const transcriptCards = useMemo(() => {
@@ -12864,54 +13793,6 @@ const ChatPage: React.FC<ChatPageProps> = ({
     [delegatedRowsTail, transcriptCards.tail, memberImagesTail]
   )
 
-  // ==================== Hunyuan 3D SidePanel generate event ====================
-  useEffect(() => {
-    const handleHy3dGenerate = (event: Event) => {
-      if (!active) return
-      void (async () => {
-        try {
-          const detail = (
-            event as CustomEvent<{
-              params?: ReturnType<typeof getHy3dParams>
-              attachments?: ChatAttachment[]
-            }>
-          ).detail
-          const hp = await refreshHy3dModelUrlIfNeeded(detail?.params || getHy3dParams())
-          const hy3dAttachments = detail?.attachments || []
-          const content = buildHy3dSubmissionContent(hp)
-
-          if (!content && hy3dAttachments.length === 0) {
-            console.warn('[ChatPage] hy3d:generate - no content or attachments to send')
-            notifyWarning(getHy3dMissingInputMessage(hp))
-            return
-          }
-
-          const submissionConflictMessage = getHy3dSubmissionConflictMessage(
-            hp,
-            content,
-            hy3dAttachments.length
-          )
-          if (submissionConflictMessage) {
-            notifyWarning(submissionConflictMessage)
-            return
-          }
-
-          await sendMessage({
-            content,
-            attachments: hy3dAttachments.length > 0 ? [...hy3dAttachments] : undefined,
-            forcedProfileId: HUNYUAN_3D_PROFILE_ID,
-            hy3dParams: hp
-          })
-        } catch (error) {
-          console.error('[ChatPage] hy3d:generate failed:', error)
-          notifyWarning(getFriendlyHy3dRuntimeError(error))
-        }
-      })()
-    }
-    window.addEventListener('hy3d:generate', handleHy3dGenerate)
-    return () => window.removeEventListener('hy3d:generate', handleHy3dGenerate)
-  }, [active, notifyWarning, refreshHy3dModelUrlIfNeeded, sendMessage])
-
   // ==================== 文件上传 ====================
   const pickChatAttachment = async (imagesOnly = false): Promise<ChatAttachment | undefined> => {
     const imageExtensions = ['.png', '.jpg', '.jpeg', '.gif', '.webp']
@@ -13029,9 +13910,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
     [t]
   )
 
-  const handleUploadFile = async () => {
+  const addPickedAttachment = async (imagesOnly: boolean) => {
     try {
-      const attachment = await pickChatAttachment()
+      const attachment = await pickChatAttachment(imagesOnly)
       if (!attachment) return
       const attachmentIndex = pendingAttachments.length
 
@@ -13049,6 +13930,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
       notifyError(t('chat.attachment_add_failed'))
     }
   }
+  // Both take no arguments: the composer passes them straight to onClick.
+  const handleUploadFile = () => addPickedAttachment(false)
+  // The composer's image button: the system file chooser, showing images only.
+  const handleUploadImage = () => addPickedAttachment(true)
 
   /**
    * Whether `url` is still used by something other than the composer item at `excludeIndex` of
@@ -13325,6 +14210,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
     currentSessionPreparing ||
     activeTeamMemberIds(loadingSessionIds, sendingSessionIds, queuedSessionSends).length > 0
   const handleStopGenerating = () => {
+    if (imageRequestRef.current) {
+      cancelImageRequest()
+      return
+    }
     const stopState = {
       loading: loadingSessionIdsRef.current,
       sending: sendingSessionIdsRef.current,
@@ -13361,6 +14250,27 @@ const ChatPage: React.FC<ChatPageProps> = ({
     )
   }
 
+  const workbenchCanvasId =
+    compact && route?.channel === 'canvas' && route.scopeType === 'thread'
+      ? route.scopeId
+      : undefined
+  const placeAttachmentsOnCanvas = useCallback(
+    async (attachments: readonly ChatAttachment[]) => {
+      if (!workbenchCanvasId) return
+      let placed = false
+      for (const attachment of attachments) {
+        const result = await dispatchCanvasTargetMediaAttachmentToCanvas(
+          attachment,
+          workbenchCanvasId,
+          currentSessionId || undefined
+        )
+        if (result.dispatched) placed = true
+      }
+      if (placed) notifySuccess(t('chat.placed_on_canvas'))
+    },
+    [workbenchCanvasId, currentSessionId, notifySuccess, t]
+  )
+
   // ==================== 渲染 ====================
 
   if (!isReady || !config) {
@@ -13378,6 +14288,28 @@ const ChatPage: React.FC<ChatPageProps> = ({
       </Box>
     )
   }
+
+  const noticeMember =
+    teamEnabled &&
+    sessionsLoaded &&
+    sessionsLoadedScopeRef.current === storageScope &&
+    !sessionLoadError &&
+    !showingSide &&
+    !skillDetailsOpen &&
+    teamLead &&
+    !teamLead.teamEnded &&
+    !teamLead.archived &&
+    currentSession?.teamLeadId === teamLead.id &&
+    teamMembers.some((member) => member.id === currentSession.id) &&
+    !hasSessionDeleteTombstone(currentSession.id, storageScope)
+      ? currentSession.id
+      : undefined
+  const noticeTicket =
+    noticeMember &&
+    unconfirmedTeamMessages?.key === messageKey &&
+    unconfirmedTeamMessages.owner === teamMessageDispatcherRef.current?.noticeOwner
+      ? unconfirmedTeamMessages.recipients.get(noticeMember)
+      : undefined
 
   // The Agent column's status line: one text line under the toolbar, drawn by the active pane.
   // Hosted by the Agent column (it passes the host): errors go to its status line instead of an Alert.
@@ -13412,7 +14344,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
 
   // In the Agent column without a model: the status line says where to configure one; the pane
   // keeps the empty transcript and, instead of a composer, its one muted line.
-  if (showNoApiWarning && statusInColumn && columnTokens) {
+  if (showOnlyNoApiWarning && statusInColumn && columnTokens) {
     return (
       <Box
         data-chat-page-root={storageScope}
@@ -13467,7 +14399,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     )
   }
 
-  if (showNoApiWarning) {
+  if (showOnlyNoApiWarning) {
     return (
       <>
         <Box
@@ -13581,7 +14513,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
           >
             <Box sx={{ bgcolor: 'background.paper', px: 4, py: 2, borderRadius: 2, boxShadow: 3 }}>
               <Typography variant="h6" color="primary">
-                {t('chat.drop_to_add_file', '松开添加附件')}
+                {t('chat.drop_to_add_file')}
               </Typography>
             </Box>
           </Box>
@@ -13595,8 +14527,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
             searchKeyword={searchKeyword}
             onSearchChange={setSearchKeyword}
             onCreateSession={createNewSession}
-            onSelectSession={selectSession}
-            onDeleteSession={deleteSession}
+            onSelectSession={stableSelectSession}
+            onDeleteSession={stableDeleteSession}
             getDisplaySessionTitle={getDisplaySessionTitle}
           />
         )}
@@ -13612,6 +14544,19 @@ const ChatPage: React.FC<ChatPageProps> = ({
             minWidth: 0
           }}
         >
+          {!statusInColumn && showNoApiWarning && (
+            <Alert
+              severity="warning"
+              action={
+                <Button color="inherit" size="small" onClick={handleGoToApiThreadSettings}>
+                  {t('quickapp.snackbar.go')}
+                </Button>
+              }
+              sx={{ m: 1, flexShrink: 0 }}
+            >
+              {statusErrorText}
+            </Alert>
+          )}
           {!statusInColumn && (sessionSaveError || sessionLoadError) ? (
             <Alert
               severity="error"
@@ -13821,37 +14766,16 @@ const ChatPage: React.FC<ChatPageProps> = ({
                   /{configurationView.kind} —{' '}
                   {t('chat.configuration_handoff', { defaultValue: 'configuration handoff' })}
                 </Typography>
-                {configurationView.kind === 'video_gen' ? (
-                  <>
-                    <Button
-                      onClick={() => {
-                        setConfigurationView(null)
-                        navigate('/qappexecute', { state: { magicpotOpenVideoGeneration: true } })
-                      }}
-                    >
-                      {t('chat.open_video_generation_workspace', {
-                        defaultValue: 'Open video generation workspace'
-                      })}
-                    </Button>
-                  </>
-                ) : configurationView.kind === 'plugin' ? (
-                  <Button onClick={() => navigate('/workshop/plugins', { state: null })}>
-                    {t('chat.open_plugin_center', { defaultValue: 'Open plugin center' })}
-                  </Button>
-                ) : (
-                  <>
-                    <Button onClick={() => navigate('/settings?tab=environment', { state: null })}>
-                      {t('chat.open_tool_environment_settings', {
-                        defaultValue: 'Open tool environment settings'
-                      })}
-                    </Button>
-                    <Button onClick={() => navigate('/settings?tab=mcp', { state: null })}>
-                      {t('chat.open_mcp_client_settings', {
-                        defaultValue: 'Open MCP client settings'
-                      })}
-                    </Button>
-                  </>
-                )}
+                <Button onClick={() => navigate('/settings?tab=environment', { state: null })}>
+                  {t('chat.open_tool_environment_settings', {
+                    defaultValue: 'Open tool environment settings'
+                  })}
+                </Button>
+                <Button onClick={() => navigate('/settings?tab=mcp', { state: null })}>
+                  {t('chat.open_mcp_client_settings', {
+                    defaultValue: 'Open MCP client settings'
+                  })}
+                </Button>
                 <Button onClick={() => setConfigurationView(null)}>
                   {t('chat.close_configuration_view', { defaultValue: 'Close configuration view' })}
                 </Button>
@@ -13950,6 +14874,47 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 overflow: 'hidden'
               }}
             >
+              {noticeMember && noticeTicket ? (
+                <Alert
+                  severity="warning"
+                  role="status"
+                  data-testid="team-member-unconfirmed"
+                  sx={
+                    compact && columnTokens
+                      ? {
+                          mx: 1.5,
+                          mt: 1,
+                          py: 0.5,
+                          px: 1.25,
+                          borderRadius: `${columnTokens.radius.content}px`,
+                          border: `1px solid ${columnTokens.border}`,
+                          fontSize: '0.8rem',
+                          alignItems: 'center'
+                        }
+                      : undefined
+                  }
+                  action={
+                    <Button
+                      type="button"
+                      size="small"
+                      color="inherit"
+                      onClick={() => {
+                        setUnconfirmedTeamMessages((previous) => {
+                          if (!previous || previous.recipients.get(noticeMember) !== noticeTicket)
+                            return previous
+                          const recipients = new Map(previous.recipients)
+                          recipients.delete(noticeMember)
+                          return recipients.size ? { ...previous, recipients } : null
+                        })
+                      }}
+                    >
+                      {t('chat.team_notice.dismiss_unknown')}
+                    </Button>
+                  }
+                >
+                  {t('chat.team_notice.result_unknown')}
+                </Alert>
+              ) : null}
               {teamEnabled && !compact && (
                 <Box
                   sx={{
@@ -14001,8 +14966,16 @@ const ChatPage: React.FC<ChatPageProps> = ({
                   onPreviewImage={imagePreview.setPreviewImage}
                   onImageContextMenu={handleImageContextMenu}
                   onDownloadAttachment={downloadAttachment}
+                  onPlaceAttachmentOnCanvas={
+                    workbenchCanvasId ? placeAttachmentsOnCanvas : undefined
+                  }
                   onSendModelToDcc={sendModelToDcc}
                   onResolvePendingConfirmation={handleResolvePendingConfirmation}
+                  onRegenerateLatestReply={
+                    config.use_remote_llm || currentSession?.teamLeadId || isLoading
+                      ? undefined
+                      : handleRegenerateLatestReply
+                  }
                   chatContainerRef={chatContainerRef}
                   messagesEndRef={messagesEndRef}
                 />
@@ -14136,8 +15109,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
                       {attachmentTypes.length > 0 ? (
                         <Box
                           aria-label={t('chat.queue_attachment_count', {
-                            count: attachmentTypes.length,
-                            defaultValue: `${attachmentTypes.length} 个附件`
+                            count: attachmentTypes.length
                           })}
                           sx={{
                             display: 'flex',
@@ -14224,6 +15196,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
             {/* 底部输入框 */}
 
             <Box sx={{ display: showingSide ? 'none' : 'contents' }}>
+              {active && !showingSide && workbenchCanvasId ? (
+                <CanvasSelectionBar canvasId={workbenchCanvasId} storageScope={storageScope} />
+              ) : null}
               <ChatComposer
                 workbench={compact && route?.channel === 'canvas' && route.scopeType === 'thread'}
                 active={active}
@@ -14231,13 +15206,14 @@ const ChatPage: React.FC<ChatPageProps> = ({
                 inputValue={inputValue}
                 onInputChange={handleComposerInputChange}
                 onSend={handleSendCurrentMessage}
+                onUploadImage={handleUploadImage}
                 onUploadFile={handleUploadFile}
                 pendingAttachments={composerPendingAttachments}
                 uploadProgress={uploadProgress}
                 onRemoveAttachment={removeAttachment}
                 isChatAttachmentUrlInUse={isChatAttachmentUrlInUse}
-                isLoading={composerRunning}
-                conversationBusy={isLoading}
+                isLoading={composerRunning || explicitImageBusy}
+                conversationBusy={isLoading || explicitImageBusy}
                 sideCommandEnabled={
                   active &&
                   route?.channel === 'canvas' &&
@@ -14264,9 +15240,29 @@ const ChatPage: React.FC<ChatPageProps> = ({
               />
             </Box>
             {showingSide && isLoading && (
-              <Button size="small" onClick={handleStopGenerating}>
-                {t('chat.stop_generating')}
-              </Button>
+              <Box
+                sx={
+                  compact && columnTokens
+                    ? {
+                        px: 1.5,
+                        py: 0.75,
+                        borderTop: `1px solid ${columnTokens.border}`,
+                        bgcolor: columnTokens.surface,
+                        display: 'flex',
+                        justifyContent: 'flex-end'
+                      }
+                    : { px: 2, py: 0.75, display: 'flex', justifyContent: 'flex-end' }
+                }
+              >
+                <Button
+                  size="small"
+                  variant={compact ? 'outlined' : 'text'}
+                  color="warning"
+                  onClick={handleStopGenerating}
+                >
+                  {t('chat.stop_generating')}
+                </Button>
+              </Box>
             )}
           </Box>
         </Box>

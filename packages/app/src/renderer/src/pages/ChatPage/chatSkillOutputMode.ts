@@ -6,6 +6,7 @@ import type {
 
 type SkillOutputResult = {
   content: string
+  reasoningContent?: string
   sessionUrl?: string
   attachments?: ChatAttachment[]
   ocrResult?: ChatMessage['ocrResult']
@@ -42,8 +43,6 @@ const MODEL3D_EXTENSIONS = [
 ]
 const MARKDOWN_LINK_REGEX = /(!)?\[([^\]]*)\]\(([^)]+)\)/g
 const PLAIN_URL_REGEX = /\b(?:https?:\/\/|file:\/\/\/?|local-media:\/\/)[^\s<>)"']+/g
-const HUNYUAN_ARTIFACT_REGEX =
-  /^\[Hunyuan3D\]\s+(model|video|image|file):\s+type=([A-Za-z_]+)\s+url=([^\s]+)\s*$/gim
 
 const normalizeOutputMode = (mode: unknown): ForcedSkillOutputMode | null => {
   switch (mode) {
@@ -100,23 +99,16 @@ const inferMediaType = (
     label?: string
     mimeType?: string
     forcedImage?: boolean
-    hunyuanKind?: string
-    hunyuanType?: string
   }
 ): Exclude<ChatAttachment['type'], 'file'> | null => {
   const normalizedUrl = normalizeMediaUrl(url)
   const label = options?.label?.toLowerCase() || ''
   const mimeType = options?.mimeType?.toLowerCase() || ''
-  const hunyuanKind = options?.hunyuanKind?.toLowerCase() || ''
-  const hunyuanType = options?.hunyuanType?.toUpperCase() || ''
 
   if (
     options?.forcedImage ||
     normalizedUrl.startsWith('data:image/') ||
     mimeType.startsWith('image/') ||
-    hunyuanKind === 'image' ||
-    hunyuanType === 'IMAGE' ||
-    hunyuanType === 'TEXTURE_IMAGE' ||
     hasExtension(normalizedUrl, IMAGE_EXTENSIONS)
   ) {
     return 'image'
@@ -124,8 +116,6 @@ const inferMediaType = (
 
   if (
     mimeType.startsWith('video/') ||
-    hunyuanKind === 'video' ||
-    hunyuanType === 'MP4' ||
     label.includes('video') ||
     hasExtension(normalizedUrl, VIDEO_EXTENSIONS)
   ) {
@@ -133,7 +123,6 @@ const inferMediaType = (
   }
 
   if (
-    hunyuanKind === 'model' ||
     label.includes('3d') ||
     label.includes('model') ||
     hasExtension(normalizedUrl, MODEL3D_EXTENSIONS)
@@ -194,18 +183,6 @@ const normalizeAttachmentAsMedia = (attachment: ChatAttachment): ChatAttachment 
 const collectContentMediaAttachments = (content: string): ChatAttachment[] => {
   const attachments: ChatAttachment[] = []
 
-  HUNYUAN_ARTIFACT_REGEX.lastIndex = 0
-  let hunyuanMatch: RegExpExecArray | null = null
-  while ((hunyuanMatch = HUNYUAN_ARTIFACT_REGEX.exec(content)) !== null) {
-    const mediaType = inferMediaType(hunyuanMatch[3], {
-      hunyuanKind: hunyuanMatch[1],
-      hunyuanType: hunyuanMatch[2]
-    })
-    if (mediaType) {
-      attachments.push(buildMediaAttachment(mediaType, hunyuanMatch[3]))
-    }
-  }
-
   MARKDOWN_LINK_REGEX.lastIndex = 0
   let markdownMatch: RegExpExecArray | null = null
   while ((markdownMatch = MARKDOWN_LINK_REGEX.exec(content)) !== null) {
@@ -243,8 +220,7 @@ const dedupeAttachments = (attachments: ChatAttachment[]): ChatAttachment[] => {
 }
 
 const stripMediaReferences = (content: string): string => {
-  const withoutHunyuan = content.replace(HUNYUAN_ARTIFACT_REGEX, '')
-  const withoutMarkdown = withoutHunyuan.replace(MARKDOWN_LINK_REGEX, (match, bang, label, url) => {
+  const withoutMarkdown = content.replace(MARKDOWN_LINK_REGEX, (match, bang, label, url) => {
     const mediaType = inferMediaType(String(url), {
       forcedImage: bang === '!',
       label: String(label || '')
@@ -274,6 +250,7 @@ export const applySkillOutputModeContract = (
 
     return {
       content,
+      ...(result.reasoningContent ? { reasoningContent: result.reasoningContent } : {}),
       sessionUrl: result.sessionUrl
     }
   }
@@ -295,6 +272,7 @@ export const applySkillOutputModeContract = (
 
   return {
     content: '',
+    ...(result.reasoningContent ? { reasoningContent: result.reasoningContent } : {}),
     sessionUrl: result.sessionUrl,
     attachments: matchingAttachments
   }

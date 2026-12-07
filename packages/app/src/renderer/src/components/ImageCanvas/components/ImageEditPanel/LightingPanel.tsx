@@ -1,12 +1,10 @@
 import React from 'react'
 import { Box, Button, Paper, Stack, Typography } from '@mui/material'
-import { LightMode as LightModeIcon, OpenInNew as OpenInNewIcon } from '@mui/icons-material'
+import LightModeIcon from '@mui/icons-material/LightMode'
+import OpenInNewIcon from '@mui/icons-material/OpenInNew'
+import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import {
-  getImageEditWorkflowUnavailableLabel,
-  IMAGE_PERSPECTIVE_WORKFLOW,
-  VIDEO_PERSPECTIVE_WORKFLOW
-} from './imageEditWorkflowTargets'
+import { IMAGE_PERSPECTIVE_WORKFLOW, VIDEO_PERSPECTIVE_WORKFLOW } from './imageEditWorkflowTargets'
 import { useImageEditWorkflowAvailability } from './useImageEditWorkflowAvailability'
 
 type WorkflowCardProps = {
@@ -16,6 +14,7 @@ type WorkflowCardProps = {
 }
 
 const WorkflowCard: React.FC<WorkflowCardProps> = ({ workflow, variant, onOpen }) => {
+  const { t } = useTranslation()
   const { isChecking, isLaunchable } = useImageEditWorkflowAvailability(workflow)
 
   return (
@@ -33,7 +32,7 @@ const WorkflowCard: React.FC<WorkflowCardProps> = ({ workflow, variant, onOpen }
       <Stack spacing={1}>
         <Box>
           <Typography variant="caption" color="text.secondary">
-            {workflow.entryLabel}
+            {t(workflow.entryLabelKey)}
           </Typography>
           <Typography variant="body2" sx={{ fontWeight: 700 }}>
             {workflow.key}
@@ -42,10 +41,10 @@ const WorkflowCard: React.FC<WorkflowCardProps> = ({ workflow, variant, onOpen }
 
         <Box>
           <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
-            {workflow.title}
+            {t(workflow.titleKey)}
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
-            {workflow.description}
+            {t(workflow.descriptionKey)}
           </Typography>
         </Box>
 
@@ -56,15 +55,15 @@ const WorkflowCard: React.FC<WorkflowCardProps> = ({ workflow, variant, onOpen }
           onClick={() => onOpen(workflow.key.trim())}
           sx={{ alignSelf: 'flex-start' }}
         >
-          {workflow.launchLabel}
+          {t(workflow.launchLabelKey)}
         </Button>
 
         <Typography variant="caption" color="text.secondary">
           {isChecking
-            ? 'Checking shipped workflow availability...'
+            ? t('image_edit.panel.checking')
             : isLaunchable
-              ? 'Shipped Quick App template is available.'
-              : getImageEditWorkflowUnavailableLabel(workflow)}
+              ? t('image_edit.panel.available')
+              : t('image_edit.panel.unavailable', { title: t(workflow.titleKey) })}
         </Typography>
       </Stack>
     </Box>
@@ -72,6 +71,7 @@ const WorkflowCard: React.FC<WorkflowCardProps> = ({ workflow, variant, onOpen }
 }
 
 export const LightingPanel: React.FC = () => {
+  const { t } = useTranslation()
   const navigate = useNavigate()
 
   const openWorkflow = (workflowKey: string) => {
@@ -97,12 +97,10 @@ export const LightingPanel: React.FC = () => {
           <LightModeIcon color="primary" />
           <Box>
             <Typography variant="subtitle1" sx={{ fontWeight: 800, lineHeight: 1.15 }}>
-              Perspective and lighting open real shipped workflows
+              {t('image_edit.panel.lighting_title')}
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              These entrypoints do not route to a stub. The image-side launcher opens the shipped
-              multi-angle template, and the video-side launcher opens the shipped Wan 2.2
-              image-to-video template.
+              {t('image_edit.panel.lighting_desc')}
             </Typography>
           </Box>
         </Box>
@@ -121,8 +119,7 @@ export const LightingPanel: React.FC = () => {
         </Stack>
 
         <Typography variant="caption" color="text.secondary">
-          If a workflow key is missing, the button stays disabled rather than navigating to a
-          placeholder.
+          {t('image_edit.panel.lighting_note')}
         </Typography>
       </Stack>
     </Paper>

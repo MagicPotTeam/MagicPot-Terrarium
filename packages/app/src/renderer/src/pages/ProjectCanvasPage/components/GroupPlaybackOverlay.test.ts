@@ -28,6 +28,13 @@ vi.mock('konva', () => ({
   default: {}
 }))
 
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string) => key,
+    i18n: { language: 'en-US', resolvedLanguage: 'en-US' }
+  })
+}))
+
 vi.mock('./LazyCanvas3DStage', () => ({
   default: (props: Record<string, unknown>) => {
     latestCanvas3DStageProps = props
@@ -456,7 +463,7 @@ describe('GroupPlaybackOverlay', () => {
       )
     )
 
-    expect(screen.getByRole('button', { name: '暂停播放' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'canvas.group_playback_pause' })).toBeInTheDocument()
     expect(screen.getByTestId('PauseCircleFilledIcon')).toBeInTheDocument()
   })
 
@@ -596,5 +603,43 @@ describe('GroupPlaybackOverlay', () => {
       })
     ])
     expect(latestCanvas3DStageProps?.selectedIds).toEqual(new Set())
+  })
+
+  it('translates its labels and the default name shown for a corrupted group name', () => {
+    const renderOverlay = (groupName: string) =>
+      render(
+        React.createElement(
+          ThemeProvider,
+          { theme },
+          React.createElement(GroupPlaybackOverlay, {
+            item: createImageItem(),
+            bounds: { x: 10, y: 20, width: 320, height: 200 },
+            canvasBounds: { x: 0, y: 0, width: 640, height: 480 },
+            viewportSize: { width: 1200, height: 900 },
+            groupName,
+            currentIndex: 0,
+            totalCount: 2,
+            paused: true,
+            onPauseToggle: vi.fn(),
+            onStop: vi.fn(),
+            onExportGif: vi.fn()
+          })
+        )
+      )
+
+    // Mojibake of the Chinese default group name, as stored by older builds.
+    const view = renderOverlay('缂傚倸鍊搁崐鎼佸磹 1')
+
+    expect(screen.getByText('canvas.group_default_name 1/2')).toBeInTheDocument()
+    expect(screen.getByText('canvas.group_playback_image_frame')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'canvas.group_playback_export_gif' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'canvas.group_playback_resume' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'general.close' })).toBeInTheDocument()
+
+    view.unmount()
+    renderOverlay('Demo Group')
+    expect(screen.getByText('Demo Group 1/2')).toBeInTheDocument()
   })
 })

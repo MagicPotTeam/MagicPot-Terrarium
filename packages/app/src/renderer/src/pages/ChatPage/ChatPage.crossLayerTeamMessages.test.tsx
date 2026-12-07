@@ -307,6 +307,15 @@ it.each(['direct', 'channel', 'snapshot'] as const)(
         senderUrl,
         frameUrl: senderUrl
       })
+      const { openLiveTeamFixture } = await import('../../../../main/tests/teamRosterFixture')
+      const { closeAgentTeamStore } = await import('../../../../main/api/agentTeamStore')
+      cleanup.push(closeAgentTeamStore)
+      const storageScope = openLiveTeamFixture(route, [
+        'designer',
+        'writer',
+        'reviewer',
+        'observer'
+      ])
       const { LLMProxySvcImpl } = await import('../../../../main/api/svcLLMProxyImpl')
       const { registerMagicAgentTrustedRouteBinding, clearMagicAgentTrustedRouteBindingsForTest } =
         await import('../../../../main/magicAgentRuntime/trustedRouteBinding')
@@ -431,14 +440,11 @@ it.each(['direct', 'channel', 'snapshot'] as const)(
             teamRole: id
           }))
         )
-      localStorage.setItem(
-        scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'isolated-fixture'),
-        'lead'
-      )
+      localStorage.setItem(scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, storageScope), 'lead')
       const view = render(
         <MemoryRouter>
           <ThemeProvider theme={createTheme()}>
-            <ChatPage compact storageScope="isolated-fixture" route={route} />
+            <ChatPage compact storageScope={storageScope} route={route} />
           </ThemeProvider>
         </MemoryRouter>
       )
@@ -464,7 +470,7 @@ it.each(['direct', 'channel', 'snapshot'] as const)(
               id: text,
               source: {
                 kind: 'user',
-                scope: 'isolated-fixture',
+                scope: storageScope,
                 thread: route.threadId,
                 lead: 'lead'
               },

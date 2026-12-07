@@ -1,5 +1,6 @@
 /* eslint-disable react/prop-types */
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { QAppDesignComponent } from './types'
 import { QAppCfgInputVideoBoundaryFrames } from '@shared/qApp/cfgTypes'
 import { useInputLabel } from './components/InputLabel'
@@ -15,6 +16,7 @@ const DsnInputVideoBoundaryFrames: QAppDesignComponent<'InputVideoBoundaryFrames
   setValue,
   onDelete
 }) => {
+  const { t } = useTranslation()
   const { label, InputLabel } = useInputLabel(
     value?.label,
     id,
@@ -42,7 +44,7 @@ const DsnInputVideoBoundaryFrames: QAppDesignComponent<'InputVideoBoundaryFrames
     <DsnComponentLayout>
       <InputLabel />
       <InputNodeSelect
-        label="首帧字段"
+        label={t('qapp.design.editor.first_frame_field')}
         value={firstFrameSlot}
         onChange={setFirstFrameSlot}
         workflow={workflow}
@@ -51,7 +53,7 @@ const DsnInputVideoBoundaryFrames: QAppDesignComponent<'InputVideoBoundaryFrames
         allowFieldCondition={conditionFieldImageUpload}
       />
       <InputNodeSelect
-        label="尾帧字段"
+        label={t('qapp.design.editor.last_frame_field')}
         value={lastFrameSlot}
         onChange={setLastFrameSlot}
         workflow={workflow}

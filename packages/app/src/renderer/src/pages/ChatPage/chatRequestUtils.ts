@@ -39,10 +39,12 @@ import {
   assertRequestImageBytesWithinBudget,
   type ChatRequestImageByteBudgetRoute
 } from './chatRequestImageBudget'
-import { generateUUID, getBaseProfileId, HUNYUAN_3D_PROFILE_ID } from './chatPageShared'
+import { supportsGeneralChat } from '@shared/llm/generalChatProfile'
+import { generateUUID, getBaseProfileId } from './chatPageShared'
 import {
   buildRemoteLlmServerErrorMessage,
   buildRemoteLlmServerHeaders,
+  getRemoteLlmServerAccessToken,
   getRemoteLlmServerOrigin
 } from '@renderer/utils/llmProfileUtils'
 import { normalizeLocalMediaUrl } from './chatPageShared'
@@ -94,6 +96,10 @@ import {
   summarizeCompletedImageToolReceipt
 } from '@shared/llm/imageToolReceipt'
 import type { ThreadImageHistoryEntry } from '@shared/llm/imageHistory'
+import {
+  resolveRemoteChatServer,
+  serializeRemoteChatStreamDestination
+} from '@shared/llm/remoteChatDestination'
 export { resolveChatPageRequestExecutionImagePolicy } from './imageRequestPolicy'
 
 type ChatRequestPayload = {
@@ -118,6 +124,7 @@ type ChatRequestPayload = {
   threadImageReview?: 'last-output'
   apiMode?: LLMOpenAIApiMode
   skillRuntime?: LLMChatSkillRuntime
+  assistantPreset?: 'general'
   teamMember?: LLMTeamMember
   teamMessageHop?: 1 | 2
   teamMessageDelivery?: { id: string; lease: string }
@@ -155,6 +162,7 @@ type RemoteRequestProfile = Pick<
 > & { openai_api_modes?: RemoteOpenAIModeMap }
 
 type RequestChatCompletionInput = {
+  assistantPreset?: 'general'
   teamMember?: LLMTeamMember
   teamMessageHop?: 1 | 2
   /** The claim of the member message this request delivers; sent to the local MAIN only, beside teamMessageHop. */
@@ -201,6 +209,7 @@ export type RequestChatTokenUsage = {
 
 type RequestChatCompletionResult = {
   content: string
+  reasoningContent?: string
   sessionUrl?: string
   attachments?: ChatAttachment[]
   ocrResult?: OCRResult
@@ -211,7 +220,7 @@ type RequestChatCompletionResult = {
 }
 
 export type RequestChatCompletionStreamEvent =
-  | { type: 'text-delta'; delta: string }
+  | { type: 'text-delta'; delta: string; reasoningDelta?: string }
   | { type: 'attachment'; attachment: ChatAttachment }
   | { type: 'session'; sessionUrl: string }
   | { type: 'tool-status'; toolStatus: LLMToolStatus; toolHistory?: unknown }
@@ -220,6 +229,8 @@ export type RequestChatCompletionStreamEvent =
   | { type: 'error'; error: string }
 
 type RequestChatCompletionStreamInput = RequestChatCompletionInput & {
+  /** Only sent over the chat stream IPC, not a wire or provider parameter. */
+  expectedStreamDestination?: string
   onEvent: (event: RequestChatCompletionStreamEvent) => void
 }
 
@@ -876,10 +887,7 @@ const resolveRequestProfile = (
   // The remote destination owns its profile IDs. A same-name local profile is
   // not routing or capability evidence for it.
   if (config.use_remote_llm) return undefined
-  return [
-    ...(config.llm_config.api_profiles || []),
-    ...(config.plugin_config?.api_profiles || [])
-  ].find((profile) => profile.id === baseProfileId)
+  return (config.llm_config.api_profiles || []).find((profile) => profile.id === baseProfileId)
 }
 
 const resolveSelectedRequestProfile = (
@@ -1359,9 +1367,32 @@ const buildChatRequestPayload = (
   }
 }
 
-// Keep the edit sidecar out of external-agent/remote requests (including probes).
+const shouldSendLocalGeneralPreset = (input: RequestChatCompletionInput): boolean => {
+  if (
+    input.assistantPreset !== 'general' ||
+    input.config.use_remote_llm ||
+    input.externalAgentSkill ||
+    input.skillRuntime ||
+    input.teamMember ||
+    input.threadEvent ||
+    input.teamMessageHop ||
+    input.teamMessageDelivery ||
+    input.goalProgressToken ||
+    input.imageRequest ||
+    input.apiMode === 'images' ||
+    (input.imageGenerationOptions && input.imageGenerationOptions.enabled !== false)
+  )
+    return false
+  const profile = resolveSelectedRequestProfile(input)
+  // If a previously ordinary selection disappeared, retain the ceiling: MAIN must reject it,
+  // not serve /tool with the legacy canvas binding. Known media paths keep their own routing.
+  return !profile || supportsGeneralChat(profile, input.profileId)
+}
+
+// Keep local admission hints out of external-agent/remote requests (including probes).
 const buildLocalChatRequestPayload = (input: RequestChatCompletionInput): ChatRequestPayload => ({
   ...buildChatRequestPayload(input, { localMainBoundary: true }),
+  ...(shouldSendLocalGeneralPreset(input) ? { assistantPreset: 'general' as const } : {}),
   ...(!input.config.use_remote_llm &&
   !input.externalAgentSkill &&
   !input.skillRuntime &&
@@ -1423,52 +1454,93 @@ const hashFingerprint = (value: string): string => {
 const sanitizeFingerprintPart = (value: string): string =>
   value.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 96)
 
+// The advertised route is not proof of the server or account that advertised it.
+const describeRemoteRequestRoute = (remoteProfile: RemoteRequestProfile) => ({
+  id: remoteProfile.id,
+  model_name: remoteProfile.model_name,
+  base_url: remoteProfile.base_url,
+  provider: remoteProfile.provider,
+  model_use: remoteProfile.model_use,
+  api_mode: remoteProfile.api_mode,
+  call_type: remoteProfile.call_type,
+  auth_mode: remoteProfile.auth_mode,
+  deployment: remoteProfile.deployment,
+  attachment_transports: remoteProfile.attachment_transports,
+  preferred_attachment_transport: remoteProfile.preferred_attachment_transport,
+  max_input_images: remoteProfile.max_input_images,
+  maxInputImages: remoteProfile.maxInputImages,
+  max_images: remoteProfile.max_images,
+  maxImages: remoteProfile.maxImages,
+  supports_session_continuation: remoteProfile.supports_session_continuation,
+  supportsSessionContinuation: remoteProfile.supportsSessionContinuation,
+  is_ocr_model: remoteProfile.is_ocr_model,
+  is_vision_model: remoteProfile.is_vision_model,
+  openai_api_modes: remoteProfile.openai_api_modes
+})
+
+export const resolveLocalChatRouteFingerprint = (profileId?: string | null): string =>
+  sanitizeFingerprintPart(getBaseProfileId(profileId) || 'default')
+
 const buildRemoteRouteFingerprint = (
   profileId?: string | null,
   remoteProfile?: RemoteRequestProfile | null
 ): string => {
-  if (!remoteProfile) return sanitizeFingerprintPart(getBaseProfileId(profileId) || 'default')
+  if (!remoteProfile) return resolveLocalChatRouteFingerprint(profileId)
 
-  // Include every non-secret field in the renderer's remote-route contract. The
-  // stable serialization keeps the cache key unchanged when discovery changes
-  // object insertion order, while the hash prevents truncation collisions.
-  const route = {
-    id: remoteProfile.id,
-    model_name: remoteProfile.model_name,
-    base_url: remoteProfile.base_url,
-    provider: remoteProfile.provider,
-    model_use: remoteProfile.model_use,
-    api_mode: remoteProfile.api_mode,
-    call_type: remoteProfile.call_type,
-    auth_mode: remoteProfile.auth_mode,
-    deployment: remoteProfile.deployment,
-    attachment_transports: remoteProfile.attachment_transports,
-    preferred_attachment_transport: remoteProfile.preferred_attachment_transport,
-    max_input_images: remoteProfile.max_input_images,
-    maxInputImages: remoteProfile.maxInputImages,
-    max_images: remoteProfile.max_images,
-    maxImages: remoteProfile.maxImages,
-    supports_session_continuation: remoteProfile.supports_session_continuation,
-    supportsSessionContinuation: remoteProfile.supportsSessionContinuation,
-    is_ocr_model: remoteProfile.is_ocr_model,
-    is_vision_model: remoteProfile.is_vision_model,
-    openai_api_modes: remoteProfile.openai_api_modes
-  }
-  const serialized = stableSerialize(route)
+  // Keep the existing capability cache keys stable across metadata ordering changes.
+  const serialized = stableSerialize(describeRemoteRequestRoute(remoteProfile))
   const readableRoute = sanitizeFingerprintPart(
     `${remoteProfile.id || 'remote'}-${remoteProfile.model_name || 'route'}`
   )
   return `remote-${readableRoute}-${hashFingerprint(serialized)}`
 }
 
-export const resolveChatRequestRouteFingerprint = (
+const getRemoteChatServerBase = (config: Config): string =>
+  resolveRemoteChatServer(getRemoteLlmServerOrigin(config)).endpointBase
+
+const digestRemoteIdentity = async (identity: string): Promise<string> => {
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle) throw new Error('Cannot verify the chat server for streaming. No request was sent.')
+  const digest = await subtle.digest('SHA-256', new TextEncoder().encode(identity))
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+export const resolveRemoteChatStreamDestination = (config: Config): Promise<string> =>
+  digestRemoteIdentity(
+    serializeRemoteChatStreamDestination(
+      getRemoteChatServerBase(config),
+      getRemoteLlmServerAccessToken(config)
+    )
+  )
+
+export const resolveRemoteChatContinuationFingerprint = async (
   config: Config,
-  profileId?: string | null,
-  remoteProfile?: RemoteRequestProfile | null
-): string =>
-  config.use_remote_llm
-    ? buildRemoteRouteFingerprint(profileId, remoteProfile)
-    : sanitizeFingerprintPart(getBaseProfileId(profileId) || 'default')
+  remoteProfile?: RemoteRequestProfile
+): Promise<string | undefined> => {
+  if (!remoteProfile) return undefined
+  try {
+    // The version invalidates older metadata-only keys. Persist only the digest,
+    // not the server address, authorization header or raw credential.
+    const identity = stableSerialize({
+      destination: getRemoteChatServerBase(config),
+      credential: getRemoteLlmServerAccessToken(config),
+      profile: describeRemoteRequestRoute(remoteProfile)
+    })
+    return `remote-v2-${await digestRemoteIdentity(identity)}`
+  } catch {
+    // No reliable identity: start from history rather than send an unbound continuation.
+    return undefined
+  }
+}
+
+export const matchesChatContinuationRoute = (
+  remote: boolean,
+  stored: string | undefined,
+  current: string | undefined
+): boolean =>
+  remote
+    ? current !== undefined && stored === current
+    : !stored || !/^remote-(?:v2-[a-f0-9]{64}|.+-[a-f0-9]{8})$/.test(stored)
 
 const getReportInlineCapabilityStorageKey = (
   profileId?: string | null,
@@ -1863,7 +1935,6 @@ const prepareMessagesForRequest = async (
   messages: ChatMessage[],
   options: {
     reportInlineCharLimit?: number
-    skipAttachmentContentAugmentation?: boolean
     skipInlineAttachmentSummary?: (attachment: ChatAttachment) => boolean
     managedMediaService?: ManagedMediaSvc
     allowManagedRequestDataUrl?: boolean
@@ -1894,15 +1965,6 @@ const prepareMessagesForRequest = async (
     if (!normalizedAttachments?.length) {
       prepared.push({
         ...message,
-        content: mergeHiddenContextIntoMessageContent(message, message.content)
-      })
-      continue
-    }
-
-    if (options.skipAttachmentContentAugmentation) {
-      prepared.push({
-        ...message,
-        attachments: normalizedAttachments,
         content: mergeHiddenContextIntoMessageContent(message, message.content)
       })
       continue
@@ -1993,6 +2055,7 @@ const normalizeContextChatTokenUsage = (
 
 const normalizeResponse = (response: {
   content?: string
+  reasoningContent?: string
   reply?: string
   message?: string
   text?: string
@@ -2028,6 +2091,9 @@ const normalizeResponse = (response: {
   const contextUsage = normalizeContextChatTokenUsage(response.metadata, usage)
   const normalized: RequestChatCompletionResult = {
     content: normalizedContent,
+    ...(typeof response.reasoningContent === 'string' && response.reasoningContent
+      ? { reasoningContent: response.reasoningContent }
+      : {}),
     sessionUrl: response.sessionUrl,
     attachments,
     ...(response.finishReason !== undefined ? { finishReason: response.finishReason } : {}),
@@ -2252,6 +2318,8 @@ const requestRemoteChatEndpoint = async (
       throwIfAborted(input.signal)
       const request = fetch(`${serverOrigin}${endpoint}`, {
         method: 'POST',
+        // A saved continuation belongs to this destination, even if the server redirects.
+        ...(input.sessionUrl?.trim() ? { redirect: 'error' as const } : {}),
         headers: buildRemoteLlmServerHeaders(input.config, { 'Content-Type': 'application/json' }),
         signal: controller.signal,
         body: requestBody
@@ -2297,7 +2365,7 @@ const requestRemoteChatEndpoint = async (
 const requestRemoteChatCompletion = async (
   input: RequestChatCompletionInput
 ): Promise<RequestChatCompletionResult> => {
-  const serverOrigin = getRemoteLlmServerOrigin(input.config).replace(/\/+$/, '')
+  const serverOrigin = getRemoteChatServerBase(input.config)
   const requestBody = JSON.stringify(buildChatRequestPayload(input))
   const deadlineAt = Date.now() + REMOTE_REQUEST_TIMEOUT_MS
   for (let index = 0; index < REMOTE_CHAT_ENDPOINTS.length; index += 1) {
@@ -2309,8 +2377,16 @@ const requestRemoteChatCompletion = async (
       requestBody,
       deadlineAt
     )
+    if (response.redirected && input.sessionUrl?.trim()) {
+      releaseRemoteResponse(response)
+      throw new Error('Remote chat continuation was redirected.')
+    }
     if (response.ok) {
-      return normalizeResponse(await readRemoteResponse(response, () => response.json()))
+      const result = normalizeResponse(await readRemoteResponse(response, () => response.json()))
+      // Older proxies may redirect a fresh request. Its response may still be shown,
+      // but it cannot mint a continuation for the configured, original destination.
+      if (response.redirected) delete result.sessionUrl
+      return result
     }
 
     // Read once under the existing deadline and release its body/listener/timer.
@@ -2382,6 +2458,7 @@ const toRequestChatCompletionStreamResult = (
 ): RequestChatCompletionStreamResult => {
   const normalized = normalizeResponse({
     content: response.content ?? response.fullContent,
+    reasoningContent: response.reasoningContent,
     imageUrl: response.imageUrl,
     sessionUrl: response.sessionUrl,
     attachments: response.attachments,
@@ -2434,6 +2511,7 @@ const requestLocalChatCompletionStream = async (
     response: ''
   }
   let partialContent = ''
+  let partialReasoning = ''
   let partialFinishReason: LLMChatStreamResp['finishReason'] | undefined
   let partialMetadata: Record<string, unknown> | undefined
   let receivedTerminalDone = false
@@ -2475,6 +2553,9 @@ const requestLocalChatCompletionStream = async (
       invoke || (window.api.svcLLMProxy.chatStream as unknown as RendererStreamInvoker)
     const streamRequest = {
       ...((request ?? buildLocalChatRequestPayload(input)) as object),
+      ...(!invoke && input.expectedStreamDestination !== undefined
+        ? { expectedStreamDestination: input.expectedStreamDestination }
+        : {}),
       cancellationId
     }
     if (input.beforeLocalDispatch)
@@ -2490,12 +2571,14 @@ const requestLocalChatCompletionStream = async (
 
         partialMetadata = mergeStreamMetadata(partialMetadata, chunk.metadata)
         partialFinishReason = chunk.finishReason ?? partialFinishReason
-        if (chunk.type === 'text-delta' && chunk.delta) {
+        if (chunk.type === 'text-delta' && (chunk.reasoningDelta || chunk.delta)) {
           refreshStreamDeadline()
-          partialContent += chunk.delta
+          partialReasoning += chunk.reasoningDelta ?? ''
+          partialContent += chunk.delta ?? ''
           input.onEvent({
             type: 'text-delta',
-            delta: chunk.delta
+            delta: chunk.delta ?? '',
+            ...(chunk.reasoningDelta ? { reasoningDelta: chunk.reasoningDelta } : {})
           })
         }
 
@@ -2563,6 +2646,7 @@ const requestLocalChatCompletionStream = async (
           streamedResponse = toRequestChatCompletionStreamResult({
             ...chunk,
             content: chunk.content ?? chunk.fullContent ?? partialContent,
+            reasoningContent: chunk.reasoningContent ?? partialReasoning,
             attachments: chunk.attachments ?? streamedResponse.result.attachments,
             sessionUrl: chunk.sessionUrl ?? streamedResponse.result.sessionUrl,
             ocrResult: chunk.ocrResult ?? streamedResponse.result.ocrResult,
@@ -2694,10 +2778,11 @@ const dispatchChatCompletionStreamRequest = async (
 
   const result = await dispatchChatCompletionRequest({ ...input, stream: false })
   throwIfAborted(input.signal)
-  if (result.content) {
+  if (result.reasoningContent || result.content) {
     input.onEvent({
       type: 'text-delta',
-      delta: result.content
+      delta: result.content,
+      ...(result.reasoningContent ? { reasoningDelta: result.reasoningContent } : {})
     })
     throwIfAborted(input.signal)
   }
@@ -2747,6 +2832,7 @@ const ensureReportInlineCapability = async (
   try {
     const probeResult = await dispatchChatCompletionRequest({
       ...input,
+      assistantPreset: undefined,
       messages: [{ role: 'user', content: REPORT_INLINE_CAPABILITY_PROBE }],
       threadImageHistory: undefined,
       threadImageReview: undefined,
@@ -2898,24 +2984,19 @@ const resolveManagedMediaRequestOptions = (input: RequestChatCompletionInput) =>
   }
 }
 
-// An image generation, edit or 3D request uses earlier images as its source: keep them as
+// An image generation or edit request uses earlier images as its source: keep them as
 // they are. When the route cannot be decided from descriptors, assume it may generate. A
 // skill runtime (tool commands, special routes) keeps today's behaviour, as for the budget.
 const mayUseHistoryImagesAsGenerationSource = (
   input: RequestChatCompletionInput,
   profile: RemoteRequestProfile | undefined
 ): boolean => {
-  if (
-    input.imageRequest ||
-    input.imageGenerationOptions?.enabled === true ||
-    input.skillRuntime ||
-    getBaseProfileId(input.profileId) === HUNYUAN_3D_PROFILE_ID
-  ) {
+  if (input.imageRequest || input.imageGenerationOptions?.enabled === true || input.skillRuntime) {
     return true
   }
   if (!profile) return false
   const modelUse = resolveProfileModelUse(profile)
-  if (modelUse === 'image' || modelUse === 'video' || isGPTImageProfile(profile, input.apiMode)) {
+  if (modelUse === 'image' || isGPTImageProfile(profile, input.apiMode)) {
     return true
   }
   return (
@@ -3194,7 +3275,6 @@ const resolveRequestImageByteBudgetRoute = (
   const modelUse = resolveProfileModelUse(profile)
   if (
     modelUse === 'image' ||
-    modelUse === 'video' ||
     modelUse === 'ocr' ||
     imageGenerationOptions?.enabled === true ||
     isGPTImageProfile(profile, input.apiMode) ||
@@ -3656,12 +3736,9 @@ const requestChatCompletionInStages = async (
           onLocalDispatch: undefined
         })
       : null
-  const skipAttachmentContentAugmentation =
-    getBaseProfileId(verifiedInput.profileId) === HUNYUAN_3D_PROFILE_ID
   const requestMessages = await prepareMessagesForRequest(preflightMessages, {
     expandedReportBundleIndexes: expandedIndexes,
     reportInlineCharLimit: reportInlineCapability?.maxInlineChars,
-    skipAttachmentContentAugmentation,
     ...resolveManagedMediaRequestOptions(verifiedInput),
     imageHistoryPolicy: verifiedInput.imageHistoryPolicy,
     signal: verifiedInput.signal,
@@ -3757,12 +3834,9 @@ const requestChatCompletionStreamInStages = async (
           onLocalDispatch: undefined
         })
       : null
-  const skipAttachmentContentAugmentation =
-    getBaseProfileId(verifiedInput.profileId) === HUNYUAN_3D_PROFILE_ID
   const requestMessages = await prepareMessagesForRequest(preflightMessages, {
     expandedReportBundleIndexes: expandedIndexes,
     reportInlineCharLimit: reportInlineCapability?.maxInlineChars,
-    skipAttachmentContentAugmentation,
     ...resolveManagedMediaRequestOptions(verifiedInput),
     imageHistoryPolicy: verifiedInput.imageHistoryPolicy,
     signal: verifiedInput.signal,

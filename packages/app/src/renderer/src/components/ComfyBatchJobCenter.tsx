@@ -13,9 +13,11 @@ import {
   ListItemButton,
   ListItemText,
   Stack,
+  Tooltip,
   Typography
 } from '@mui/material'
-import { Close as CloseIcon, DragIndicator as DragIndicatorIcon } from '@mui/icons-material'
+import CloseIcon from '@mui/icons-material/Close'
+import DragIndicatorIcon from '@mui/icons-material/DragIndicator'
 import { DragDropContext, Draggable, Droppable } from '@hello-pangea/dnd'
 import type { DraggableProvided, DraggableStateSnapshot, DropResult } from '@hello-pangea/dnd'
 import type { ComfyBatchJobState, ComfyBatchStatus } from '@shared/api/svcComfyBatch'
@@ -41,6 +43,7 @@ import {
   getComfySingleTaskEntries,
   type ComfySingleTaskEntry
 } from '../pages/QuickAppPage/QAppExecutePanel/comfyTaskQueueUtils'
+import ConfirmActionPopover from './ConfirmActionPopover'
 import { getQueueItemDisplayLabel } from './sidePanelQueueUtils'
 
 const formatDuration = (value: number | undefined, calculating: string, _empty: string): string => {
@@ -408,6 +411,10 @@ const ComfyBatchJobRow = ({
   const { t } = useTranslation()
   const jobId = job.jobId || ''
   const progress = getProgress(job)
+  // Stopping a live batch loses its remaining work, so it asks first; finished rows go at once.
+  const needsConfirm = job.state === 'queued' || job.state === 'running'
+  const [confirmAnchor, setConfirmAnchor] = useState<HTMLElement | null>(null)
+  const removeLabel = t('qapp.batch.cancel_and_remove')
   return (
     <ListItem
       ref={provided?.innerRef}
@@ -473,17 +480,31 @@ const ComfyBatchJobRow = ({
           }
         />
       </ListItemButton>
-      <IconButton
-        size="small"
-        aria-label={t('qapp.batch.cancel_and_remove')}
-        onClick={(event) => {
-          event.stopPropagation()
-          void onRemove(jobId)
-        }}
-        sx={{ mx: 1, flexShrink: 0, color: 'text.secondary' }}
-      >
-        <CloseIcon fontSize="small" />
-      </IconButton>
+      <Tooltip title={removeLabel}>
+        <IconButton
+          size="small"
+          aria-label={removeLabel}
+          onClick={(event) => {
+            event.stopPropagation()
+            if (needsConfirm) {
+              setConfirmAnchor(event.currentTarget)
+              return
+            }
+            void onRemove(jobId)
+          }}
+          sx={{ mx: 1, flexShrink: 0, color: 'text.secondary' }}
+        >
+          <CloseIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
+      <ConfirmActionPopover
+        anchorEl={confirmAnchor}
+        message={t('qapp.batch.cancel_and_remove_confirm')}
+        cancelLabel={t('qapp.batch.keep_running')}
+        confirmLabel={t('qapp.batch.stop_and_remove')}
+        onClose={() => setConfirmAnchor(null)}
+        onConfirm={() => void onRemove(jobId)}
+      />
     </ListItem>
   )
 }

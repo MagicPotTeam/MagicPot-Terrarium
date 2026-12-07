@@ -8,6 +8,7 @@ import {
   TextField,
   Typography
 } from '@mui/material'
+import { useTranslation } from 'react-i18next'
 
 type ProjectCanvasPageShortcutDialogProps = {
   open: boolean
@@ -26,18 +27,22 @@ export default function ProjectCanvasPageShortcutDialog({
   onClose,
   onSave
 }: ProjectCanvasPageShortcutDialogProps) {
+  const { t } = useTranslation()
   return (
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
-      <DialogTitle sx={{ fontWeight: 700, fontSize: 16 }}>设置截图快捷键</DialogTitle>
+      <DialogTitle sx={{ fontWeight: 700, fontSize: 16 }}>
+        {t('canvas.screenshot_shortcut_title')}
+      </DialogTitle>
       <DialogContent>
         <Typography variant="body2" sx={{ mb: 2, color: 'text.secondary' }}>
-          当前截图快捷键：<strong>{currentShortcut}</strong>
+          {t('canvas.screenshot_shortcut_current')}
+          <strong>{currentShortcut}</strong>
         </Typography>
         <TextField
           fullWidth
           variant="outlined"
           size="small"
-          placeholder="聚焦后直接按下你想设置的新快捷键"
+          placeholder={t('canvas.screenshot_shortcut_placeholder')}
           value={recordedShortcut}
           InputProps={{ readOnly: true }}
           onKeyDown={(event) => {
@@ -58,13 +63,13 @@ export default function ProjectCanvasPageShortcutDialog({
           sx={{ '& input': { textAlign: 'center', fontWeight: 700, fontSize: 16 } }}
         />
         <Typography variant="caption" sx={{ mt: 1, display: 'block', color: 'text.disabled' }}>
-          输入框聚焦后直接按键即可录入组合键，例如 Ctrl+Shift+S。
+          {t('canvas.screenshot_shortcut_hint')}
         </Typography>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>取消</Button>
+        <Button onClick={onClose}>{t('settings.common.cancel')}</Button>
         <Button variant="contained" disabled={!recordedShortcut} onClick={onSave}>
-          保存快捷键
+          {t('canvas.screenshot_shortcut_save')}
         </Button>
       </DialogActions>
     </Dialog>

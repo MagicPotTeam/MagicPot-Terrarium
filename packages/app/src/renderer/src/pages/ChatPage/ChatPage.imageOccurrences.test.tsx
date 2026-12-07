@@ -75,7 +75,7 @@ vi.mock('@renderer/hooks/useMessage', () => ({
 vi.mock('@renderer/utils/windowUtils', () => ({
   api: () => ({
     svcFs: { readTextFile: vi.fn(), writeTextFile: vi.fn() },
-    svcLLMProxy: { signHy3DModel: vi.fn() },
+    svcLLMProxy: {},
     svcHyper: { saveImageToDir: fixture.saveImageToDir },
     svcManagedMedia: fixture.requestApi?.svcManagedMedia ?? { importDataUrl: fixture.importDataUrl }
   })

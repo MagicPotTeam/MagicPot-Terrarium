@@ -36,7 +36,74 @@ afterEach(() => {
 
 const unavailable = 'Session endpoint is unavailable; use the legacy API'
 
+describe('remote chat redirect boundaries', () => {
+  it.each([false, true])(
+    'does not follow a redirect with a continuation (stream=%s)',
+    async (stream) => {
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        if (init.redirect === 'error') throw new TypeError('Fixture redirect refused by fetch')
+        return new Response('{"content":"Unexpected redirect result"}')
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      await expect(run(stream, undefined, 'fixture-saved-continuation')).rejects.toThrow(
+        'Fixture redirect refused by fetch'
+      )
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+        'https://fixture-proxy.example/api/chat',
+        expect.objectContaining({ method: 'POST', redirect: 'error' })
+      )
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1].body)).sessionUrl).toBe(
+        'fixture-saved-continuation'
+      )
+    }
+  )
+
+  it.each([false, true])(
+    'does not retain a continuation issued after a fresh request redirects (stream=%s)',
+    async (stream) => {
+      const response = new Response(
+        '{"content":"Fixture legacy reply","sessionUrl":"other-destination"}'
+      )
+      Object.defineProperty(response, 'redirected', { value: true })
+      const fetchMock = vi.fn().mockResolvedValueOnce(response)
+      vi.stubGlobal('fetch', fetchMock)
+      const result = await run(stream)
+      const completion = 'result' in result ? result.result : result
+      expect(completion.content).toBe('Fixture legacy reply')
+      expect(completion.sessionUrl).toBeUndefined()
+      expect(fetchMock).toHaveBeenCalledOnce()
+      expect(fetchMock.mock.calls[0][1].redirect).toBeUndefined()
+    }
+  )
+})
+
 describe('statusText and server-detail separation', () => {
+  it.each([false, true])(
+    'keeps the default general preset out of an existing remote continuation (stream=%s)',
+    async (stream) => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response('{"content":"Remote fixture"}'))
+      vi.stubGlobal('fetch', fetchMock)
+      const input = {
+        config,
+        profileId: 'remote-only',
+        assistantPreset: 'general' as const,
+        systemPrompt: 'Remote instructions',
+        sessionUrl: 'remote-owned-url',
+        messages: [{ role: 'user' as const, content: 'Continue' }]
+      }
+      if (stream) await requestChatCompletionStream({ ...input, onEvent: vi.fn() })
+      else await requestChatCompletion(input)
+      expect(fetchMock).toHaveBeenCalledOnce()
+      const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+      expect(body).toMatchObject({
+        sessionUrl: 'remote-owned-url',
+        systemPrompt: 'Remote instructions'
+      })
+      expect(body).not.toHaveProperty('assistantPreset')
+      expect(body).not.toHaveProperty('skillRuntime')
+    }
+  )
+
   it.each([
     [false, 2],
     [true, 2],

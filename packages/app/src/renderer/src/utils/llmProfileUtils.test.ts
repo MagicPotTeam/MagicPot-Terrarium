@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_CONFIG, type Config, type LLMAPIProfile } from '@shared/config/config'
 import { buildCodexModelProfileId } from '@shared/llm/modelCatalog'
+import { isImageOnlyChatProfile } from '@shared/llm/imageOnlyChatModel'
 import {
   buildRemoteLlmServerErrorMessage,
   buildRemoteLlmServerHeaders,
@@ -28,17 +29,21 @@ const createConfig = (): Config => ({
   },
   remote_llm_server_config: {
     ...DEFAULT_CONFIG.remote_llm_server_config
-  },
-  aigc3d_config: {
-    ...DEFAULT_CONFIG.aigc3d_config!
   }
 })
 
 describe('buildChatAvailableProfiles', () => {
   it('does not list or restore retired browser records and leaves saved data unchanged', () => {
     const kind = ['chat', 'gpt', '-web-playwright'].join('')
-    const profile: LLMAPIProfile = { id: 'retired', model_name: kind, call_type: kind, api_key: 'old-key', base_url: 'https://example.com/v1' }
-    const config = createConfig(); config.llm_config.api_profiles = [profile]
+    const profile: LLMAPIProfile = {
+      id: 'retired',
+      model_name: kind,
+      call_type: kind,
+      api_key: 'old-key',
+      base_url: 'https://example.com/v1'
+    }
+    const config = createConfig()
+    config.llm_config.api_profiles = [profile]
     const before = JSON.stringify(config)
     expect(buildChatAvailableProfiles(config, [])).toEqual([])
     expect(isChatProfileDiscoveryCandidate(profile)).toBe(false)
@@ -56,64 +61,6 @@ describe('buildChatAvailableProfiles', () => {
       api_key: 'sk-test'
     }
     expect(isChatProfileDiscoveryCandidate(profile)).toBe(false)
-  })
-
-  it('keeps only configured agent profiles even when Tencent credentials are configured', () => {
-    const localProfile: LLMAPIProfile = {
-      id: 'gemini',
-      model_name: 'Gemini 2.5 Pro',
-      base_url: 'https://example.com/v1',
-      api_key: 'sk-test'
-    }
-    const config = createConfig()
-    config.use_remote_llm = false
-    config.llm_config.api_profiles = [localProfile]
-    config.aigc3d_config = {
-      ...DEFAULT_CONFIG.aigc3d_config!,
-      tencent_secret_id: 'secret-id',
-      tencent_secret_key: 'secret-key'
-    }
-
-    expect(buildChatAvailableProfiles(config, [])).toEqual([localProfile])
-  })
-
-  it('does not inject Hunyuan from quick app profiles', () => {
-    const config = createConfig()
-    config.use_remote_llm = false
-    const localProfile: LLMAPIProfile = {
-      id: 'glm',
-      model_name: 'GLM-4.6V-Flash',
-      base_url: 'https://open.bigmodel.cn/api/paas/v4',
-      api_key: 'agent-key'
-    }
-    config.llm_config.api_profiles = [localProfile]
-    config.plugin_config = {
-      ...DEFAULT_CONFIG.plugin_config!,
-      api_profiles: [
-        {
-          id: 'plugin-hunyuan',
-          model_name: 'Hunyuan3D Pro',
-          base_url: 'https://ai3d.cloud.tencent.com/api',
-          api_key: 'quick-app-key'
-        }
-      ]
-    }
-
-    expect(buildChatAvailableProfiles(config, [])).toEqual([localProfile])
-  })
-
-  it('does not inject the built-in Hunyuan entry from agent api profiles alone', () => {
-    const localProfile: LLMAPIProfile = {
-      id: 'agent-hunyuan',
-      model_name: 'Hunyuan3D-Test',
-      base_url: 'https://ai3d.cloud.tencent.com/api',
-      api_key: 'sk-test'
-    }
-    const config = createConfig()
-    config.use_remote_llm = false
-    config.llm_config.api_profiles = [localProfile]
-
-    expect(buildChatAvailableProfiles(config, [])).toEqual([localProfile])
   })
 
   it('keeps local OpenAI-compatible profiles without keys when they are marked local', () => {
@@ -247,7 +194,6 @@ describe('llmProfileUtils helpers', () => {
       model_name: 'gpt-5.4',
       base_url: 'https://api.openai.com/v1',
       api_key: 'secret',
-      api_secret: 'secret-2',
       backup_api_keys: ['backup'],
       auth_mode: 'codex_oauth',
       auth_account_email: 'user@example.test',
@@ -261,7 +207,6 @@ describe('llmProfileUtils helpers', () => {
       model_name: 'gpt-5.4',
       base_url: 'https://api.openai.com/v1',
       api_key: '',
-      api_secret: undefined,
       backup_api_keys: undefined,
       provider: 'openai'
     })
@@ -375,16 +320,34 @@ describe('llmProfileUtils helpers', () => {
     ])
   })
 
+  it('uses the actual model from a legacy remote row even when the label is different', () => {
+    const config = { ...createConfig(), use_remote_llm: true }
+    const profiles = normalizeRemoteLlmProfiles({
+      profiles: [
+        { id: 'image-service', model: 'gpt-image-2', label: 'Production Image' },
+        { id: 'vision-chat', model: 'fixture-vision', label: 'Photo chat', model_use: 'vision' },
+        { id: 'text-chat', label: 'Legacy chat' }
+      ]
+    })
+    expect(profiles.map(({ model_name }) => model_name)).toEqual([
+      'gpt-image-2',
+      'fixture-vision',
+      'Legacy chat'
+    ])
+    const chatModels = buildChatAvailableProfiles(config, profiles)
+    expect(chatModels.map(({ id }) => id)).toEqual(['vision-chat', 'text-chat'])
+    expect(resolveAvailableChatProfileId(chatModels, 'image-service', profiles, true)).toBe(
+      'vision-chat'
+    )
+    expect(resolveAvailableChatProfileId([], 'image-service', profiles, true)).toBeNull()
+  })
+
   it('returns a readable profile name fallback', () => {
     const profiles: LLMAPIProfile[] = [{ id: 'foo', model_name: 'Foo', base_url: '', api_key: '' }]
 
     expect(getProfileDisplayName(profiles, 'foo')).toBe('Foo')
     expect(getProfileDisplayName(profiles, 'missing')).toBe('Gemini')
     expect(getProfileDisplayName(profiles, 'missing', 'Unknown')).toBe('Unknown')
-  })
-
-  it('clears a stale Hunyuan selection when no profile is available', () => {
-    expect(resolveAvailableChatProfileId([], 'hunyuan3d-pro')).toBeNull()
   })
 
   it('keeps ordinary restored profile ids while the profile list is still empty', () => {

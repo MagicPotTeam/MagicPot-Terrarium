@@ -13,9 +13,6 @@ const createConfig = (): Config => ({
   },
   remote_llm_server_config: {
     ...DEFAULT_CONFIG.remote_llm_server_config
-  },
-  aigc3d_config: {
-    ...DEFAULT_CONFIG.aigc3d_config!
   }
 })
 

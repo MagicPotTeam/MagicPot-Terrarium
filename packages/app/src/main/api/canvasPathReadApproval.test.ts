@@ -51,6 +51,7 @@ vi.mock('electron', () => ({
 import { createCanvasPathReadHandler, regularFileMtime } from './canvasPathReadApproval'
 import { watchSenderDocument } from '@shared/api/createServer/senderDocumentWatch'
 import { LocalFileReadGrants } from '../agentLocalFiles/readGrants'
+import { officeFixtures } from '../agentLocalFiles/documents/__fixtures__/officeFixtures'
 import {
   registerMagicAgentTrustedRouteBinding,
   clearMagicAgentTrustedRouteBindingsForTest
@@ -234,6 +235,39 @@ describe('any ordinary local path is read without a per-path prompt', () => {
     await expectCode(handler()(file, undefined, { maxBytes: 3 }), 'FILE_TOO_LARGE')
     expect(open).not.toHaveBeenCalled()
     await expectCode(handler()(file, undefined, { maxStringLength: 3 }), 'TEXT_TOO_LARGE')
+    const book = await fixture('bounded.xlsx', officeFixtures().xlsx)
+    open.mockClear()
+    await expectCode(handler()(book, undefined, { maxBytes: 3 }), 'FILE_TOO_LARGE')
+    expect(open).not.toHaveBeenCalled() // not even an XLSX selection hash before the byte gate
+  })
+  it('stops the XLSX selection hash on caller cancellation before any grant or extraction', async () => {
+    const file = await fixture('cancel-selection.xlsx', officeFixtures().xlsx)
+    const grantedRead = vi.spyOn(LocalFileReadGrants.prototype, 'read')
+    const abort = new AbortController()
+    const open = fs.open
+    const chunks = vi.fn()
+    const closed = vi.fn()
+    vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+      const handle = await open(...args)
+      if (args[0] !== file) return handle
+      const read = handle.read.bind(handle)
+      const close = handle.close.bind(handle)
+      vi.spyOn(handle, 'read').mockImplementation((async (...args: Parameters<typeof read>) => {
+        const result = await read(...args)
+        chunks()
+        abort.abort()
+        return result
+      }) as typeof handle.read)
+      vi.spyOn(handle, 'close').mockImplementation(async () => {
+        await close()
+        closed()
+      })
+      return handle
+    })
+    await expectCode(handler()(file, abort.signal), 'CANCELLED')
+    await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce())
+    expect(chunks).toHaveBeenCalledOnce()
+    expect(grantedRead).not.toHaveBeenCalled()
   })
   it('returns a line window of plain text with the total line count', async () => {
     const file = await fixture('lines.txt', 'zero\r\none\ntwo\nthree')

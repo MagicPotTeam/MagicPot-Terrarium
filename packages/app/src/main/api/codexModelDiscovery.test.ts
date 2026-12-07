@@ -97,8 +97,54 @@ describe('codexModelDiscovery', () => {
         Authorization: 'Bearer oauth-access',
         'ChatGPT-Account-Id': 'account-123',
         'User-Agent': 'codex-cli'
-      }
+      },
+      signal: expect.any(AbortSignal)
     })
+  })
+
+  it('times out a stalled model list request without forcing a Codex refresh', async () => {
+    const authLifecycle: CodexBetterAuthAdapter = {
+      getSession: vi.fn().mockResolvedValue(createSession('oauth-access')),
+      getStatus: vi.fn(),
+      getUsage: vi.fn(),
+      importSharedLogin: vi.fn(),
+      loginWithBrowser: vi.fn(),
+      logout: vi.fn()
+    }
+    // A stalled proxy that never answers and ignores the abort signal.
+    const fetchFn = vi.fn(() => new Promise<Response>(() => undefined))
+
+    const provider = createCodexBackendModelDiscoveryProvider({
+      authLifecycle,
+      clientVersion: '1.0.103',
+      fetchFn,
+      requestTimeoutMs: 50
+    })
+
+    await expect(provider()).rejects.toThrow('Codex model list request timed out after 50 ms.')
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    expect(authLifecycle.getSession).toHaveBeenCalledTimes(1)
+    expect(authLifecycle.getSession).not.toHaveBeenCalledWith({ forceRefresh: true })
+  })
+
+  it('does not force a refresh after any timeout, whatever its message says', async () => {
+    // Even wording that matches the 401/refresh retry pattern must not start a second wait.
+    const timedOut = Object.assign(new Error('Token refresh timed out.'), { name: 'TimeoutError' })
+    const authLifecycle: CodexBetterAuthAdapter = {
+      getSession: vi.fn().mockRejectedValue(timedOut),
+      getStatus: vi.fn(),
+      getUsage: vi.fn(),
+      importSharedLogin: vi.fn(),
+      loginWithBrowser: vi.fn(),
+      logout: vi.fn()
+    }
+    const fetchFn = vi.fn()
+
+    const provider = createCodexBackendModelDiscoveryProvider({ authLifecycle, fetchFn })
+
+    await expect(provider()).rejects.toBe(timedOut)
+    expect(authLifecycle.getSession).toHaveBeenCalledTimes(1)
+    expect(fetchFn).not.toHaveBeenCalled()
   })
 
   it('refreshes Codex auth and retries once after an unauthorized response', async () => {

@@ -580,6 +580,15 @@ const applyQuickAppInputs = async (
 }
 
 const formatQAppHistoryError = (result: Awaited<ReturnType<typeof waitForQAppPromptResult>>) => {
+  // Main ends the wait for a task cancelled from the queue with an 'execution_interrupted'
+  // message (compared as a string while the shared message union may not list it yet).
+  const cancelled = result.status.messages.some(
+    (message) => (message[0] as string) === 'execution_interrupted'
+  )
+  if (cancelled) {
+    return 'QuickApp workflow run was cancelled.'
+  }
+
   const messages = result.status.messages
     .map((message) => {
       if (message[0] === 'prompt_error') {

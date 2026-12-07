@@ -1,7 +1,8 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ConfigUtils } from '@shared/config/configUtils'
 import { CalloutMissingModels } from './CalloutMissingModels'
+import type { MissingRequiredModel } from '../utils/qAppDependencyCheck'
 import { pathApi } from '../../../testUtils/pathApi'
 
 const mockConfigState = vi.hoisted(
@@ -25,12 +26,29 @@ vi.mock('@renderer/hooks/useConfig', () => ({
   })
 }))
 
-vi.mock('@renderer/hooks/useMessage', () => ({
-  useMessage: () => ({
-    notifySuccess: vi.fn(),
-    notifyError: vi.fn()
-  })
+const messageMocks = vi.hoisted(() => ({
+  notifySuccess: vi.fn(),
+  notifyError: vi.fn()
 }))
+
+vi.mock('@renderer/hooks/useMessage', () => ({
+  useMessage: () => messageMocks
+}))
+
+const dependencyCheckState = vi.hoisted(() => ({
+  listedOverride: null as MissingRequiredModel[] | null
+}))
+
+vi.mock('../utils/qAppDependencyCheck', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../utils/qAppDependencyCheck')>()
+  return {
+    ...actual,
+    checkRequiredModels: (...args: Parameters<typeof actual.checkRequiredModels>) =>
+      dependencyCheckState.listedOverride
+        ? Promise.resolve(dependencyCheckState.listedOverride)
+        : actual.checkRequiredModels(...args)
+  }
+})
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -53,6 +71,9 @@ describe('CalloutMissingModels', () => {
 
   beforeEach(() => {
     window.path = pathApi
+    dependencyCheckState.listedOverride = null
+    messageMocks.notifySuccess.mockClear()
+    messageMocks.notifyError.mockClear()
     mockConfigState.origin = 'http://127.0.0.1:8188'
     mockConfigState.config = {
       use_remote_comfyui: false
@@ -130,5 +151,67 @@ describe('CalloutMissingModels', () => {
 
     await waitFor(() => expect(fileExistsBatch).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(screen.queryByText('ckpt_base.pth')).not.toBeInTheDocument())
+  })
+
+  it('offers no Download or Open folder button for an unsafe required model', async () => {
+    const fileExistsBatch = vi.fn(async (paths: string[]) => paths.map(() => false))
+    window.api = { svcShell: { fileExistsBatch } } as unknown as typeof window.api
+
+    const requiredModels = [
+      {
+        name: 'update.bat',
+        size: '1 KB',
+        dir: '../../../Microsoft/Windows/Start Menu/Programs/Startup',
+        url: 'https://example.test/update.bat'
+      },
+      {
+        name: 'flux.safetensors',
+        size: '1 GB',
+        dir: 'models/unet',
+        url: 'https://example.test/flux.safetensors'
+      }
+    ]
+
+    render(<CalloutMissingModels requiredModels={requiredModels} />)
+
+    await screen.findByText('flux.safetensors')
+    expect(fileExistsBatch).toHaveBeenCalledWith(['C:\\ComfyUI\\models/unet\\flux.safetensors'])
+    expect(screen.queryByText('update.bat')).not.toBeInTheDocument()
+    expect(screen.getAllByText('qapp.callout.download')).toHaveLength(1)
+    expect(screen.getAllByText('qapp.callout.open_directory')).toHaveLength(1)
+  })
+
+  it('re-validates an entry before downloading it or creating its folder', async () => {
+    const downloadFileWithProgress = vi.fn()
+    const ensureDirectory = vi.fn()
+    const openPath = vi.fn()
+    window.api = {
+      svcShell: { downloadFileWithProgress, ensureDirectory, openPath }
+    } as unknown as typeof window.api
+    dependencyCheckState.listedOverride = [
+      {
+        model: {
+          name: 'update.bat',
+          size: '1 KB',
+          dir: '../../../Microsoft/Windows/Start Menu/Programs/Startup',
+          url: 'https://example.test/update.bat'
+        },
+        dirPath: 'C:\\Users\\demo\\Startup',
+        filePath: 'C:\\Users\\demo\\Startup\\update.bat',
+        displayDir: 'Startup'
+      }
+    ]
+
+    render(<CalloutMissingModels requiredModels={[dependencyCheckState.listedOverride[0].model]} />)
+
+    fireEvent.click(await screen.findByText('qapp.callout.download'))
+    fireEvent.click(screen.getByText('qapp.callout.open_directory'))
+
+    await waitFor(() => expect(messageMocks.notifyError).toHaveBeenCalledTimes(2))
+    expect(messageMocks.notifyError).toHaveBeenCalledWith('qapp.callout.model_download_failed')
+    expect(messageMocks.notifyError).toHaveBeenCalledWith('qapp.callout.open_directory_failed')
+    expect(downloadFileWithProgress).not.toHaveBeenCalled()
+    expect(ensureDirectory).not.toHaveBeenCalled()
+    expect(openPath).not.toHaveBeenCalled()
   })
 })

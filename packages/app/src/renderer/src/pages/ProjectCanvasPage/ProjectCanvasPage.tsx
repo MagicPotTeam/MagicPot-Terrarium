@@ -3,7 +3,8 @@
 // packages/app/src/renderer/src/pages/ProjectCanvasPage/ProjectCanvasPage.tsx
 
 import React, { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { flushSync } from 'react-dom'
+import { useLocation } from 'react-router-dom'
 import {
   Box,
   IconButton,
@@ -20,39 +21,37 @@ import {
   Slider
 } from '@mui/material'
 import { alpha, useTheme } from '@mui/material/styles'
-import {
-  BackHand as HandIcon,
-  NearMe as SelectIcon,
-  AddPhotoAlternate as ImageAddIcon,
-  PlayArrow as PlayArrowIcon,
-  PauseCircleFilled as PauseIcon,
-  Search as ZoomInIcon,
-  CenterFocusStrong as FitIcon,
-  DeleteSweep as ClearIcon,
-  ViewInAr as Model3DIcon,
-  MovieCreation as VideoAddIcon,
-  ContentCut as ScreenshotIcon,
-  FileDownload as ExportIcon,
-  Send as DccExportIcon,
-  FileUpload as ImportIcon,
-  RadioButtonUnchecked as EllipseIcon,
-  CropSquare as RectIcon,
-  CallMade as ArrowIcon,
-  HorizontalRule as LineIcon,
-  Brush as BrushIcon,
-  Title as TextAnnoIcon,
-  Translate as TranslateIcon,
-  TextSnippet as OcrIcon,
-  SaveAlt as DownloadIcon,
-  PushPin as PinIcon,
-  ContentCopy,
-  Download,
-  AutoAwesome as AutoAwesomeIcon,
-  AppsOutlined as AppsOutlinedIcon,
-  LayersOutlined as LayersOutlinedIcon,
-  ChevronRight as ChevronRightIcon,
-  FormatBold as FormatBoldIcon
-} from '@mui/icons-material'
+import HandIcon from '@mui/icons-material/BackHand'
+import SelectIcon from '@mui/icons-material/NearMe'
+import ImageAddIcon from '@mui/icons-material/AddPhotoAlternate'
+import PlayArrowIcon from '@mui/icons-material/PlayArrow'
+import PauseIcon from '@mui/icons-material/PauseCircleFilled'
+import ZoomInIcon from '@mui/icons-material/Search'
+import FitIcon from '@mui/icons-material/CenterFocusStrong'
+import ClearIcon from '@mui/icons-material/DeleteSweep'
+import Model3DIcon from '@mui/icons-material/ViewInAr'
+import VideoAddIcon from '@mui/icons-material/MovieCreation'
+import ScreenshotIcon from '@mui/icons-material/ContentCut'
+import ExportIcon from '@mui/icons-material/FileDownload'
+import DccExportIcon from '@mui/icons-material/Send'
+import ImportIcon from '@mui/icons-material/FileUpload'
+import EllipseIcon from '@mui/icons-material/RadioButtonUnchecked'
+import RectIcon from '@mui/icons-material/CropSquare'
+import ArrowIcon from '@mui/icons-material/CallMade'
+import LineIcon from '@mui/icons-material/HorizontalRule'
+import BrushIcon from '@mui/icons-material/Brush'
+import TextAnnoIcon from '@mui/icons-material/Title'
+import TranslateIcon from '@mui/icons-material/Translate'
+import OcrIcon from '@mui/icons-material/TextSnippet'
+import DownloadIcon from '@mui/icons-material/SaveAlt'
+import PinIcon from '@mui/icons-material/PushPin'
+import ContentCopy from '@mui/icons-material/ContentCopy'
+import Download from '@mui/icons-material/Download'
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
+import AppsOutlinedIcon from '@mui/icons-material/AppsOutlined'
+import LayersOutlinedIcon from '@mui/icons-material/LayersOutlined'
+import ChevronRightIcon from '@mui/icons-material/ChevronRight'
+import FormatBoldIcon from '@mui/icons-material/FormatBold'
 import { scheduleCanvasSync } from './components/canvasSync'
 import { type ProjectCanvasImageCropOverlayHandle } from './components/ProjectCanvasImageCropOverlay'
 import type { InlineTextEditState } from './ProjectCanvasPageInlineTextEditor'
@@ -162,6 +161,11 @@ import { useCanvasFileIntake } from './useCanvasFileIntake'
 import { useCanvasCustomAddEvents } from './useCanvasCustomAddEvents'
 import { useCanvasKeyboardShortcuts } from './useCanvasKeyboardShortcuts'
 import { useCanvasBridgeActions } from './useCanvasBridgeActions'
+import {
+  CANVAS_SEND_SELECTION_EVENT,
+  publishCanvasSelectionCount,
+  type CanvasSendSelectionRequest
+} from './canvasSelectionAgentBridge'
 import { useCanvasViewportPersistence } from './useCanvasViewportPersistence'
 import { useCanvasLegacyCropUpgrade } from './useCanvasLegacyCropUpgrade'
 import { useCanvasProvenCropRegistryFill } from './useCanvasProvenCropRegistryFill'
@@ -171,6 +175,7 @@ import { useCanvasMediaRuntime } from './useCanvasMediaRuntime'
 import { useCanvasStageResize } from './useCanvasStageResize'
 import { buildProjectCanvasPageShellProps } from './buildProjectCanvasPageShellProps'
 import { createCanvasProvenCropRegistry } from './canvasProvenCropRegistry'
+import { createCanvasDrawingDraftStore } from './canvasDrawingDraftStore'
 import { useProjectCanvasPageRuntimeState } from './useProjectCanvasPageRuntimeState'
 import { useProjectCanvasPageShellState } from './useProjectCanvasPageShellState'
 import { useCanvasViewportPlacement } from './useCanvasViewportPlacement'
@@ -202,6 +207,7 @@ import type { CanvasFigmaBinding } from '@shared/figma'
 import { extractVideoBoundaryFrameDataUrls } from '../ChatPage/chatVideoAttachmentUtils'
 import { buildBboxToCellIdsMap, buildOcrResultHtml, isNormalizedOcrBox } from './ocrCanvasUtils'
 import { createCanvasStageHandle } from './canvasStageHandle'
+import { setCanvasComfyViewActive } from './canvasComfyViewState'
 
 export {
   applySelectedTextSizeChange,
@@ -230,7 +236,6 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
   const { t, i18n } = useTranslation()
   const { config } = useConfig()
   const isChineseUi = isChineseUiLanguage(i18n.resolvedLanguage || i18n.language)
-  const navigate = useNavigate()
   const dispatch = useDispatch()
   const canvasAgentSessionKey = useMemo(
     () => resolveActiveCanvasAgentSessionKey(canvasId),
@@ -241,6 +246,8 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
   // Pixels of proven crops for drags; owned by this board and released with it.
   const [provenCropRegistry] = useState(createCanvasProvenCropRegistry)
   useEffect(() => () => provenCropRegistry.release(), [provenCropRegistry])
+  // The annotation being drawn: pointer moves update it here, only the drawing preview follows it.
+  const [drawingDraftStore] = useState(createCanvasDrawingDraftStore)
 
   const projectName = useSelector((state: any) => {
     const tab = state.layout.openTabs.find((t: any) => t.id === canvasId)
@@ -259,17 +266,17 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     handleRedo,
     handleUndo,
     historyRevision,
-    historySnapshots,
+    historySteps,
     historyCount,
     inlineTextEdit,
     isPanning,
     items,
+    jumpToHistoryStep,
     lastClickedIdRef,
+    loadItems,
     lastPanPosRef,
     selectedIds,
     selectedIdsRef,
-    selectedHistoryRevision,
-    restoreHistoryRevision,
     setActiveOcrHover,
     setAnnoTool,
     setDrawingState,
@@ -280,7 +287,6 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     setItems,
     setItemsWithHistory,
     setSelectedIds,
-    setSelectedHistoryRevision,
     setStagePos,
     setStageScale,
     setStageSize,
@@ -316,7 +322,9 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     toolShortcutRecorded,
     toolShortcuts,
     transparentPattern,
-    updateToolShortcut
+    updateToolShortcut,
+    canvasView,
+    setCanvasView
   } = useProjectCanvasPageShellState({
     canvasId,
     defaultCanvasBgColor,
@@ -424,6 +432,15 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
   useEffect(() => {
     stageSizeRef.current = stageSize
   }, [stageSize])
+
+  // While ComfyUI covers the canvas, the canvas is not the active surface: its keys and paste
+  // listeners stand down until the canvas view is back.
+  useEffect(() => {
+    const comfyViewActive = canvasView === 'comfyui'
+    setCanvasComfyViewActive(comfyViewActive)
+    if (comfyViewActive) canvasActiveRef.current = false
+    return () => setCanvasComfyViewActive(false)
+  }, [canvasView])
 
   const {
     fitSizeToCanvas: fitImageToCanvasSize,
@@ -550,6 +567,13 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     [items, selectedIds]
   )
 
+  // Reuse the selection already filtered by isCanvasExportableItem rather than scan twice.
+  const exportableSelectedCount = selectedExportableItems.length
+  useEffect(() => {
+    publishCanvasSelectionCount(canvasId, exportableSelectedCount)
+  }, [canvasId, exportableSelectedCount])
+  useEffect(() => () => publishCanvasSelectionCount(canvasId, 0), [canvasId])
+
   const {
     canvasBoundsToStageRect,
     buildCanvasAssetMetadata,
@@ -612,10 +636,6 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     provenCropRegistry
   })
 
-  const handleOpenTargetSchemeManager = useCallback(() => {
-    navigate('/target-manager')
-  }, [navigate])
-
   const {
     targetSchemes,
     canvasTargetHistoryTargets,
@@ -655,8 +675,7 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     handleApplyCanvasTargetHistoryTarget,
     handleRenameCanvasTargetHistoryTarget,
     handleDeleteCanvasTargetHistoryTarget,
-    handleRunCanvasTarget,
-    openTargetManager
+    handleRunCanvasTarget
   } = useCanvasTargetWorkflow({
     canvasId,
     projectName,
@@ -685,8 +704,7 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     notifyWarning,
     notifyInfo,
     resolveDefaultProfileId: () => resolveActiveAgentProfileId(canvasId),
-    resolveActiveAgentScope: () => resolveActiveAgentScope(canvasId),
-    openTargetManager: handleOpenTargetSchemeManager
+    resolveActiveAgentScope: () => resolveActiveAgentScope(canvasId)
   })
   const { scheduleSelectionInfoDispatch } = useCanvasSelectionInfo({
     canvasId,
@@ -730,6 +748,18 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     renderCanvasItemsImageDataUrl,
     renderCanvasItemsSvgMarkup
   })
+
+  useEffect(() => {
+    const handleSendSelection = (event: Event) => {
+      const { detail } = event as CustomEvent<CanvasSendSelectionRequest>
+      if (detail?.canvasId !== canvasId || typeof detail.targetScope !== 'string') return
+      if (selectedExportableItems.length) {
+        void handleSendCanvasItemsToAgent(selectedExportableItems, detail.targetScope)
+      }
+    }
+    window.addEventListener(CANVAS_SEND_SELECTION_EVENT, handleSendSelection)
+    return () => window.removeEventListener(CANVAS_SEND_SELECTION_EVENT, handleSendSelection)
+  }, [canvasId, selectedExportableItems, handleSendCanvasItemsToAgent])
 
   const {
     handleCopyCanvasItemsAsImage,
@@ -882,6 +912,7 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     nextZIndexRef: nextZIndex,
     setItems,
     setItemsWithHistory,
+    loadItems,
     setGroups,
     setGroupBranches,
     setSelectedIds,
@@ -1009,6 +1040,7 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
       clampStageScale,
       cropOverlayRef,
       dragContextRef,
+      drawingDraftStore,
       drawingState,
       getCanvasItemBounds,
       handleOpenCanvasTargetDialog,
@@ -1164,12 +1196,20 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
 
   const sortedItems = useMemo(() => [...items].sort((a, b) => a.zIndex - b.zIndex), [items])
 
+  // Locating items from the duplicate check brings the canvas back in front of the ComfyUI view.
+  // The switch commits at once: the covered stage is inert, so it could not take focus before.
+  const showCanvasView = useCallback(() => {
+    if (canvasView === 'canvas') return
+    flushSync(() => setCanvasView('canvas'))
+  }, [canvasView, setCanvasView])
+
   const { selectedItems } = useCanvasDuplicateCheckRuntimeBridge({
     canvasId,
     projectName,
     items,
     selectedIds,
     setSelectedIds,
+    showCanvasView,
     focusCanvasStage,
     focusCanvasBounds
   })
@@ -1372,6 +1412,7 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     dccExportMenuAnchor,
     dccExportMenuItemId,
     dragContextRef,
+    drawingDraftStore,
     drawingState,
     exactSelectedGroup,
     exportCtxMenuPos,
@@ -1383,6 +1424,7 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     figmaAccessToken,
     figmaAutoCheckIntervalMinutes,
     figmaBindingDialogOpen,
+    figmaBindingUpdateAvailable: Boolean(figmaBinding?.updateAvailable),
     figmaBindingError,
     figmaBusyAction,
     figmaDialogBinding,
@@ -1396,10 +1438,9 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     generationTraceHistoryDialogOpen,
     generationTraceRecentRecords,
     historyRevision,
-    historySnapshots,
+    historySteps,
     historyCount,
-    selectedHistoryRevision,
-    restoreHistoryRevision,
+    jumpToHistoryStep,
     getQuickCanvasItemsImageUrl,
     prepareQuickCanvasItemsImageUrl,
     gridColor,
@@ -1435,7 +1476,6 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     modelInputRef,
     nextZIndex,
     notifyError,
-    openTargetManager,
     openClearConfirmDialog,
     openExportSubmenu,
     onSelectionRectElementsChange: handleSelectionRectElementsChange,
@@ -1455,6 +1495,8 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     showAnnotationFillToggle,
     showAnnotationStrokeControl,
     showGrid,
+    canvasView,
+    setCanvasView,
     stagePos,
     stageRef,
     stageScale,
@@ -1538,6 +1580,7 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     handleOpenExportContextMenu,
     handleOpenExportMenu,
     handleOpenFileDialog,
+    handleOpenFigmaBindingDialog,
     handleOpenGenerationTraceHistory,
     handleOpenGroupMenu,
     handleOpenMediaCaptionEditor,
@@ -1613,7 +1656,6 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     attestCanvasItems: attestItems,
     provenCropRegistry,
     setLabelDialogItemId,
-    setSelectedHistoryRevision,
     setLabelDialogOpen,
     setLabelDialogText,
     setLinePickerAnchor,

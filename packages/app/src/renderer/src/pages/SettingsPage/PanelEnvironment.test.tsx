@@ -1,9 +1,20 @@
 import type { ReactNode } from 'react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_CONFIG } from '@shared/config/config'
+import {
+  DEFAULT_CHECKPOINTS_DIR,
+  DEFAULT_CLIP_DIR,
+  DEFAULT_CONFIG,
+  DEFAULT_CONTROLNET_DIR,
+  DEFAULT_DIFFUSION_MODELS_DIR,
+  DEFAULT_LORA_DIR,
+  DEFAULT_OUTPUT_DIR,
+  DEFAULT_UNET_DIR,
+  DEFAULT_UPSCALE_MODELS_DIR,
+  DEFAULT_VAE_DIR,
+  DEFAULT_WORKFLOW_DIR
+} from '@shared/config/config'
 import PanelEnvironment from './PanelEnvironment'
-import { rememberPendingCanvasSave } from '@renderer/pages/ProjectCanvasPage/canvasPendingSaves'
 
 const translations: Record<string, string> = {
   'llm.proxy_mode_title': '魔壶代理模式',
@@ -115,10 +126,12 @@ vi.mock('./components/SettingSection', () => ({
   default: ({
     title,
     action,
+    hint,
     children
   }: {
     title?: ReactNode
     action?: ReactNode
+    hint?: ReactNode
     children: ReactNode
   }) => (
     <section>
@@ -126,6 +139,7 @@ vi.mock('./components/SettingSection', () => ({
         {title ? <h2>{title}</h2> : null}
         {action}
       </header>
+      {hint ? <p>{hint}</p> : null}
       {children}
     </section>
   )
@@ -137,14 +151,6 @@ vi.mock('./components/EnvironmentInfo', () => ({
 
 vi.mock('./components/DataStorageInfo', () => ({
   default: () => <div>Data storage</div>
-}))
-
-vi.mock('@renderer/components/PureConfigNotSetCallout', () => ({
-  default: () => null
-}))
-
-vi.mock('@renderer/components/RemoteConfigNotSetCallout', () => ({
-  default: () => null
 }))
 
 vi.mock('./components/FastSettingErrorModal', () => ({
@@ -188,33 +194,38 @@ beforeEach(() => {
   } as typeof window.path
 })
 
+/** Everything past ComfyUI and storage sits behind the page-level Advanced disclosure. */
+const openAdvancedSettings = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: 'settings.common.advanced_settings' }))
+}
+
 describe('PanelEnvironment', () => {
-  it('reads the canvas for the Figma binding only after the canvas page\'s save run has landed', async () => {
+  it('keeps ComfyUI and storage visible and the rest behind Advanced settings', async () => {
     const { loadCanvasItems } = await import('@renderer/pages/ProjectCanvasPage/canvasStorage')
     const load = vi.mocked(loadCanvasItems)
     load.mockClear()
     layoutState.lastActiveProjectId = 'board-1'
-    let finishSave!: () => void
-    rememberPendingCanvasSave(
-      'board-1',
-      new Promise<void>((resolve) => {
-        finishSave = resolve
-      })
-    )
 
     render(<PanelEnvironment settingsValue={DEFAULT_CONFIG} saveSettings={vi.fn()} />)
-    expect(await screen.findByText('Data storage')).toBeTruthy()
-    await new Promise((resolve) => setTimeout(resolve, 250))
-    expect(load).not.toHaveBeenCalled()
 
-    finishSave()
-    await waitFor(() => expect(load).toHaveBeenCalledWith('board-1'))
-  }, 20_000)
+    expect(await screen.findByRole('heading', { name: 'ComfyUI' })).toBeTruthy()
+    expect(screen.getByText('Data storage')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: '魔壶代理模式' })).toBeNull()
+    expect(screen.queryByText('Environment info')).toBeNull()
+
+    await openAdvancedSettings()
+
+    expect(screen.getByText('Environment info')).toBeTruthy()
+    // Figma binding lives on the canvas now: Settings only points there and never reads a canvas.
+    expect(screen.getByText('environment.figma_canvas_hint')).toBeTruthy()
+    expect(load).not.toHaveBeenCalled()
+  })
 
   it('shows the proxy mode section and bridge sections in Chinese UI', async () => {
     render(<PanelEnvironment settingsValue={DEFAULT_CONFIG} saveSettings={vi.fn()} />)
 
     expect(await screen.findByText('Data storage')).toBeTruthy()
+    await openAdvancedSettings()
     expect(screen.getByRole('heading', { name: '魔壶代理模式' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'DCC 桥接' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Adobe 桥接' })).toBeTruthy()
@@ -223,21 +234,31 @@ describe('PanelEnvironment', () => {
   it('lets the user opt into scripts without changing the independent terminal flag', async () => {
     const saveSettings = vi.fn()
     render(<PanelEnvironment settingsValue={DEFAULT_CONFIG} saveSettings={saveSettings} />)
+    await openAdvancedSettings()
     const toggle = await screen.findByRole('switch', { name: 'environment.agent_scripts.enable' })
     expect((toggle as HTMLInputElement).checked).toBe(false)
     expect(screen.getByText('environment.agent_scripts.warning')).toBeTruthy()
     fireEvent.click(toggle)
-    expect(saveSettings).toHaveBeenLastCalledWith({ project_trace_config: { ...DEFAULT_CONFIG.project_trace_config, enable_agent_python_notebook: true } })
+    expect(saveSettings).toHaveBeenLastCalledWith({
+      project_trace_config: {
+        ...DEFAULT_CONFIG.project_trace_config,
+        enable_agent_python_notebook: true
+      }
+    })
     expect(DEFAULT_CONFIG.project_trace_config.enable_agent_terminal).toBe(false)
   })
 
   it('keeps HTML execution opt-in independent from Python, terminal and Shell', async () => {
     const saveSettings = vi.fn()
     render(<PanelEnvironment settingsValue={DEFAULT_CONFIG} saveSettings={saveSettings} />)
+    await openAdvancedSettings()
     const toggle = await screen.findByRole('switch', { name: 'environment.agent_html.enable' })
-    expect(toggle).not.toBeChecked(); expect(screen.getByText('environment.agent_html.warning')).toBeTruthy()
+    expect(toggle).not.toBeChecked()
+    expect(screen.getByText('environment.agent_html.warning')).toBeTruthy()
     fireEvent.click(toggle)
-    expect(saveSettings).toHaveBeenLastCalledWith({ project_trace_config: { ...DEFAULT_CONFIG.project_trace_config, enable_agent_html_apps: true } })
+    expect(saveSettings).toHaveBeenLastCalledWith({
+      project_trace_config: { ...DEFAULT_CONFIG.project_trace_config, enable_agent_html_apps: true }
+    })
     expect(DEFAULT_CONFIG.project_trace_config.enable_agent_python_notebook).toBe(false)
     expect(DEFAULT_CONFIG.project_trace_config.enable_agent_shell).toBe(false)
   })
@@ -245,16 +266,20 @@ describe('PanelEnvironment', () => {
   it('edits the general shell configuration independently inside the actual environment panel', async () => {
     const saveSettings = vi.fn()
     render(<PanelEnvironment settingsValue={DEFAULT_CONFIG} saveSettings={saveSettings} />)
+    await openAdvancedSettings()
     const toggle = await screen.findByRole('switch', { name: 'environment.agent_shell.enable' })
     expect(toggle).not.toBeChecked()
     fireEvent.click(toggle)
-    expect(saveSettings).toHaveBeenLastCalledWith({ project_trace_config: { ...DEFAULT_CONFIG.project_trace_config, enable_agent_shell: true } })
+    expect(saveSettings).toHaveBeenLastCalledWith({
+      project_trace_config: { ...DEFAULT_CONFIG.project_trace_config, enable_agent_shell: true }
+    })
     expect(screen.getByText('environment.agent_shell.warning')).toBeTruthy()
   })
 
   it('edits the explicit browser CORS allowlist without changing bearer tokens', async () => {
     const saveSettings = vi.fn()
     render(<PanelEnvironment settingsValue={DEFAULT_CONFIG} saveSettings={saveSettings} />)
+    await openAdvancedSettings()
 
     const origins = await screen.findByLabelText('浏览器允许来源（逗号分隔）')
     fireEvent.change(origins, {
@@ -278,6 +303,9 @@ describe('PanelEnvironment', () => {
     )
 
     const comfyHeading = await screen.findByRole('heading', { name: 'ComfyUI' })
+    // The ComfyUI section's own Advanced holds the port and launch arguments.
+    fireEvent.click(screen.getByRole('button', { name: 'settings.common.advanced' }))
+    await openAdvancedSettings()
     const comfySection = comfyHeading.closest('section')
     const proxySection = (await screen.findByRole('heading', { name: '魔壶代理模式' })).closest(
       'section'
@@ -296,15 +324,47 @@ describe('PanelEnvironment', () => {
     expect(screen.queryByText('Separate ComfyUI endpoints')).toBeNull()
     const testButton = screen.getByRole('button', { name: 'Test' })
     expect(comfyHeading.parentElement?.contains(testButton)).toBe(true)
-    expect(await screen.findByRole('heading', { name: 'Environment Setup' })).toBeTruthy()
     expect(screen.getAllByText('Python Command').length).toBeGreaterThan(0)
     expect(screen.getAllByText('ComfyUI Directory').length).toBeGreaterThan(0)
     expect(screen.getAllByText('ComfyUI Port').length).toBeGreaterThan(0)
     expect(screen.getAllByText('ComfyUI Arguments').length).toBeGreaterThan(0)
-    expect(screen.getByRole('heading', { name: 'ComfyUI Instances' })).toBeTruthy()
+    expect(screen.getByText('ComfyUI Instances')).toBeTruthy()
     expect(await screen.findByDisplayValue('https://comfy.example.com')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Add instance' })).toBeTruthy()
     expect(screen.queryByRole('heading', { name: 'ComfyUI Mode' })).toBeNull()
+  })
+
+  it('resets the paths to their defaults only after the reset is confirmed', async () => {
+    const saveSettings = vi.fn()
+    render(<PanelEnvironment settingsValue={DEFAULT_CONFIG} saveSettings={saveSettings} />)
+
+    await screen.findByRole('heading', { name: 'ComfyUI' })
+    // The ComfyUI section's own Advanced holds the Reset Paths row.
+    fireEvent.click(screen.getByRole('button', { name: 'settings.common.advanced' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'settings.common.reset' }))
+
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'environment.reset_paths_hint'
+    })
+    expect(saveSettings).not.toHaveBeenCalled()
+
+    fireEvent.click(within(confirm).getByRole('button', { name: 'settings.common.reset' }))
+
+    expect(saveSettings).toHaveBeenCalledTimes(1)
+    expect(saveSettings).toHaveBeenCalledWith({
+      checkpoints_dir: DEFAULT_CHECKPOINTS_DIR,
+      clip_dir: DEFAULT_CLIP_DIR,
+      vae_dir: DEFAULT_VAE_DIR,
+      lora_dir: DEFAULT_LORA_DIR,
+      controlnet_dir: DEFAULT_CONTROLNET_DIR,
+      diffusion_models_dir: DEFAULT_DIFFUSION_MODELS_DIR,
+      unet_dir: DEFAULT_UNET_DIR,
+      upscale_models_dir: DEFAULT_UPSCALE_MODELS_DIR,
+      output_dir: DEFAULT_OUTPUT_DIR,
+      workflow_dir: DEFAULT_WORKFLOW_DIR,
+      // The mocked build is embedded, so the Python command and ComfyUI folder clear too.
+      local_comfyui_config: { python_cmd: '', comfyui_dir: '' }
+    })
   })
 
   it('shows probe latency beside the ComfyUI startup switch instead of Enabled', async () => {

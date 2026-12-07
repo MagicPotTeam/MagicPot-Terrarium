@@ -10,14 +10,14 @@ import {
   type DuplicateCheckSettings
 } from '@shared/duplicateCheck/types'
 
-export type LLMProvider = 'openai' | 'gemini' | 'claude' | 'ollama' | 'kling' | 'volcengine'
+export type LLMProvider = 'openai' | 'gemini' | 'claude' | 'ollama'
 export type LLMDeployment = 'cloud' | 'local'
-export type LLMModelUse = 'chat' | 'agent' | 'multimodal' | 'vision' | 'ocr' | 'image' | 'video'
+export type LLMModelUse = 'chat' | 'agent' | 'multimodal' | 'vision' | 'ocr' | 'image'
 export type LLMProviderOption = LLMProvider | 'default'
 export type LLMModelUseOption = LLMModelUse | 'default'
 export type LLMProfileAuthMode = string
 export type LLMOpenAIApiMode = 'auto' | 'responses' | 'chat-completions' | 'images'
-export type LLMProfileCallType = 'api' | 'local' | (string & {})
+export type LLMProfileCallType = 'api' | (string & {})
 export type TaggerProviderId = 'wdtagger' | 'cl_tagger' | 'paddle_ocr'
 export type TaggerProviderOption = TaggerProviderId | 'default'
 export type TaggerRuntimeCacheScope = 'profile' | 'provider' | 'endpoint'
@@ -35,10 +35,8 @@ export type LLMAPIProfile = {
   model_name: string
   base_url: string
   api_key: string
-  api_secret?: string
   request_timeout_ms?: number
   call_type?: LLMProfileCallType
-  local_model_path?: string
   auth_mode?: LLMProfileAuthMode
   auth_account_email?: string
   auth_connected_at?: string
@@ -64,12 +62,6 @@ export type LLMAPIProfile = {
   api_mode?: LLMOpenAIApiMode
   attachment_transports?: string[]
   preferred_attachment_transport?: string
-  tencent_secret_id?: string
-  tencent_secret_key?: string
-  api_region?: string
-  cos_bucket?: string
-  cos_region?: string
-  cos_key_prefix?: string
   backup_api_keys?: string[]
   is_ollama?: boolean
   is_vision_model?: boolean
@@ -366,8 +358,29 @@ export type ProjectTraceConfig = {
   enable_agent_shell?: boolean
   agent_shell_executable?: string
   agent_shell_backend?: 'local' | 'docker' | 'ssh'
-  agent_ssh_config?: { host: string; port?: number; user: string; key_filename?: string; password?: string; known_hosts_policy?: 'auto_add' | 'reject' | 'warn'; keep_alive_seconds?: number; default_timeout_seconds?: number; max_result_size_chars?: number }
-  agent_docker_config?: { image?: string; volumes?: string[]; working_dir?: string; env?: Record<string, string>; network_mode?: string; auto_remove?: boolean; name_prefix?: string; default_timeout_seconds?: number; max_result_size_chars?: number; socketPath?: string }
+  agent_ssh_config?: {
+    host: string
+    port?: number
+    user: string
+    key_filename?: string
+    password?: string
+    known_hosts_policy?: 'auto_add' | 'reject' | 'warn'
+    keep_alive_seconds?: number
+    default_timeout_seconds?: number
+    max_result_size_chars?: number
+  }
+  agent_docker_config?: {
+    image?: string
+    volumes?: string[]
+    working_dir?: string
+    env?: Record<string, string>
+    network_mode?: string
+    auto_remove?: boolean
+    name_prefix?: string
+    default_timeout_seconds?: number
+    max_result_size_chars?: number
+    socketPath?: string
+  }
   agent_shell_kind?: 'bash' | 'powershell'
 }
 
@@ -454,15 +467,6 @@ type ConfigShape = {
   remote_llm_server_config: {
     server_origin: string
     access_token: string
-  }
-
-  aigc3d_config?: {
-    tencent_secret_id: string
-    tencent_secret_key: string
-    api_region: string
-    cos_bucket: string
-    cos_region: string
-    cos_key_prefix: string
   }
 
   llm_config: {
@@ -637,14 +641,6 @@ export const DEFAULT_CONFIG: Config = {
   remote_llm_server_config: {
     server_origin: 'http://127.0.0.1:3721',
     access_token: ''
-  },
-  aigc3d_config: {
-    tencent_secret_id: '',
-    tencent_secret_key: '',
-    api_region: '',
-    cos_bucket: '',
-    cos_region: '',
-    cos_key_prefix: 'magicpot/hunyuan3d'
   },
   llm_config: {
     api_profiles: [],

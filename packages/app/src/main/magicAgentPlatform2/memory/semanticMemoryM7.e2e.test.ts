@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.unmock('fs')
@@ -13,7 +14,6 @@ import {
   SqliteSemanticMemoryStore
 } from './index'
 
-const root = path.resolve(process.cwd(), 'tmp-semantic-memory-m7-e2e')
 const dirs: string[] = []
 const actor = { kind: 'user' as const, id: 'owner' }
 const routeA = { channel: 'alpha', scopeType: 'dm' as const, scopeId: 'owner', senderId: 'owner' }
@@ -71,13 +71,14 @@ const provider = (fail = false): SemanticEmbeddingProvider => ({
 })
 
 afterEach(() => {
-  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0))
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 
 describe('M7 §3.9 semantic memory end to end', () => {
   it('persists redacted session memory and exercises public search and administration', async () => {
-    fs.mkdirSync(root, { recursive: true })
-    const dir = fs.mkdtempSync(path.join(root, 'case-'))
+    // A real temp folder per case, outside the repository.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'magicpot-semantic-memory-'))
     dirs.push(dir)
     const file = path.join(dir, 'memory.sqlite3')
     const sessions = new Map([

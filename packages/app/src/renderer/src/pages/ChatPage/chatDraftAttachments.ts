@@ -4,14 +4,51 @@
 // keeps the reference (a few hundred characters), not a base64 copy of the image.
 
 import type { ChatAttachment } from '@shared/api/svcLLMProxy'
+import { normalizeMediaReference } from '@shared/mediaReference'
 import { cloneChatAttachment } from '@renderer/features/chat/chatDraftUtils'
+import { getChatAttachmentMaxSizeMB } from '@renderer/features/chat/chatAttachmentUtils'
 import { fileToDataUrl } from '@renderer/utils/fileUtils'
 import { api } from '@renderer/utils/windowUtils'
 import {
+  CHAT_PATHLESS_ATTACHMENT_MAX_BYTES,
   importIncomingChatImageAttachment,
   withIncomingChatImageImportTimeout
 } from './chatManagedMediaAttachments'
 import { isOversizedInlineImageAttachment } from './chatInlineAttachmentGuard'
+
+/** Intake check for a refused initial send. Inspect the inline payload even without size metadata. */
+export const exceedsRefusedDraftAttachmentLimit = (attachment: ChatAttachment): boolean => {
+  const limit = getChatAttachmentMaxSizeMB(attachment.type) * 1024 * 1024
+  const media = normalizeMediaReference(attachment.media)
+  if ((attachment.sizeBytes ?? 0) > limit || (media?.sizeBytes ?? 0) > limit) return true
+
+  const url = attachment.url
+  if (url.slice(0, 5).toLowerCase() !== 'data:') return false
+  const comma = url.indexOf(',')
+  if (comma < 0 || comma > 4096) return true
+  const encodedLength = url.length - comma - 1
+  if (/;base64$/i.test(url.slice(0, comma))) {
+    // The composer produces canonical base64. For other spellings this counts encoded
+    // whitespace and escapes conservatively, without allocating a decoded copy.
+    const padding = url.endsWith('==') ? 2 : url.endsWith('=') ? 1 : 0
+    return Math.floor((encodedLength * 3) / 4) - padding > limit
+  }
+
+  // Percent escapes stay encoded for this check. Count literal Unicode as UTF-8.
+  let bytes = encodedLength
+  if (bytes > limit) return true
+  if (bytes * 3 <= limit) return false
+  for (let i = comma + 1; i < url.length; i += 1) {
+    const code = url.codePointAt(i)!
+    if (code > 0xffff) {
+      bytes += 2 // Two UTF-16 units were already counted in encodedLength.
+      i += 1
+    } else if (code > 0x7ff) bytes += 2
+    else if (code > 0x7f) bytes += 1
+    if (bytes > limit) return true
+  }
+  return false
+}
 
 /**
  * blob: URL -> the import of its image. A blob's bytes never change, so one import serves the
@@ -75,10 +112,14 @@ export const importDraftBlobImage = async (attachment: ChatAttachment): Promise<
 }
 
 /** The former form of a blob: attachment in a draft: its bytes as a data: URL. */
-const blobAttachmentAsDataUrl = async (attachment: ChatAttachment): Promise<ChatAttachment> => {
+const blobAttachmentAsDataUrl = async (
+  attachment: ChatAttachment,
+  maxBlobBytes: number
+): Promise<ChatAttachment> => {
   const response = await fetch(attachment.url)
   if (!response.ok) throw new Error('Draft attachment could not be read')
   const blob = await response.blob()
+  if (blob.size > maxBlobBytes) throw new Error('Draft attachment is too large to keep inline')
   const file = new File([blob], attachment.fileName || 'attachment', {
     type: attachment.mimeType || blob.type || 'application/octet-stream'
   })
@@ -96,34 +137,46 @@ const blobAttachmentAsDataUrl = async (attachment: ChatAttachment): Promise<Chat
  * read at all.
  */
 export const serializeDraftAttachment = async (
-  attachment: ChatAttachment
+  attachment: ChatAttachment,
+  maxBlobBytes = Number.POSITIVE_INFINITY
 ): Promise<ChatAttachment | null> => {
   if (!attachment.url.startsWith('blob:')) {
     return cloneChatAttachment(attachment)
   }
   if (attachment.type === 'image') {
     try {
-      return await importDraftBlobImage(attachment)
+      const imported = await importDraftBlobImage(attachment)
+      return (imported.sizeBytes ?? 0) <= maxBlobBytes ? imported : null
     } catch (error) {
       console.warn('[ChatPage] Draft image kept inline; its managed import failed:', error)
     }
   }
   try {
-    return await blobAttachmentAsDataUrl(attachment)
+    return await blobAttachmentAsDataUrl(attachment, maxBlobBytes)
   } catch (error) {
     console.warn('[ChatPage] Failed to serialize draft attachment:', error)
     return null
   }
 }
 
-/** Every attachment of a draft in its stored form; an attachment that cannot be read is left out. */
+/** Ordinary saves omit unreadable attachments so the caller can keep the last durable draft.
+ * Recovery of an unsent first message can instead keep their slots as non-sendable placeholders.
+ */
 export const serializeDraftAttachments = async (
-  attachments: ChatAttachment[]
+  attachments: ChatAttachment[],
+  onUnavailable?: (attachment: ChatAttachment) => ChatAttachment
 ): Promise<ChatAttachment[]> => {
   const serialized: ChatAttachment[] = []
   for (const attachment of attachments) {
-    const result = await serializeDraftAttachment(attachment)
+    const maxBlobBytes = onUnavailable
+      ? Math.min(
+          CHAT_PATHLESS_ATTACHMENT_MAX_BYTES,
+          getChatAttachmentMaxSizeMB(attachment.type) * 1024 * 1024
+        )
+      : undefined
+    const result = await serializeDraftAttachment(attachment, maxBlobBytes)
     if (result) serialized.push(result)
+    else if (onUnavailable) serialized.push(onUnavailable(attachment))
   }
   return serialized
 }

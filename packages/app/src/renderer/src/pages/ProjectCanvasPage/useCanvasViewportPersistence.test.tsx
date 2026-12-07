@@ -3,10 +3,23 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_CONFIG } from '@shared/config/config'
-import type { CanvasGroup, CanvasGroupBranch, CanvasImageItem, CanvasItem } from './types'
+import type {
+  CanvasFileItem,
+  CanvasGroup,
+  CanvasGroupBranch,
+  CanvasImageItem,
+  CanvasItem,
+  CanvasTextItem
+} from './types'
 import type { CanvasFigmaBinding } from '@shared/figma'
+import { resetCanvasSaveCoordinatorForTests } from './canvasPendingSaves'
+import {
+  createCanvasImageObjectUrlHandle,
+  getCanvasImageObjectUrlRegistryMetrics
+} from './canvasImageObjectUrlRegistry'
 import { PROJECT_CANVAS_MAX_STAGE_SCALE } from './projectCanvasViewportScale'
 import { useCanvasViewportPersistence } from './useCanvasViewportPersistence'
+import { useProjectCanvasPageRuntimeState } from './useProjectCanvasPageRuntimeState'
 
 const mockClearCanvasItems = vi.fn()
 const mockLoadCanvasItems = vi.fn()
@@ -94,8 +107,144 @@ function renderPersistenceForExitTest(canvasId: string) {
   })
 }
 
+type StoredBoard = {
+  items: CanvasItem[]
+  groups: CanvasGroup[]
+  groupBranches: CanvasGroupBranch[]
+  figmaBinding: CanvasFigmaBinding | null
+}
+
+function storedBoard(items: CanvasItem[], groups: CanvasGroup[] = []): StoredBoard {
+  return { items, groups, groupBranches: [], figmaBinding: null }
+}
+
+function createTextItem(overrides: Partial<CanvasTextItem> = {}): CanvasTextItem {
+  return {
+    id: 'text-1',
+    type: 'text',
+    text: 'note',
+    fontSize: 16,
+    fontFamily: 'sans-serif',
+    fill: '#fff',
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 32,
+    rotation: 0,
+    scaleX: 1,
+    scaleY: 1,
+    zIndex: 1,
+    locked: false,
+    ...overrides
+  }
+}
+
+function createGroup(id: string, itemIds: string[]): CanvasGroup {
+  return { id, name: id, itemIds, createdAt: '2026-01-01T00:00:00.000Z' }
+}
+
+type BoardHarnessOptions = {
+  canvasId: string
+  documentTitle?: string
+  hydrate?: (item: CanvasImageItem) => Promise<CanvasImageItem | null>
+  nextZIndexRef?: { current: number }
+}
+
+// A board with plain state: setItemsWithHistory is setItems, as in the tests above.
+function renderBoard({ canvasId, documentTitle, hydrate, nextZIndexRef }: BoardHarnessOptions) {
+  const hydrateItem = hydrate ?? (async (item: CanvasImageItem) => item)
+  const zIndexRef = nextZIndexRef ?? { current: 1 }
+  return renderHook(() => {
+    const [items, setItems] = React.useState<CanvasItem[]>([])
+    const [groups, setGroups] = React.useState<CanvasGroup[]>([])
+    const [groupBranches, setGroupBranches] = React.useState<CanvasGroupBranch[]>([])
+    const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set())
+    const [stagePos, setStagePos] = React.useState({ x: 0, y: 0 })
+    const [stageScale, setStageScale] = React.useState(1)
+    const [figmaBinding, setFigmaBinding] = React.useState<CanvasFigmaBinding | null>(null)
+
+    useCanvasViewportPersistence({
+      config: DEFAULT_CONFIG,
+      canvasId,
+      documentTitle,
+      items,
+      groups,
+      groupBranches,
+      selectedIds,
+      figmaBinding,
+      stagePos,
+      stageScale,
+      stageSize: { width: 1280, height: 720 },
+      maxFitStageScale: 2,
+      clampStageScale: (value: number) => value,
+      getCanvasItemsVisualBounds: () => null,
+      hydrateCanvasImageItemForCanvas: hydrateItem,
+      nextZIndexRef: zIndexRef,
+      setItems,
+      setItemsWithHistory: setItems,
+      setGroups,
+      setGroupBranches,
+      setSelectedIds,
+      setStagePos,
+      setStageScale,
+      setFigmaBinding,
+      handleImportFiles: vi.fn(),
+      addModel3DToCanvas: vi.fn(),
+      addVideoToCanvas: vi.fn()
+    })
+
+    return { items, groups, setItems, setItemsWithHistory: setItems, setGroups }
+  })
+}
+
+// The page's runtime state: real undo history, loadItems and the undo/redo item lists.
+function renderRuntimeBoard(
+  canvasId: string,
+  hydrate: (item: CanvasImageItem) => Promise<CanvasImageItem | null> = async (item) => item
+) {
+  return renderHook(() => {
+    const runtime = useProjectCanvasPageRuntimeState()
+    const [figmaBinding, setFigmaBinding] = React.useState<CanvasFigmaBinding | null>(null)
+    const persistence = useCanvasViewportPersistence({
+      config: DEFAULT_CONFIG,
+      canvasId,
+      items: runtime.items,
+      groups: runtime.groups,
+      groupBranches: runtime.groupBranches,
+      selectedIds: runtime.selectedIds,
+      figmaBinding,
+      stagePos: runtime.stagePos,
+      stageScale: runtime.stageScale,
+      stageSize: runtime.stageSize,
+      maxFitStageScale: 2,
+      clampStageScale: (value: number) => value,
+      getCanvasItemsVisualBounds: () => null,
+      hydrateCanvasImageItemForCanvas: hydrate,
+      nextZIndexRef: React.useRef(1),
+      setItems: runtime.setItems,
+      loadItems: runtime.loadItems,
+      setItemsWithHistory: runtime.setItemsWithHistory,
+      setGroups: runtime.setGroups,
+      setGroupBranches: runtime.setGroupBranches,
+      setSelectedIds: runtime.setSelectedIds,
+      setStagePos: runtime.setStagePos,
+      setStageScale: runtime.setStageScale,
+      setFigmaBinding,
+      handleImportFiles: vi.fn(),
+      addModel3DToCanvas: vi.fn(),
+      addVideoToCanvas: vi.fn(),
+      getUndoRedoItemLists: runtime.getUndoRedoItemLists
+    })
+    return { runtime, persistence }
+  })
+}
+
+const unsavedDirtyValues = () =>
+  mockSetUnsavedDocumentState.mock.calls.map(([state]) => (state as { dirty: boolean }).dirty)
+
 describe('useCanvasViewportPersistence', () => {
   beforeEach(() => {
+    resetCanvasSaveCoordinatorForTests()
     mockClearCanvasItems.mockReset()
     mockLoadCanvasItems.mockReset()
     mockSaveCanvasItems.mockReset()
@@ -113,7 +262,11 @@ describe('useCanvasViewportPersistence', () => {
       reportUnsavedSaveResult: mockReportUnsavedSaveResult,
       onRequestUnsavedSave: vi.fn((callback: (requestId: string) => void) => {
         requestUnsavedSave = callback
-        return removeUnsavedSaveListener
+        // Like the preload bridge: a removed listener receives no request any more.
+        return () => {
+          removeUnsavedSaveListener()
+          if (requestUnsavedSave === callback) requestUnsavedSave = null
+        }
       }),
       onMaximizeChanged: vi.fn(() => vi.fn())
     }
@@ -466,72 +619,222 @@ describe('useCanvasViewportPersistence', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('waits for an in-flight autosave before clearing the canvas', async () => {
-    let resolveSave!: () => void
-    const inFlightSave = new Promise<void>((resolve) => {
-      resolveSave = resolve
-    })
-    mockLoadCanvasItems.mockResolvedValue({
-      items: [],
-      groups: [],
-      groupBranches: [],
-      figmaBinding: null
-    })
-    mockSaveCanvasItems.mockImplementationOnce(() => inFlightSave)
+  describe('Clear canvas (an ordinary undoable edit)', () => {
+    it('clears through the history without deleting the stored board, and saves the items again after Undo', async () => {
+      vi.useFakeTimers()
+      const createObjectUrl = vi
+        .spyOn(URL, 'createObjectURL')
+        .mockReturnValue('blob:clear-undo-file')
+      const revokeObjectUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+      const fileHandle = createCanvasImageObjectUrlHandle('clear-undo-file', new Blob(['note']))
+      createObjectUrl.mockRestore()
+      expect(fileHandle?.url).toBe('blob:clear-undo-file')
+      const revokedBefore = getCanvasImageObjectUrlRegistryMetrics().revokedCount
+      const image = createImageItem({ id: 'clear-undo-image', zIndex: 1 })
+      // Dropped this session without a local path: its src is a registry blob: URL.
+      const file: CanvasFileItem = {
+        id: 'clear-undo-file',
+        type: 'file',
+        src: 'blob:clear-undo-file',
+        fileName: 'notes.txt',
+        mimeType: 'text/plain',
+        fileKind: 'text',
+        x: 400,
+        y: 0,
+        width: 200,
+        height: 120,
+        rotation: 0,
+        scaleX: 1,
+        scaleY: 1,
+        zIndex: 2,
+        locked: false
+      }
+      const group = createGroup('clear-undo-group', [image.id, file.id])
+      mockLoadCanvasItems.mockResolvedValue(storedBoard([image, file], [group]))
 
-    const { result } = renderHook(() => {
-      const [items, setItems] = React.useState<CanvasItem[]>([])
-      const [groups, setGroups] = React.useState<CanvasGroup[]>([])
-      const [groupBranches, setGroupBranches] = React.useState<CanvasGroupBranch[]>([])
-      const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set())
-      const [stagePos, setStagePos] = React.useState({ x: 0, y: 0 })
-      const [stageScale, setStageScale] = React.useState(1)
-      const [figmaBinding, setFigmaBinding] = React.useState<CanvasFigmaBinding | null>(null)
-
-      const persistence = useCanvasViewportPersistence({
-        config: DEFAULT_CONFIG,
-        canvasId: 'canvas-clear-queue-test',
-        items,
-        groups,
-        groupBranches,
-        selectedIds,
-        figmaBinding,
-        stagePos,
-        stageScale,
-        stageSize: { width: 1280, height: 720 },
-        maxFitStageScale: 2,
-        clampStageScale: (value: number) => value,
-        getCanvasItemsVisualBounds: () => null,
-        hydrateCanvasImageItemForCanvas: vi.fn(async (item) => item),
-        nextZIndexRef: { current: 1 },
-        setItems,
-        setItemsWithHistory: setItems,
-        setGroups,
-        setGroupBranches,
-        setSelectedIds,
-        setStagePos,
-        setStageScale,
-        setFigmaBinding,
-        handleImportFiles: vi.fn(),
-        addModel3DToCanvas: vi.fn(),
-        addVideoToCanvas: vi.fn()
+      const { result } = renderRuntimeBoard('canvas-clear-undo-test')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400)
       })
+      expect(result.current.runtime.items.map((item) => item.id)).toEqual([image.id, file.id])
+      mockSaveCanvasItems.mockClear()
 
-      return { persistence, setItems }
+      act(() => result.current.persistence.openClearConfirmDialog())
+      expect(result.current.persistence.clearConfirmOpen).toBe(true)
+      act(() => result.current.persistence.handleConfirmClearDialog())
+
+      expect(result.current.persistence.clearConfirmOpen).toBe(false)
+      expect(result.current.runtime.items).toEqual([])
+      expect(result.current.runtime.historySteps.map((step) => step.kind)).toEqual([
+        'open',
+        'clear'
+      ])
+      // Groups stay: without live members they are not shown, and Undo brings the members back.
+      expect(result.current.runtime.groups).toEqual([group])
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400)
+      })
+      expect(mockClearCanvasItems).not.toHaveBeenCalled()
+      expect(mockSaveCanvasItems).toHaveBeenCalledTimes(1)
+      const [clearedItems, clearedCanvasId, , , , options] = mockSaveCanvasItems.mock.calls[0] as [
+        CanvasItem[],
+        string,
+        unknown,
+        unknown,
+        unknown,
+        { getProtectedItems: () => Iterable<readonly CanvasItem[]> }
+      ]
+      expect(clearedItems).toEqual([])
+      expect(clearedCanvasId).toBe('canvas-clear-undo-test')
+      const protectedIds = [...options.getProtectedItems()].flatMap((list) =>
+        list.map((item) => item.id)
+      )
+      expect(protectedIds).toEqual(expect.arrayContaining([image.id, file.id]))
+      // Nothing is revoked: the file stays readable for the save after an undo.
+      expect(revokeObjectUrl).not.toHaveBeenCalled()
+      expect(getCanvasImageObjectUrlRegistryMetrics().revokedCount).toBe(revokedBefore)
+
+      act(() => result.current.runtime.handleUndo())
+      expect(result.current.runtime.items.map((item) => item.id)).toEqual([image.id, file.id])
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400)
+      })
+      expect(mockSaveCanvasItems).toHaveBeenCalledTimes(2)
+      expect(mockSaveCanvasItems.mock.calls[1][0]).toEqual([
+        expect.objectContaining({ id: image.id }),
+        expect.objectContaining({ id: file.id, src: 'blob:clear-undo-file' })
+      ])
+      expect(mockSaveCanvasItems.mock.calls[1][2]).toEqual([group])
+      expect(unsavedDirtyValues().at(-1)).toBe(false)
+      expect(mockClearCanvasItems).not.toHaveBeenCalled()
+      fileHandle?.revoke()
     })
 
-    await waitFor(() => expect(mockLoadCanvasItems).toHaveBeenCalled())
-    act(() => result.current.setItems([createImageItem({ id: 'clear-me' })]))
-    await waitFor(() => expect(mockSaveCanvasItems).toHaveBeenCalled())
+    it('applies a Clear confirmed while the board loads once the stored board is in, so Undo brings it back', async () => {
+      const pendingLoad = createDeferred<StoredBoard>()
+      mockLoadCanvasItems.mockReturnValue(pendingLoad.promise)
+      const { result } = renderRuntimeBoard('canvas-clear-while-loading')
+      await waitFor(() => expect(mockLoadCanvasItems).toHaveBeenCalled())
 
-    act(() => result.current.persistence.handleConfirmClearDialog())
-    await Promise.resolve()
-    expect(mockClearCanvasItems).not.toHaveBeenCalled()
+      act(() => result.current.persistence.openClearConfirmDialog())
+      act(() => result.current.persistence.handleConfirmClearDialog())
+      expect(result.current.persistence.clearConfirmOpen).toBe(false)
+      // Longer than the autosave delay: nothing is written while the stored board loads.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 400))
+      })
+      expect(mockSaveCanvasItems).not.toHaveBeenCalled()
 
-    resolveSave()
-    await waitFor(() =>
-      expect(mockClearCanvasItems).toHaveBeenCalledWith('canvas-clear-queue-test')
-    )
+      await act(async () => {
+        pendingLoad.resolve(storedBoard([createImageItem({ id: 'late-restore' })]))
+        await pendingLoad.promise
+      })
+      await waitFor(() =>
+        expect(result.current.runtime.historySteps.map((step) => step.kind)).toEqual([
+          'open',
+          'clear'
+        ])
+      )
+      expect(result.current.runtime.items).toEqual([])
+      // The Clear is saved as an ordinary edit once the restore settled.
+      await waitFor(() =>
+        expect(mockSaveCanvasItems).toHaveBeenCalledWith(
+          [],
+          'canvas-clear-while-loading',
+          [],
+          [],
+          null,
+          expect.anything()
+        )
+      )
+
+      act(() => result.current.runtime.handleUndo())
+      expect(result.current.runtime.items.map((item) => item.id)).toEqual(['late-restore'])
+      await waitFor(() =>
+        expect(mockSaveCanvasItems).toHaveBeenLastCalledWith(
+          [expect.objectContaining({ id: 'late-restore' })],
+          'canvas-clear-while-loading',
+          [],
+          [],
+          null,
+          expect.anything()
+        )
+      )
+      expect(mockClearCanvasItems).not.toHaveBeenCalled()
+    })
+
+    it('waits for the images of a restored board before a Clear, so Undo brings back what they loaded', async () => {
+      const hydration = createDeferred<CanvasImageItem | null>()
+      mockLoadCanvasItems.mockResolvedValue(storedBoard([createImageItem({ id: 'loading-image' })]))
+      const { result } = renderRuntimeBoard('canvas-clear-while-hydrating', () => hydration.promise)
+      await waitFor(() =>
+        expect(result.current.runtime.items.map((item) => item.id)).toEqual(['loading-image'])
+      )
+
+      act(() => result.current.persistence.openClearConfirmDialog())
+      act(() => result.current.persistence.handleConfirmClearDialog())
+      // The stored items are on the canvas, but their images are still loading.
+      expect(result.current.runtime.items.map((item) => item.id)).toEqual(['loading-image'])
+
+      await act(async () => {
+        hydration.resolve({
+          ...createImageItem({ id: 'loading-image' }),
+          image: document.createElement('img'),
+          sizeBytes: 4321,
+          sourceWidth: 640,
+          sourceHeight: 480
+        })
+        await hydration.promise
+      })
+      await waitFor(() => expect(result.current.runtime.items).toEqual([]))
+
+      act(() => result.current.runtime.handleUndo())
+      expect(result.current.runtime.items.map((item) => item.id)).toEqual(['loading-image'])
+      // History keeps no image element (the canvas reloads it from src), but it keeps what
+      // loading the image found out.
+      expect(result.current.runtime.items[0]).toMatchObject({
+        sizeBytes: 4321,
+        sourceWidth: 640,
+        sourceHeight: 480
+      })
+    })
+
+    it('keeps an item added after a Clear confirmed while the board loads, and clears the ones before it', async () => {
+      const pendingLoad = createDeferred<StoredBoard>()
+      mockLoadCanvasItems.mockReturnValue(pendingLoad.promise)
+      const { result } = renderRuntimeBoard('canvas-clear-while-loading-edits')
+      await waitFor(() => expect(mockLoadCanvasItems).toHaveBeenCalled())
+
+      act(() =>
+        result.current.runtime.setItemsWithHistory([
+          createTextItem({ id: 'before-clear', zIndex: 1 })
+        ])
+      )
+      act(() => result.current.persistence.handleConfirmClearDialog())
+      // Not cleared yet: the Clear waits for the stored board.
+      expect(result.current.runtime.items.map((item) => item.id)).toEqual(['before-clear'])
+      act(() =>
+        result.current.runtime.setItemsWithHistory((current) => [
+          ...current,
+          createTextItem({ id: 'after-clear', zIndex: 2 })
+        ])
+      )
+
+      await act(async () => {
+        pendingLoad.resolve(storedBoard([createImageItem({ id: 'stored', zIndex: 1 })]))
+        await pendingLoad.promise
+      })
+      await waitFor(() =>
+        expect(result.current.runtime.items.map((item) => item.id)).toEqual(['after-clear'])
+      )
+      act(() => result.current.runtime.handleUndo())
+      expect(result.current.runtime.items.map((item) => item.id)).toEqual([
+        'stored',
+        'before-clear',
+        'after-clear'
+      ])
+    })
   })
 
   it('serializes autosaves so an older slow save cannot overwrite newer canvas state', async () => {
@@ -788,7 +1091,8 @@ describe('useCanvasViewportPersistence', () => {
     })
 
     unmount()
-    expect(removeUnsavedSaveListener).toHaveBeenCalledTimes(1)
+    // The listener stays: a request after the board left is answered, not left to time out.
+    expect(removeUnsavedSaveListener).not.toHaveBeenCalled()
   })
 
   it('reports native save failures and remains dirty', async () => {
@@ -1238,7 +1542,9 @@ describe('useCanvasViewportPersistence', () => {
     async function startHeldBlurFlush(canvasId: string) {
       const rendered = await mountDirtyBoard(canvasId)
       const heldFlush = createDeferred<unknown>()
-      mockSaveCanvasItems.mockImplementationOnce(() => heldFlush.promise).mockResolvedValue(undefined)
+      mockSaveCanvasItems
+        .mockImplementationOnce(() => heldFlush.promise)
+        .mockResolvedValue(undefined)
       await act(async () => {
         window.dispatchEvent(new Event('blur'))
         await Promise.resolve()
@@ -1380,6 +1686,555 @@ describe('useCanvasViewportPersistence', () => {
         await Promise.resolve()
       })
       expect(mockSaveCanvasItems).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('edits made while the board loads', () => {
+    it('keeps an image moved before its hydration resolves where the user put it, and saves it', async () => {
+      const canvasId = 'canvas-move-during-hydration'
+      const restoredItem = createImageItem({ id: 'moved-while-hydrating' })
+      const hydratedImage = document.createElement('img')
+      const hydration = createDeferred<CanvasImageItem | null>()
+      mockLoadCanvasItems.mockResolvedValue(storedBoard([restoredItem]))
+      const { result } = renderBoard({ canvasId, hydrate: () => hydration.promise })
+      await waitFor(() => expect(result.current.items).toHaveLength(1))
+      mockSaveCanvasItems.mockClear()
+
+      act(() => {
+        result.current.setItemsWithHistory((prev) =>
+          prev.map((item) => ({ ...item, x: 500, y: 600 }))
+        )
+      })
+      await act(async () => {
+        hydration.resolve({ ...restoredItem, image: hydratedImage })
+        await hydration.promise
+      })
+
+      await waitFor(() =>
+        expect((result.current.items[0] as CanvasImageItem).image).toBe(hydratedImage)
+      )
+      expect(result.current.items[0]).toMatchObject({ x: 500, y: 600 })
+      await waitFor(() =>
+        expect(mockSaveCanvasItems).toHaveBeenCalledWith(
+          [expect.objectContaining({ id: restoredItem.id, x: 500, y: 600 })],
+          canvasId,
+          [],
+          [],
+          null,
+          expect.anything()
+        )
+      )
+    })
+
+    it('keeps an item and a group added while the stored board loads, above the stored items, and saves them', async () => {
+      const canvasId = 'canvas-add-during-load'
+      const pendingLoad = createDeferred<StoredBoard>()
+      mockLoadCanvasItems.mockReturnValue(pendingLoad.promise)
+      const nextZIndexRef = { current: 1 }
+      const { result } = renderBoard({ canvasId, nextZIndexRef })
+      await waitFor(() => expect(mockLoadCanvasItems).toHaveBeenCalledWith(canvasId))
+
+      // A paste while the board loads takes the next z-index, which still starts at 1.
+      const pasted = createTextItem({ id: 'pasted-while-loading', zIndex: nextZIndexRef.current++ })
+      const pastedGroup = createGroup('group-while-loading', [pasted.id])
+      act(() => {
+        result.current.setItemsWithHistory((prev) => [...prev, pasted])
+        result.current.setGroups((prev) => [...prev, pastedGroup])
+      })
+
+      const storedA = createImageItem({ id: 'stored-a', zIndex: 4 })
+      const storedB = createImageItem({ id: 'stored-b', zIndex: 7 })
+      const storedGroup = createGroup('stored-group', [storedA.id, storedB.id])
+      await act(async () => {
+        pendingLoad.resolve(storedBoard([storedA, storedB], [storedGroup]))
+        await pendingLoad.promise
+      })
+
+      await waitFor(() =>
+        expect(result.current.items.map((item) => item.id)).toEqual([
+          storedA.id,
+          storedB.id,
+          pasted.id
+        ])
+      )
+      expect(result.current.items[2]).toEqual({ ...pasted, zIndex: 8 })
+      expect(nextZIndexRef.current).toBe(9)
+      expect(result.current.groups).toEqual([storedGroup, pastedGroup])
+      await waitFor(() =>
+        expect(mockSaveCanvasItems).toHaveBeenCalledWith(
+          [
+            expect.objectContaining({ id: storedA.id }),
+            expect.objectContaining({ id: storedB.id }),
+            expect.objectContaining({ id: pasted.id, zIndex: 8 })
+          ],
+          canvasId,
+          [storedGroup, pastedGroup],
+          [],
+          null,
+          expect.anything()
+        )
+      )
+    })
+
+    it('marks an edit made while a board without images loads as unsaved and saves it', async () => {
+      const canvasId = 'canvas-edit-during-text-load'
+      const pendingLoad = createDeferred<StoredBoard>()
+      mockLoadCanvasItems.mockReturnValue(pendingLoad.promise)
+      const { result } = renderBoard({ canvasId, documentTitle: 'Text board' })
+      await waitFor(() => expect(mockLoadCanvasItems).toHaveBeenCalledWith(canvasId))
+      act(() => {
+        result.current.setItemsWithHistory((prev) => [
+          ...prev,
+          createTextItem({ id: 'typed-while-loading', zIndex: 5 })
+        ])
+      })
+      mockSetUnsavedDocumentState.mockClear()
+
+      await act(async () => {
+        pendingLoad.resolve(storedBoard([createTextItem({ id: 'stored-note', zIndex: 3 })]))
+        await pendingLoad.promise
+      })
+
+      await waitFor(() =>
+        expect(mockSetUnsavedDocumentState).toHaveBeenCalledWith({
+          dirty: true,
+          title: 'Text board'
+        })
+      )
+      await waitFor(() =>
+        expect(mockSaveCanvasItems).toHaveBeenCalledWith(
+          [
+            expect.objectContaining({ id: 'stored-note' }),
+            expect.objectContaining({ id: 'typed-while-loading' })
+          ],
+          canvasId,
+          [],
+          [],
+          null,
+          expect.anything()
+        )
+      )
+    })
+
+    it('marks an edit made while the images hydrate as unsaved when hydration changes nothing', async () => {
+      const canvasId = 'canvas-edit-during-failed-hydration'
+      const restoredItem = createImageItem({ id: 'unhydrated-image' })
+      const hydration = createDeferred<CanvasImageItem | null>()
+      mockLoadCanvasItems.mockResolvedValue(storedBoard([restoredItem]))
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const { result } = renderBoard({
+        canvasId,
+        documentTitle: 'Image board',
+        hydrate: () => hydration.promise
+      })
+      await waitFor(() => expect(result.current.items).toHaveLength(1))
+      act(() => {
+        result.current.setItemsWithHistory((prev) => prev.map((item) => ({ ...item, x: 42 })))
+      })
+      mockSetUnsavedDocumentState.mockClear()
+
+      await act(async () => {
+        hydration.resolve(null)
+        await hydration.promise
+      })
+
+      await waitFor(() =>
+        expect(mockSetUnsavedDocumentState).toHaveBeenCalledWith({
+          dirty: true,
+          title: 'Image board'
+        })
+      )
+      await waitFor(() =>
+        expect(mockSaveCanvasItems).toHaveBeenCalledWith(
+          [expect.objectContaining({ id: restoredItem.id, x: 42 })],
+          canvasId,
+          [],
+          [],
+          null,
+          expect.anything()
+        )
+      )
+    })
+
+    it('keeps a crop and a replaced picture made while the images hydrate', async () => {
+      const cropped = createImageItem({ id: 'cropped-while-hydrating', src: 'blob:stored-a' })
+      const replaced = createImageItem({ id: 'replaced-while-hydrating', src: 'blob:stored-b' })
+      const hydrations = new Map([
+        [cropped.id, createDeferred<CanvasImageItem | null>()],
+        [replaced.id, createDeferred<CanvasImageItem | null>()]
+      ])
+      const storedPicture = document.createElement('img')
+      const newPicture = document.createElement('img')
+      mockLoadCanvasItems.mockResolvedValue(storedBoard([cropped, replaced]))
+      const { result } = renderBoard({
+        canvasId: 'canvas-crop-during-hydration',
+        hydrate: (item) => hydrations.get(item.id)!.promise
+      })
+      await waitFor(() => expect(result.current.items).toHaveLength(2))
+
+      const crop = { x: 10, y: 10, width: 100, height: 50 }
+      act(() => {
+        result.current.setItemsWithHistory((prev) =>
+          prev.map((item) => {
+            if (item.id === cropped.id) return { ...item, crop }
+            if (item.id !== replaced.id) return item
+            return {
+              ...item,
+              src: 'blob:edited-b',
+              image: newPicture,
+              sourceWidth: 64,
+              sourceHeight: 64
+            } as CanvasItem
+          })
+        )
+      })
+      await act(async () => {
+        for (const item of [cropped, replaced]) {
+          hydrations.get(item.id)!.resolve({
+            ...item,
+            image: storedPicture,
+            sourceWidth: 320,
+            sourceHeight: 180
+          })
+        }
+        await Promise.resolve()
+      })
+
+      await waitFor(() =>
+        expect((result.current.items[0] as CanvasImageItem).image).toBe(storedPicture)
+      )
+      // Same source and no picture yet: the picture arrives, the crop stays.
+      expect(result.current.items[0]).toMatchObject({
+        src: 'blob:stored-a',
+        crop,
+        sourceWidth: 320,
+        sourceHeight: 180
+      })
+      // Another source: the hydration of the stored one is not applied.
+      expect(result.current.items[1]).toMatchObject({
+        src: 'blob:edited-b',
+        sourceWidth: 64,
+        sourceHeight: 64
+      })
+      expect((result.current.items[1] as CanvasImageItem).image).toBe(newPicture)
+    })
+
+    it('saves an edit made while the images hydrate before it answers a save request', async () => {
+      const canvasId = 'canvas-save-request-during-hydration'
+      const restoredItem = createImageItem({ id: 'requested-while-hydrating' })
+      const hydration = createDeferred<CanvasImageItem | null>()
+      mockLoadCanvasItems.mockResolvedValue(storedBoard([restoredItem]))
+      const { result } = renderBoard({ canvasId, hydrate: () => hydration.promise })
+      await waitFor(() => expect(result.current.items).toHaveLength(1))
+      mockSaveCanvasItems.mockClear()
+      act(() => {
+        result.current.setItemsWithHistory((prev) => prev.map((item) => ({ ...item, y: 321 })))
+      })
+
+      await act(async () => {
+        requestUnsavedSave?.('save-during-hydration')
+        await Promise.resolve()
+      })
+      // Not answered while the board still loads: the edit is not saved yet.
+      expect(mockReportUnsavedSaveResult).not.toHaveBeenCalled()
+      expect(mockSaveCanvasItems).not.toHaveBeenCalled()
+
+      await act(async () => {
+        hydration.resolve({ ...restoredItem, image: document.createElement('img') })
+        await hydration.promise
+      })
+      await waitFor(() =>
+        expect(mockReportUnsavedSaveResult).toHaveBeenCalledWith({
+          requestId: 'save-during-hydration',
+          success: true
+        })
+      )
+      expect(mockSaveCanvasItems).toHaveBeenCalledWith(
+        [expect.objectContaining({ id: restoredItem.id, y: 321 })],
+        canvasId,
+        [],
+        [],
+        null,
+        expect.anything()
+      )
+      expect(mockSaveCanvasItems.mock.invocationCallOrder[0]).toBeLessThan(
+        mockReportUnsavedSaveResult.mock.invocationCallOrder[0]
+      )
+    })
+  })
+
+  describe('the save coordinator when a board leaves the page', () => {
+    async function editBoard(
+      rendered: ReturnType<typeof renderBoard>,
+      itemId: string,
+      title: string
+    ) {
+      act(() => rendered.result.current.setItems([createImageItem({ id: itemId })]))
+      await waitFor(() =>
+        expect(mockSetUnsavedDocumentState).toHaveBeenLastCalledWith({ dirty: true, title })
+      )
+    }
+
+    // Leaves the page with an edit whose saves fail (an autosave before the
+    // unmount, if any, fails as well), and waits until that failure is in.
+    async function leaveWithFailedSave(canvasId: string, title: string) {
+      mockSaveCanvasItems.mockRejectedValue(new Error('disk full'))
+      const rendered = renderBoard({ canvasId, documentTitle: title })
+      await waitFor(() => expect(mockLoadCanvasItems).toHaveBeenCalledWith(canvasId))
+      await editBoard(rendered, `${canvasId}-image`, title)
+      rendered.unmount()
+      await waitFor(() =>
+        expect(mockSaveCanvasItems).toHaveBeenCalledWith(
+          [expect.objectContaining({ id: `${canvasId}-image` })],
+          canvasId,
+          [],
+          [],
+          null,
+          expect.anything()
+        )
+      )
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      expect(mockSetUnsavedDocumentState).toHaveBeenLastCalledWith({ dirty: true, title })
+      expect(removeUnsavedSaveListener).not.toHaveBeenCalled()
+    }
+
+    it('keeps the window dirty until the final save of a board that left the page has finished', async () => {
+      mockLoadCanvasItems.mockResolvedValue(storedBoard([]))
+      const finalSave = createDeferred<void>()
+      mockSaveCanvasItems.mockReturnValue(finalSave.promise)
+      const rendered = renderBoard({ canvasId: 'canvas-leave-pending', documentTitle: 'Board A' })
+      await waitFor(() => expect(mockLoadCanvasItems).toHaveBeenCalled())
+      await editBoard(rendered, 'leave-pending-image', 'Board A')
+      mockSetUnsavedDocumentState.mockClear()
+
+      rendered.unmount()
+      await waitFor(() =>
+        expect(mockSaveCanvasItems).toHaveBeenCalledWith(
+          [expect.objectContaining({ id: 'leave-pending-image' })],
+          'canvas-leave-pending',
+          [],
+          [],
+          null,
+          expect.anything()
+        )
+      )
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      })
+      expect(unsavedDirtyValues()).not.toContain(false)
+      expect(removeUnsavedSaveListener).not.toHaveBeenCalled()
+
+      await act(async () => {
+        finalSave.resolve()
+        await finalSave.promise
+      })
+      await waitFor(() =>
+        expect(mockSetUnsavedDocumentState).toHaveBeenLastCalledWith({
+          dirty: false,
+          title: 'Board A'
+        })
+      )
+      // false only once, at the end.
+      expect(unsavedDirtyValues().indexOf(false)).toBe(unsavedDirtyValues().length - 1)
+      expect(removeUnsavedSaveListener).not.toHaveBeenCalled()
+    })
+
+    it('answers at once a save request that comes after the final save finished, with no board on the page', async () => {
+      mockLoadCanvasItems.mockResolvedValue(storedBoard([]))
+      const finalSave = createDeferred<void>()
+      mockSaveCanvasItems.mockReturnValue(finalSave.promise)
+      const rendered = renderBoard({ canvasId: 'canvas-leave-prompt', documentTitle: 'Board A' })
+      await waitFor(() => expect(mockLoadCanvasItems).toHaveBeenCalled())
+      await editBoard(rendered, 'leave-prompt-image', 'Board A')
+
+      // The board leaves with its final save in flight: the close prompt reads dirty: true.
+      rendered.unmount()
+      await waitFor(() => expect(mockSaveCanvasItems).toHaveBeenCalled())
+      expect(mockSetUnsavedDocumentState).toHaveBeenLastCalledWith({
+        dirty: true,
+        title: 'Board A'
+      })
+
+      // The save finishes while the prompt is open.
+      await act(async () => {
+        finalSave.resolve()
+        await finalSave.promise
+      })
+      await waitFor(() =>
+        expect(mockSetUnsavedDocumentState).toHaveBeenLastCalledWith({
+          dirty: false,
+          title: 'Board A'
+        })
+      )
+      const savesBefore = mockSaveCanvasItems.mock.calls.length
+
+      // The user answers the prompt: the request is answered at once, nothing is saved again.
+      expect(requestUnsavedSave).not.toBeNull()
+      await act(async () => {
+        requestUnsavedSave?.('save-after-final-save')
+        for (let index = 0; index < 10; index += 1) await Promise.resolve()
+      })
+      expect(mockReportUnsavedSaveResult).toHaveBeenCalledExactlyOnceWith({
+        requestId: 'save-after-final-save',
+        success: true
+      })
+      expect(mockSaveCanvasItems).toHaveBeenCalledTimes(savesBefore)
+    })
+
+    it('retries a failed final save on a save request and reports success when the retry works', async () => {
+      mockLoadCanvasItems.mockResolvedValue(storedBoard([]))
+      await leaveWithFailedSave('canvas-leave-retry', 'Board A')
+      const savesBefore = mockSaveCanvasItems.mock.calls.length
+      mockSaveCanvasItems.mockResolvedValue(undefined)
+      mockSetUnsavedDocumentState.mockClear()
+
+      await act(async () => {
+        requestUnsavedSave?.('save-after-leave')
+      })
+      await waitFor(() =>
+        expect(mockReportUnsavedSaveResult).toHaveBeenCalledWith({
+          requestId: 'save-after-leave',
+          success: true
+        })
+      )
+      expect(mockSaveCanvasItems).toHaveBeenCalledTimes(savesBefore + 1)
+      expect(mockSaveCanvasItems.mock.calls[savesBefore][0]).toEqual([
+        expect.objectContaining({ id: 'canvas-leave-retry-image' })
+      ])
+      await waitFor(() =>
+        expect(mockSetUnsavedDocumentState).toHaveBeenLastCalledWith({
+          dirty: false,
+          title: 'Board A'
+        })
+      )
+      const cleanAt =
+        mockSetUnsavedDocumentState.mock.invocationCallOrder[unsavedDirtyValues().indexOf(false)]
+      expect(mockReportUnsavedSaveResult.mock.invocationCallOrder[0]).toBeLessThan(cleanAt)
+      expect(removeUnsavedSaveListener).not.toHaveBeenCalled()
+    })
+
+    it('reports at once a failure naming the board when the retry fails too', async () => {
+      mockLoadCanvasItems.mockResolvedValue(storedBoard([]))
+      await leaveWithFailedSave('canvas-leave-fails', 'Board A')
+      const savesBefore = mockSaveCanvasItems.mock.calls.length
+
+      await act(async () => {
+        requestUnsavedSave?.('save-after-failed-leave')
+      })
+      await waitFor(() => expect(mockReportUnsavedSaveResult).toHaveBeenCalledTimes(1))
+      const [report] = mockReportUnsavedSaveResult.mock.calls[0] as [
+        { requestId: string; success: boolean; error?: string }
+      ]
+      expect(report).toMatchObject({ requestId: 'save-after-failed-leave', success: false })
+      expect(report.error).toContain('Board A')
+      expect(report.error).toContain('disk full')
+      expect(mockSaveCanvasItems).toHaveBeenCalledTimes(savesBefore + 1)
+      expect(mockSetUnsavedDocumentState).toHaveBeenLastCalledWith({
+        dirty: true,
+        title: 'Board A'
+      })
+    })
+
+    it('names the board that left with a failed save while another board is on the page', async () => {
+      mockLoadCanvasItems.mockResolvedValue(storedBoard([]))
+      const boardB = renderBoard({ canvasId: 'canvas-stays-b', documentTitle: 'Board B' })
+      await waitFor(() => expect(mockLoadCanvasItems).toHaveBeenCalledWith('canvas-stays-b'))
+      await leaveWithFailedSave('canvas-leaves-a', 'Board A')
+
+      await act(async () => {
+        requestUnsavedSave?.('save-with-b-mounted')
+      })
+      await waitFor(() => expect(mockReportUnsavedSaveResult).toHaveBeenCalledTimes(1))
+      const [report] = mockReportUnsavedSaveResult.mock.calls[0] as [
+        { requestId: string; success: boolean; error?: string }
+      ]
+      expect(report).toMatchObject({ requestId: 'save-with-b-mounted', success: false })
+      expect(report.error).toContain('Board A')
+      expect(report.error).not.toContain('Board B')
+      // One listener answers for every board.
+      expect(window.win.onRequestUnsavedSave).toHaveBeenCalledTimes(1)
+      boardB.unmount()
+    })
+
+    it('retries the save of a board that left unsaved before it opens again, then restores', async () => {
+      mockLoadCanvasItems.mockResolvedValue(storedBoard([]))
+      await leaveWithFailedSave('canvas-reopen', 'Board A')
+      mockSaveCanvasItems.mockResolvedValue(undefined)
+      const savesBefore = mockSaveCanvasItems.mock.calls.length
+      const loadsBefore = mockLoadCanvasItems.mock.calls.length
+
+      const reopened = renderBoard({ canvasId: 'canvas-reopen', documentTitle: 'Board A' })
+      await waitFor(() => expect(mockLoadCanvasItems).toHaveBeenCalledTimes(loadsBefore + 1))
+      expect(mockSaveCanvasItems).toHaveBeenCalledTimes(savesBefore + 1)
+      expect(mockSaveCanvasItems.mock.invocationCallOrder[savesBefore]).toBeLessThan(
+        mockLoadCanvasItems.mock.invocationCallOrder[loadsBefore]
+      )
+      await waitFor(() =>
+        expect(mockSetUnsavedDocumentState).toHaveBeenLastCalledWith({
+          dirty: false,
+          title: 'Board A'
+        })
+      )
+      reopened.unmount()
+    })
+
+    it('does not leave the window dirty when a board that left unsaved opens again with no edits', async () => {
+      mockLoadCanvasItems.mockResolvedValue(storedBoard([]))
+      await leaveWithFailedSave('canvas-reopen-fails', 'Board A')
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const loadsBefore = mockLoadCanvasItems.mock.calls.length
+
+      const reopened = renderBoard({ canvasId: 'canvas-reopen-fails', documentTitle: 'Board A' })
+      await waitFor(() => expect(mockLoadCanvasItems).toHaveBeenCalledTimes(loadsBefore + 1))
+      await waitFor(() =>
+        expect(mockSetUnsavedDocumentState).toHaveBeenLastCalledWith({
+          dirty: false,
+          title: 'Board A'
+        })
+      )
+      // The retry before the restore failed: logged, and the entry is released.
+      expect(consoleError).toHaveBeenCalledWith(
+        expect.stringContaining('could not be saved before it opened again'),
+        expect.any(Error)
+      )
+      await act(async () => {
+        requestUnsavedSave?.('save-after-reopen')
+      })
+      await waitFor(() =>
+        expect(mockReportUnsavedSaveResult).toHaveBeenCalledWith({
+          requestId: 'save-after-reopen',
+          success: true
+        })
+      )
+      reopened.unmount()
+    })
+
+    it('publishes dirty: false and keeps answering when the last board leaves with nothing pending', async () => {
+      mockLoadCanvasItems.mockResolvedValue(storedBoard([]))
+      const { unmount } = renderBoard({ canvasId: 'canvas-leave-clean', documentTitle: 'Board E' })
+      await waitFor(() => expect(mockLoadCanvasItems).toHaveBeenCalledWith('canvas-leave-clean'))
+      await waitFor(() => expect(requestUnsavedSave).not.toBeNull())
+      mockSetUnsavedDocumentState.mockClear()
+
+      unmount()
+
+      expect(mockSetUnsavedDocumentState).toHaveBeenLastCalledWith({
+        dirty: false,
+        title: 'Board E'
+      })
+      expect(removeUnsavedSaveListener).not.toHaveBeenCalled()
+      await act(async () => {
+        requestUnsavedSave?.('save-after-clean-leave')
+      })
+      await waitFor(() =>
+        expect(mockReportUnsavedSaveResult).toHaveBeenCalledWith({
+          requestId: 'save-after-clean-leave',
+          success: true
+        })
+      )
+      expect(mockSaveCanvasItems).not.toHaveBeenCalled()
     })
   })
 })

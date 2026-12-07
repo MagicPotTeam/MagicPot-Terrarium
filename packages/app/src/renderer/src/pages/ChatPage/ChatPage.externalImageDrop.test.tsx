@@ -88,7 +88,7 @@ vi.mock('./hooks/useChatProfiles', () => ({
 vi.mock('@renderer/utils/windowUtils', () => ({
   api: () => ({
     svcFs: { readImageFromPath: fixture.readImageFromPath },
-    svcLLMProxy: { signHy3DModel: vi.fn() },
+    svcLLMProxy: {},
     svcManagedMedia: {
       importDataUrl: fixture.importDataUrl,
       importBytes: fixture.importBytes,
@@ -101,7 +101,8 @@ vi.mock('@renderer/utils/fileUtils', async (importOriginal) => ({
   fileToBlobUrl: (file: File) => fixture.fileToBlobUrl(file)
 }))
 vi.mock('@renderer/utils/droppedImageUtils', async (importOriginal) => {
-  const actualDroppedImageUtils = await importOriginal<typeof import('@renderer/utils/droppedImageUtils')>()
+  const actualDroppedImageUtils =
+    await importOriginal<typeof import('@renderer/utils/droppedImageUtils')>()
   return {
     ...actualDroppedImageUtils,
     getDroppedLocalImages: (...args: unknown[]) => fixture.getDroppedLocalImages(...args),
@@ -195,7 +196,12 @@ vi.mock('./components/ChatMessageList', () => ({
     onRegisterEditingAttachmentReceiver: (
       receiver: ((attachment: ChatAttachment) => void) | null
     ) => void
-    onSendEditedMessage: (content: string, attachments: undefined, hiddenContext: undefined, baseMessages: ChatSession['messages']) => void
+    onSendEditedMessage: (
+      content: string,
+      attachments: undefined,
+      hiddenContext: undefined,
+      baseMessages: ChatSession['messages']
+    ) => void
   }) {
     const sessionId = currentSession?.id
     const receiver = useMemo(
@@ -223,7 +229,19 @@ vi.mock('./components/ChatMessageList', () => ({
             Edit {index}
           </button>
         ))}
-        <button onClick={() => { fixture.capturedSubmit = () => onSendEditedMessage(editingContent, undefined, undefined, currentSession?.messages || []) }}>Capture submit</button>
+        <button
+          onClick={() => {
+            fixture.capturedSubmit = () =>
+              onSendEditedMessage(
+                editingContent,
+                undefined,
+                undefined,
+                currentSession?.messages || []
+              )
+          }}
+        >
+          Capture submit
+        </button>
         <button
           onClick={() => {
             onSetEditingIndex(null)
@@ -354,8 +372,8 @@ beforeEach(() => {
   fixture.capturedSubmit = null
   fixture.sessions = []
   fixture.getDroppedLocalImages.mockResolvedValue({ images: [], failedUrls: [] })
-  fixture.importBytes.mockImplementation(
-    async ({ originalFileName }: ImportManagedMediaBytesReq) => managedResult(originalFileName)
+  fixture.importBytes.mockImplementation(async ({ originalFileName }: ImportManagedMediaBytesReq) =>
+    managedResult(originalFileName)
   )
   fixture.importFile.mockImplementation(
     async ({ originalFileName }: { originalFileName: string }) => managedResult(originalFileName)
@@ -404,15 +422,21 @@ describe('ChatPage external local image drop', () => {
       attachment.fileName === 'incoming-2.png' ? null : attachment
     )
     await act(async () => {
-      window.dispatchEvent(new CustomEvent('send-to-agent', {
-        detail: { targetScope: scope, attachments: incoming, text: 'Incoming batch text' }
-      }))
+      window.dispatchEvent(
+        new CustomEvent('send-to-agent', {
+          detail: { targetScope: scope, attachments: incoming, text: 'Incoming batch text' }
+        })
+      )
     })
     await waitFor(() => {
-      expect(fixture.notifyError.mock.calls.length > 0 || pendingAttachments().length > 1).toBe(true)
+      expect(fixture.notifyError.mock.calls.length > 0 || pendingAttachments().length > 1).toBe(
+        true
+      )
     })
     expect.soft(fixture.notifyError).toHaveBeenCalled()
-    expect.soft(fixture.materializeIncoming.mock.calls.map(([attachment]) => attachment)).toEqual(incoming.slice(0, 2))
+    expect
+      .soft(fixture.materializeIncoming.mock.calls.map(([attachment]) => attachment))
+      .toEqual(incoming.slice(0, 2))
     expect.soft(pendingAttachments()).toEqual([existingAttachment])
     expect.soft(screen.getByTestId('composer-input')).toHaveValue(draft)
     expect.soft(fixture.request).not.toHaveBeenCalled()
@@ -422,7 +446,10 @@ describe('ChatPage external local image drop', () => {
   it('does not dispatch an auto-send when an external batch image fails to materialize', async () => {
     await renderPage([existingAttachment])
     // A valid fake response must not manufacture an unrelated send error.
-    fixture.stream.mockResolvedValue({ response: 'fixture response', result: { content: 'fixture response' } })
+    fixture.stream.mockResolvedValue({
+      response: 'fixture response',
+      result: { content: 'fixture response' }
+    })
     const incoming: ChatAttachment[] = [1, 2, 3].map((index) => ({
       type: 'image',
       url: `local-media:///fixture/incoming-${index}.png`,
@@ -432,15 +459,28 @@ describe('ChatPage external local image drop', () => {
       attachment.fileName === 'incoming-2.png' ? null : attachment
     )
     await act(async () => {
-      window.dispatchEvent(new CustomEvent('send-to-agent', {
-        detail: { targetScope: scope, autoSend: true, attachments: incoming, text: 'Incoming batch text' }
-      }))
+      window.dispatchEvent(
+        new CustomEvent('send-to-agent', {
+          detail: {
+            targetScope: scope,
+            autoSend: true,
+            attachments: incoming,
+            text: 'Incoming batch text'
+          }
+        })
+      )
     })
     await waitFor(() => {
-      expect(fixture.notifyError.mock.calls.length > 0 || fixture.request.mock.calls.length > 0 || fixture.stream.mock.calls.length > 0).toBe(true)
+      expect(
+        fixture.notifyError.mock.calls.length > 0 ||
+          fixture.request.mock.calls.length > 0 ||
+          fixture.stream.mock.calls.length > 0
+      ).toBe(true)
     })
     expect.soft(fixture.notifyError).toHaveBeenCalledWith('canvas.send_to_agent_failed')
-    expect.soft(fixture.materializeIncoming.mock.calls.map(([attachment]) => attachment)).toEqual(incoming.slice(0, 2))
+    expect
+      .soft(fixture.materializeIncoming.mock.calls.map(([attachment]) => attachment))
+      .toEqual(incoming.slice(0, 2))
     expect.soft(fixture.request).not.toHaveBeenCalled()
     expect.soft(fixture.stream).not.toHaveBeenCalled()
     expect.soft(pendingAttachments()).toEqual([existingAttachment])
@@ -449,24 +489,37 @@ describe('ChatPage external local image drop', () => {
 
   it('rejects the complete external batch when the second materializer rejects', async () => {
     await renderPage([existingAttachment])
-    const incoming: ChatAttachment[] = [1, 2, 3].map(index => ({ type: 'image', url: `local-media:///fixture/reject-${index}.png`, fileName: `reject-${index}.png` }))
+    const incoming: ChatAttachment[] = [1, 2, 3].map((index) => ({
+      type: 'image',
+      url: `local-media:///fixture/reject-${index}.png`,
+      fileName: `reject-${index}.png`
+    }))
     fixture.materializeIncoming.mockImplementation(async (attachment: ChatAttachment) => {
-      if (attachment.fileName === 'reject-2.png') throw new Error('synthetic materialization failure')
+      if (attachment.fileName === 'reject-2.png')
+        throw new Error('synthetic materialization failure')
       return attachment
     })
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     try {
       await act(async () => {
-        window.dispatchEvent(new CustomEvent('send-to-agent', { detail: { targetScope: scope, attachments: incoming, text: 'Incoming batch text' } }))
+        window.dispatchEvent(
+          new CustomEvent('send-to-agent', {
+            detail: { targetScope: scope, attachments: incoming, text: 'Incoming batch text' }
+          })
+        )
       })
       await waitFor(() => expect(consoleError).toHaveBeenCalled())
-      expect(fixture.materializeIncoming.mock.calls.map(([attachment]) => attachment)).toEqual(incoming.slice(0, 2))
+      expect(fixture.materializeIncoming.mock.calls.map(([attachment]) => attachment)).toEqual(
+        incoming.slice(0, 2)
+      )
       expect.soft(fixture.notifyError).toHaveBeenCalledWith('canvas.send_to_agent_failed')
       expect.soft(pendingAttachments()).toEqual([existingAttachment])
       expect.soft(screen.getByTestId('composer-input')).toHaveValue(draft)
       expect.soft(fixture.request).not.toHaveBeenCalled()
       expect.soft(fixture.stream).not.toHaveBeenCalled()
-    } finally { consoleError.mockRestore() }
+    } finally {
+      consoleError.mockRestore()
+    }
   })
 
   it('adds a successful multi-attachment external event in order with its text', async () => {
@@ -478,28 +531,61 @@ describe('ChatPage external local image drop', () => {
     }))
     fixture.materializeIncoming.mockImplementation(async (attachment: ChatAttachment) => attachment)
     await act(async () => {
-      window.dispatchEvent(new CustomEvent('send-to-agent', {
-        detail: { targetScope: scope, attachments: incoming, text: 'Incoming batch text' }
-      }))
+      window.dispatchEvent(
+        new CustomEvent('send-to-agent', {
+          detail: { targetScope: scope, attachments: incoming, text: 'Incoming batch text' }
+        })
+      )
     })
     await waitFor(() => expect(pendingAttachments()).toEqual([existingAttachment, ...incoming]))
-    await waitFor(() => expect(screen.getByTestId('composer-input')).toHaveValue(`${draft}\nIncoming batch text`))
+    await waitFor(() =>
+      expect(screen.getByTestId('composer-input')).toHaveValue(`${draft}\nIncoming batch text`)
+    )
     expect(fixture.notifyError).not.toHaveBeenCalled()
   })
 
   it.each([
-    { name: 'two images', detail: { attachments: [{ type: 'image', url: 'local-media:///one.png' }, { type: 'image', url: 'local-media:///two.png' }] } },
-    { name: 'image and text', detail: { attachment: { type: 'image', url: 'local-media:///one.png' }, text: 'incoming text' } },
-    { name: 'image and inline image', detail: { attachment: { type: 'image', url: 'local-media:///one.png' }, image: 'data:image/png;base64,QQ==' } },
+    {
+      name: 'two images',
+      detail: {
+        attachments: [
+          { type: 'image', url: 'local-media:///one.png' },
+          { type: 'image', url: 'local-media:///two.png' }
+        ]
+      }
+    },
+    {
+      name: 'image and text',
+      detail: {
+        attachment: { type: 'image', url: 'local-media:///one.png' },
+        text: 'incoming text'
+      }
+    },
+    {
+      name: 'image and inline image',
+      detail: {
+        attachment: { type: 'image', url: 'local-media:///one.png' },
+        image: 'data:image/png;base64,QQ=='
+      }
+    },
     { name: 'non-image', detail: { attachment: { type: 'file', url: 'local-media:///file.txt' } } },
-    { name: 'hidden context and text', detail: { hiddenText: 'private hidden fixture', text: 'incoming text' } }
+    {
+      name: 'hidden context and text',
+      detail: { hiddenText: 'private hidden fixture', text: 'incoming text' }
+    }
   ])('rejects $name in an active edit without partial effects', async ({ detail }) => {
     await renderPage([existingAttachment])
     fireEvent.click(screen.getByRole('button', { name: 'Edit 0' }))
     await waitFor(() => expect(screen.getByTestId('edit-index')).toHaveTextContent('0'))
-    fixture.materializeIncoming.mockClear(); fixture.receiveEditingAttachment.mockClear(); fixture.notifyError.mockClear()
+    fixture.materializeIncoming.mockClear()
+    fixture.receiveEditingAttachment.mockClear()
+    fixture.notifyError.mockClear()
     const sessionBefore = structuredClone(currentSession())
-    await act(async () => { window.dispatchEvent(new CustomEvent('send-to-agent', { detail: { targetScope: scope, ...detail } })) })
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('send-to-agent', { detail: { targetScope: scope, ...detail } })
+      )
+    })
     expect(fixture.notifyError).toHaveBeenCalledWith('canvas.agent_edit_input_unavailable')
     expect(fixture.materializeIncoming).not.toHaveBeenCalled()
     expect(fixture.importBytes).not.toHaveBeenCalled()
@@ -515,115 +601,188 @@ describe('ChatPage external local image drop', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit 0' }))
     await waitFor(() => expect(screen.getByTestId('edit-index')).toHaveTextContent('0'))
     fixture.materializeIncoming.mockResolvedValue(null)
-    fixture.receiveEditingAttachment.mockClear(); fixture.notifyError.mockClear()
+    fixture.receiveEditingAttachment.mockClear()
+    fixture.notifyError.mockClear()
     const sessionBefore = structuredClone(currentSession())
     const attachment: ChatAttachment = { type: 'image', url: 'local-media:///single.png' }
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     try {
-      await act(async () => { window.dispatchEvent(new CustomEvent('send-to-agent', { detail: { targetScope: scope, attachment } })) })
-      await waitFor(() => expect(fixture.notifyError).toHaveBeenCalledWith('canvas.send_to_agent_failed'))
+      await act(async () => {
+        window.dispatchEvent(
+          new CustomEvent('send-to-agent', { detail: { targetScope: scope, attachment } })
+        )
+      })
+      await waitFor(() =>
+        expect(fixture.notifyError).toHaveBeenCalledWith('canvas.send_to_agent_failed')
+      )
       expect(fixture.materializeIncoming).toHaveBeenCalledExactlyOnceWith(attachment)
       expect(fixture.receiveEditingAttachment).not.toHaveBeenCalled()
       expect(screen.getByTestId('edit-content')).toHaveTextContent('Edit draft 0')
       expect(screen.getByTestId('composer-input')).toHaveValue(draft)
       expect(pendingAttachments()).toEqual([existingAttachment])
       expect(currentSession()).toEqual(sessionBefore)
-    } finally { consoleError.mockRestore() }
-  })
-
-  it.each([false, true])('does not start later batch materialization or deliver after switching sessions (autoSend=%s)', async (autoSend) => {
-    await renderPage([existingAttachment])
-    const pending = deferred<ChatAttachment>()
-    const incoming: ChatAttachment[] = [1, 2].map(index => ({ type: 'image', url: `local-media:///fixture/deferred-${index}.png`, fileName: `deferred-${index}.png` }))
-    fixture.materializeIncoming.mockImplementation((attachment: ChatAttachment) =>
-      attachment.fileName === 'deferred-1.png' ? pending.promise : Promise.resolve(attachment)
-    )
-    try {
-      await act(async () => {
-        window.dispatchEvent(new CustomEvent('send-to-agent', { detail: { targetScope: scope, autoSend, attachments: incoming, text: 'Batch text' } }))
-      })
-      // In particular, auto-send must have entered its lazy resolver before switching.
-      await waitFor(() => expect(fixture.materializeIncoming).toHaveBeenCalledWith(incoming[0]))
-      await selectSession('session-b')
-      await waitFor(() => expect(screen.getByTestId('composer-input')).toHaveValue('Other session draft.'))
-      await act(async () => { pending.resolve(incoming[0]); await pending.promise })
-      expect.soft(fixture.materializeIncoming.mock.calls.map(([attachment]) => attachment)).toEqual([incoming[0]])
-      expect.soft(currentSession().id).toBe('session-b')
-      expect.soft(screen.getByTestId('composer-input')).toHaveValue('Other session draft.')
-      expect.soft(pendingAttachments()).toEqual([])
-      expect.soft(fixture.request).not.toHaveBeenCalled()
-      expect.soft(fixture.stream).not.toHaveBeenCalled()
     } finally {
-      pending.resolve(incoming[0])
+      consoleError.mockRestore()
     }
   })
 
-  it.each([false, true])('does not apply an asynchronously resolved external attachment after switching sessions (return to origin: %s)', async (returnToOrigin) => {
-    await renderPage([existingAttachment])
-    const pending = deferred<ChatAttachment>()
-    const incoming = { type: 'image', url: 'local-media:///fixture/incoming.png', fileName: 'incoming.png' } as ChatAttachment
-    fixture.materializeIncoming.mockReturnValueOnce(pending.promise)
-    await act(async () => {
-      window.dispatchEvent(new CustomEvent('send-to-agent', { detail: { targetScope: scope, attachment: incoming } }))
-      await Promise.resolve()
-    })
-    expect(fixture.materializeIncoming).toHaveBeenCalledWith(incoming)
-    await selectSession('session-b')
-    await waitFor(() => expect(screen.getByTestId('composer-input')).toHaveValue('Other session draft.'))
-    if (returnToOrigin) {
-      await selectSession('session-a')
-      await waitFor(() => expect(screen.getByTestId('composer-input')).toHaveValue(draft))
-      await waitFor(() => expect(pendingAttachments()).toEqual([existingAttachment]))
+  it.each([false, true])(
+    'does not start later batch materialization or deliver after switching sessions (autoSend=%s)',
+    async (autoSend) => {
+      await renderPage([existingAttachment])
+      const pending = deferred<ChatAttachment>()
+      const incoming: ChatAttachment[] = [1, 2].map((index) => ({
+        type: 'image',
+        url: `local-media:///fixture/deferred-${index}.png`,
+        fileName: `deferred-${index}.png`
+      }))
+      fixture.materializeIncoming.mockImplementation((attachment: ChatAttachment) =>
+        attachment.fileName === 'deferred-1.png' ? pending.promise : Promise.resolve(attachment)
+      )
+      try {
+        await act(async () => {
+          window.dispatchEvent(
+            new CustomEvent('send-to-agent', {
+              detail: { targetScope: scope, autoSend, attachments: incoming, text: 'Batch text' }
+            })
+          )
+        })
+        // In particular, auto-send must have entered its lazy resolver before switching.
+        await waitFor(() => expect(fixture.materializeIncoming).toHaveBeenCalledWith(incoming[0]))
+        await selectSession('session-b')
+        await waitFor(() =>
+          expect(screen.getByTestId('composer-input')).toHaveValue('Other session draft.')
+        )
+        await act(async () => {
+          pending.resolve(incoming[0])
+          await pending.promise
+        })
+        expect
+          .soft(fixture.materializeIncoming.mock.calls.map(([attachment]) => attachment))
+          .toEqual([incoming[0]])
+        expect.soft(currentSession().id).toBe('session-b')
+        expect.soft(screen.getByTestId('composer-input')).toHaveValue('Other session draft.')
+        expect.soft(pendingAttachments()).toEqual([])
+        expect.soft(fixture.request).not.toHaveBeenCalled()
+        expect.soft(fixture.stream).not.toHaveBeenCalled()
+      } finally {
+        pending.resolve(incoming[0])
+      }
     }
-    await act(async () => { pending.resolve(incoming); await pending.promise })
-    expect(pendingAttachments()).toEqual(returnToOrigin ? [existingAttachment] : [])
-    expect(screen.getByTestId('composer-input')).toHaveValue(returnToOrigin ? draft : 'Other session draft.')
-  })
+  )
+
+  it.each([false, true])(
+    'does not apply an asynchronously resolved external attachment after switching sessions (return to origin: %s)',
+    async (returnToOrigin) => {
+      await renderPage([existingAttachment])
+      const pending = deferred<ChatAttachment>()
+      const incoming = {
+        type: 'image',
+        url: 'local-media:///fixture/incoming.png',
+        fileName: 'incoming.png'
+      } as ChatAttachment
+      fixture.materializeIncoming.mockReturnValueOnce(pending.promise)
+      await act(async () => {
+        window.dispatchEvent(
+          new CustomEvent('send-to-agent', { detail: { targetScope: scope, attachment: incoming } })
+        )
+        await Promise.resolve()
+      })
+      expect(fixture.materializeIncoming).toHaveBeenCalledWith(incoming)
+      await selectSession('session-b')
+      await waitFor(() =>
+        expect(screen.getByTestId('composer-input')).toHaveValue('Other session draft.')
+      )
+      if (returnToOrigin) {
+        await selectSession('session-a')
+        await waitFor(() => expect(screen.getByTestId('composer-input')).toHaveValue(draft))
+        await waitFor(() => expect(pendingAttachments()).toEqual([existingAttachment]))
+      }
+      await act(async () => {
+        pending.resolve(incoming)
+        await pending.promise
+      })
+      expect(pendingAttachments()).toEqual(returnToOrigin ? [existingAttachment] : [])
+      expect(screen.getByTestId('composer-input')).toHaveValue(
+        returnToOrigin ? draft : 'Other session draft.'
+      )
+    }
+  )
 
   it('keeps the original destination when an external attachment resolves without a target change', async () => {
     await renderPage([existingAttachment])
     const pending = deferred<ChatAttachment>()
-    const incoming = { type: 'image', url: 'local-media:///fixture/incoming.png', fileName: 'incoming.png' } as ChatAttachment
+    const incoming = {
+      type: 'image',
+      url: 'local-media:///fixture/incoming.png',
+      fileName: 'incoming.png'
+    } as ChatAttachment
     fixture.materializeIncoming.mockReturnValueOnce(pending.promise)
     await act(async () => {
-      window.dispatchEvent(new CustomEvent('send-to-agent', { detail: { targetScope: scope, attachment: incoming } }))
+      window.dispatchEvent(
+        new CustomEvent('send-to-agent', { detail: { targetScope: scope, attachment: incoming } })
+      )
       await Promise.resolve()
     })
-    await act(async () => { pending.resolve(incoming); await pending.promise })
+    await act(async () => {
+      pending.resolve(incoming)
+      await pending.promise
+    })
     await waitFor(() => expect(pendingAttachments()).toEqual([existingAttachment, incoming]))
     expect(screen.getByTestId('composer-input')).toHaveValue(draft)
   })
 
-  it.each([false, true])('does not move a pending composer event into an edit (reopen same edit: %s)', async (reopen) => {
-    await renderPage([existingAttachment])
-    const pending = deferred<ChatAttachment>()
-    const incoming = { type: 'image', url: 'local-media:///fixture/incoming.png', fileName: 'incoming.png' } as ChatAttachment
-    fixture.materializeIncoming.mockReturnValueOnce(pending.promise)
-    await act(async () => {
-      window.dispatchEvent(new CustomEvent('send-to-agent', { detail: { targetScope: scope, attachment: incoming } }))
-      await Promise.resolve()
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Edit 0' }))
-    if (reopen) {
-      fireEvent.click(screen.getByRole('button', { name: 'Cancel edit' }))
+  it.each([false, true])(
+    'does not move a pending composer event into an edit (reopen same edit: %s)',
+    async (reopen) => {
+      await renderPage([existingAttachment])
+      const pending = deferred<ChatAttachment>()
+      const incoming = {
+        type: 'image',
+        url: 'local-media:///fixture/incoming.png',
+        fileName: 'incoming.png'
+      } as ChatAttachment
+      fixture.materializeIncoming.mockReturnValueOnce(pending.promise)
+      await act(async () => {
+        window.dispatchEvent(
+          new CustomEvent('send-to-agent', { detail: { targetScope: scope, attachment: incoming } })
+        )
+        await Promise.resolve()
+      })
       fireEvent.click(screen.getByRole('button', { name: 'Edit 0' }))
+      if (reopen) {
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel edit' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Edit 0' }))
+      }
+      await act(async () => {
+        pending.resolve(incoming)
+        await pending.promise
+      })
+      expect(pendingAttachments()).toEqual([existingAttachment])
+      expect(fixture.receiveEditingAttachment).not.toHaveBeenCalled()
     }
-    await act(async () => { pending.resolve(incoming); await pending.promise })
-    expect(pendingAttachments()).toEqual([existingAttachment])
-    expect(fixture.receiveEditingAttachment).not.toHaveBeenCalled()
-  })
+  )
 
   it('ignores a pending external attachment after unmount', async () => {
     const view = await renderPage([existingAttachment])
     const pending = deferred<ChatAttachment>()
-    const incoming = { type: 'image', url: 'local-media:///fixture/incoming.png', fileName: 'incoming.png' } as ChatAttachment
+    const incoming = {
+      type: 'image',
+      url: 'local-media:///fixture/incoming.png',
+      fileName: 'incoming.png'
+    } as ChatAttachment
     fixture.materializeIncoming.mockReturnValueOnce(pending.promise)
     await act(async () => {
-      window.dispatchEvent(new CustomEvent('send-to-agent', { detail: { targetScope: scope, attachment: incoming } }))
+      window.dispatchEvent(
+        new CustomEvent('send-to-agent', { detail: { targetScope: scope, attachment: incoming } })
+      )
       await Promise.resolve()
     })
     view.unmount()
-    await act(async () => { pending.resolve(incoming); await pending.promise })
+    await act(async () => {
+      pending.resolve(incoming)
+      await pending.promise
+    })
     expect(fixture.receiveEditingAttachment).not.toHaveBeenCalled()
     expect(fixture.request).not.toHaveBeenCalled()
   })
@@ -639,7 +798,9 @@ describe('ChatPage external local image drop', () => {
     await selectSession('session-b')
     expect(screen.getByTestId('edit-index')).toHaveTextContent('null')
     expect(screen.getByTestId('edit-content')).toBeEmptyDOMElement()
-    await waitFor(() => expect(screen.getByTestId('composer-input')).toHaveValue('Other session draft.'))
+    await waitFor(() =>
+      expect(screen.getByTestId('composer-input')).toHaveValue('Other session draft.')
+    )
     act(() => submit())
     expect(fixture.request).not.toHaveBeenCalled()
     expect(fixture.stream).not.toHaveBeenCalled()

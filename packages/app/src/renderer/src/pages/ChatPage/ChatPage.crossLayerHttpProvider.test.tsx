@@ -71,6 +71,10 @@ it('uses real local HTTP model for team approval and result summary', async () =
   const route = { channel: 'canvas', scopeType: 'thread', scopeId: 'isolated-fixture', threadId: 'pane' } as const
   const url = 'file:///fixture/index.html#/canvas?id=isolated-fixture'
   const invoke = (service: string, method: string) => ({ methodName: `${service}.${method}`, senderId: 97, isMainFrame: true, senderUrl: url, frameUrl: url })
+  const { openLiveTeamFixture } = await import('../../../../main/tests/teamRosterFixture')
+  const { closeAgentTeamStore } = await import('../../../../main/api/agentTeamStore')
+  cleanup.push(closeAgentTeamStore)
+  const storageScope = openLiveTeamFixture(route, ['designer', 'writer'])
   const { LLMProxySvcImpl } = await import('../../../../main/api/svcLLMProxyImpl')
   const { MagicAgentPlatformSvcImpl } = await import('../../../../main/api/svcMagicAgentPlatformImpl')
   const { getAgentThreadNotesStore, closeAgentThreadNotesStore } = await import('../../../../main/api/agentThreadNotesStore')
@@ -96,12 +100,12 @@ it('uses real local HTTP model for team approval and result summary', async () =
   cleanup.push(() => { localStorage.clear(); oldLocal.forEach(([k, v]) => localStorage.setItem(k, v)); sessionStorage.clear(); oldSession.forEach(([k, v]) => sessionStorage.setItem(k, v)) })
   Object.defineProperty(window, 'api', { configurable: true, value: h.api.value }); localStorage.clear(); sessionStorage.clear()
   h.sessions.value = [{ id: 'lead', title: 'Lead', profileId: 'fixture-profile', messages: [], teamSettings: { maxMembers: 6, defaultModel: null, autoCleanup: false } }, { id: 'designer', title: 'designer', profileId: 'fixture-profile', messages: [], teamLeadId: 'lead', teamMemberName: 'designer', teamRole: '设计师' }, { id: 'writer', title: 'writer', profileId: 'fixture-profile', messages: [], teamLeadId: 'lead', teamMemberName: 'writer', teamRole: '文案' }]
-  localStorage.setItem(scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'isolated-fixture'), 'lead')
+  localStorage.setItem(scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, storageScope), 'lead')
   const store = await getAgentThreadNotesStore(), scope = { route, conversationId: 'writer' }, placements: any[] = []
   const onCanvas = (event: Event) => { const detail = (event as CustomEvent).detail; placements.push(detail); detail.onAdded({ id: 'fixture-image', type: 'image' }) }
   cleanup.push(() => window.removeEventListener('canvas:add-image', onCanvas))
   window.addEventListener('canvas:add-image', onCanvas)
-  const view = render(<MemoryRouter><ThemeProvider theme={createTheme()}><ChatPage compact storageScope="isolated-fixture" route={route} /><MagicAgentApprovalCenter /></ThemeProvider></MemoryRouter>)
+  const view = render(<MemoryRouter><ThemeProvider theme={createTheme()}><ChatPage compact storageScope={storageScope} route={route} /><MagicAgentApprovalCenter /></ThemeProvider></MemoryRouter>)
   cleanup.push(() => view.unmount())
     await waitFor(() => expect(screen.getByTestId('session')).toHaveTextContent('lead'))
     const send = (text: string) => { fireEvent.change(screen.getByTestId('input'), { target: { value: text } }); fireEvent.click(screen.getByText('send fixture')) }

@@ -17,11 +17,13 @@ import {
   GetMcpStatusReq,
   GetMcpStatusResp,
   GetLlmProxyAccessUsageReq,
-  GetLlmProxyAccessUsageResp
+  GetLlmProxyAccessUsageResp,
+  ConsumeConfigRecoveryNoticeReq,
+  ConsumeConfigRecoveryNoticeResp
 } from '@shared/api/svcState'
 import { ServerStreaming } from '@shared/api/apiUtils/streaming'
 import { getBuildEnv } from '../config/buildEnv'
-import { getConfig, listenConfig, saveConfig } from '../config/config'
+import { consumeConfigRecoveryNotice, getConfig, listenConfig, saveConfig } from '../config/config'
 import { getStorageLocations } from '../config/storageLocations'
 import {
   beginUserDataDirectoryChange,
@@ -37,8 +39,17 @@ import path from 'node:path'
 import { isProxy } from 'node:util/types'
 import type { ServiceInvocationContext } from '@shared/api/apiUtils/serviceInvocation'
 import { getIpcInvocationOrigin } from '@shared/api/createServer/ipcInvocationOrigin'
-import { cancelStartupStoragePublication, STARTUP_STORAGE_PUBLICATION_METHOD } from '@shared/api/createServer/startupStoragePublication'
-import { parseStartupStorageMetadataRequest, parseStartupStorageMetadataResponse, startupStorageMetadataUnavailable as storageUnavailable, type StartupStorageMetadataRequest, type StartupStorageMetadataResponse } from '@shared/api/startupStorageMetadata'
+import {
+  cancelStartupStoragePublication,
+  STARTUP_STORAGE_PUBLICATION_METHOD
+} from '@shared/api/createServer/startupStoragePublication'
+import {
+  parseStartupStorageMetadataRequest,
+  parseStartupStorageMetadataResponse,
+  startupStorageMetadataUnavailable as storageUnavailable,
+  type StartupStorageMetadataRequest,
+  type StartupStorageMetadataResponse
+} from '@shared/api/startupStorageMetadata'
 import type { StartupStorageReadDelegate } from '../storageMetadata/startupStorageReadBinding'
 
 type StateSvcImplDeps = { startupStorageRead?: StartupStorageReadDelegate }
@@ -46,16 +57,29 @@ type StateSvcImplDeps = { startupStorageRead?: StartupStorageReadDelegate }
 export class StateSvcImpl implements StateSvc {
   constructor(private readonly deps: StateSvcImplDeps = {}) {}
 
-  async readStartupStorageMetadata(req: StartupStorageMetadataRequest, invocation?: ServiceInvocationContext): Promise<StartupStorageMetadataResponse> {
+  async readStartupStorageMetadata(
+    req: StartupStorageMetadataRequest,
+    invocation?: ServiceInvocationContext
+  ): Promise<StartupStorageMetadataResponse> {
     try {
-      if (!getIpcInvocationOrigin(invocation) || invocation?.methodName !== STARTUP_STORAGE_PUBLICATION_METHOD) return storageUnavailable
-      if (req && (typeof req === 'object' || typeof req === 'function') && isProxy(req)) return storageUnavailable
+      if (
+        !getIpcInvocationOrigin(invocation) ||
+        invocation?.methodName !== STARTUP_STORAGE_PUBLICATION_METHOD
+      )
+        return storageUnavailable
+      if (req && (typeof req === 'object' || typeof req === 'function') && isProxy(req))
+        return storageUnavailable
       parseStartupStorageMetadataRequest(req)
       const read = this.deps.startupStorageRead
       if (!read) return storageUnavailable
       const candidate = await read(req, invocation)
-      if (candidate && (typeof candidate === 'object' || typeof candidate === 'function') && isProxy(candidate)) {
-        cancelStartupStoragePublication(invocation); return storageUnavailable
+      if (
+        candidate &&
+        (typeof candidate === 'object' || typeof candidate === 'function') &&
+        isProxy(candidate)
+      ) {
+        cancelStartupStoragePublication(invocation)
+        return storageUnavailable
       }
       const response = parseStartupStorageMetadataResponse(candidate)
       if (response.status !== 'available') cancelStartupStoragePublication(invocation)
@@ -94,6 +118,12 @@ export class StateSvcImpl implements StateSvc {
 
   async getBuildEnv(_req: GetBuildEnvReq): Promise<GetBuildEnvResp> {
     return { buildEnv: getBuildEnv() }
+  }
+
+  async consumeConfigRecoveryNotice(
+    _req: ConsumeConfigRecoveryNoticeReq
+  ): Promise<ConsumeConfigRecoveryNoticeResp> {
+    return { notice: consumeConfigRecoveryNotice() }
   }
 
   async getUserDataDirectoryState(

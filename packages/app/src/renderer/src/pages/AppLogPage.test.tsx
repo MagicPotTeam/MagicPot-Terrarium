@@ -6,9 +6,12 @@ import { LOG_FLUSH_INTERVAL_MS } from '@renderer/utils/logBuffer'
 
 const watchAppLogs = vi.fn()
 vi.mock('@renderer/utils/windowUtils', () => ({ api: () => ({ svcLog: { watchAppLogs } }) }))
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (_key: string, fallback: string) => fallback })
-}))
+// The real en-US texts, without the call's fallback: a key that does not exist shows as the key.
+vi.mock('react-i18next', async () => {
+  const { localeTranslator } = await import('@renderer/testUtils/localeTranslator')
+  const translate = localeTranslator('en-US')
+  return { useTranslation: () => ({ t: (key: string) => translate(key) }) }
+})
 
 type LogData = { message: string; level: string; timestamp: string }
 type StreamResponse = {
@@ -105,7 +108,7 @@ describe('AppLogPage stream lifecycle', () => {
     expect(viewport.textContent).not.toContain('A'.repeat(256))
     expect(viewport.textContent).not.toContain('line-0')
     response.onData(log('queued before clear'))
-    fireEvent.click(screen.getByRole('button', { name: '清空' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
     flush()
     expect(viewport.textContent).toBe('Log listener is ready...')
     response.onData(log('after clear'))

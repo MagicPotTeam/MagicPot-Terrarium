@@ -11,6 +11,7 @@ import {
   useTheme
 } from '@mui/material'
 import { useDrag, useDrop } from 'react-dnd'
+import { useTranslation } from 'react-i18next'
 import CloseIcon from '@mui/icons-material/Close'
 import AddIcon from '@mui/icons-material/Add'
 import RemoveIcon from '@mui/icons-material/Remove'
@@ -190,6 +191,7 @@ const DraggableTag: React.FC<DraggableTagProps> = ({
 }
 
 const PromptTagEditor: React.FC<PromptTagEditorProps> = ({ value, onChange, storageKey }) => {
+  const { t } = useTranslation()
   const splitPromptText = useCallback((text: string): string[] => {
     const result: string[] = []
     let buffer = ''
@@ -507,7 +509,6 @@ const PromptTagEditor: React.FC<PromptTagEditorProps> = ({ value, onChange, stor
 
   // 显示操作提示
   const showOperationHint = (hint: string, position?: { top: number; left: number }) => {
-    console.log('显示操作提示:', hint) // 调试日志
     setOperationHint(hint)
     if (position) {
       setHintPosition(position)
@@ -546,7 +547,7 @@ const PromptTagEditor: React.FC<PromptTagEditorProps> = ({ value, onChange, stor
     const oldWeight = tag.weight
     const newWeight = Math.min(5.0, tag.weight + 0.1)
     const diff = (newWeight - oldWeight).toFixed(1)
-    showOperationHint(`增加关键词权重：增加${diff}`)
+    showOperationHint(t('input.prompt_tags.weight_increased', { diff }))
     handleWeightChange(id, newWeight)
   }
 
@@ -557,7 +558,7 @@ const PromptTagEditor: React.FC<PromptTagEditorProps> = ({ value, onChange, stor
     const oldWeight = tag.weight
     const newWeight = Math.max(-2.0, tag.weight - 0.1)
     const diff = (oldWeight - newWeight).toFixed(1)
-    showOperationHint(`减弱关键词权重：减少${diff}`)
+    showOperationHint(t('input.prompt_tags.weight_decreased', { diff }))
     handleWeightChange(id, newWeight)
   }
 
@@ -566,7 +567,7 @@ const PromptTagEditor: React.FC<PromptTagEditorProps> = ({ value, onChange, stor
     const tag = tags.find((t) => t.id === editingTagId)
     if (!tag) return
     const clamped = Math.max(-2.0, Math.min(5.0, value))
-    showOperationHint(`重置关键词权重 → ${clamped.toFixed(2)}`)
+    showOperationHint(t('input.prompt_tags.weight_reset', { weight: clamped.toFixed(2) }))
     handleWeightChange(editingTagId, clamped)
   }
 
@@ -585,10 +586,10 @@ const PromptTagEditor: React.FC<PromptTagEditorProps> = ({ value, onChange, stor
     if (!tag) return
     try {
       await navigator.clipboard.writeText(tag.weight.toFixed(2))
-      showOperationHint(`已复制权重 ${tag.weight.toFixed(2)}`)
+      showOperationHint(t('input.prompt_tags.weight_copied', { weight: tag.weight.toFixed(2) }))
     } catch (err) {
-      console.error('复制失败:', err)
-      showOperationHint('复制失败，请稍后再试')
+      console.error('Failed to copy the tag weight:', err)
+      showOperationHint(t('input.prompt_tags.copy_failed'))
     }
   }
 
@@ -600,10 +601,10 @@ const PromptTagEditor: React.FC<PromptTagEditorProps> = ({ value, onChange, stor
     try {
       const displayLabel = tag.text === '\n' ? '\n' : formatTagLabel(tag)
       await navigator.clipboard.writeText(displayLabel)
-      showOperationHint('已复制标签内容')
+      showOperationHint(t('input.prompt_tags.tag_copied'))
     } catch (error) {
-      console.error('复制失败', error)
-      showOperationHint('复制失败，请稍后再试')
+      console.error('Failed to copy the tag:', error)
+      showOperationHint(t('input.prompt_tags.copy_failed'))
     }
   }
 
@@ -667,13 +668,13 @@ const PromptTagEditor: React.FC<PromptTagEditorProps> = ({ value, onChange, stor
         return trimmed
       }
       return `(${trimmed})`
-    }, '添加括号 ()')
+    }, t('input.prompt_tags.parentheses_added'))
 
   const handleRemoveParentheses = () =>
     applyTextTransform(
       (text) => stripSingleWrapperOfType(text, '(', ')'),
-      '移除括号 ()',
-      '未找到括号'
+      t('input.prompt_tags.parentheses_removed'),
+      t('input.prompt_tags.parentheses_not_found')
     )
 
   const handleAddBrackets = () =>
@@ -686,7 +687,7 @@ const PromptTagEditor: React.FC<PromptTagEditorProps> = ({ value, onChange, stor
         }
         return `[${trimmed}]`
       },
-      '添加中括号 []',
+      t('input.prompt_tags.brackets_added'),
       undefined,
       (updatedTag) => ({
         ...updatedTag,
@@ -697,8 +698,8 @@ const PromptTagEditor: React.FC<PromptTagEditorProps> = ({ value, onChange, stor
   const handleRemoveBrackets = () =>
     applyTextTransform(
       (text) => stripSingleWrapperOfType(text, '[', ']'),
-      '移除中括号 []',
-      '未找到中括号'
+      t('input.prompt_tags.brackets_removed'),
+      t('input.prompt_tags.brackets_not_found')
     )
 
   const handleInsertNewline = () => {
@@ -716,7 +717,7 @@ const PromptTagEditor: React.FC<PromptTagEditorProps> = ({ value, onChange, stor
     newTags.splice(index + 1, 0, newTag)
     updateTags(newTags)
 
-    showOperationHint('插入换行符')
+    showOperationHint(t('input.prompt_tags.newline_inserted'))
   }
 
   // 拖拽移动标签
@@ -758,9 +759,9 @@ const PromptTagEditor: React.FC<PromptTagEditorProps> = ({ value, onChange, stor
 
     // 显示操作提示
     if (tag.disabled) {
-      showOperationHint('启用关键词')
+      showOperationHint(t('input.prompt_tags.keyword_enabled'))
     } else {
-      showOperationHint('禁用关键词')
+      showOperationHint(t('input.prompt_tags.keyword_disabled'))
     }
 
     // 关闭工具栏（如果打开着）
@@ -1049,7 +1050,7 @@ const PromptTagEditor: React.FC<PromptTagEditorProps> = ({ value, onChange, stor
               })}
 
               <Chip
-                label="复制"
+                label={t('input.prompt_tags.copy')}
                 size="small"
                 onClick={(e) => {
                   if (e.shiftKey) {
@@ -1068,7 +1069,11 @@ const PromptTagEditor: React.FC<PromptTagEditorProps> = ({ value, onChange, stor
               />
 
               <Chip
-                label={editingTag?.disabled ? '启用' : '禁用'}
+                label={
+                  editingTag?.disabled
+                    ? t('input.prompt_tags.enable')
+                    : t('input.prompt_tags.disable')
+                }
                 size="small"
                 color={editingTag?.disabled ? 'primary' : 'default'}
                 onClick={() => editingTagId && toggleDisabledState(editingTagId)}

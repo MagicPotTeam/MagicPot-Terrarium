@@ -83,34 +83,6 @@ describe('buildAssistantMessageFromResponse', () => {
     })
   })
 
-  it('extracts Hunyuan artifact lines and keeps diagnostics text', () => {
-    const message = buildAssistantMessageFromResponse(
-      [
-        '[Hunyuan3D] model: type=UNKNOWN url=https://example.com/preview.png',
-        '[Hunyuan3D] model: type=UNKNOWN url=https://example.com/result.glb',
-        '',
-        '[Hunyuan3D] Result URLs may expire after 1 day.'
-      ].join('\n')
-    )
-
-    expect(message).toEqual({
-      role: 'assistant',
-      content: '[Hunyuan3D] Result URLs may expire after 1 day.',
-      attachments: [
-        {
-          type: 'image',
-          url: 'https://example.com/preview.png',
-          mimeType: 'image/png'
-        },
-        {
-          type: 'model3d',
-          url: 'https://example.com/result.glb',
-          fileName: 'result.glb'
-        }
-      ]
-    })
-  })
-
   it('keeps trailing diagnostics text when a generated model link also carries short-lived or credit notes', () => {
     const message = buildAssistantMessageFromResponse(
       '[Generated 3D Model](https://example.com/download?id=mesh-2)\n\n[Hunyuan3D] Result URLs may expire after 1 day.\n[Hunyuan3D] Credits consumed: 1.25'

@@ -101,8 +101,6 @@ export type {
 export {
   isGeminiUrl,
   isClaudeUrl,
-  isKlingUrl,
-  isVolcengineUrl,
   isOllamaUrl,
   isOpencodeZenUrl,
   isLocalBaseUrl,
@@ -124,13 +122,6 @@ export {
 } from './openaiFileSearch'
 export { normalizeOpenAIImageGenerationSize } from './openaiResponses'
 export { readOpenAIStream } from './openaiStreaming'
-export {
-  KlingVideoAPICli,
-  VolcengineSeedanceAPICli,
-  createKlingJwt,
-  normalizeKlingBaseUrl,
-  normalizeVolcengineBaseUrl
-} from './videoClients'
 export { getSuggestedModelCatalog, type ModelCatalogOption } from './modelCatalog'
 export {
   listTaggerProviders,

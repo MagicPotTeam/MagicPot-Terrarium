@@ -1,19 +1,19 @@
-import {
-  DeleteOutlined,
-  ExpandMore,
-  ChevronRight,
-  Search as SearchIcon,
-  PushPin as PushPinIcon,
-  PushPinOutlined as PushPinOutlinedIcon,
-  Edit as EditIcon,
-  Delete as DeleteIcon,
-  ImageOutlined,
-  PlayArrow as PlayArrowIcon,
-  FileDownload as ExportQAppIcon,
-  Close as CloseIcon,
-  Add as AddIcon,
-  ViewInAr as ViewInArIcon
-} from '@mui/icons-material'
+import DeleteOutlined from '@mui/icons-material/DeleteOutlined'
+import ExpandMore from '@mui/icons-material/ExpandMore'
+import ChevronRight from '@mui/icons-material/ChevronRight'
+import SearchIcon from '@mui/icons-material/Search'
+import PushPinIcon from '@mui/icons-material/PushPin'
+import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined'
+import EditIcon from '@mui/icons-material/Edit'
+import DeleteIcon from '@mui/icons-material/Delete'
+import ImageOutlined from '@mui/icons-material/ImageOutlined'
+import PlayArrowIcon from '@mui/icons-material/PlayArrow'
+import ExportQAppIcon from '@mui/icons-material/FileDownload'
+import CloseIcon from '@mui/icons-material/Close'
+import AddIcon from '@mui/icons-material/Add'
+import NoteAddOutlinedIcon from '@mui/icons-material/NoteAddOutlined'
+import ArchitectureIcon from '@mui/icons-material/Architecture'
+import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheck'
 import { useCallback, useEffect, useState, useMemo, memo, useRef } from 'react' // 引入 memo
 import {
   Box,
@@ -53,7 +53,6 @@ import { openTab, closeTab, setActiveTab } from '@renderer/store/slices/layoutSl
 import { resolveImportedWorkflow } from '@renderer/utils/resolveImportedWorkflow'
 import {
   getQuickAppWorkflowImportError,
-  hasRestorableHy3dQuickAppPayload,
   parseInternalImageDragPayload
 } from '@renderer/utils/droppedImageUtils'
 import { clearCachedQAppState, dispatchQAppFillParams, renameCachedQAppState } from './QAppContext'
@@ -64,31 +63,20 @@ import {
   isQuickAppImportImageFile
 } from '../hooks/qAppDropValidation'
 import { ProjectSelectorDialog } from './ProjectSelectorDialog'
+import QAppQuickCreateDialog from './QAppQuickCreateDialog'
+import QAppRenameDialog from './QAppRenameDialog'
+import { isRetiredBuiltinQAppKey, renameStoredQAppKey } from '../utils/qAppSelectionStorage'
 import {
-  BUILTIN_HUNYUAN3D_QAPP_KEY,
-  BUILTIN_TRIPO3D_QAPP_KEY,
-  TRIPO_WORKFLOW_STEPS,
-  WORKFLOW_STEPS,
-  getBuiltinHunyuan3DQuickAppKeyForAction,
-  getBuiltinHunyuan3DStepKey,
-  getBuiltinTripo3DStepKey,
-  isBuiltin3DMenuKey
-} from '@renderer/pages/ChatPage/hy3d/types'
+  buildQAppQuickCreateDraft,
+  QAppQuickCreateError,
+  type QAppQuickCreateDraft
+} from './qAppQuickCreate'
 import {
   buildDefaultQAppManifest,
   createQAppPackagePayload,
   getQAppCompatibilityError,
   parseQAppPackage
 } from '@shared/qApp/packageBundle'
-import { inferQAppCategory, type QAppCategory as SharedQAppCategory } from '@shared/qApp/category'
-import {
-  createBuiltinDuplicateCheckQApp,
-  isBuiltinDuplicateCheckQApp
-} from '../duplicateCheck/builtin'
-import {
-  createBuiltinVideoGenerationQApp,
-  isBuiltinVideoGenerationQApp
-} from '../videoGeneration/builtin'
 
 const QAppDesignPage = lazy(() => import('../QAppDesignPage'))
 
@@ -98,60 +86,14 @@ const fetchRemoteQAppList = async (remoteOrigin: string, config?: Config) => {
 }
 
 const QAPP_MENU_CACHE_KEY = 'qapp.menu.cachedItems.v1'
-type QAppCategory = SharedQAppCategory
 
 type QAppMenuTranslation = TFunction<'translation'>
 
 const getQAppNameTranslationKey = (key: string): string => `qapp.names.${key}`
 
-const isBuiltinHunyuan3DQApp = (key: string): boolean => key === BUILTIN_HUNYUAN3D_QAPP_KEY
-const isBuiltinTripo3DQApp = (key: string): boolean => key === BUILTIN_TRIPO3D_QAPP_KEY
-const isBuiltinModel3DQApp = (key: string): boolean =>
-  isBuiltinHunyuan3DQApp(key) || isBuiltinTripo3DQApp(key)
-const isBuiltinProtectedQApp = (key: string): boolean =>
-  isBuiltin3DMenuKey(key) || isBuiltinDuplicateCheckQApp(key) || isBuiltinVideoGenerationQApp(key)
-
-const createBuiltinHunyuan3DQApp = (): QAppMenuItem =>
-  ({
-    key: BUILTIN_HUNYUAN3D_QAPP_KEY,
-    name: 'hunyuan3d',
-    isBuiltin: true,
-    isDirectory: true,
-    children: WORKFLOW_STEPS.map(
-      (step) =>
-        ({
-          key: getBuiltinHunyuan3DStepKey(step.id),
-          name: step.label,
-          isBuiltin: true,
-          isDirectory: false
-        }) as QAppMenuItem
-    )
-  }) as QAppMenuItem
-
-const createBuiltinTripo3DQApp = (): QAppMenuItem =>
-  ({
-    key: BUILTIN_TRIPO3D_QAPP_KEY,
-    name: 'tripo3d',
-    isBuiltin: true,
-    isDirectory: true,
-    children: TRIPO_WORKFLOW_STEPS.map(
-      (step) =>
-        ({
-          key: getBuiltinTripo3DStepKey(step.id),
-          name: step.label,
-          isBuiltin: true,
-          isDirectory: false
-        }) as QAppMenuItem
-    )
-  }) as QAppMenuItem
-
-const mergeBuiltinQAppItems = (items: QAppMenuItem[]): QAppMenuItem[] => [
-  createBuiltinHunyuan3DQApp(),
-  createBuiltinTripo3DQApp(),
-  createBuiltinDuplicateCheckQApp(),
-  createBuiltinVideoGenerationQApp(),
-  ...items.filter((item) => !isBuiltinProtectedQApp(item.key))
-]
+// A list cached before the built-in 3D, video and inspection apps were removed still has them.
+const withoutRetiredBuiltinQApps = (items: QAppMenuItem[]): QAppMenuItem[] =>
+  items.filter((item) => !isRetiredBuiltinQAppKey(item.key))
 
 const readCachedQAppItems = (): QAppMenuItem[] => {
   try {
@@ -161,7 +103,7 @@ const readCachedQAppItems = (): QAppMenuItem[] => {
     }
 
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? mergeBuiltinQAppItems(parsed as QAppMenuItem[]) : []
+    return Array.isArray(parsed) ? withoutRetiredBuiltinQApps(parsed as QAppMenuItem[]) : []
   } catch {
     return []
   }
@@ -185,27 +127,6 @@ const collectSelectableQAppKeys = (items: QAppMenuItem[]): string[] =>
     result.push(item.key)
     return result
   }, [])
-
-const QAPP_CATEGORY_LABELS: Record<QAppCategory, string> = {
-  image: '\u56fe\u50cf',
-  model3d: '3D',
-  video: '\u89c6\u9891',
-  inspection: '\u68c0\u67e5'
-}
-
-export { QAPP_CATEGORY_LABELS }
-export type { QAppCategory }
-
-const getQAppCategory = (item: QAppMenuItem): QAppCategory => {
-  if (isBuiltin3DMenuKey(item.key)) {
-    return 'model3d'
-  }
-  return inferQAppCategory({
-    key: item.key,
-    name: item.name,
-    category: item.category
-  })
-}
 
 // ============================================================================
 // 样式组件定义 (保持不变)
@@ -342,7 +263,6 @@ const CascadingMenuItem = memo(
     const displayName = getDisplayName(qAppItem.name) || getDisplayName(qAppItem.key)
     const itemRef = useRef<HTMLDivElement | null>(null)
     const [isPinned, setIsPinned] = useState(false)
-    const canCancelRun = isBuiltinDuplicateCheckQApp(qAppItem.key) && Boolean(isRunning)
 
     // 进度条状态
     const [progress, setProgress] = useState(0)
@@ -416,12 +336,6 @@ const CascadingMenuItem = memo(
             e.stopPropagation()
             if (isDirectory) {
               onToggleExpand(qAppItem.key)
-              if (renderExpandedContent && isBuiltinModel3DQApp(qAppItem.key)) {
-                const childKeys = collectSelectableQAppKeys(qAppItem.children ?? [])
-                if (childKeys.length > 0 && !childKeys.includes(currentQAppKey)) {
-                  setCurrentQAppKey(childKeys[0])
-                }
-              }
               return
             }
             // 侧边面板模式：点击切换选中/取消
@@ -432,12 +346,7 @@ const CascadingMenuItem = memo(
             setCurrentQAppKey(qAppItem.key)
           }}
           onContextMenu={(e) => {
-            if (
-              !isDirectory &&
-              !isBuiltin3DMenuKey(qAppItem.key) &&
-              !isBuiltinDuplicateCheckQApp(qAppItem.key) &&
-              !isBuiltinVideoGenerationQApp(qAppItem.key)
-            ) {
+            if (!isDirectory) {
               e.preventDefault()
               onMoreClick(e, qAppItem.key)
             }
@@ -518,45 +427,37 @@ const CascadingMenuItem = memo(
               </Box>
             </Box>
             {/* 非目录项：播放/停止按钮 */}
-            {!isDirectory &&
-              !isBuiltinModel3DQApp(qAppItem.key) &&
-              !isBuiltinVideoGenerationQApp(qAppItem.key) &&
-              onRunClick &&
-              isSelected && (
-                <IconButton
-                  size="small"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onRunClick(qAppItem.key)
-                  }}
-                  sx={{
-                    p: 0.5,
-                    flexShrink: 0,
-                    ml: 0.5,
-                    mr: 0.5,
-                    color: canCancelRun ? '#fff' : '#7E73FD',
-                    bgcolor: canCancelRun ? '#d32f2f' : '#ffffff',
-                    borderRadius: 1,
-                    boxShadow: '0 2px 4px rgba(0,0,0,0.15)',
-                    transition:
-                      'background-color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease',
-                    '&:hover': {
-                      bgcolor: canCancelRun ? '#b71c1c' : '#f8f8f8',
-                      transform: 'scale(1.12)',
-                      boxShadow: '0 4px 8px rgba(0,0,0,0.2)'
-                    },
-                    '&:active': {
-                      transform: 'scale(0.95)'
-                    }
-                  }}
-                >
-                  {canCancelRun ? (
-                    <Box sx={{ width: 10, height: 10, bgcolor: '#fff', borderRadius: 0.5 }} />
-                  ) : (
-                    <PlayArrowIcon sx={{ fontSize: 20 }} />
-                  )}
-                </IconButton>
-              )}
+            {!isDirectory && onRunClick && isSelected && (
+              <IconButton
+                size="small"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onRunClick(qAppItem.key)
+                }}
+                sx={{
+                  p: 0.5,
+                  flexShrink: 0,
+                  ml: 0.5,
+                  mr: 0.5,
+                  color: '#7E73FD',
+                  bgcolor: '#ffffff',
+                  borderRadius: 1,
+                  boxShadow: '0 2px 4px rgba(0,0,0,0.15)',
+                  transition:
+                    'background-color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease',
+                  '&:hover': {
+                    bgcolor: '#f8f8f8',
+                    transform: 'scale(1.12)',
+                    boxShadow: '0 4px 8px rgba(0,0,0,0.2)'
+                  },
+                  '&:active': {
+                    transform: 'scale(0.95)'
+                  }
+                }}
+              >
+                <PlayArrowIcon sx={{ fontSize: 20 }} />
+              </IconButton>
+            )}
             {isDirectory && (
               <IconButton
                 size="small"
@@ -693,7 +594,6 @@ CascadingMenuItem.displayName = 'CascadingMenuItem'
 type QAppMenuProps = {
   currentQAppKey: string
   setCurrentQAppKey: (qAppKey: string) => void
-  activeCategory?: QAppCategory
   usedAsSelector?: boolean
   onRunClick?: (key: string) => void
   isRunning?: boolean
@@ -702,7 +602,6 @@ type QAppMenuProps = {
 export default function QAppMenu({
   currentQAppKey,
   setCurrentQAppKey,
-  activeCategory: activeCategoryProp = 'image',
   usedAsSelector = false,
   onRunClick,
   isRunning,
@@ -725,6 +624,12 @@ export default function QAppMenu({
   const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLElement | null>(null)
   const [menuKey, setMenuKey] = useState<string | null>(null)
   const [designDialogOpen, setDesignDialogOpen] = useState(false)
+  // The quick app the designer opens with; undefined starts from the designer's own list.
+  const [designQAppKey, setDesignQAppKey] = useState<string | undefined>(undefined)
+  const [createMenuAnchorEl, setCreateMenuAnchorEl] = useState<HTMLElement | null>(null)
+  const [quickCreateDraft, setQuickCreateDraft] = useState<QAppQuickCreateDraft | null>(null)
+  const [renameQAppKey, setRenameQAppKey] = useState<string | null>(null)
+  const createFileInputRef = useRef<HTMLInputElement | null>(null)
   const [pinnedKeys, setPinnedKeys] = useState<Set<string>>(() => {
     try {
       const raw = localStorage.getItem('qapp.pinned')
@@ -738,7 +643,6 @@ export default function QAppMenu({
   const isProject = activeTabId?.startsWith('tab-project-')
   const [projectSelectedKeys, setProjectSelectedKeys] = useState<Set<string>>(() => new Set())
   const [selectorDialogOpen, setSelectorDialogOpen] = useState(false)
-  const activeCategory = activeCategoryProp
   const notifyErrorRef = useRef(notifyError)
   const tRef = useRef(t)
   const refreshRequestIdRef = useRef(0)
@@ -785,62 +689,91 @@ export default function QAppMenu({
     return flatten(qAppItems)
   }, [qAppItems])
 
+  // The quick apps there were when the designer opened, to tell which ones it added. They are
+  // listed afresh: the menu may still show its cached list, or none. Undefined when that fails.
+  const designerBaselineKeysRef = useRef<Promise<Set<string> | undefined> | null>(null)
+  const openDesigner = useCallback((key?: string) => {
+    designerBaselineKeysRef.current = api()
+      .svcQApp.listQAppCfgs({})
+      .then((res) => new Set(collectSelectableQAppKeys(withoutRetiredBuiltinQApps(res.qApps))))
+      .catch(() => undefined)
+    setDesignQAppKey(key)
+    setDesignDialogOpen(true)
+  }, [])
+
+  const existingQAppKeys = useMemo(
+    () => new Set(flatAllQApps.map((item) => item.key)),
+    [flatAllQApps]
+  )
+  const existingQAppFolderKeys = useMemo(() => {
+    const keys = new Set<string>()
+    const collect = (items: QAppMenuItem[]) => {
+      for (const item of items) {
+        if (!item.isDirectory) continue
+        keys.add(item.key)
+        collect(item.children ?? [])
+      }
+    }
+    collect(qAppItems)
+    return keys
+  }, [qAppItems])
+
+  // Quick apps added from this panel join the project's saved list, which otherwise only shows
+  // what was picked for it. A project with no saved list shows every quick app, new ones
+  // included, so it is left alone: saving one would freeze "every app" into a fixed list.
+  const addToProjectSelection = useCallback(
+    (keys: readonly string[]) => {
+      if (!isProject || !activeTabId || keys.length === 0) return
+      const storageKey = `qapp.selected.${activeTabId}`
+      let saved: unknown
+      try {
+        const raw = localStorage.getItem(storageKey)
+        if (raw === null) return
+        saved = JSON.parse(raw)
+      } catch {
+        // An unreadable list shows every quick app as well.
+        return
+      }
+      const next = new Set(
+        Array.isArray(saved) ? saved.filter((key): key is string => typeof key === 'string') : []
+      )
+      const size = next.size
+      keys.forEach((key) => next.add(key))
+      if (next.size === size) return
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(Array.from(next)))
+      } catch {
+        // ignore
+      }
+      setProjectSelectedKeys(next)
+    },
+    [activeTabId, isProject]
+  )
+
   // 辅助函数
   const getDisplayName = useCallback(
     (v?: string): string => {
       if (!v) return ''
-      if (v === BUILTIN_HUNYUAN3D_QAPP_KEY || v === 'hunyuan3d') {
-        return translateQApp('qapp.names.hunyuan3d_quick_app')
-      }
-      if (v === BUILTIN_TRIPO3D_QAPP_KEY || v === 'tripo3d') {
-        const tripoLabel = translateQApp('qapp.names.tripo3d_quick_app', {
-          defaultValue: 'Tripo3D'
-        })
-        return tripoLabel
-      }
-      if (isBuiltinDuplicateCheckQApp(v) || v === '重复图检查') {
-        return '重复图检查'
-      }
-      if (isBuiltinVideoGenerationQApp(v) || v === 'ai_video_generation') {
-        return translateQApp('qapp.names.ai_video_generation')
-      }
       const resolvedName = translateQApp(getQAppNameTranslationKey(v), { defaultValue: v })
       return resolvedName
     },
     [translateQApp]
   )
-  const findFirstLeaf = useCallback(
-    (items: QAppMenuItem[]): string | null => {
-      for (const item of items) {
-        if (item.isDirectory && item.children) {
-          const nestedLeaf = findFirstLeaf(item.children)
-          if (nestedLeaf) {
-            return nestedLeaf
-          }
-          continue
+  const findFirstLeaf = useCallback((items: QAppMenuItem[]): string | null => {
+    for (const item of items) {
+      if (item.isDirectory && item.children) {
+        const nestedLeaf = findFirstLeaf(item.children)
+        if (nestedLeaf) {
+          return nestedLeaf
         }
-
-        const itemCategory = getQAppCategory(item)
-        if (itemCategory !== activeCategory) {
-          continue
-        }
-
-        if (isBuiltinModel3DQApp(item.key) && activeCategory !== 'model3d') {
-          continue
-        }
-
-        return item.key
+        continue
       }
 
-      return null
-    },
-    [activeCategory]
-  )
+      return item.key
+    }
 
-  const featuredModel3DQApps = useMemo(
-    () => flatAllQApps.filter((item) => getQAppCategory(item) === 'model3d'),
-    [flatAllQApps]
-  )
+    return null
+  }, [])
 
   const filterVisibleItems = useCallback((items: QAppMenuItem[]): QAppMenuItem[] => {
     return items
@@ -862,7 +795,6 @@ export default function QAppMenu({
         const ap = pinnedKeys.has(a.key)
         const bp = pinnedKeys.has(b.key)
         if (ap !== bp) return ap ? -1 : 1
-        if (isBuiltin3DMenuKey(a.key) && isBuiltin3DMenuKey(b.key)) return 0
         return (a.name || a.key).localeCompare(b.name || b.key)
       })
     },
@@ -887,10 +819,6 @@ export default function QAppMenu({
         const filterProject = (list: QAppMenuItem[]): QAppMenuItem[] | null => {
           const res: QAppMenuItem[] = []
           for (const item of list) {
-            if (isBuiltinProtectedQApp(item.key)) {
-              res.push(item)
-              continue
-            }
             if (item.isDirectory && item.children) {
               const c = filterProject(item.children)
               if (c && c.length) res.push({ ...item, children: c })
@@ -903,22 +831,6 @@ export default function QAppMenu({
           return res.length > 0 ? res : null
         }
         visible = filterProject(visible) || []
-      }
-
-      const filterByCategory = (list: QAppMenuItem[]): QAppMenuItem[] => {
-        return list
-          .map((item) => {
-            if (item.isDirectory && item.children) {
-              const children = filterByCategory(item.children)
-              return children.length > 0 ? { ...item, children } : null
-            }
-            return getQAppCategory(item) === activeCategoryProp ? item : null
-          })
-          .filter((i): i is QAppMenuItem => i !== null)
-      }
-
-      if (!usedAsSelector) {
-        visible = filterByCategory(visible)
       }
 
       const sortedVisible = sortWithPin(visible)
@@ -940,16 +852,7 @@ export default function QAppMenu({
       }
       return filter(sortedVisible)
     },
-    [
-      activeCategoryProp,
-      searchKeyword,
-      getDisplayName,
-      filterVisibleItems,
-      sortWithPin,
-      isProject,
-      projectSelectedKeys,
-      usedAsSelector
-    ]
+    [searchKeyword, getDisplayName, filterVisibleItems, sortWithPin, isProject, projectSelectedKeys]
   )
 
   // ★★★ 核心修复：使用 useMemo 缓存计算结果，防止死循环 ★★★
@@ -997,17 +900,19 @@ export default function QAppMenu({
     configRef.current = config
   }, [config])
 
-  const refreshTabs = useCallback(async () => {
+  // Resolves with the local quick apps it listed (even when a newer refresh superseded it), or
+  // undefined when listing failed.
+  const refreshTabs = useCallback(async (): Promise<QAppMenuItem[] | undefined> => {
     const requestId = ++refreshRequestIdRef.current
     if (qAppItemsRef.current.length === 0) {
       setIsLoading(true)
     }
     try {
       const res = await api().svcQApp.listQAppCfgs({})
+      const localItems = withoutRetiredBuiltinQApps(res.qApps)
       if (requestId !== refreshRequestIdRef.current) {
-        return
+        return localItems
       }
-      const localItems = mergeBuiltinQAppItems(res.qApps)
 
       // 先显示本地项，加快加载速度
       writeCachedQAppItems(localItems)
@@ -1042,15 +947,29 @@ export default function QAppMenu({
             console.error('[QAppMenu] 后台服务拉取失败:', err)
           })
       }
+      return localItems
     } catch (error) {
       if (requestId !== refreshRequestIdRef.current) {
-        return
+        return undefined
       }
       console.error('[QAppMenu] 加载失败:', error)
       notifyErrorRef.current(tRef.current('qapp.menu.load_failed'))
       setIsLoading(false)
+      return undefined
     }
   }, [remoteLlmOrigin, useRemoteLlm])
+
+  // Closing the designer lists the quick apps again; any it added join the project's list.
+  const closeDesigner = useCallback(async () => {
+    setDesignDialogOpen(false)
+    setDesignQAppKey(undefined)
+    const baselineKeys = designerBaselineKeysRef.current
+    designerBaselineKeysRef.current = null
+    const [baseline, items] = await Promise.all([baselineKeys, refreshTabs()])
+    if (baseline && items) {
+      addToProjectSelection(collectSelectableQAppKeys(items).filter((key) => !baseline.has(key)))
+    }
+  }, [addToProjectSelection, refreshTabs])
 
   useEffect(() => {
     refreshTabs()
@@ -1300,32 +1219,79 @@ export default function QAppMenu({
           notifyError(compatibilityError)
           return
         }
-        const data = {
-          magic: 'MAGICPOT_QAPP',
-          name: parsedPackage.keyName,
-          cfg: parsedPackage.cfg,
-          workflow: parsedPackage.workflow
-        }
-        if (data.magic !== 'MAGICPOT_QAPP') {
-          notifyError('不是有效的魔壶快应用文件')
-          return
-        }
-        const name = data.name || file.name.replace('.mpqapp', '')
+        const name = parsedPackage.keyName || file.name.replace('.mpqapp', '')
         await api().svcQApp.saveQAppCfg({
           key: name,
-          cfg: data.cfg,
-          workflow: data.workflow,
+          cfg: parsedPackage.cfg,
+          workflow: parsedPackage.workflow,
           manifest: parsedPackage.manifest
         })
         clearCachedQAppState(name)
+        addToProjectSelection([name])
         await refreshTabs()
         setCurrentQAppKey(name)
-        notifySuccess(`Imported "${name}"`)
-      } catch (err) {
-        notifyError('Quick App import failed')
+        notifySuccess(t('qapp.menu.imported', { name }))
+      } catch {
+        notifyError(t('qapp.menu.import_failed'))
       }
     },
-    [notifyError, notifySuccess, packageVersion, refreshTabs, setCurrentQAppKey]
+    [
+      addToProjectSelection,
+      notifyError,
+      notifySuccess,
+      packageVersion,
+      refreshTabs,
+      setCurrentQAppKey,
+      t
+    ]
+  )
+
+  const handleQuickCreateFile = useCallback(
+    async (file: File) => {
+      if (isQuickAppBundleFile(file)) {
+        await importQAppFile(file)
+        return
+      }
+      try {
+        setQuickCreateDraft(
+          await buildQAppQuickCreateDraft(file, {
+            labels: {
+              image: t('qapp.create.label_image'),
+              mask: t('qapp.create.label_mask'),
+              video: t('qapp.create.label_video'),
+              prompt: t('qapp.create.label_prompt'),
+              negativePrompt: t('qapp.create.label_negative_prompt'),
+              seed: t('qapp.create.label_seed')
+            },
+            fallbackCategory: 'image'
+          })
+        )
+      } catch (error) {
+        const code = error instanceof QAppQuickCreateError ? error.code : 'read_failed'
+        notifyError(
+          code === 'unsupported'
+            ? t('qapp.create.unsupported')
+            : code === 'comfy_unavailable'
+              ? t('qapp.create.comfy_unavailable')
+              : t('qapp.create.read_failed')
+        )
+      }
+    },
+    [importQAppFile, notifyError, t]
+  )
+
+  const handleQuickCreateSaved = useCallback(
+    async ({ key, openDesigner: openInDesigner }: { key: string; openDesigner: boolean }) => {
+      setQuickCreateDraft(null)
+      addToProjectSelection([key])
+      await refreshTabs()
+      setCurrentQAppKey(key)
+      // The side panel leaves the model browser to show the new app.
+      window.dispatchEvent(new CustomEvent('qapp:switch', { detail: { qAppKey: key } }))
+      notifySuccess(t('qapp.create.saved', { name: key }))
+      if (openInDesigner) openDesigner(key)
+    },
+    [addToProjectSelection, notifySuccess, openDesigner, refreshTabs, setCurrentQAppKey, t]
   )
 
   const handleDrop = useCallback(
@@ -1343,34 +1309,6 @@ export default function QAppMenu({
           return
         }
 
-        if (hasRestorableHy3dQuickAppPayload(internalPayload) && internalPayload.hy3dParams) {
-          const nextQAppKey =
-            internalPayload.hy3dQuickAppKey ||
-            getBuiltinHunyuan3DQuickAppKeyForAction(internalPayload.hy3dParams.apiAction)
-          setCurrentQAppKey(nextQAppKey)
-          window.dispatchEvent(new CustomEvent('qapp:switch', { detail: { qAppKey: nextQAppKey } }))
-          setTimeout(() => {
-            window.dispatchEvent(
-              new CustomEvent('hy3d:params-updated', {
-                detail: {
-                  params: internalPayload.hy3dParams
-                }
-              })
-            )
-            if (internalPayload.hy3dMediaState) {
-              window.dispatchEvent(
-                new CustomEvent('hy3d:media-state-updated', {
-                  detail: {
-                    mediaState: internalPayload.hy3dMediaState
-                  }
-                })
-              )
-            }
-          }, 300)
-          notifySuccess('已切换到对应的 Hunyuan3D 快应用并恢复生成参数')
-          return
-        }
-
         try {
           const wd = await extractWorkflowFromImage(
             internalPayload.objectUrl || '',
@@ -1380,11 +1318,11 @@ export default function QAppMenu({
             const resolved = await resolveImportedWorkflow(wd.workflow)
             await matchAndFillQApp(resolved.workflow)
           } else {
-            notifyError('无法从图片中提取工作流信息')
+            notifyError(t('qapp.menu.no_workflow_in_image'))
           }
         } catch (err) {
           console.error('内部图片拖拽加载失败:', err)
-          notifyError('加载失败')
+          notifyError(t('qapp.menu.load_workflow_failed'))
         }
         return
       }
@@ -1411,28 +1349,19 @@ export default function QAppMenu({
         notifyError(QUICK_APP_IMPORT_PROMPT)
         return
       }
-      if (imageFiles.length === 0) {
-        notifyError('请拖放图片或 .mpqapp 文件')
-        return
-      }
       try {
         const wd = await extractWorkflowFromImage(imageFiles[0])
         if (wd) {
           const resolved = await resolveImportedWorkflow(wd.workflow)
           await matchAndFillQApp(resolved.workflow)
+        } else {
+          notifyError(t('qapp.menu.no_workflow_in_image'))
         }
-      } catch (e) {
-        notifyError('加载失败')
+      } catch {
+        notifyError(t('qapp.menu.load_workflow_failed'))
       }
     },
-    [
-      clearDraggingOver,
-      importQAppFile,
-      matchAndFillQApp,
-      notifyError,
-      notifySuccess,
-      setCurrentQAppKey
-    ]
+    [clearDraggingOver, importQAppFile, matchAndFillQApp, notifyError, t]
   )
 
   const handleToggleExpand = useCallback((key: string) => {
@@ -1464,25 +1393,26 @@ export default function QAppMenu({
     })
   }
 
-  const renameQApp = async (key: string) => {
-    const name = prompt('重命名', '')
-    if (name === null) return
-    const trimmed = name.trim()
-    if (!trimmed) return
-    try {
-      await api().svcQApp.renameQAppCfg({ key, name: trimmed })
-      renameCachedQAppState(key, trimmed)
-      if (currentQAppKey === key) {
-        setCurrentQAppKey(trimmed)
-      }
-      await refreshTabs()
-    } catch {
-      notifyError('重命名失败')
+  // Renames in place (the app keeps its folder) and carries the old key's state over: its form,
+  // the open app, its pin and every project's list of quick apps. Rejects when the rename fails.
+  const renameQApp = async (key: string, name: string) => {
+    const response = await api().svcQApp.renameQAppCfg({ key, name })
+    const slash = key.lastIndexOf('/')
+    const newKey = response?.key || (slash < 0 ? name : `${key.slice(0, slash)}/${name}`)
+    renameCachedQAppState(key, newKey)
+    const replaceKey = (keys: Iterable<string>) =>
+      Array.from(keys, (entry) => (entry === key ? newKey : entry))
+    setPinnedKeys((prev) => (prev.has(key) ? new Set(replaceKey(prev)) : prev))
+    setProjectSelectedKeys((prev) => (prev.has(key) ? new Set(replaceKey(prev)) : prev))
+    renameStoredQAppKey(key, newKey)
+    if (currentQAppKey === key) {
+      setCurrentQAppKey(newKey)
     }
+    await refreshTabs()
   }
 
   const deleteQApp = async (key: string) => {
-    const ok = window.confirm('确定删除该快应用吗？')
+    const ok = window.confirm(t('qapp.menu.delete_confirm', { name: key.split('/').pop() || key }))
     if (!ok) return
     try {
       await api().svcQApp.deleteQApp({ key })
@@ -1492,7 +1422,7 @@ export default function QAppMenu({
       }
       await refreshTabs()
     } catch {
-      notifyError('删除失败')
+      notifyError(t('qapp.menu.delete_failed'))
     }
   }
 
@@ -1520,10 +1450,10 @@ export default function QAppMenu({
       a.click()
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
-      notifySuccess(`Exported "${data.name}"`)
+      notifySuccess(t('qapp.menu.exported', { name: data.name }))
     } catch (err) {
       console.error('[QApp] 导出失败:', err)
-      notifyError('导出失败')
+      notifyError(t('qapp.menu.export_failed'))
     }
   }
 
@@ -1615,10 +1545,12 @@ export default function QAppMenu({
             />
           </Box>
 
-          {isProject && (
-            <Tooltip title={t('qapp.menu.config_project_app')}>
+          {!usedAsSelector && (
+            <Tooltip title={t('qapp.menu.new_quick_app')}>
               <IconButton
-                onClick={() => setSelectorDialogOpen(true)}
+                aria-label={t('qapp.menu.new_quick_app')}
+                aria-haspopup="menu"
+                onClick={(event) => setCreateMenuAnchorEl(event.currentTarget)}
                 sx={{
                   border: '1px solid',
                   borderColor: 'divider',
@@ -1696,6 +1628,79 @@ export default function QAppMenu({
         </Box>
       </Paper>
 
+      <input
+        ref={createFileInputRef}
+        type="file"
+        hidden
+        accept=".json,.png,.jpg,.jpeg,.webp,.mpqapp,application/json,image/*"
+        data-testid="qapp-create-file-input"
+        onChange={(event) => {
+          const file = event.target.files?.[0]
+          event.target.value = ''
+          if (file) void handleQuickCreateFile(file)
+        }}
+      />
+
+      <Menu
+        anchorEl={createMenuAnchorEl}
+        open={Boolean(createMenuAnchorEl)}
+        onClose={() => setCreateMenuAnchorEl(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+      >
+        <MenuItem
+          onClick={() => {
+            setCreateMenuAnchorEl(null)
+            createFileInputRef.current?.click()
+          }}
+        >
+          <NoteAddOutlinedIcon fontSize="small" />
+          <Typography variant="body2" sx={{ ml: 1 }}>
+            {t('qapp.menu.new_quick_app')}
+          </Typography>
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            setCreateMenuAnchorEl(null)
+            openDesigner()
+          }}
+        >
+          <ArchitectureIcon fontSize="small" />
+          <Typography variant="body2" sx={{ ml: 1 }}>
+            {t('qapp.menu.open_designer')}
+          </Typography>
+        </MenuItem>
+        {isProject && (
+          <MenuItem
+            onClick={() => {
+              setCreateMenuAnchorEl(null)
+              setSelectorDialogOpen(true)
+            }}
+          >
+            <PlaylistAddCheckIcon fontSize="small" />
+            <Typography variant="body2" sx={{ ml: 1 }}>
+              {t('qapp.menu.config_project_app')}
+            </Typography>
+          </MenuItem>
+        )}
+      </Menu>
+
+      <QAppQuickCreateDialog
+        draft={quickCreateDraft}
+        existingKeys={existingQAppKeys}
+        existingFolderKeys={existingQAppFolderKeys}
+        onClose={() => setQuickCreateDraft(null)}
+        onSaved={(saved) => void handleQuickCreateSaved(saved)}
+      />
+
+      <QAppRenameDialog
+        qAppKey={renameQAppKey}
+        existingKeys={existingQAppKeys}
+        existingFolderKeys={existingQAppFolderKeys}
+        onClose={() => setRenameQAppKey(null)}
+        onRename={renameQApp}
+      />
+
       <Menu
         anchorEl={menuAnchorEl}
         open={Boolean(menuAnchorEl)}
@@ -1706,11 +1711,6 @@ export default function QAppMenu({
         {/* 远程快应用：隐藏置顶 / 重命名 / 删除，只能查看 */}
         {(() => {
           const isRemoteItem = menuKey?.startsWith('~remote')
-          const isBuiltinItem = menuKey
-            ? isBuiltin3DMenuKey(menuKey) ||
-              isBuiltinDuplicateCheckQApp(menuKey) ||
-              isBuiltinVideoGenerationQApp(menuKey)
-            : false
           const items: React.ReactNode[] = [
             <MenuItem
               key="pin"
@@ -1730,12 +1730,24 @@ export default function QAppMenu({
             </MenuItem>
           ]
 
-          if (!isRemoteItem && !isBuiltinItem) {
+          if (!isRemoteItem) {
             items.push(
+              <MenuItem
+                key="edit"
+                onClick={() => {
+                  if (menuKey) openDesigner(menuKey)
+                  handleCloseMenu()
+                }}
+              >
+                <ArchitectureIcon fontSize="small" />
+                <Typography variant="body2" sx={{ ml: 1 }}>
+                  {t('qapp.menu.edit')}
+                </Typography>
+              </MenuItem>,
               <MenuItem
                 key="rename"
                 onClick={() => {
-                  if (menuKey) renameQApp(menuKey)
+                  if (menuKey) setRenameQAppKey(menuKey)
                   handleCloseMenu()
                 }}
               >
@@ -1747,24 +1759,22 @@ export default function QAppMenu({
             )
           }
 
-          if (!isBuiltinItem) {
-            items.push(
-              <MenuItem
-                key="export"
-                onClick={() => {
-                  if (menuKey) exportQApp(menuKey)
-                  handleCloseMenu()
-                }}
-              >
-                <ExportQAppIcon fontSize="small" />
-                <Typography variant="body2" sx={{ ml: 1 }}>
-                  {t('qapp.menu.export')}
-                </Typography>
-              </MenuItem>
-            )
-          }
+          items.push(
+            <MenuItem
+              key="export"
+              onClick={() => {
+                if (menuKey) exportQApp(menuKey)
+                handleCloseMenu()
+              }}
+            >
+              <ExportQAppIcon fontSize="small" />
+              <Typography variant="body2" sx={{ ml: 1 }}>
+                {t('qapp.menu.export')}
+              </Typography>
+            </MenuItem>
+          )
 
-          if (!isRemoteItem && !isBuiltinItem) {
+          if (!isRemoteItem) {
             items.push(
               <MenuItem
                 key="delete"
@@ -1810,10 +1820,7 @@ export default function QAppMenu({
 
       <Dialog
         open={designDialogOpen}
-        onClose={() => {
-          setDesignDialogOpen(false)
-          refreshTabs()
-        }}
+        onClose={() => void closeDesigner()}
         maxWidth={false}
         fullWidth
         PaperProps={{
@@ -1840,13 +1847,11 @@ export default function QAppMenu({
           }}
         >
           <Typography variant="h6" sx={{ fontSize: '1rem', fontWeight: 600, ml: 1 }}>
-            {t('qapp.menu.add_quick_app')}
+            {t('menu.custom_app')}
           </Typography>
           <IconButton
-            onClick={() => {
-              setDesignDialogOpen(false)
-              refreshTabs()
-            }}
+            aria-label={t('qapp.create.cancel')}
+            onClick={() => void closeDesigner()}
             size="small"
           >
             <CloseIcon fontSize="small" />
@@ -1854,7 +1859,7 @@ export default function QAppMenu({
         </Box>
         <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
           <Suspense fallback={<Box sx={{ flex: 1 }} />}>
-            <QAppDesignPage />
+            <QAppDesignPage initialLoadQAppKey={designQAppKey} />
           </Suspense>
         </Box>
       </Dialog>
@@ -1864,7 +1869,6 @@ export default function QAppMenu({
         onClose={() => setSelectorDialogOpen(false)}
         activeTabId={activeTabId ?? null}
         qAppItems={qAppItems}
-        activeCategory={activeCategory}
         projectSelectedKeys={projectSelectedKeys}
         setProjectSelectedKeys={setProjectSelectedKeys}
         getDisplayName={getDisplayName}

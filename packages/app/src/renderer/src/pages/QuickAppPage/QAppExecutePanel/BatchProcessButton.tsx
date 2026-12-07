@@ -1,4 +1,4 @@
-import { FolderOpen } from '@mui/icons-material'
+import FolderOpen from '@mui/icons-material/FolderOpen'
 import { Button } from '@mui/material'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { api } from '@renderer/utils/windowUtils'

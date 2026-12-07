@@ -1,4 +1,4 @@
-import { Clear as ClearIcon } from '@mui/icons-material'
+import ClearIcon from '@mui/icons-material/Clear'
 import { IconButton } from '@mui/material'
 import { HistoryActionProps } from '../types/history'
 import { useHistory } from '../contexts/HistoryContext'

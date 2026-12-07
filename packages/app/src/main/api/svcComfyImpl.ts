@@ -28,6 +28,8 @@ import {
   UploadImageResp,
   UploadMaskReq,
   UploadMaskResp,
+  ViewLoraMetadataReq,
+  ViewLoraMetadataResp,
   WaitPromptIdReq,
   WaitPromptIdResp,
   WatchQueueReq,
@@ -36,6 +38,7 @@ import {
 import { ComfyEvent } from '@shared/comfy/events'
 import { ComfyHttpCli } from '../comfy/http'
 import { getComfyInstancePool } from '../comfy/comfyInstancePool'
+import { isRetryableComfyEndpointError } from '../comfy/comfyTransientErrors'
 import { ComfyCliWrapper, waitPromptId } from '../comfy/logic'
 import {
   addTask,
@@ -49,7 +52,12 @@ import {
 import { listenComfyEvent } from '../comfy/state'
 import { comfyEventToTaskEvent, extractPromptId, taskToComfyQueueItem } from '../queue/convert'
 import { sleep } from '@shared/utils/utilFuncs'
-import { ComfyQueueResp, Workflow } from '@shared/comfy/types'
+import {
+  ComfyHistory,
+  ComfyHistoryExecutionMessage,
+  ComfyQueueResp,
+  Workflow
+} from '@shared/comfy/types'
 import { processWorkflowLoras } from '../comfy/loraBypass'
 import { normalizeExecutableWorkflow } from '@shared/comfy/funcs'
 import path from 'node:path'
@@ -168,13 +176,54 @@ function resolveWorkflowClientId(req: SubmitWorkflowReq): string {
 const workflowUsesLoraLoader = (workflow: Workflow): boolean =>
   Object.values(workflow).some((node) => node.class_type === 'LoraLoader')
 
-function isComfyEndpointFailure(error: unknown): boolean {
-  if (error instanceof TypeError) return true
-  if (!(error instanceof Error)) return false
-  return /(?:fetch failed|network|econn|etimedout|socket|timed? ?out|http(?: error)?!?(?: status)?\s*[:=]?\s*(?:404|408|425|429|5\d\d))/iu.test(
-    error.message
-  )
-}
+/** Internal queue ids handed out by taskQueue.addTask. Raw ComfyUI prompt ids keep polling. */
+const INTERNAL_TASK_ID_PREFIX = 'task-'
+
+const createSyntheticTerminalHistory = (
+  promptId: string,
+  clientId: string,
+  message: ComfyHistoryExecutionMessage
+): ComfyHistory => ({
+  prompt: [0, promptId, {}, { client_id: clientId }, []],
+  // A truthy outputs object ends logic.waitPromptId's polling loop.
+  outputs: {},
+  status: {
+    status_str: 'error',
+    completed: false,
+    messages: [message]
+  }
+})
+
+/** The task was cancelled from MagicPot's queue: report it like a ComfyUI interruption. */
+const createCancelledTaskHistory = (promptId: string, clientId: string): ComfyHistory =>
+  createSyntheticTerminalHistory(promptId, clientId, [
+    'execution_interrupted',
+    {
+      prompt_id: promptId,
+      timestamp: Date.now(),
+      node_id: '',
+      node_type: '',
+      executed: []
+    }
+  ])
+
+/** The internal task is gone (app restart, or evicted from the retained task history). */
+const createMissingTaskHistory = (promptId: string): ComfyHistory =>
+  createSyntheticTerminalHistory(promptId, '', [
+    'execution_error',
+    {
+      prompt_id: promptId,
+      timestamp: Date.now(),
+      node_id: '',
+      node_type: '',
+      executed: [],
+      exception_message: `Task ${promptId} no longer exists in the MagicPot task queue.`,
+      exception_type: 'TaskNotFound',
+      traceback: [],
+      current_inputs: {},
+      current_outputs: []
+    }
+  ])
 
 async function importOutputImageFromCli(
   cli: ComfyHttpCli,
@@ -293,7 +342,7 @@ async function withComfyInstanceFailover<T>(
       return result
     } catch (error) {
       lastError = error
-      if (!isComfyEndpointFailure(error)) throw error
+      if (!isRetryableComfyEndpointError(error)) throw error
       pool.invalidate()
     }
   }
@@ -354,8 +403,11 @@ export class ComfySvcImpl implements ComfySvc {
     })
     return { prompt_id: id }
   }
-  getHistory = async (req: GetHistoryReq): Promise<GetHistoryResp> => {
-    const [status, task] = getTask(req.prompt_id)
+  getHistory = async (req: GetHistoryReq): Promise<GetHistoryResp> =>
+    this.historyFromTaskLookup(getTask(req.prompt_id))
+  /** getHistory's mapping, for callers that already looked the task up. */
+  private historyFromTaskLookup = (lookup: ReturnType<typeof getTask>): GetHistoryResp => {
+    const [status, task] = lookup
     if (status === 'pending') {
       return {}
     }
@@ -440,7 +492,7 @@ export class ComfySvcImpl implements ComfySvc {
         return result
       } catch (error) {
         lastError = error
-        if (error instanceof ManagedMediaImportError || !isComfyEndpointFailure(error)) {
+        if (error instanceof ManagedMediaImportError || !isRetryableComfyEndpointError(error)) {
           throw error
         }
         pool.invalidate()
@@ -511,7 +563,7 @@ export class ComfySvcImpl implements ComfySvc {
   ): Promise<void> => {
     // 用内部的 Queue 逻辑接管 ComfyHttpCli 的请求
     const cli: ComfyCliWrapper = {
-      history: (promptId) => this.getHistory({ prompt_id: promptId }),
+      history: (promptId) => this.getWaitHistory(promptId),
       view: (meta) => this.getView(meta).then((res) => res.result)
     }
 
@@ -521,6 +573,30 @@ export class ComfySvcImpl implements ComfySvc {
       [req.prompt_id]: history
     })
     return
+  }
+  /**
+   * History as seen by waitPromptId only. Unlike getHistory (whose callers rely on {}
+   * meaning "not finished"), a cancelled task, or an internal task id this process no
+   * longer knows, ends the wait with a synthesized terminal history.
+   */
+  private getWaitHistory = async (promptId: string): Promise<GetHistoryResp> => {
+    const lookup = getTask(promptId)
+    const [status, task] = lookup
+    if (status === 'cancelled') {
+      return { [promptId]: createCancelledTaskHistory(promptId, task.client_id) }
+    }
+    if (status === null && promptId.startsWith(INTERNAL_TASK_ID_PREFIX)) {
+      return { [promptId]: createMissingTaskHistory(promptId) }
+    }
+    return this.historyFromTaskLookup(lookup)
+  }
+  viewLoraMetadata = async (req: ViewLoraMetadataReq): Promise<ViewLoraMetadataResp> => {
+    const filename = typeof req?.filename === 'string' ? req.filename : ''
+    if (!filename) {
+      return { metadata: null }
+    }
+    // The folder is fixed to 'loras' inside ComfyHttpCli.
+    return { metadata: await this.cli().viewLoraMetadata(filename) }
   }
   watchQueue = async (req: WatchQueueReq, resp: ServerStreaming<WatchQueueResp>): Promise<void> => {
     // 先简单轮询

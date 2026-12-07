@@ -47,39 +47,6 @@ describe('modelCatalog', () => {
     ])
   })
 
-  it('returns video model suggestions for Kling and Volcengine video profiles only', () => {
-    const klingCatalog = getSuggestedModelCatalog({
-      deployment: 'cloud',
-      modelUse: 'video',
-      provider: 'kling'
-    }).map((option) => option.value)
-    const seedanceCatalog = getSuggestedModelCatalog({
-      deployment: 'cloud',
-      modelUse: 'video',
-      provider: 'volcengine'
-    }).map((option) => option.value)
-
-    expect(klingCatalog).toContain('kling-v3')
-    expect(klingCatalog).toContain('kling-v2-5-turbo')
-    expect(seedanceCatalog).toContain('doubao-seedance-1-0-pro-250528')
-    expect(seedanceCatalog).toContain('doubao-seedance-1-0-pro-fast-251015')
-
-    expect(
-      getSuggestedModelCatalog({
-        deployment: 'cloud',
-        modelUse: 'chat',
-        provider: 'kling'
-      })
-    ).toEqual([])
-    expect(
-      getSuggestedModelCatalog({
-        deployment: 'cloud',
-        modelUse: 'chat',
-        provider: 'volcengine'
-      })
-    ).toEqual([])
-  })
-
   it('keeps Codex discovery empty in the public checkout', () => {
     expect(
       getSuggestedModelCatalog({

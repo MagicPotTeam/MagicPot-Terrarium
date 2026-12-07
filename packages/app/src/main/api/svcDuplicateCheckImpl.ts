@@ -15,8 +15,14 @@ import type {
   DuplicateCheckRunReq,
   DuplicateCheckRunResult,
   DuplicateCheckSkippedImage,
+  DuplicateCheckSkipReasonCode,
   DuplicateCheckScoreBundle,
   DuplicateCheckSvc
+} from '@shared/api/svcDuplicateCheck'
+import {
+  DUPLICATE_CHECK_IMAGE_ERROR_PHRASES,
+  DUPLICATE_CHECK_IMAGE_FAILURE_PREFIX,
+  DUPLICATE_CHECK_RUN_ERROR_MESSAGES
 } from '@shared/api/svcDuplicateCheck'
 import { ConfigUtils } from '@shared/config/configUtils'
 import type {
@@ -366,54 +372,87 @@ const inferExtension = (image: DuplicateCheckComparableImage): string => {
 const inferPreparedImageExtension = (image: PreparedImage): string =>
   image.tempExtension || inferExtension(image.descriptor)
 
-const normalizePrepareImageErrorMessage = (
+export type DuplicateCheckPrepareImageFailure = {
+  reasonCode: DuplicateCheckSkipReasonCode
+  /** Stable English message; it keeps the raw phrase the renderer matches. */
+  reason: string
+}
+
+/** An image failed preparation; the message is the failure's stable English reason. */
+class DuplicateCheckPrepareImageError extends Error {
+  readonly failure: DuplicateCheckPrepareImageFailure
+
+  constructor(failure: DuplicateCheckPrepareImageFailure) {
+    super(failure.reason)
+    this.name = 'DuplicateCheckPrepareImageError'
+    this.failure = failure
+  }
+}
+
+/**
+ * Turns an image-preparation error into a reason code and a stable English message. Known
+ * failures read `<phrase>: <image name>` with the phrases of DUPLICATE_CHECK_IMAGE_ERROR_PHRASES;
+ * anything else reads `Failed to process image "<image name>": <raw error>`. Describing an error
+ * that this helper already described returns the same failure.
+ */
+export const describePrepareImageError = (
   image: DuplicateCheckComparableImage,
   error: unknown
-): string => {
+): DuplicateCheckPrepareImageFailure => {
+  if (error instanceof DuplicateCheckPrepareImageError) {
+    return error.failure
+  }
+
   const rawMessage = error instanceof Error ? error.message : String(error || '')
   const imageName = image.name || image.sourcePath || image.id
-
-  if (rawMessage.includes('Image source is unavailable')) {
-    return `无法读取图片“${imageName}”的源数据`
+  const knownFailures = Object.entries(DUPLICATE_CHECK_IMAGE_ERROR_PHRASES) as Array<
+    [Exclude<DuplicateCheckSkipReasonCode, 'unknown'>, string]
+  >
+  for (const [reasonCode, phrase] of knownFailures) {
+    if (rawMessage.includes(phrase)) {
+      return { reasonCode, reason: `${phrase}: ${imageName}` }
+    }
   }
 
-  if (rawMessage.includes('Unsupported or invalid image payload')) {
-    return `图片“${imageName}”格式不受支持，或图片数据已损坏`
+  return {
+    reasonCode: 'unknown',
+    reason: `${DUPLICATE_CHECK_IMAGE_FAILURE_PREFIX} "${imageName}": ${rawMessage.trim() || 'Unknown error'}`
   }
+}
 
-  if (rawMessage.includes('SVG external references are unsupported')) {
-    return (
-      '\u56fe\u7247\u201c' +
-      imageName +
-      '\u201d\u5305\u542b\u5916\u90e8 SVG \u8d44\u6e90\u5f15\u7528\uff0c\u6682\u4e0d\u652f\u6301\u68c0\u67e5'
-    )
+type DuplicateCheckStatusEvent = Extract<DuplicateCheckRunEvent, { type: 'status' }>
+type DuplicateCheckStatusPhase = DuplicateCheckStatusEvent['phase']
+
+/**
+ * English status text of each progress phase. The renderer translates from `phase` and shows this
+ * text only as a fallback; every status event takes its text from here, so phases cannot drift.
+ */
+export const DUPLICATE_CHECK_STATUS_MESSAGES = {
+  prepare: 'Preparing the check...',
+  scan: 'Check scope ready',
+  hash: 'Computing hash features...',
+  visual: 'Running visual model',
+  match: 'Merging duplicate results...',
+  done: 'Check complete'
+} as const satisfies Record<DuplicateCheckStatusPhase, string>
+
+/** Builds a status event whose message comes from DUPLICATE_CHECK_STATUS_MESSAGES. */
+export const buildDuplicateCheckStatusEvent = (
+  phase: DuplicateCheckStatusPhase,
+  progress: Pick<DuplicateCheckStatusEvent, 'current' | 'total' | 'percent' | 'modelId'> & {
+    modelName?: string
+  } = {}
+): DuplicateCheckStatusEvent => {
+  const { modelName, ...counts } = progress
+  return {
+    type: 'status',
+    phase,
+    message:
+      phase === 'visual' && modelName
+        ? `${DUPLICATE_CHECK_STATUS_MESSAGES.visual}: ${modelName}`
+        : DUPLICATE_CHECK_STATUS_MESSAGES[phase],
+    ...counts
   }
-
-  if (rawMessage.includes('SVG script content is unsupported')) {
-    return (
-      '\u56fe\u7247\u201c' +
-      imageName +
-      '\u201d\u5305\u542b SVG \u811a\u672c\u5185\u5bb9\uff0c\u6682\u4e0d\u652f\u6301\u68c0\u67e5'
-    )
-  }
-
-  if (rawMessage.includes('SVG rasterization failed')) {
-    return (
-      '\u65e0\u6cd5\u5c06\u56fe\u7247\u201c' +
-      imageName +
-      '\u201d\u8f6c\u6362\u4e3a\u53ef\u68c0\u67e5\u7684\u4f4d\u56fe'
-    )
-  }
-
-  if (rawMessage.includes('Image dimensions are unavailable')) {
-    return `无法读取图片“${imageName}”的尺寸信息`
-  }
-
-  if (/[\u4e00-\u9fff]/.test(rawMessage)) {
-    return rawMessage
-  }
-
-  return `处理图片“${imageName}”时失败：${rawMessage || '未知错误'}`
 }
 
 const pathExists = async (targetPath: string): Promise<boolean> => {
@@ -900,7 +939,9 @@ export class DuplicateCheckSvcImpl implements DuplicateCheckSvc {
               name: normalizedDescriptor.name
             })
           } catch (error) {
-            throw new Error(normalizePrepareImageErrorMessage(normalizedDescriptor, error))
+            throw new DuplicateCheckPrepareImageError(
+              describePrepareImageError(normalizedDescriptor, error)
+            )
           }
           cached = {
             sha256: hashes.sha256,
@@ -1202,14 +1243,14 @@ export class DuplicateCheckSvcImpl implements DuplicateCheckSvc {
     const startedAt = new Date().toISOString()
     const methods = Array.from(new Set(req.methods))
     if (methods.length === 0) {
-      throw new Error('At least one duplicate check method must be selected')
+      throw new Error(DUPLICATE_CHECK_RUN_ERROR_MESSAGES.noMethod)
     }
 
     const selectedModels = req.visualModels.filter(
       (model) => model.enabled && model.modelPath.trim()
     )
     if ((methods.includes('visual') || methods.includes('robust')) && selectedModels.length === 0) {
-      throw new Error('视觉检查已启用，但未选择可用的 ONNX 模型')
+      throw new Error(DUPLICATE_CHECK_RUN_ERROR_MESSAGES.noVisualModel)
     }
 
     const buildEnv = getBuildEnv()
@@ -1240,11 +1281,7 @@ export class DuplicateCheckSvcImpl implements DuplicateCheckSvc {
     })
 
     try {
-      resp.onData({
-        type: 'status',
-        phase: 'prepare',
-        message: '正在准备检查任务...'
-      })
+      resp.onData(buildDuplicateCheckStatusEvent('prepare'))
 
       const scopeImages =
         req.scope.type === 'folder'
@@ -1255,26 +1292,24 @@ export class DuplicateCheckSvcImpl implements DuplicateCheckSvc {
             )
           : req.scope.images
 
-      resp.onData({
-        type: 'status',
-        phase: 'scan',
-        message: '已整理检查范围',
-        current: scopeImages.length,
-        total: scopeImages.length,
-        percent: 1
-      })
+      resp.onData(
+        buildDuplicateCheckStatusEvent('scan', {
+          current: scopeImages.length,
+          total: scopeImages.length,
+          percent: 1
+        })
+      )
 
       const totalHashImages = req.queries.length + scopeImages.length
       let hashedCount = 0
       const emitHashProgress = () => {
-        resp.onData({
-          type: 'status',
-          phase: 'hash',
-          message: '姝ｅ湪璁＄畻鍝堝笇鐗瑰緛...',
-          current: hashedCount,
-          total: totalHashImages,
-          percent: totalHashImages > 0 ? hashedCount / totalHashImages : 1
-        })
+        resp.onData(
+          buildDuplicateCheckStatusEvent('hash', {
+            current: hashedCount,
+            total: totalHashImages,
+            percent: totalHashImages > 0 ? hashedCount / totalHashImages : 1
+          })
+        )
       }
       const preparedQueryImages = await mapWithConcurrency(
         req.queries,
@@ -1283,17 +1318,10 @@ export class DuplicateCheckSvcImpl implements DuplicateCheckSvc {
           const prepared = await this.prepareImage(image, context, {
             requireVisualPayload: selectedModels.length > 0
           }).catch((error) => {
-            throw new Error(normalizePrepareImageErrorMessage(image, error))
+            throw new DuplicateCheckPrepareImageError(describePrepareImageError(image, error))
           })
           hashedCount += 1
-          resp.onData({
-            type: 'status',
-            phase: 'hash',
-            message: '正在计算哈希特征...',
-            current: hashedCount,
-            total: totalHashImages,
-            percent: totalHashImages > 0 ? hashedCount / totalHashImages : 1
-          })
+          emitHashProgress()
           return prepared
         }
       )
@@ -1307,11 +1335,12 @@ export class DuplicateCheckSvcImpl implements DuplicateCheckSvc {
               requireVisualPayload: selectedModels.length > 0
             })
           } catch (error) {
-            const reason = normalizePrepareImageErrorMessage(image, error)
-            warnings.push(`已跳过范围图片：${reason}`)
+            const { reason, reasonCode } = describePrepareImageError(image, error)
+            warnings.push(`Skipped scope image: ${reason}`)
             skippedScopeImages.push({
               image: stripComparableData(image),
-              reason
+              reason,
+              reasonCode
             })
             return null
           } finally {
@@ -1329,12 +1358,14 @@ export class DuplicateCheckSvcImpl implements DuplicateCheckSvc {
       if (selectedModels.length > 0) {
         const pythonCmd = resolvePythonCommand(selectedModels, req.useGpu)
         if (!pythonCmd) {
-          throw new Error('未找到可用的 Python 环境，无法运行 ONNX 视觉模型')
+          throw new Error(DUPLICATE_CHECK_RUN_ERROR_MESSAGES.pythonUnavailable)
         }
 
         const workerScriptPath = resolveWorkerScriptPath()
         if (!(await pathExists(workerScriptPath))) {
-          throw new Error(`找不到视觉检查 Worker：${workerScriptPath}`)
+          throw new Error(
+            `${DUPLICATE_CHECK_RUN_ERROR_MESSAGES.workerScriptMissing}: ${workerScriptPath}`
+          )
         }
 
         for (let modelIndex = 0; modelIndex < selectedModels.length; modelIndex += 1) {
@@ -1354,15 +1385,15 @@ export class DuplicateCheckSvcImpl implements DuplicateCheckSvc {
             continue
           }
 
-          resp.onData({
-            type: 'status',
-            phase: 'visual',
-            message: `正在运行视觉模型：${model.name}`,
-            current: modelIndex + 1,
-            total: selectedModels.length,
-            percent: selectedModels.length > 0 ? (modelIndex + 1) / selectedModels.length : 1,
-            modelId: model.id
-          })
+          resp.onData(
+            buildDuplicateCheckStatusEvent('visual', {
+              current: modelIndex + 1,
+              total: selectedModels.length,
+              percent: selectedModels.length > 0 ? (modelIndex + 1) / selectedModels.length : 1,
+              modelId: model.id,
+              modelName: model.name
+            })
+          )
 
           const output = await this.runVisualModelWorker(
             pythonCmd,
@@ -1469,14 +1500,13 @@ export class DuplicateCheckSvcImpl implements DuplicateCheckSvc {
           uncertainMatches: this.sortMatches(uncertainMatches)
         })
 
-        resp.onData({
-          type: 'status',
-          phase: 'match',
-          message: '正在归并重复结果...',
-          current: completedComparisons,
-          total: totalComparisons,
-          percent: totalComparisons > 0 ? completedComparisons / totalComparisons : 1
-        })
+        resp.onData(
+          buildDuplicateCheckStatusEvent('match', {
+            current: completedComparisons,
+            total: totalComparisons,
+            percent: totalComparisons > 0 ? completedComparisons / totalComparisons : 1
+          })
+        )
       }
 
       const result: DuplicateCheckRunResult = {
@@ -1499,14 +1529,13 @@ export class DuplicateCheckSvcImpl implements DuplicateCheckSvc {
       }
 
       await cache?.save()
-      resp.onData({
-        type: 'status',
-        phase: 'done',
-        message: '检查完成',
-        current: result.totalMatchCount,
-        total: result.totalMatchCount,
-        percent: 1
-      })
+      resp.onData(
+        buildDuplicateCheckStatusEvent('done', {
+          current: result.totalMatchCount,
+          total: result.totalMatchCount,
+          percent: 1
+        })
+      )
       resp.onData({
         type: 'complete',
         result

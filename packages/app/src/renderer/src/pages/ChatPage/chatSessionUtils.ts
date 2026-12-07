@@ -14,9 +14,13 @@ const updateSessionById = (
 export const createChatSession = (
   title: string,
   profileId?: string | null,
-  skillId?: string | null
+  skillId?: string | null,
+  options: { recoveredId?: string; localOrdinary?: boolean } = {}
 ): ChatSession => ({
-  id: generateUUID(),
+  id: options.recoveredId ?? generateUUID(),
+  ...(!skillId && options.recoveredId === undefined && options.localOrdinary
+    ? { assistantPreset: 'general' as const }
+    : {}),
   title,
   messages: [],
   profileId: normalizeChatProfileIdForStorage(profileId),
@@ -25,6 +29,34 @@ export const createChatSession = (
   archived: false,
   createdAt: Date.now()
 })
+
+// Team leads created from ordinary conversations can have members but no settings of their own.
+export function ordinarySessionPreset(
+  session: ChatSession,
+  requestedSkill: string | null | undefined,
+  sessions: readonly ChatSession[]
+): 'general' | undefined {
+  if (
+    session.assistantPreset !== 'general' ||
+    requestedSkill ||
+    session.skillId ||
+    session.teamLeadId !== undefined ||
+    session.teamMemberName !== undefined ||
+    session.teamRole !== undefined ||
+    session.teamSettings !== undefined ||
+    session.teamGeneration !== undefined ||
+    session.teamMemberGeneration !== undefined ||
+    session.teamLifecycleRevision !== undefined ||
+    session.teamEnded !== undefined ||
+    session.teamChannel !== undefined ||
+    session.teamTasks !== undefined ||
+    session.teamMessageReceipts !== undefined ||
+    session.memberModelChoice !== undefined ||
+    sessions.some((other) => other.teamLeadId === session.id)
+  )
+    return undefined
+  return 'general'
+}
 
 const getSessionCreatedAt = (session: ChatSession, fallbackIndex: number): number =>
   typeof session.createdAt === 'number' ? session.createdAt : -fallbackIndex
@@ -168,10 +200,12 @@ export const appendAssistantDeltaToSession = (
   input: {
     sessionId: string
     delta: string
+    reasoningDelta?: string
+    reasoningDurationMs?: number
   }
 ): ChatSession[] =>
   updateSessionById(sessions, input.sessionId, (session) => {
-    if (!input.delta) {
+    if (!input.delta && !input.reasoningDelta && input.reasoningDurationMs === undefined) {
       return session
     }
 
@@ -186,7 +220,13 @@ export const appendAssistantDeltaToSession = (
         ...session.messages.slice(0, -1),
         {
           ...lastMessage,
-          content: `${lastMessage.content || ''}${input.delta}`
+          content: `${lastMessage.content || ''}${input.delta}`,
+          ...(input.reasoningDelta
+            ? { reasoningContent: (lastMessage.reasoningContent ?? '') + input.reasoningDelta }
+            : {}),
+          ...(input.reasoningDurationMs !== undefined
+            ? { reasoningDurationMs: input.reasoningDurationMs }
+            : {})
         }
       ]
     }
@@ -305,6 +345,7 @@ export const removeTrailingEmptyAssistantMessage = (
     if (
       lastMessage?.role !== 'assistant' ||
       lastMessage.content ||
+      lastMessage.reasoningContent ||
       lastMessage.toolHistory?.length ||
       lastMessage.attachments?.length ||
       lastMessage.ocrResult

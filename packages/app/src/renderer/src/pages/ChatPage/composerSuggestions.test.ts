@@ -27,7 +27,7 @@ describe('resolveComposerSuggestions', () => {
   })
 
   it('suggests an alias only when the typed prefix asks for it', () => {
-    expect(labels('/p')).toEqual(['/pad', '/plugin'])
+    expect(labels('/p')).toEqual(['/pad'])
     expect(labels('/skills')).toEqual(['/skills'])
     expect(labels('/repair_')).toEqual(['/repair_images'])
     expect(labels('/r')).toEqual(['/regen', '/repair-images'])
@@ -113,7 +113,13 @@ describe('resolveComposerSuggestions with skills', () => {
   it('never treats a skill as typed in full, and carries its id and description', () => {
     const items = resolveComposerSuggestions('/research', [], skills)!.items
     expect(items).toEqual([
-      { kind: 'skill', label: '/Research', skillId: 'skill-research', description: '', typedInFull: false }
+      {
+        kind: 'skill',
+        label: '/Research',
+        skillId: 'skill-research',
+        description: '',
+        typedInFull: false
+      }
     ])
   })
 

@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import '@renderer/testUtils/globalLocale'
+import i18next from 'i18next'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const getViewMock = vi.fn()
 const readImageFromPathMock = vi.fn()
@@ -34,6 +36,7 @@ import {
   getDroppedImageDropError,
   getDroppedImageFile,
   getQuickAppWorkflowImportError,
+  getUnsupportedInternalFileDropMessage,
   hasInternalCanvasImageCropSourceAttachment,
   INTERNAL_IMAGE_DRAG_PREFIX,
   isImageOnlyInternalDragPayload,
@@ -42,7 +45,6 @@ import {
   QAPP_IMAGE_DRAG_MIME,
   UNSUPPORTED_INTERNAL_FILE_DROP_MESSAGE
 } from './droppedImageUtils'
-import { DEFAULT_PARAMS } from '@renderer/pages/ChatPage/hy3d/types'
 import { setAgentAttachmentDragPayload } from '@renderer/pages/ChatPage/chatDragData'
 
 const createDataTransfer = (data: Record<string, string>, files: File[] = []) =>
@@ -1013,27 +1015,15 @@ describe('droppedImageUtils', () => {
     expect(message).toContain('.mpqapp')
   })
 
-  it('accepts internal 3d drags when Hunyuan quick app provenance is present', () => {
-    expect(
-      getQuickAppWorkflowImportError({
-        objectUrl: 'blob:model3d-card',
-        itemTypes: ['model3d'],
-        hy3dQuickAppKey: '~builtin/hunyuan3d/uv',
-        hy3dParams: {
-          ...DEFAULT_PARAMS,
-          apiAction: 'SubmitHunyuanTo3DUVJob'
-        }
-      })
-    ).toBeNull()
-  })
-
   it('returns the unified file error for unsupported internal file drags', () => {
     expect(
       getQuickAppWorkflowImportError({
         objectUrl: 'blob:file-card',
         itemTypes: ['file']
       })
-    ).toBe(UNSUPPORTED_INTERNAL_FILE_DROP_MESSAGE)
+    ).toBe(getUnsupportedInternalFileDropMessage())
+    // The legacy constant other tests still compare against stays the zh-CN text.
+    expect(getUnsupportedInternalFileDropMessage()).toBe(UNSUPPORTED_INTERNAL_FILE_DROP_MESSAGE)
   })
 
   it('returns a clear quick app error when workflow metadata is missing', () => {
@@ -1133,5 +1123,79 @@ describe('droppedImageUtils', () => {
         })
       )
     ).toBe('当前图片输入只支持图片内容，不能拖入文件。')
+  })
+
+  describe('in en-US', () => {
+    const CJK = /[㐀-鿿]/
+
+    beforeEach(async () => {
+      await i18next.changeLanguage('en-US')
+    })
+
+    afterEach(async () => {
+      await i18next.changeLanguage('zh-CN')
+    })
+
+    it('shows the unified internal file message in English', () => {
+      const message = getUnsupportedInternalFileDropMessage()
+
+      expect(message).toBe(
+        'The dropped items include a format this feature does not support. Please choose again.'
+      )
+      expect(
+        getQuickAppWorkflowImportError({ objectUrl: 'blob:file-card', itemTypes: ['file'] })
+      ).toBe(message)
+    })
+
+    it('shows the quick app root rejections in English', () => {
+      expect(
+        getQuickAppWorkflowImportError({
+          objectUrl: 'blob:model3d-card',
+          itemTypes: ['model3d', 'annotation', 'text']
+        })
+      ).toBe(
+        'The quick app area only accepts images or videos with a workflow, or .mpqapp files. It does not accept 3D, annotation, text.'
+      )
+
+      const missingWorkflow = getQuickAppWorkflowImportError({
+        objectUrl: 'blob:canvas-image',
+        itemTypes: ['image']
+      })
+      expect(missingWorkflow).toContain('no workflow')
+      expect(missingWorkflow).not.toMatch(CJK)
+    })
+
+    it('shows image-input drop errors in English', () => {
+      expect(
+        getDroppedImageDropError(
+          createDataTransfer({}, [
+            new File(['doc'], 'brief.docx', { type: 'application/msword' }),
+            new File(['vector'], 'icon.svg', { type: 'image/svg+xml' })
+          ])
+        )
+      ).toBe('This image input only accepts image files. It cannot take .docx, .svg.')
+
+      expect(
+        getDroppedImageDropError(
+          createDataTransfer({
+            [QAPP_IMAGE_DRAG_MIME]: JSON.stringify({
+              objectUrl: 'blob:mixed-card',
+              itemTypes: ['image', 'video', 'html']
+            })
+          })
+        )
+      ).toBe('This image input only accepts images. It cannot take video, HTML.')
+
+      expect(
+        getDroppedImageDropError(
+          createDataTransfer({
+            [QAPP_IMAGE_DRAG_MIME]: JSON.stringify({
+              objectUrl: 'blob:file-card',
+              itemTypes: ['file']
+            })
+          })
+        )
+      ).toBe('This image input only accepts images. It cannot take files.')
+    })
   })
 })

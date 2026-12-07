@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { emitChatPageRunLifecycleEvent, startScopedChatPageRun } from '@shared/chatPageRunLifecycle'
 
 import {
   AUTO_SAVED_CHAT_IMAGE_TRACKER_LIMIT,
+  CHAT_PAGE_RUN_LIFECYCLE_EVENT,
+  clearScopedChatPageRunLifecycles,
   autoSavedChatImageTracker,
   buildAutoSavedChatImageKey,
-  buildHy3dProfileId,
   clearScopedActiveLoadingSessionIds,
   clearScopedExternalLoadingSessionIds,
   getBaseProfileId,
@@ -26,7 +28,6 @@ import {
   updateScopedActiveLoadingSessionId,
   updateScopedExternalLoadingSessionId
 } from './chatPageShared'
-import { DEFAULT_PARAMS } from './hy3d/types'
 
 beforeEach(() => {
   localStorage.clear()
@@ -35,58 +36,13 @@ beforeEach(() => {
   autoSavedChatImageTracker.clear()
 })
 
-describe('buildHy3dProfileId', () => {
-  it('encodes the selected Hunyuan3D params into a composite profile id', () => {
-    expect(
-      buildHy3dProfileId({
-        ...DEFAULT_PARAMS,
-        apiAction: 'SubmitHunyuanTo3DRapidJob',
-        modelVersion: '3.0',
-        generateType: 'Geometry',
-        faceCount: 3000,
-        targetFormat: 'GLB',
-        polygonType: 'quadrilateral',
-        enablePBR: true
-      })
-    ).toBe(
-      'hunyuan3d-pro::SubmitHunyuanTo3DRapidJob::3.0::Geometry::3000::GLB::quadrilateral::quadrilateral::1::DEFAULT'
-    )
-  })
-
-  it('uses the texture PBR toggle and convert target format for special actions', () => {
-    expect(
-      buildHy3dProfileId({
-        ...DEFAULT_PARAMS,
-        apiAction: 'Convert3DFormat',
-        convertTargetFormat: 'MP4',
-        enablePBR: false,
-        textureEnablePBR: true
-      })
-    ).toBe(
-      'hunyuan3d-pro::Convert3DFormat::3.1::Normal::500000::MP4::triangle::triangle::0::DEFAULT'
-    )
-  })
-
-  it('appends an encoded source file name hint when a post-process model came from an extensionless link', () => {
-    expect(
-      buildHy3dProfileId({
-        ...DEFAULT_PARAMS,
-        apiAction: 'SubmitTextureTo3DJob',
-        modelSourceFileName: 'Generated OBJ Package.zip'
-      })
-    ).toBe(
-      'hunyuan3d-pro::SubmitTextureTo3DJob::3.1::Normal::500000::DEFAULT::triangle::triangle::0::DEFAULT::source=Generated%20OBJ%20Package.zip'
-    )
-  })
-
-  it('can still recover the base profile id from a composite Hunyuan id', () => {
-    expect(getBaseProfileId(buildHy3dProfileId(DEFAULT_PARAMS))).toBe('hunyuan3d-pro')
+describe('composite profile ids', () => {
+  it('can still recover the base profile id from a composite id', () => {
+    expect(getBaseProfileId('profile-1::mode::extra')).toBe('profile-1')
   })
 
   it('normalizes stored composite profile ids to their base profile', () => {
-    expect(normalizeChatProfileIdForStorage(buildHy3dProfileId(DEFAULT_PARAMS))).toBe(
-      'hunyuan3d-pro'
-    )
+    expect(normalizeChatProfileIdForStorage('profile-1::mode::extra')).toBe('profile-1')
   })
 })
 
@@ -289,6 +245,23 @@ describe('auto-saved chat image tracker', () => {
       [...autoSavedChatImageTracker].every((storedKey) => !storedKey.startsWith('data:'))
     ).toBe(true)
   })
+})
+
+it('dispatches scoped run detail only when the accepted lifecycle status changes', () => {
+  const run = { scope: 'project.lifecycle', sessionId: 'session', runId: 'run' }
+  const event = { ...run, status: 'waiting-tool' as const, timestamp: 123 }
+  const listener = vi.fn()
+  window.addEventListener(CHAT_PAGE_RUN_LIFECYCLE_EVENT, listener)
+  try {
+    startScopedChatPageRun(run)
+    expect(emitChatPageRunLifecycleEvent(event)?.status).toBe(event.status)
+    expect(listener).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: event }))
+    expect(emitChatPageRunLifecycleEvent({ ...event, timestamp: 124 })?.status).toBe(event.status)
+    expect(listener).toHaveBeenCalledTimes(1)
+  } finally {
+    window.removeEventListener(CHAT_PAGE_RUN_LIFECYCLE_EVENT, listener)
+    clearScopedChatPageRunLifecycles(run.scope)
+  }
 })
 
 describe('external loading session ids', () => {

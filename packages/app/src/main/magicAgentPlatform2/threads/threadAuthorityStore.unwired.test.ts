@@ -50,7 +50,10 @@ describe('thread authority records stay unwired', () => {
   })
 
   it('the store has one clock, one id source and nothing that starts work or talks to a window', () => {
-    const code = stripComments(readFileSync(join(here, 'threadAuthorityStore.ts'), 'utf8'))
+    // Normalise CRLF checkouts (core.autocrlf) so the line-based patterns below see plain '\n'.
+    const code = stripComments(
+      readFileSync(join(here, 'threadAuthorityStore.ts'), 'utf8').replace(/\r\n/g, '\n')
+    )
     const imports = [...code.matchAll(/from\s+'([^']+)'/g)].map((match) => match[1]).sort()
     expect(imports, WIRING_NEEDS_APPROVAL).toEqual([
       '../persistence/eventStore',

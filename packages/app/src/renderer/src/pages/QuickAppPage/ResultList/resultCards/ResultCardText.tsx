@@ -3,6 +3,7 @@ import ResultCardLayout from './components/ResultCardLayout'
 import { ResultCardComponent, ResultCardProps } from './types'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import { api } from '@renderer/utils/windowUtils'
 import { resolveProjectResourceDir } from '@renderer/utils/projectResourcePaths'
 import { createAutoSaveFileName } from './autoSaveTracker'
@@ -16,6 +17,7 @@ const ResultCardText: ResultCardComponent<'text'> = ({
   autoSave = true,
   resultListMethods
 }: ResultCardProps<'text'>) => {
+  const { t } = useTranslation()
   const { notifySuccess } = useMessage()
 
   useEffect(() => {
@@ -37,10 +39,10 @@ const ResultCardText: ResultCardComponent<'text'> = ({
           fileName,
           dir: targetDir
         })
-        console.log(`[自动保存] 快应用文本已保存到 ${res.savedPath}`)
+        console.log(`[AutoSave] Quick app text saved to ${res.savedPath}`)
       } catch (error) {
         comfyResultAutoSaveClaims.release(result.id)
-        console.error('[自动保存] 快应用文本保存失败:', error)
+        console.error('[AutoSave] Failed to save quick app text:', error)
       }
     }
 
@@ -51,7 +53,7 @@ const ResultCardText: ResultCardComponent<'text'> = ({
     <ResultCardLayout
       result={result}
       resultListMethods={resultListMethods}
-      deleteButtonTooltip="删除文本"
+      deleteButtonTooltip={t('quickapp.results.delete_text')}
     >
       <Box
         sx={{
@@ -63,7 +65,7 @@ const ResultCardText: ResultCardComponent<'text'> = ({
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(result.text)
-            notifySuccess('文本已复制')
+            notifySuccess(t('quickapp.results.text_copied'))
           } catch (e) {
             console.error(e)
           }

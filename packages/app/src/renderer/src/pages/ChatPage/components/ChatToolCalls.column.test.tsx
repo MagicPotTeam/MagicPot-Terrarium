@@ -564,4 +564,15 @@ describe('helper calls as delegated-agent lines in the Agent column', () => {
     expect(screen.getByRole('button')).toHaveTextContent('explore')
     expect(screen.getByRole('button')).toHaveTextContent('chat.tool_call.status_completed')
   })
+
+  it('shows elapsed duration on delegated helper rows when metadata.durationMs is recorded', () => {
+    render(
+      <ChatToolCalls
+        history={[helper('d1', 'explore', 'completed', { metadata: { durationMs: 37100 } })]}
+        live={false}
+        columnStyle
+      />
+    )
+    expect(screen.getByTestId('chat-delegated-duration')).toHaveTextContent('37.1s')
+  })
 })

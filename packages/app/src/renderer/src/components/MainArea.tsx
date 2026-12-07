@@ -3,9 +3,14 @@ import React, { Suspense } from 'react'
 import { Box, CircularProgress } from '@mui/material'
 import { Routes, Route, useLocation } from 'react-router-dom'
 import { routes } from '../routes'
+import ErrorBoundary from './ErrorBoundary'
 
 const MainArea: React.FC = () => {
   const location = useLocation()
+  // Project canvas tabs share '/canvas' and differ by '?id=', so the page and its error boundary
+  // follow pathname + search: switching tab remounts the page and clears a crash shown for the
+  // previous one.
+  const routeKey = location.pathname + location.search
 
   return (
     <Box
@@ -35,23 +40,26 @@ const MainArea: React.FC = () => {
               key={route.id}
               path={route.path}
               element={
-                <Suspense
-                  fallback={
-                    <Box
-                      sx={{
-                        flex: 1,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        minHeight: 0
-                      }}
-                    >
-                      <CircularProgress size={28} />
-                    </Box>
-                  }
-                >
-                  <route.Page key={location.pathname + location.search} />
-                </Suspense>
+                // Outside the Suspense so a rejected lazy page chunk is caught here too.
+                <ErrorBoundary resetKey={routeKey}>
+                  <Suspense
+                    fallback={
+                      <Box
+                        sx={{
+                          flex: 1,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          minHeight: 0
+                        }}
+                      >
+                        <CircularProgress size={28} />
+                      </Box>
+                    }
+                  >
+                    <route.Page key={routeKey} />
+                  </Suspense>
+                </ErrorBoundary>
               }
             />
           ))}

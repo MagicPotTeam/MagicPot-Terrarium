@@ -15,6 +15,16 @@ import {
   resolveRendererGoneAction,
   shouldRecoverRendererProcess
 } from './rendererDiagnostics'
+import { resetUiLanguageForTests, setUiLanguage } from './i18n/mainText'
+
+// The dialog text asserted below is the Chinese one: pin the UI language to zh-CN for every test
+// (the 'dialog language' cases at the end set their own language).
+beforeEach(() => {
+  setUiLanguage('zh-CN')
+})
+afterEach(() => {
+  resetUiLanguageForTests()
+})
 
 type RendererGoneDetails = {
   exitCode: number
@@ -2183,5 +2193,107 @@ describe('rendererDiagnostics recovery reload that is dropped after a clean exit
     window.on.mock.calls.find(([name]) => name === 'blur')?.[1]()
     window.on.mock.calls.find(([name]) => name === 'focus')?.[1]()
     expect(answers).toHaveLength(1)
+  })
+})
+
+describe('rendererDiagnostics dialog language', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.spyOn(console, 'info').mockImplementation(() => undefined)
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    vi.mocked(dialog.showMessageBox)
+      .mockReset()
+      .mockReturnValue(new Promise(() => undefined))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    resetAppQuittingForTests()
+    resetExpectedRendererExitsForTests()
+  })
+
+  const askAboutHang = () => {
+    const window = createWindow()
+    attachRendererDiagnostics(window as never)
+    listenerOf(window, 'unresponsive')()
+    return window
+  }
+
+  it('shows the recovery dialog in English for an en-US UI, with the same buttons and defaults', () => {
+    setUiLanguage('en-US')
+    const window = createWindow()
+    window.webContents.isCrashed.mockReturnValue(true)
+    attachRendererDiagnostics(window as never, {
+      recoverRenderer: vi.fn(),
+      monotonicNow: () => 1000
+    })
+
+    listenerOf(window, 'render-process-gone')({}, { reason: 'killed', exitCode: 9 })
+
+    expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(
+      window,
+      expect.objectContaining({
+        type: 'error',
+        title: 'Window Recovery',
+        message: "The window's display process stopped unexpectedly.",
+        detail: 'Unsaved changes may not be recoverable. Reload the window?',
+        buttons: ['Reload', 'Cancel'],
+        defaultId: 0,
+        cancelId: 1
+      })
+    )
+  })
+
+  it('shows the hang dialog in English for an en-US UI, with Wait still the default', () => {
+    setUiLanguage('en-US')
+    const window = askAboutHang()
+    vi.advanceTimersByTime(15_000)
+
+    expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(
+      window,
+      expect.objectContaining({
+        type: 'warning',
+        title: 'Window Not Responding',
+        message: 'The window has not responded for more than 15 seconds.',
+        buttons: ['Wait', 'Reload'],
+        defaultId: 0,
+        cancelId: 0
+      })
+    )
+    // The (window, options) overload: the mock's type only knows the options-only one.
+    const call = vi.mocked(dialog.showMessageBox).mock.calls[0] as unknown[] | undefined
+    const detail = (call?.[1] as { detail?: string } | undefined)?.detail
+    expect(detail).toContain('not sent again automatically')
+    expect(detail).toContain('check that your last message is still in the conversation')
+  })
+
+  it('uses the language the renderer reported last, read when the hang dialog is shown', () => {
+    setUiLanguage('en-US')
+    const window = askAboutHang()
+    // Switched (and reported) before the 15 s are over: the dialog follows the switch.
+    setUiLanguage('zh-CN')
+    vi.advanceTimersByTime(15_000)
+
+    expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(
+      window,
+      expect.objectContaining({
+        title: '窗口没有响应',
+        message: '窗口已超过 15 秒没有响应。',
+        buttons: ['等待', '重新加载']
+      })
+    )
+  })
+
+  it('falls back to English before any language is reported when the system locale is unknown', () => {
+    // This file's electron mock has no `app`: the guarded locale read must not throw.
+    resetUiLanguageForTests()
+    const window = askAboutHang()
+    vi.advanceTimersByTime(15_000)
+
+    expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(
+      window,
+      expect.objectContaining({ title: 'Window Not Responding', buttons: ['Wait', 'Reload'] })
+    )
   })
 })

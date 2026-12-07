@@ -16,6 +16,24 @@ export type ResolveImportedWorkflowResult = {
   cfg: QAppCfg
   isAppMode: boolean
   warnings: string[]
+  /** The ComfyUI node definitions the import used, when it had them. */
+  objectInfos?: ObjectInfoMap
+}
+
+/**
+ * Why a workflow could not be imported: `object_info_unavailable` when it needs ComfyUI's node
+ * definitions (a workflow saved from the ComfyUI editor) and ComfyUI did not give them;
+ * `unrecognized` when the data holds no workflow.
+ */
+export type ResolveImportedWorkflowErrorCode = 'object_info_unavailable' | 'unrecognized'
+
+export class ResolveImportedWorkflowError extends Error {
+  constructor(
+    readonly code: ResolveImportedWorkflowErrorCode,
+    message: string
+  ) {
+    super(message)
+  }
 }
 
 let objectInfoPromise: Promise<ObjectInfoMap> | null = null
@@ -42,6 +60,29 @@ async function getObjectInfos(): Promise<ObjectInfoMap> {
       })
   }
   return objectInfoPromise
+}
+
+/**
+ * ComfyUI's node definitions when they can be had: undefined when ComfyUI is not connected or
+ * does not answer within `timeoutMs`. An answer that comes later is kept for the next call.
+ */
+export async function loadObjectInfosIfAvailable(
+  timeoutMs = 3000
+): Promise<ObjectInfoMap | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const objectInfos = await Promise.race([
+      getObjectInfos(),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs)
+      })
+    ])
+    return hasObjectInfos(objectInfos) ? objectInfos : undefined
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 function unwrapCandidates(input: unknown): { prompt?: Workflow; gui?: unknown } {
@@ -85,7 +126,10 @@ export async function resolveImportedWorkflow(
       try {
         objectInfos = await getObjectInfos()
       } catch (error) {
-        throw new Error('无法读取 ComfyUI 节点定义，请先连接 ComfyUI 后再导入该工作流')
+        throw new ResolveImportedWorkflowError(
+          'object_info_unavailable',
+          '无法读取 ComfyUI 节点定义，请先连接 ComfyUI 后再导入该工作流'
+        )
       }
     }
 
@@ -93,7 +137,7 @@ export async function resolveImportedWorkflow(
   }
 
   if (!workflow) {
-    throw new Error('无法识别该工作流格式')
+    throw new ResolveImportedWorkflowError('unrecognized', '无法识别该工作流格式')
   }
 
   const isAppMode = !!gui && !!extractAppModeMetadata(gui)
@@ -122,6 +166,7 @@ export async function resolveImportedWorkflow(
     workflow,
     cfg: normalizedBatch.cfg,
     isAppMode,
-    warnings
+    warnings,
+    ...(hasObjectInfos(objectInfos) ? { objectInfos } : {})
   }
 }

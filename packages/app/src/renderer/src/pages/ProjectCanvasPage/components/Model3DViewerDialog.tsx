@@ -10,11 +10,10 @@ import {
   Typography
 } from '@mui/material'
 import { useTheme } from '@mui/material/styles'
-import {
-  AddPhotoAlternate as TextureIcon,
-  Download as DownloadIcon,
-  ViewInAr as Model3DIcon
-} from '@mui/icons-material'
+import { useTranslation } from 'react-i18next'
+import TextureIcon from '@mui/icons-material/AddPhotoAlternate'
+import DownloadIcon from '@mui/icons-material/Download'
+import Model3DIcon from '@mui/icons-material/ViewInAr'
 import type { CanvasModel3DItem } from '../types'
 import {
   DEFAULT_CANVAS_MODEL3D_SESSION_KEY,
@@ -92,6 +91,7 @@ const Model3DViewerDialog: React.FC<Model3DViewerDialogProps> = ({
   transparentPattern
 }) => {
   const theme = useTheme()
+  const { t } = useTranslation()
   const [hasError, setHasError] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
 
@@ -173,7 +173,7 @@ const Model3DViewerDialog: React.FC<Model3DViewerDialogProps> = ({
               {item.fileName}
             </Typography>
             <Typography variant="body2" sx={{ color: 'rgba(226,232,240,0.72)' }}>
-              画布里负责排布，这里负责看 3D 细节
+              {t('canvas.model3d_viewer_subtitle')}
             </Typography>
           </Box>
         </Box>
@@ -205,7 +205,7 @@ const Model3DViewerDialog: React.FC<Model3DViewerDialogProps> = ({
             >
               <Model3DIcon sx={{ fontSize: 56, color: '#f87171', opacity: 0.9 }} />
               <Typography variant="h6" sx={{ fontWeight: 700 }}>
-                3D 模型加载失败
+                {t('canvas.model3d_viewer_load_failed')}
               </Typography>
               {errorMsg ? (
                 <Typography
@@ -247,7 +247,7 @@ const Model3DViewerDialog: React.FC<Model3DViewerDialogProps> = ({
                 }}
               >
                 <Typography variant="body2" sx={{ color: '#f8fafc', fontWeight: 600 }}>
-                  拖拽旋转，中键平移，滚轮缩放
+                  {t('canvas.model3d_viewer_controls_hint')}
                 </Typography>
               </Box>
 
@@ -283,14 +283,16 @@ const Model3DViewerDialog: React.FC<Model3DViewerDialogProps> = ({
                     {item.fileName}
                   </Typography>
                   <Typography variant="caption" sx={{ color: 'rgba(226,232,240,0.72)' }}>
-                    {textureCount > 0 ? `已加载 ${textureCount} 个贴图文件` : '未加载额外贴图文件'}
+                    {textureCount > 0
+                      ? t('canvas.model3d_viewer_textures_loaded', { count: textureCount })
+                      : t('canvas.model3d_viewer_textures_none')}
                   </Typography>
                 </Box>
                 <Typography
                   variant="caption"
                   sx={{ color: 'rgba(226,232,240,0.56)', flexShrink: 0 }}
                 >
-                  Esc 关闭
+                  {t('canvas.model3d_viewer_esc_hint')}
                 </Typography>
               </Box>
             </>
@@ -316,7 +318,7 @@ const Model3DViewerDialog: React.FC<Model3DViewerDialogProps> = ({
             '&:hover': { borderColor: 'rgba(148,163,184,0.48)' }
           }}
         >
-          加载贴图
+          {t('canvas.model3d_viewer_load_textures')}
         </Button>
         <Button
           onClick={() => onDownload(item)}
@@ -327,10 +329,10 @@ const Model3DViewerDialog: React.FC<Model3DViewerDialogProps> = ({
             '&:hover': { backgroundColor: '#1d4ed8' }
           }}
         >
-          下载模型
+          {t('canvas.model3d_viewer_download')}
         </Button>
         <Button onClick={onClose} sx={{ color: '#cbd5e1' }}>
-          关闭
+          {t('general.close')}
         </Button>
       </DialogActions>
     </Dialog>

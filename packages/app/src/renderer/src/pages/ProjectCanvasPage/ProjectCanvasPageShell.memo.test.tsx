@@ -1,8 +1,14 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render } from '@testing-library/react'
 
 import ProjectCanvasPageShell from './ProjectCanvasPageShell'
+import {
+  PROJECT_CANVAS_TOOLBAR_FORWARDED_PROP_KEYS,
+  PROJECT_CANVAS_TOOLBAR_WITHHELD_PROP_KEYS
+} from './ProjectCanvasPageShellContract'
 
 // Each mocked child counts its renders and keeps its latest props. The top toolbar is memoised by
 // its own module, like the real one; the overlays and dialogs get their memo from the real
@@ -77,7 +83,7 @@ const stablePageValues = {
   visibleItems: [],
   items: [],
   selectionOverlayGroups: [],
-  historySnapshots: [],
+  historySteps: [],
   stagePos: { x: 0, y: 0 },
   stageSize: { width: 1280, height: 720 },
   isLegacySelectionToolbarEnabled: () => false,
@@ -104,6 +110,7 @@ function createProps(overrides: Record<string, unknown> = {}) {
     // Handlers the page rebuilds on every render.
     handleStageMouseDown: vi.fn(),
     handleBgColorChange: vi.fn(),
+    handleFitAll: vi.fn(),
     handleRunCanvasTarget: vi.fn(),
     handleConfirmLabelDialog: vi.fn(),
     ...overrides
@@ -125,12 +132,14 @@ describe('ProjectCanvasPageShell memoised chrome', () => {
 
     // Gesture start: the page re-renders with the flag and with fresh handlers.
     const nextBgColorChange = vi.fn()
+    const nextFitAll = vi.fn()
     const nextRunCanvasTarget = vi.fn()
     rerender(
       <ProjectCanvasPageShell
         {...createProps({
           isViewportInteracting: true,
           handleBgColorChange: nextBgColorChange,
+          handleFitAll: nextFitAll,
           handleRunCanvasTarget: nextRunCanvasTarget
         })}
       />
@@ -144,6 +153,7 @@ describe('ProjectCanvasPageShell memoised chrome', () => {
           stageScale: 2,
           scalePercent: 200,
           handleBgColorChange: nextBgColorChange,
+          handleFitAll: nextFitAll,
           handleRunCanvasTarget: nextRunCanvasTarget,
           setStageScaleAroundViewportCenter: nextSetScaleAroundCenter
         })}
@@ -169,8 +179,8 @@ describe('ProjectCanvasPageShell memoised chrome', () => {
       stageScale: 2,
       stageSize: { width: 1280, height: 720 }
     })
-    toolbarProps.handleBgColorChange('#123456')
-    expect(nextBgColorChange).toHaveBeenCalledWith('#123456')
+    toolbarProps.handleFitAll()
+    expect(nextFitAll).toHaveBeenCalledTimes(1)
     toolbarProps.setStageScaleAroundViewportCenter(1)
     expect(nextSetScaleAroundCenter).toHaveBeenCalledWith(1)
 
@@ -273,5 +283,92 @@ describe('ProjectCanvasPageShell memoised chrome', () => {
     const toolbarRenders = renderCounts.get('toolbar') ?? 0
     rerender(<ProjectCanvasPageShell {...createProps({ selectedIds: new Set(['x']) })} />)
     expect(renderCounts.get('toolbar')).toBe(toolbarRenders + 1)
+  })
+
+  it('does not re-render the toolbar for page values it does not show', () => {
+    const { rerender } = render(<ProjectCanvasPageShell {...createProps()} />)
+    expect(renderCounts.get('toolbar')).toBe(1)
+
+    // Each of these changes on every pointer move while drawing, every keystroke in the inline text
+    // editor or a dialog, an OCR hover or a hand-pan cursor flip.
+    const steps: Record<string, unknown>[] = [
+      { drawingState: { shape: 'rect', startX: 0, startY: 0, endX: 4, endY: 4 } },
+      { drawingState: { shape: 'rect', startX: 0, startY: 0, endX: 8, endY: 9 } },
+      { inlineTextEdit: { id: 'text-1', text: 'a' } },
+      { inlineTextEdit: { id: 'text-1', text: 'ab' } },
+      { labelDialogText: 'L' },
+      { canvasTargetUserIntent: 'make it' },
+      { fileDialogDraftContent: '# draft' },
+      { figmaFileKeyOrUrlInput: 'abc' },
+      { groupRenameDraft: 'Group A' },
+      { activeOcrHover: { itemId: 'image-1', index: 2 } },
+      { cursorStyle: 'grabbing' }
+    ]
+    let accumulated: Record<string, unknown> = {}
+    for (const step of steps) {
+      accumulated = { ...accumulated, ...step }
+      rerender(<ProjectCanvasPageShell {...createProps(accumulated)} />)
+      expect(renderCounts.get('toolbar'), Object.keys(step)[0]).toBe(1)
+    }
+
+    const toolbarProps = latestProps.get('toolbar') as Record<string, unknown>
+    for (const key of [...Object.keys(accumulated), 'handleBgColorChange', 'visibleItems']) {
+      expect(toolbarProps, key).not.toHaveProperty(key)
+    }
+  })
+
+  it('forwards exactly the allow-listed toolbar props the page passes, plus the viewport getter', () => {
+    const setCanvasView = vi.fn()
+    const handleOpenCanvasTaggingDialog = vi.fn()
+    render(
+      <ProjectCanvasPageShell
+        {...createProps({ canvasView: 'canvas', setCanvasView, handleOpenCanvasTaggingDialog })}
+      />
+    )
+    const toolbarProps = latestProps.get('toolbar') as Record<string, any>
+    expect(toolbarProps.canvasView).toBe('canvas')
+    toolbarProps.setCanvasView('comfyui')
+    expect(setCanvasView).toHaveBeenCalledWith('comfyui')
+    toolbarProps.handleOpenCanvasTaggingDialog()
+    expect(handleOpenCanvasTaggingDialog).toHaveBeenCalledTimes(1)
+
+    const pageProps = createProps({
+      canvasView: 'canvas',
+      setCanvasView,
+      handleOpenCanvasTaggingDialog
+    })
+    const expectedKeys = PROJECT_CANVAS_TOOLBAR_FORWARDED_PROP_KEYS.filter((key) =>
+      Object.prototype.hasOwnProperty.call(pageProps, key)
+    )
+    expect(Object.keys(toolbarProps).sort()).toEqual([...expectedKeys, 'getStageViewport'].sort())
+  })
+
+  it('allow-lists every prop the toolbar reads, and only those', () => {
+    // The typecheck ties the allow-list to the toolbar props type; this ties it to the toolbar source,
+    // so a prop the toolbar starts reading cannot be silently left undefined.
+    const source = readFileSync(resolve(__dirname, 'ProjectCanvasPageTopToolbar.tsx'), 'utf8')
+    const componentStart = source.indexOf(
+      'function ProjectCanvasPageTopToolbar(props: ProjectCanvasPageTopToolbarProps)'
+    )
+    expect(componentStart).toBeGreaterThan(-1)
+    const component = source.slice(componentStart)
+    const destructure = component.match(/const \{([^}]*)\} = props\b/)
+    expect(destructure).not.toBeNull()
+    const readKeys = new Set<string>()
+    for (const entry of destructure![1].split(',')) {
+      const key = entry.trim().split(/[\s:=]/)[0]
+      if (key) readKeys.add(key)
+    }
+    for (const match of component.matchAll(/\bprops\.(\w+)/g)) {
+      readKeys.add(match[1])
+    }
+    expect(readKeys.size).toBeGreaterThan(50)
+
+    const withheld = new Set<string>(PROJECT_CANVAS_TOOLBAR_WITHHELD_PROP_KEYS)
+    const forwarded = new Set<string>(PROJECT_CANVAS_TOOLBAR_FORWARDED_PROP_KEYS)
+    const notForwarded = [...readKeys].filter((key) => !forwarded.has(key) && !withheld.has(key))
+    expect(notForwarded).toEqual([])
+    const notRead = [...forwarded].filter((key) => !readKeys.has(key))
+    expect(notRead).toEqual([])
   })
 })

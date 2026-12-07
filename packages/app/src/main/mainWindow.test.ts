@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { BrowserWindow } from 'electron'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { join, sep } from 'node:path'
 import fs from 'node:fs'
 import { authorizeScopedLocalMediaPath } from './localMediaAccess'
@@ -87,7 +87,10 @@ vi.mock('./windowState', () => ({
   })
 }))
 vi.mock('./utils/externalUrl', () => ({ normalizeAllowedExternalUrl: vi.fn() }))
-vi.mock('./utils/rendererNavigation', () => ({ isTrustedRendererNavigation: vi.fn() }))
+vi.mock('./utils/rendererNavigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./utils/rendererNavigation')>()),
+  isTrustedRendererNavigation: vi.fn()
+}))
 vi.mock('./localMediaAccess', () => ({ authorizeScopedLocalMediaPath: vi.fn() }))
 vi.mock('./localMediaAllowedRoots', () => ({
   getLocalMediaTempRootPath: () => '/shared-tmp/magicpot-local-media'
@@ -462,6 +465,65 @@ describe('createMainWindow teardown', () => {
       })
     ).toThrow(original)
     expect(cleanup).toHaveBeenCalledOnce()
+  })
+})
+
+describe('frame navigation guard', () => {
+  let warn: MockInstance<typeof console.warn>
+  beforeEach(() => {
+    catalogInstall.mockImplementation(() => vi.fn())
+    storageInstall.mockImplementation(() => vi.fn())
+    vi.mocked(BrowserWindow).mockImplementation(function () {
+      return new FakeWindow() as unknown as BrowserWindow
+    })
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  })
+  afterEach(() => {
+    warn.mockRestore()
+  })
+
+  // What Electron emits when a frame of the window starts to navigate.
+  const navigateFrame = (url: string, isMainFrame = false) => {
+    const window = createMainWindow() as unknown as FakeWindow
+    const details = { url, isMainFrame, isSameDocument: false, preventDefault: vi.fn() }
+    window.webContents.emit('will-frame-navigate', details)
+    return details.preventDefault
+  }
+
+  it('stops a frame from opening an OS protocol or a local file', () => {
+    for (const url of [
+      'search-ms:query=test&crumb=location:\\\\attacker.example\\share',
+      'ms-settings:privacy',
+      'file:///C:/Windows/System32/drivers/etc/hosts',
+      'local-media:///C:/Users/me/secret.png',
+      'about:config',
+      'not a url'
+    ]) {
+      expect(navigateFrame(url), url).toHaveBeenCalledOnce()
+    }
+    expect(warn).toHaveBeenCalledWith(
+      '[App] blocked frame navigation:',
+      expect.stringMatching(/^search-ms:/)
+    )
+  })
+
+  it('lets a frame load web pages and inline documents', () => {
+    for (const url of [
+      'https://comfy.example.com/',
+      'http://127.0.0.1:8188/?workflow=a',
+      'about:blank',
+      'about:srcdoc',
+      'data:text/html,<p>hi</p>',
+      'blob:http://127.0.0.1:8188/4b1f1a8e-0000-4000-8000-000000000000'
+    ]) {
+      expect(navigateFrame(url), url).not.toHaveBeenCalled()
+    }
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('leaves the main frame to will-navigate', () => {
+    expect(navigateFrame('search-ms:query=test', true)).not.toHaveBeenCalled()
+    expect(navigateFrame('file:///C:/other.html', true)).not.toHaveBeenCalled()
   })
 })
 

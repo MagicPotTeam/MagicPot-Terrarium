@@ -11,13 +11,36 @@ describe('useCanvasCustomAddEvents', () => {
   })
 
   it('forwards an explicit team label end-to-end without deriving it from fileName', async () => {
-    const addImageToCanvas = vi.fn(async (_src: string, options?: { teamImageLabel?: string }) => ({ id: 'image-1', type: 'image', ...options }) as CanvasImageItem)
-    renderHook(() => useCanvasCustomAddEvents({ canvasId: 'canvas-1', addImageToCanvas, addImagesToCanvas: vi.fn(), addVideoToCanvas: vi.fn(), addModel3DUrlToCanvas: vi.fn(), addTextToCanvas: vi.fn(), handleAppendGenerationTraceCandidate: vi.fn() }))
-    const attachment = { type: 'image' as const, url: 'data:image/png;base64,AA==', fileName: '普通.png' }
+    const addImageToCanvas = vi.fn(
+      async (_src: string, options?: { teamImageLabel?: string }) =>
+        ({ id: 'image-1', type: 'image', ...options }) as CanvasImageItem
+    )
+    renderHook(() =>
+      useCanvasCustomAddEvents({
+        canvasId: 'canvas-1',
+        addImageToCanvas,
+        addImagesToCanvas: vi.fn(),
+        addVideoToCanvas: vi.fn(),
+        addModel3DUrlToCanvas: vi.fn(),
+        addTextToCanvas: vi.fn(),
+        handleAppendGenerationTraceCandidate: vi.fn()
+      })
+    )
+    const attachment = {
+      type: 'image' as const,
+      url: 'data:image/png;base64,AA==',
+      fileName: '普通.png'
+    }
     let result: Awaited<ReturnType<typeof dispatchCanvasTargetMediaAttachmentToCanvas>> | undefined
-    await act(async () => { result = await dispatchCanvasTargetMediaAttachmentToCanvas(attachment, 'canvas-1', 'member', { teamImageLabel: '设计师·图1' }) })
+    await act(async () => {
+      result = await dispatchCanvasTargetMediaAttachmentToCanvas(attachment, 'canvas-1', 'member', {
+        teamImageLabel: '设计师·图1'
+      })
+    })
     expect(result?.placedCanvasItems[0]).toMatchObject({ teamImageLabel: '设计师·图1' })
-    await act(async () => { await dispatchCanvasTargetMediaAttachmentToCanvas(attachment, 'canvas-1') })
+    await act(async () => {
+      await dispatchCanvasTargetMediaAttachmentToCanvas(attachment, 'canvas-1')
+    })
     expect(addImageToCanvas.mock.calls[1][1]).not.toHaveProperty('teamImageLabel')
   })
 
@@ -70,7 +93,9 @@ describe('useCanvasCustomAddEvents', () => {
       sourceFile,
       sourceWidthHint: 3136,
       sourceHeightHint: 2624,
-      select: undefined
+      select: undefined,
+      // A generated result names its History panel step.
+      historyStep: { kind: 'ai' }
     })
     expect(handleAppendGenerationTraceCandidate).toHaveBeenCalledWith({
       canvasId: 'canvas-1',
@@ -121,6 +146,11 @@ describe('useCanvasCustomAddEvents', () => {
     await waitFor(() => {
       expect(onAdded).toHaveBeenCalledWith(addedImage)
     })
+    // A plain add is named from the change itself.
+    expect(addImageToCanvas.mock.calls[0]).toEqual([
+      'blob:image-1',
+      expect.not.objectContaining({ historyStep: expect.anything() })
+    ])
   })
 
   it('emits a new-result hint event for quick app images after the canvas item is created', async () => {
@@ -173,6 +203,10 @@ describe('useCanvasCustomAddEvents', () => {
           }
         ])
       })
+      expect(addImageToCanvas).toHaveBeenCalledWith(
+        'blob:image-1',
+        expect.objectContaining({ historyStep: { kind: 'quick-app' } })
+      )
     } finally {
       window.removeEventListener(CANVAS_NEW_RESULT_HINT_EVENT, onHint)
     }

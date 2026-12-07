@@ -197,7 +197,7 @@ export class TeamMessageStore {
   /**
    * Records that MAIN admitted a request of this recipient. Only for a claim of this boot. A
    * message closes with its one start; a channel stays claimed and adds the recipient. A repeat
-   * of a recipient already started returns 'already' without a write.
+   * of a recipient already started returns 'already' without a write; only 'started' admits a turn.
    */
   start(id: string, recipient: string): 'started' | 'already' {
     this.assertAvailable()

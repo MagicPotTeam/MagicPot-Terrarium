@@ -45,23 +45,21 @@ import arrowPng from '@renderer/assets/arror.png'
 import arrow2Png from '@renderer/assets/arror2.png'
 import { QAppDesignPopUpPanel, DesignItem } from './QAppDesignPopUpPanel'
 import { useQAppDesignState } from './useQAppDesignState'
-import {
-  Add,
-  Close,
-  AddBox,
-  Edit,
-  DeleteOutline as DeleteOutlineIcon,
-  Search as SearchIcon,
-  ErrorOutline as ErrorOutlineIcon,
-  FolderOpen as FolderOpenIcon,
-  UploadFile as UploadFileIcon
-} from '@mui/icons-material'
+import Add from '@mui/icons-material/Add'
+import Close from '@mui/icons-material/Close'
+import AddBox from '@mui/icons-material/AddBox'
+import Edit from '@mui/icons-material/Edit'
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
+import SearchIcon from '@mui/icons-material/Search'
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline'
+import FolderOpenIcon from '@mui/icons-material/FolderOpen'
+import UploadFileIcon from '@mui/icons-material/UploadFile'
 import { QAppMenuItem } from '@shared/api/svcQApp'
 import { inferQAppCategory, normalizeQAppCategory, type QAppCategory } from '@shared/qApp/category'
 import { getQAppCategoryOptions } from './qAppCategoryOptions'
 
 // ==========================================
-// 1. 样式常量（与首页 FolderButton 保持一致）
+// 1. Style constants of the quick app cards
 // ==========================================
 
 const PURPLE_MAIN = '#2d2464'
@@ -111,8 +109,7 @@ const fetchRemoteQAppList = async (remoteOrigin: string, config?: Config) => {
 }
 
 // ==========================================
-// WorkflowCard — 与首页 FolderButton 同款卡片
-
+// WorkflowCard: one quick app card in the designer list
 // ==========================================
 
 const WorkflowCard: React.FC<{
@@ -121,6 +118,7 @@ const WorkflowCard: React.FC<{
   onDelete?: () => void
   onEdit?: (app: QAppMenuItem) => void
 }> = ({ app, onClick, onDelete, onEdit }) => {
+  const { t } = useTranslation()
   const [hovered, setHovered] = useState(false)
   const label = app.name || app.key
 
@@ -239,7 +237,7 @@ const WorkflowCard: React.FC<{
           {!app.isRemote && onEdit && (
             <IconButton
               size="small"
-              aria-label="Edit quick app"
+              aria-label={t('qapp.design.edit_qapp_title')}
               onMouseDown={(e) => {
                 e.stopPropagation()
               }}
@@ -322,7 +320,12 @@ const WorkflowCard: React.FC<{
     </Card>
   )
 }
-const QAppDesignPanel: React.FC = () => {
+type QAppDesignPanelProps = {
+  /** Opens this quick app in the editor on mount, as the route state `loadQAppKey` does. */
+  initialLoadQAppKey?: string
+}
+
+const QAppDesignPanel: React.FC<QAppDesignPanelProps> = ({ initialLoadQAppKey }) => {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const location = useLocation()
@@ -339,10 +342,7 @@ const QAppDesignPanel: React.FC = () => {
   const [designQAppKey, setDesignQAppKey] = useState<string | undefined>(undefined)
   const [designQAppCategory, setDesignQAppCategory] = useState<QAppCategory>('image')
 
-  const openFolderHint = t('custom_workshop.qapp_folder_hint', {
-    defaultValue:
-      '请前往文件夹创建当前页面的快应用分类文件夹，以及将创建好的快应用移动至创建好的快应用分类文件夹'
-  })
+  const openFolderHint = t('qapp.design.list.qapp_folder_hint')
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const autoLoadedRouteQAppRef = useRef<string | null>(null)
@@ -405,7 +405,7 @@ const QAppDesignPanel: React.FC = () => {
                 }
               })
               .catch((e) => {
-                console.error('拉取远程快应用失败', e)
+                console.error('[QAppDesignPanel] Failed to fetch the remote quick apps', e)
               })
           }
         }
@@ -413,7 +413,7 @@ const QAppDesignPanel: React.FC = () => {
         if (requestId !== refreshRequestIdRef.current) {
           return
         }
-        console.error('加载列表失败', e)
+        console.error('[QAppDesignPanel] Failed to load the quick app list', e)
         if (!silent) {
           setIsLoadingList(false)
         }
@@ -437,7 +437,7 @@ const QAppDesignPanel: React.FC = () => {
       return
     }
     void Promise.resolve(api().svcShell.openPath(dirPath)).catch((error) => {
-      console.error(`[QAppDesignPanel] 打开快应用目录失败: ${dirPath}`, error)
+      console.error(`[QAppDesignPanel] Failed to open the quick app folder: ${dirPath}`, error)
     })
   }
 
@@ -452,15 +452,13 @@ const QAppDesignPanel: React.FC = () => {
       setDesignQAppCategory(getQAppDesignCategory(undefined, resolved.cfg, resolved.workflow))
 
       if (resolved.isAppMode && resolved.warnings.length > 0) {
-        notifyWarning(
-          `已导入 ComfyUI APP Mode 工作流，但有 ${resolved.warnings.length} 项输入未完全自动映射，可在设计器中继续调整`
-        )
+        notifyWarning(t('qapp.design.import_app_mode_warning', { count: resolved.warnings.length }))
         console.warn('[QAppDesignPanel] APP Mode import warnings:', resolved.warnings)
       }
 
       setIsPopUpOpen(true)
     },
-    [designState, notifyWarning, objectInfos, setQAppCfg, setWorkflow]
+    [designState, notifyWarning, objectInfos, setQAppCfg, setWorkflow, t]
   )
 
   // ----------------------------------------------------------------
@@ -509,9 +507,7 @@ const QAppDesignPanel: React.FC = () => {
       setDesignQAppCategory(getQAppDesignCategory(undefined, resolved.cfg, resolved.workflow))
 
       if (resolved.isAppMode && resolved.warnings.length > 0) {
-        notifyWarning(
-          `已导入 ComfyUI APP Mode 工作流，但有 ${resolved.warnings.length} 项输入未完全自动映射，可在设计器中继续调整`
-        )
+        notifyWarning(t('qapp.design.import_app_mode_warning', { count: resolved.warnings.length }))
         console.warn('[QAppDesignPanel] APP Mode import warnings:', resolved.warnings)
       }
 
@@ -545,15 +541,17 @@ const QAppDesignPanel: React.FC = () => {
   // 删除卡片
   useEffect(() => {
     const routeState = location.state as { loadQAppKey?: string } | null
-    const loadQAppKey = routeState?.loadQAppKey
+    const routeKey = routeState?.loadQAppKey
+    const loadQAppKey = routeKey ?? initialLoadQAppKey
     if (!loadQAppKey || autoLoadedRouteQAppRef.current === loadQAppKey) {
       return
     }
 
     autoLoadedRouteQAppRef.current = loadQAppKey
     void handleLoadQApp(loadQAppKey)
-    navigate(location.pathname, { replace: true, state: null })
-  }, [handleLoadQApp, location.pathname, location.state, navigate])
+    // Only route state is consumed; a key passed by the parent belongs to the parent.
+    if (routeKey) navigate(location.pathname, { replace: true, state: null })
+  }, [handleLoadQApp, initialLoadQAppKey, location.pathname, location.state, navigate])
 
   const handleDeleteQApp = useCallback(
     async (key: string) => {
@@ -615,7 +613,7 @@ const QAppDesignPanel: React.FC = () => {
       setEditQAppDraft(null)
       await refreshQAppList(true)
     } catch (error) {
-      notifyError(t('qapp.design.err_update_failed', { defaultValue: '保存快应用修改失败' }))
+      notifyError(t('qapp.design.err_update_failed'))
     }
   }, [editQAppDraft, notifyError, refreshQAppList, t])
 
@@ -665,7 +663,7 @@ const QAppDesignPanel: React.FC = () => {
 
     if (uncategorized.length > 0) {
       sections.unshift({
-        category: t('custom_workshop.category_empty', { defaultValue: '未分类' }),
+        category: t('qapp.design.list.category_empty'),
         apps: uncategorized
       })
     }
@@ -716,9 +714,7 @@ const QAppDesignPanel: React.FC = () => {
             >
               <SearchIcon sx={{ fontSize: 20, color: 'text.secondary', flexShrink: 0 }} />
               <InputBase
-                placeholder={t('custom_workshop.search_placeholder', {
-                  defaultValue: '搜索快应用...'
-                })}
+                placeholder={t('qapp.design.list.search_placeholder')}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 sx={{ flex: 1, fontSize: 14 }}
@@ -741,7 +737,7 @@ const QAppDesignPanel: React.FC = () => {
                   '&:hover': { borderColor: 'text.secondary', bgcolor: 'action.hover' }
                 }}
               >
-                {t('qapp.design.load_workflow', { defaultValue: '加载工作流' })}
+                {t('qapp.design.load_workflow')}
               </Button>
               <IconButton
                 size="small"
@@ -756,9 +752,7 @@ const QAppDesignPanel: React.FC = () => {
               <Tooltip title={openFolderHint} placement="top" arrow>
                 <IconButton
                   size="small"
-                  aria-label={t('custom_workshop.qapp_folder_hint_label', {
-                    defaultValue: '查看快应用分类说明'
-                  })}
+                  aria-label={t('qapp.design.list.qapp_folder_hint_label')}
                   sx={(theme) => ({
                     color: 'text.disabled',
                     border: '1px solid',
@@ -792,10 +786,8 @@ const QAppDesignPanel: React.FC = () => {
             <Box sx={{ textAlign: 'center', py: 8 }}>
               <Typography color="text.secondary" variant="body2">
                 {searchQuery.trim()
-                  ? t('custom_workshop.search_empty', { defaultValue: '没有找到匹配的快应用' })
-                  : t('custom_workshop.qapp_empty', {
-                      defaultValue: '还没有快应用，点击上方按钮创建或导入'
-                    })}
+                  ? t('qapp.design.list.search_empty')
+                  : t('qapp.design.list.qapp_empty')}
               </Typography>
             </Box>
           ) : (
@@ -832,9 +824,7 @@ const QAppDesignPanel: React.FC = () => {
                     </Box>
                   ) : (
                     <Typography color="text.secondary" variant="body2">
-                      {t('custom_workshop.category_empty_apps', {
-                        defaultValue: '该分类下暂无应用'
-                      })}
+                      {t('qapp.design.list.category_empty_apps')}
                     </Typography>
                   )}
                 </Box>
@@ -865,16 +855,14 @@ const QAppDesignPanel: React.FC = () => {
 
       {/* 编辑快应用弹窗 */}
       <Dialog open={!!editQAppDraft} onClose={() => setEditQAppDraft(null)} maxWidth="xs" fullWidth>
-        <DialogTitle>
-          {t('qapp.design.edit_qapp_title', { defaultValue: '修改快应用' })}
-        </DialogTitle>
+        <DialogTitle>{t('qapp.design.edit_qapp_title')}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
             <TextField
               autoFocus
               fullWidth
               size="small"
-              label={t('qapp.design.edit_qapp_name', { defaultValue: '快应用名称' })}
+              label={t('qapp.design.edit_qapp_name')}
               value={editQAppDraft?.name ?? ''}
               onChange={(event) =>
                 setEditQAppDraft((draft) =>
@@ -884,11 +872,11 @@ const QAppDesignPanel: React.FC = () => {
             />
             <FormControl fullWidth size="small">
               <InputLabel id="qapp-edit-category-label">
-                {t('qapp.design.save.category_label', { defaultValue: '快应用分类' })}
+                {t('qapp.design.save.category_label')}
               </InputLabel>
               <Select<QAppCategory>
                 labelId="qapp-edit-category-label"
-                label={t('qapp.design.save.category_label', { defaultValue: '快应用分类' })}
+                label={t('qapp.design.save.category_label')}
                 value={editQAppDraft?.category ?? 'image'}
                 onChange={(event) =>
                   setEditQAppDraft((draft) =>
@@ -913,7 +901,7 @@ const QAppDesignPanel: React.FC = () => {
             variant="contained"
             autoFocus
           >
-            {t('project.save', { defaultValue: '保存' })}
+            {t('project.save')}
           </Button>
         </DialogActions>
       </Dialog>

@@ -1,5 +1,10 @@
 import { AgentTeamMessageQueue } from './agentTeamMessageQueue'
-import { authorizeAgentTeamScope, getAgentTeamStore } from './agentTeamStore'
+import {
+  admitAgentTeamMember,
+  authorizeAgentTeamPane,
+  authorizeAgentTeamScope
+} from './agentTeamAdmission'
+import { getAgentTeamStore } from './agentTeamStore'
 import { createJobReportSink } from './agentThreadJobReportSink'
 import { AgentThreadTriggers, lazyThreadTriggerStoreOpener } from './agentThreadTriggers'
 import {
@@ -11,6 +16,11 @@ import {
 } from './agentThreadGoalDrive'
 import { getBuildEnv } from '../config/buildEnv'
 import { join } from 'node:path'
+import {
+  resolveRemoteChatServer,
+  serializeRemoteChatStreamDestination
+} from '@shared/llm/remoteChatDestination'
+import { countReasoningBytes } from '@shared/llm/openaiReasoning'
 import type {
   AgentThreadTriggerListScope,
   AgentThreadTriggerView
@@ -31,7 +41,7 @@ import type {
 import { assertTeamRequestActive, getTeamEndStore } from './teamEndStore'
 import { runWithApprovalContinuationCheck } from '../magicAgentPlatform2/approvalContinuationGate'
 import type { TeamMessageSource } from './agentTeamMessageTools'
-import type { LLMTeamIdentity } from '@shared/api/svcLLMProxy'
+import type { LLMTeamIdentity, LLMGenerateThreadImageReq } from '@shared/api/svcLLMProxy'
 import {
   registerManagedTextFirstRunService,
   type ManagedTextFirstRunExecution,
@@ -89,9 +99,22 @@ import type {
   AgentSideContinueReq,
   AgentSideMutationReq
 } from '@shared/api/agentThreadSide'
+import {
+  describeGeneralTool,
+  generalFamilyGuidance,
+  generalSystemPrompt,
+  generalUsageInstructions,
+  isOrdinaryGeneralTurn
+} from './generalAssistant'
+import { generalProfileModel, supportsGeneralChat } from '@shared/llm/generalChatProfile'
 import { extractSkillRuntimeAllowedToolNames } from './skillRuntimeToolPolicy'
 import { captureAgentHtmlScope, setAgentHtmlScope } from './agentThreadHtmlScope'
 import { authorizeAgentThreadScope } from './agentThreadScope'
+import {
+  captureExplicitImageRequest,
+  executeExplicitImage,
+  imagePaneKey
+} from './explicitThreadImageAction'
 import type {
   ResolveAgentArchiveQueryReq,
   MutateAgentThreadNoteReq
@@ -105,6 +128,7 @@ import { agentThreadArchive } from './agentThreadArchive'
 import { agentThreadInteractions } from './agentThreadInteractions'
 import type { MemoryHelperClientFactory } from './agentThreadMemoryFiles'
 import { SUBAGENT_READ_TOOLS, type SubagentClientFactory } from './agentThreadSubagents'
+import { SUBAGENT_WORKER_WRITE_TOOLS } from './agentThreadSubagentCatalog'
 import type {
   AgentThreadInteractionScope,
   ResolveAgentThreadInteractionReq
@@ -186,12 +210,6 @@ import {
   LLMRemoteFetchResp,
   LLMCancelConversationReq,
   LLMCancelConversationResp,
-  LLMUploadHy3DModelReq,
-  LLMUploadHy3DModelResp,
-  LLMSignHy3DModelReq,
-  LLMSignHy3DModelResp,
-  LLMClearHy3DCosPrefixReq,
-  LLMClearHy3DCosPrefixResp,
   LLMToolStatus,
   ChatMessage,
   ChatAttachment,
@@ -201,12 +219,7 @@ import { ServerStreaming } from '@shared/api/apiUtils/streaming'
 import { ServiceError } from '@shared/api/apiUtils/serviceValidation'
 import { getConfig, onConfigCommitted, saveConfig } from '../config/config'
 import { Config, LLMAPIProfile, resolveCustomSkillContextMessageLimit } from '@shared/config/config'
-import {
-  findHunyuan3DQAppProfile,
-  getQAppApiProfiles,
-  isConfiguredHunyuan3DProfile,
-  isHunyuan3DCompatibleProfile
-} from '@shared/config/apiProfileSelectors'
+import { getQAppApiProfiles } from '@shared/config/apiProfileSelectors'
 import {
   assertProfileNotRetired,
   retiredProfileKind,
@@ -240,19 +253,13 @@ import {
 import { resolveRemoteProfileRouting } from '@shared/llm/remoteProfileRouting'
 import type { LLMAgentLoopLimit } from '@shared/llm/types'
 import { getAssistantRuntime } from '../assistantRuntime/runtime'
+import type { GeneralWorkspaceLease } from '../assistantRuntime/generalWorkspaceLease'
 import {
   getAssistantSessionKey,
   type AssistantRoute,
   type AssistantRunToolProvider
 } from '../assistantRuntime/types'
 import { buildAgentRoute, normalizeAgentRoute } from '@shared/agent'
-import { Hunyuan3DClient } from '../llmProxy/hunyuan3dClient'
-import {
-  clearHy3dCosPrefix,
-  signHy3dCosModel,
-  uploadBufferedHy3dModel,
-  uploadLocalHy3dModel
-} from '../llmProxy/hunyuan3dCos'
 import { validateStructuredSkillOutput } from './skillRuntimeStructuredOutput'
 import { assertStructuredOutputResult } from './structuredOutputValidation'
 import { syncMcpClientManager } from '../mcp/runtime'
@@ -265,18 +272,11 @@ import {
 import { isLocalFileSource } from '../utils/localFileUrl'
 import { isPrivateOrLocalRemoteFetchHost } from './remoteFetchPolicy'
 import { remoteFetch as executeRemoteFetch } from './remoteFetch'
-import { consumeTrustedLocalFileSelection } from './trustedFileSelection'
 import { safeRemoteDownload } from './safeRemoteDownload'
 import { mainHostExtensionApiV1 } from '../extensions/generatedRegistry'
 import { LlmProfileRevision } from './llmProfileRevision'
 import { RemoteProjectComparisonClient } from './remoteProjectComparison'
 import { assembleBinaryChunks } from '@shared/binaryChunkProtocol'
-import {
-  DEFAULT_HY3D_API_REGION,
-  normalizeConfiguredSecret,
-  normalizeHunyuan3DError,
-  parseHy3dProfileExtras
-} from './hunyuan3dUtils'
 // Browser automation snapshots may arrive through file URLs; normalize them before downstream handling.
 
 const isMockFetchFunction = (value: unknown): value is FetchImpl =>
@@ -317,6 +317,9 @@ const applySkillRuntimeContextMessageLimit = (req: LLMChatReq): LLMChatReq => {
 // ==================== Chat execution helpers ====================
 
 type ChatExecutionOptions = LLMChatOptions & {
+  /** MAIN selected the ordinary general preset; never deserialized as a tool binding. */
+  general?: true
+  generalWorkspace?: GeneralWorkspaceLease
   /** Main-owned schemas, only used together with the matching executeTool callback. */
   additionalToolDefinitions?: ToolSummary[]
   canvasToolAdmission?: CanvasToolAdmission
@@ -982,38 +985,6 @@ const validateInlineImageAttachmentTransport = (
   }
 }
 
-const validateVideoImageAttachmentTransport = (
-  profile: LLMAPIProfile,
-  messages: ChatMessage[]
-): void => {
-  const imageAttachments = messages.flatMap((message) =>
-    (message.attachments || []).filter((attachment) => attachment.type === 'image')
-  )
-  for (const attachment of imageAttachments) {
-    const value = attachment.url
-    if (!value || value.length > MAX_PROVIDER_ACCESSIBLE_URL_LENGTH) {
-      throw new Error(
-        `Video attachment transport error: profile "${profile.id}" requires a non-empty image URL of at most ${MAX_PROVIDER_ACCESSIBLE_URL_LENGTH} characters.`
-      )
-    }
-    try {
-      const parsed = new URL(value)
-      if (
-        parsed.protocol !== 'https:' ||
-        parsed.username ||
-        parsed.password ||
-        isPrivateOrLocalRemoteFetchHost(parsed.hostname)
-      ) {
-        throw new Error('unsafe')
-      }
-    } catch {
-      throw new Error(
-        `Video attachment transport error: profile "${profile.id}" requires public HTTPS image URLs without credentials; data, blob, file, local-media, localhost, and private-network URLs are not supported.`
-      )
-    }
-  }
-}
-
 const toLLMChatResp = (value: string | LLMChatResult): LLMChatResp => {
   const normalized = normalizeLLMChatResult(value)
   const structuredContent = parseStructuredLLMChatResult(normalized.content)
@@ -1026,6 +997,7 @@ const toLLMChatResp = (value: string | LLMChatResult): LLMChatResp => {
 
   return {
     content: structuredContent ? structuredContent.content : normalized.content,
+    ...(normalized.reasoningContent ? { reasoningContent: normalized.reasoningContent } : {}),
     ...(normalized.imageUrl || structuredContent?.imageUrl
       ? { imageUrl: normalized.imageUrl || structuredContent?.imageUrl }
       : {}),
@@ -1235,6 +1207,7 @@ const buildSkillRuntimeToolInstructions = (
   tools: ToolSummary[],
   options?: {
     outputMode?: string
+    workspaceOnly?: boolean
   }
 ): string => {
   if (!tools.length) {
@@ -1251,13 +1224,15 @@ const buildSkillRuntimeToolInstructions = (
     'If you want a tool to run, respond with JSON only using this exact shape:',
     '{"toolName":"<tool-name>","args":{...}}',
     'Do not wrap the JSON in Markdown fences or append a normal answer before the tool result.',
-    'Use valid JSON escaping for backslashes, or use forward slashes for Windows paths (D:/folder/file.docx).',
-    ...(tools.some((tool) => tool.name === 'files.read')
+    options?.workspaceOnly
+      ? 'Use relative paths in the thread workspace.'
+      : 'Use valid JSON escaping for backslashes, or use forward slashes for Windows paths (D:/folder/file.docx).',
+    ...(!options?.workspaceOnly && tools.some((tool) => tool.name === 'files.read')
       ? [
           'files.read is an actual local file tool. Trusted local desktop Agent chat can read absolute local file paths directly without asking for per-path confirmation. It can extract passive text from DOCX. Do not claim you cannot read a local document before using the tool; summarize only the returned content.'
         ]
       : []),
-    ...(tools.some((tool) => tool.name === 'files.tree')
+    ...(!options?.workspaceOnly && tools.some((tool) => tool.name === 'files.tree')
       ? [
           'files.tree lists directories, not file contents. Trusted local desktop Agent chat can list any absolute local directory or drive root such as D:/ directly without asking for confirmation. Use the actual absolute path, not a replacement relative workspace path. Listings are bounded and may be truncated. Read-only access never permits writes, deletions or command execution.'
         ]
@@ -1366,6 +1341,26 @@ const buildSkillRuntimeRoute = (req: LLMChatReq): AssistantRoute =>
         fallbackScopeId: 'skill-runtime'
       })) as AssistantRoute
 
+// Only the newly marked ordinary request has this second, MAIN-owned guard. When no
+// workspace was bound at entry, drop every synthesized capability (not just its UI list)
+// while retaining document cancellation and cleanup of the original request.
+async function bindGeneralWorkspaceForTurn(
+  canvas: ReturnType<typeof prepareCanvasAgentTools>,
+  req: LLMChatReq,
+  signal?: AbortSignal
+): Promise<ReturnType<typeof prepareCanvasAgentTools>> {
+  if (!canvas.bindGeneralWorkspace) return canvas
+  if (!signal) throw new Error('General requires a live request.')
+  if (await canvas.bindGeneralWorkspace(signal)) return canvas
+  return {
+    request: { ...req, systemPrompt: generalSystemPrompt(req.systemPrompt) },
+    general: true,
+    signal: canvas.signal,
+    assertSkillContext: canvas.assertSkillContext,
+    dispose: canvas.dispose
+  }
+}
+
 const listRequestTools = (
   runtime: ReturnType<typeof getAssistantRuntime> | undefined,
   allowedToolNames: string[] | null,
@@ -1378,7 +1373,7 @@ const listRequestTools = (
   if (!allowedToolNames) return []
   const allowed = new Set(allowedToolNames)
   const seen = new Set<string>()
-  return [
+  const visible = [
     ...((runtime?.listTools(allowedToolNames) ?? []) as ToolSummary[]),
     ...(options?.canvasToolProvider?.listTools() || []),
     ...(options?.executeTool ? options.additionalToolDefinitions || [] : [])
@@ -1387,6 +1382,7 @@ const listRequestTools = (
     seen.add(tool.name)
     return true
   })
+  return options?.general ? visible.map(describeGeneralTool) : visible
 }
 
 /**
@@ -1423,9 +1419,7 @@ const tryHandleSkillRuntimeToolCommand = async (
   restricted?: RestrictedChatLoop
 ): Promise<LLMChatResp | null> => {
   const allowedToolNames = extractSkillRuntimeAllowedToolNames(req)
-  if (allowedToolNames === null) {
-    return null
-  }
+  if (allowedToolNames === null && !options?.general) return null
 
   const lastMessage = req.messages.at(-1)
   if (!lastMessage || lastMessage.role !== 'user') {
@@ -1437,6 +1431,12 @@ const tryHandleSkillRuntimeToolCommand = async (
     return null
   }
 
+  if (allowedToolNames === null) {
+    // General text-only: report the missing capability here. Do not send command arguments
+    // to the model to explain a refusal or try another dispatcher.
+    if (command.kind === 'tools') return { content: formatToolList([]) }
+    throw new Error('No chat tools are available.')
+  }
   const runtime = restricted ? undefined : getAssistantRuntime()
   restricted?.assertCurrent()
 
@@ -1471,6 +1471,8 @@ const tryHandleSkillRuntimeToolCommand = async (
         })
       : runtime!.callTool(buildSkillRuntimeRoute(req), command.toolName, command.args, {
           allowedToolNames,
+          generalTools: options?.general,
+          generalWorkspace: options?.generalWorkspace,
           ...(options?.signal ? { signal: options.signal } : {}),
           ...(options?.readExternalFile ? { readExternalFile: options.readExternalFile } : {}),
           ...(options?.canvasToolProvider ? { toolProvider: options.canvasToolProvider } : {})
@@ -1603,11 +1605,7 @@ const getScopedApiProfiles = (
 ): LLMAPIProfile[] =>
   profileScope === 'qapp' ? getQAppApiProfiles(config) : config.llm_config.api_profiles
 
-const getScopedApiProfileSettingsLabel = (profileScope?: LLMChatReq['profileScope']): string =>
-  profileScope === 'qapp' ? 'Quick App API' : 'Agent API'
-
-const isGenericQAppTextProfile = (profile: LLMAPIProfile): boolean =>
-  !profile.is_vision_model && resolveProfileModelUse(profile) !== 'video'
+const isGenericQAppTextProfile = (profile: LLMAPIProfile): boolean => !profile.is_vision_model
 
 const getDefaultScopedApiProfile = (
   profiles: LLMAPIProfile[],
@@ -1617,10 +1615,7 @@ const getDefaultScopedApiProfile = (
     return profiles[0]
   }
 
-  return (
-    profiles.find(isGenericQAppTextProfile) ||
-    profiles.find((profile) => resolveProfileModelUse(profile) !== 'video')
-  )
+  return profiles.find(isGenericQAppTextProfile) || profiles[0]
 }
 
 const isCanvasTargetSelectionSnapshotAttachment = (attachment: ChatAttachment): boolean => {
@@ -2269,7 +2264,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     req: AgentTeamMessageClaim,
     invocation?: ServiceInvocationContext
   ) => ({ intent: this.teamMessageQueue.claim(req, invocation) })
-  /** S6 roster: data only. Nothing reads it for routing or permissions yet (S6-2 does). */
+  /** Read or import the lead's own team; neither operation can make a member live. */
   getAgentTeam = async (req: AgentTeamScope, invocation?: ServiceInvocationContext) => {
     const team = authorizeAgentTeamScope(req, invocation, 'getAgentTeam')
     const view = getAgentTeamStore().get(team)
@@ -2423,10 +2418,40 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     req: AgentThreadInteractionScope,
     invocation?: ServiceInvocationContext
   ) => managedFirstRunPaneRevision(req, invocation)
+  // Mirror only the accepted lifecycle identity, never its managed execution authority.
+  private readonly imagePanes = new Map<
+    number,
+    {
+      token: string
+      key: string
+      lease: NonNullable<ReturnType<typeof agentThreadInteractions.createScoped>>
+    }
+  >()
   setManagedFirstRunPaneScope = async (
     req: ManagedFirstRunPaneScopeReq,
     invocation?: ServiceInvocationContext
-  ) => setManagedFirstRunPaneScope(req, invocation)
+  ) => {
+    const result = setManagedFirstRunPaneScope(req, invocation)
+    const sender = invocation!.senderId!
+    const previous = this.imagePanes.get(sender)
+    if (previous && previous.token === result.documentToken) return result
+    previous?.lease.dispose()
+    if (result.documentToken) {
+      const lease = agentThreadInteractions.createScoped(req, invocation!)
+      if (lease) {
+        const entry = { token: result.documentToken, key: imagePaneKey(req), lease }
+        this.imagePanes.set(sender, entry)
+        lease.signal.addEventListener(
+          'abort',
+          () => {
+            if (this.imagePanes.get(sender) === entry) this.imagePanes.delete(sender)
+          },
+          { once: true }
+        )
+      }
+    }
+    return result
+  }
   agentSkillScopeRevision = async (
     req: AgentThreadInteractionScope,
     invocation?: ServiceInvocationContext
@@ -2548,6 +2573,19 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     }
   }
 
+  private createExplicitThreadImageGenerator(req: LLMChatReq) {
+    for (const extension of mainHostExtensionApiV1.llmProxy) {
+      if (!extension.createExplicitThreadImageGenerator) continue
+      const generator = extension.createExplicitThreadImageGenerator(req, {
+        config: getConfig(),
+        fetchImpl: (input, init) => this.getFetchImpl()(input, init),
+        rawProfileId: req.profileId
+      })
+      if (generator) return generator
+    }
+    return undefined
+  }
+
   private createThreadImageGenerator(req: LLMChatReq) {
     for (const extension of mainHostExtensionApiV1.llmProxy) {
       if (!extension.createThreadImageGenerator) continue
@@ -2647,91 +2685,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       }
     }
     return nextProfileId
-  }
-
-  private findHunyuan3DProfile(config: Config, profileId?: string): LLMAPIProfile | undefined {
-    const requestedProfileId = profileId?.trim()
-    if (requestedProfileId) {
-      const requestedProfile = getQAppApiProfiles(config).find(
-        (profile) =>
-          profile.id === requestedProfileId &&
-          isHunyuan3DCompatibleProfile(profile) &&
-          isConfiguredHunyuan3DProfile(profile)
-      )
-      if (requestedProfile) {
-        return requestedProfile
-      }
-    }
-
-    return findHunyuan3DQAppProfile(config)
-  }
-
-  private readHunyuan3DCredentials(
-    config: Config,
-    profileId?: string
-  ): { secretId: string; secretKey: string } {
-    const hunyuanProfile = this.findHunyuan3DProfile(config, profileId)
-    return {
-      secretId: normalizeConfiguredSecret(
-        hunyuanProfile?.tencent_secret_id || config.aigc3d_config?.tencent_secret_id
-      ),
-      secretKey: normalizeConfiguredSecret(
-        hunyuanProfile?.tencent_secret_key || config.aigc3d_config?.tencent_secret_key
-      )
-    }
-  }
-
-  private getHunyuan3DCredentials(
-    config: Config,
-    profileId?: string
-  ): { secretId: string; secretKey: string } {
-    const { secretId, secretKey } = this.readHunyuan3DCredentials(config, profileId)
-
-    const missing: string[] = []
-    if (!secretId) missing.push('SecretId')
-    if (!secretKey) missing.push('SecretKey')
-    if (missing.length > 0) {
-      throw new Error('Missing required Tencent API credentials: ' + missing.join(' / '))
-    }
-
-    return { secretId, secretKey }
-  }
-
-  private getHunyuan3DCosConfig(
-    config: Config,
-    profileId?: string
-  ): {
-    bucket: string
-    region: string
-    keyPrefix: string
-  } {
-    const hunyuanProfile = this.findHunyuan3DProfile(config, profileId)
-    const bucket =
-      hunyuanProfile?.cos_bucket?.trim() || config.aigc3d_config?.cos_bucket?.trim() || ''
-    const region =
-      hunyuanProfile?.cos_region?.trim() || config.aigc3d_config?.cos_region?.trim() || ''
-    const keyPrefix =
-      hunyuanProfile?.cos_key_prefix?.trim() ||
-      config.aigc3d_config?.cos_key_prefix?.trim() ||
-      'magicpot/hunyuan3d'
-
-    const missing: string[] = []
-    if (!bucket) missing.push('COS Bucket')
-    if (!region) missing.push('COS Region')
-    if (missing.length > 0) {
-      throw new Error('Missing required COS configuration fields: ' + missing.join(' / '))
-    }
-
-    return { bucket, region, keyPrefix }
-  }
-
-  private getHunyuan3DApiRegion(config: Config, profileId?: string): string {
-    const hunyuanProfile = this.findHunyuan3DProfile(config, profileId)
-    return (
-      hunyuanProfile?.api_region?.trim() ||
-      config.aigc3d_config?.api_region?.trim() ||
-      DEFAULT_HY3D_API_REGION
-    )
   }
 
   private async buildBigModelOcrFilePayload(attachment: ChatAttachment): Promise<string> {
@@ -3004,6 +2957,31 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     return parseTaggerProviderResponse(rawText)
   }
 
+  private assertGeneralChatProfile(
+    config: Config,
+    req: LLMChatReq,
+    id: string | undefined
+  ): string {
+    const profiles = getScopedApiProfiles(config, req.profileScope).filter(isRunnableProfile)
+    const profile = id
+      ? profiles.find((p) => p.id === id)
+      : getDefaultScopedApiProfile(profiles, req.profileScope)
+    // A stale selection must not fall through to the wider canvas /tool dispatcher.
+    if (config.use_remote_llm || !profile || !supportsGeneralChat(profile, req.profileId))
+      throw new Error('The selected profile is unavailable for local general chat.')
+    return profile.id
+  }
+
+  private bindGeneralChatProfile(req: LLMChatReq, preset: unknown): (() => void) | undefined {
+    if (preset !== 'general' || !isOrdinaryGeneralTurn(req)) return undefined
+    const requested = this.normalizeRequestedProfileId(req.profileId)
+    const selected = this.assertGeneralChatProfile(getConfig(), req, requested)
+    return () => {
+      if (this.assertGeneralChatProfile(getConfig(), req, requested) !== selected)
+        throw new Error('The selected profile changed; start a new request.')
+    }
+  }
+
   private subagentClientFactory(req: LLMChatReq): SubagentClientFactory | undefined {
     const config = structuredClone(getConfig())
     if (
@@ -3012,7 +2990,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       req.comparisonRouting ||
       req.skillRuntime ||
       req.imageRequest ||
-      req.videoGenerationOptions ||
       (req.imageGenerationOptions && req.imageGenerationOptions.enabled !== false)
     )
       return undefined
@@ -3086,7 +3063,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       req.comparisonRouting ||
       req.skillRuntime ||
       req.imageRequest ||
-      req.videoGenerationOptions ||
       (req.imageGenerationOptions && req.imageGenerationOptions.enabled !== false)
     )
       return undefined
@@ -3151,30 +3127,23 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     req: LLMChatReq,
     options?: ChatExecutionOptions & Partial<ServiceInvocationContext>
   ): Promise<LLMChatResp> => {
-    // A thread event turn: MAIN records its start (or refuses it) before any other set-up, and
-    // marks it threadEventOrigin (no user authority).
-    req = this.threadInbox.admitEvent(
-      req,
-      options?.methodName ? (options as ServiceInvocationContext) : undefined,
-      this.isConversationBusy
-    )
+    const invocation = options?.methodName ? (options as ServiceInvocationContext) : undefined
+    admitAgentTeamMember(req, invocation, 'chat')
+    req = this.threadInbox.admitEvent(req, invocation, this.isConversationBusy)
     const admittedRequest = req
     assertTeamRequestActive(req)
     // The turn's End checks, built from the request as it entered; requests without teamMember get none.
     const teamChecks = createMemberTeamChecks(req)
-    const { threadImageReview, threadImageHistory, ...chatRequest } = req
+    const { assistantPreset, threadImageReview, threadImageHistory, ...chatRequest } = req
     req = ensureCorrelationId(chatRequest)
     // A member-message delivery: MAIN records its start (or refuses it) before any other set-up.
-    req = this.teamMessageQueue.admitDelivery(
-      req,
-      options?.methodName ? (options as ServiceInvocationContext) : undefined
-    )
+    req = this.teamMessageQueue.admitDelivery(req, invocation)
     const abortContext = this.createConversationAbortContext(
       req.conversationId,
       options?.signal,
       req.cancellationId,
       {
-        invocation: options?.methodName ? ({ ...options } as ServiceInvocationContext) : undefined,
+        invocation: invocation && { ...invocation },
         scope:
           req.route && req.conversationId
             ? { route: structuredClone(req.route), conversationId: req.conversationId }
@@ -3196,23 +3165,13 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       goalProgress =
         req.goalProgressToken === undefined
           ? undefined
-          : agentThreadGoalProgress.claim(
-              req,
-              options?.methodName ? (options as ServiceInvocationContext) : undefined,
-              abortContext.signal
-            )
+          : agentThreadGoalProgress.claim(req, invocation, abortContext.signal)
       if (goalProgress)
         req = {
           ...req,
           goalProgressToken: undefined,
           systemPrompt: [req.systemPrompt, goalProgress.prompt].filter(Boolean).join('\n\n')
         }
-      const readExternalFile = getConfig().use_remote_llm
-        ? undefined
-        : createCanvasPathReadHandler(
-            req,
-            options?.methodName ? (options as ServiceInvocationContext) : undefined
-          )
       const parentRoute = buildSkillRuntimeRoute(req)
       // Sub-agent and memory-helper children run tools outside the step's charged admission: a goal
       // step (like goal progress) gets neither, so its tool-call budget has no way around it.
@@ -3221,14 +3180,35 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       const createMemoryClient =
         goalProgress || goalStep ? undefined : this.memoryHelperClientFactory(req)
       const requestRoute = req.route ? Object.freeze({ ...req.route }) : undefined
-      const invocation = options?.methodName ? (options as ServiceInvocationContext) : undefined
       canvas = prepareCanvasAgentTools(req, invocation, {
+        general: this.bindGeneralChatProfile(req, assistantPreset),
         threadImageReview,
         threadImageHistory,
         createImageGenerator: () => this.createThreadImageGenerator(req),
         triggers: this.threadTriggers,
         goalProgress,
         goalStep,
+        teamStatus:
+          invocation && requestRoute && req.conversationId
+            ? {
+                hasTeam: (team) => {
+                  try {
+                    return Boolean(getAgentTeamStore().get(team))
+                  } catch {
+                    return false
+                  }
+                },
+                readStatus: (team) => {
+                  authorizeAgentTeamPane(
+                    { route: requestRoute, conversationId: req.conversationId! },
+                    team.scope,
+                    invocation,
+                    invocation.methodName.split('.').at(-1)!
+                  )
+                  return getAgentTeamStore().get(team)
+                }
+              }
+            : undefined,
         teamMessages:
           invocation && requestRoute
             ? {
@@ -3295,15 +3275,44 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             () =>
               getAssistantRuntime().callTool(parentRoute, name, args, {
                 allowedToolNames: [...SUBAGENT_READ_TOOLS],
+                generalTools: canvas?.general,
+                generalWorkspace: canvas?.generalWorkspace,
                 signal: child.signal,
                 runId: child.runId,
                 toolCallId: child.toolCallId,
-                readExternalFile
+                readExternalFile: canvas?.general ? undefined : readExternalFile
+              }),
+            assertDocument
+          )
+        },
+        callSubagentWriteTool: (name, args, child, assertDocument) => {
+          if (
+            !SUBAGENT_WORKER_WRITE_TOOLS.includes(
+              name as (typeof SUBAGENT_WORKER_WRITE_TOOLS)[number]
+            ) ||
+            getConfig().use_remote_llm
+          )
+            throw new Error('Sub-agent write tool is unavailable.')
+          return canvas!.workerWriteAdmission!.run(
+            name,
+            child.signal,
+            () =>
+              getAssistantRuntime().callTool(parentRoute, name, args, {
+                allowedToolNames: [...SUBAGENT_WORKER_WRITE_TOOLS],
+                generalTools: canvas?.general,
+                generalWorkspace: canvas?.generalWorkspace,
+                autoApproveWorkspaceFileWrites: canvas?.general,
+                signal: child.signal,
+                runId: child.runId,
+                toolCallId: child.toolCallId
               }),
             assertDocument
           )
         }
       })
+      const readExternalFile: CanvasPathReadHandler | undefined = getConfig().use_remote_llm
+        ? undefined
+        : createCanvasPathReadHandler(req, invocation)
       const documentSignal = canvas.signal
       if (documentSignal) {
         const onDocumentAbort = () => abortContext.abort(documentSignal.reason)
@@ -3311,6 +3320,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         detachDocumentAbort = () => documentSignal.removeEventListener('abort', onDocumentAbort)
         if (documentSignal.aborted) onDocumentAbort()
       }
+      canvas = await bindGeneralWorkspaceForTurn(canvas, req, abortContext.signal)
       const skillContext = await canvas.prepareSkillContext?.(abortContext.signal)
       throwIfAborted(abortContext.signal)
       req = skillContext
@@ -3348,6 +3358,8 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       const result = await this.chatViaAPI(req, {
         ...options,
         readExternalFile,
+        general: canvas.general,
+        generalWorkspace: canvas.generalWorkspace,
         canvasToolAdmission: canvas.admission,
         canvasToolProvider: canvas.toolProvider,
         imageToolAttachments: canvas.imageAttachments,
@@ -3618,8 +3630,20 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         (profile) => profile.id === requestedProfileId
       )
     if (requestedProfile) assertProfileNotRetired(requestedProfile)
+    if (options?.general) {
+      if (options.generalWorkspace) {
+        if (!options.signal) throw new Error('General requires a live request.')
+        await options.generalWorkspace.assertCurrent(options.signal)
+        options.assertSkillContext?.()
+      }
+      this.assertGeneralChatProfile(getConfig(), req, requestedProfileId)
+    }
 
-    for (const extension of options?.goalProgress ? [] : mainHostExtensionApiV1.llmProxy) {
+    // General may use the chosen model transport, but no whole-request extension may
+    // take over its tool loop, approval checks or budget. Explicit skills are unchanged.
+    for (const extension of options?.goalProgress || options?.general
+      ? []
+      : mainHostExtensionApiV1.llmProxy) {
       const extensionResponse = await extension.handleChatRequest?.(req, {
         config,
         fetchImpl: this.getFetchImpl(),
@@ -3632,83 +3656,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         assertStructuredOutputResult(extensionResponse, req.structuredOutput)
         return extensionResponse
       }
-    }
-
-    const [
-      baseProfileId,
-      hunyuanMode,
-      modelVersion,
-      generateType,
-      faceCount,
-      targetFormat,
-      faceLevel,
-      polygonType,
-      enablePBR,
-      profileTemplate,
-      ...hy3dProfileExtraSegments
-    ] = (requestedProfileId || '').split('::')
-
-    if (options?.goalProgress && baseProfileId === 'hunyuan3d-pro')
-      throw new Error('Goal progress sharing does not support specialized media routes.')
-    if (baseProfileId === 'hunyuan3d-pro') {
-      console.log('[LLMProxy] routing request to Hunyuan 3D handler')
-      const hunyuanProfile = this.findHunyuan3DProfile(config)
-      const { secretId, secretKey } = this.readHunyuan3DCredentials(config)
-      const apiRegion = this.getHunyuan3DApiRegion(config)
-      const resolvedMode = hunyuanMode || 'SubmitHunyuanTo3DProJob'
-      const hasTencentCredentials = !!(secretId && secretKey)
-      const hasApiTokenPath = !!(hunyuanProfile?.api_key && hunyuanProfile?.base_url)
-
-      if (
-        !hasTencentCredentials &&
-        !(resolvedMode === 'SubmitHunyuanTo3DProJob' && hasApiTokenPath)
-      ) {
-        throw new Error(
-          'No valid Hunyuan 3D configuration found. Configure the API Key/Base URL or Tencent SecretId/SecretKey in Settings.'
-        )
-      }
-
-      if (hasTencentCredentials && !apiRegion) {
-        throw new Error(
-          '[Hunyuan3D] Missing Tencent API region. Fill in Tencent API Region or COS Region in Settings.'
-        )
-      }
-
-      const client = new Hunyuan3DClient(
-        hunyuanProfile?.api_key || '',
-        hunyuanProfile?.base_url || '',
-        secretId,
-        secretKey,
-        apiRegion
-      )
-      let content: string
-      const decodedSourceFileName = parseHy3dProfileExtras(hy3dProfileExtraSegments).sourceFileName
-      try {
-        const resolvedTargetFormat =
-          targetFormat && targetFormat !== 'DEFAULT' ? targetFormat : undefined
-        content = await client.generateFromMessages(req.messages, resolvedMode, {
-          Model: modelVersion,
-          GenerateType: generateType,
-          FaceCount: faceCount ? parseInt(faceCount, 10) : undefined,
-          TargetFormat: resolvedTargetFormat,
-          FaceLevel: faceLevel || 'low',
-          PolygonType: polygonType || 'triangle',
-          EnablePBR: enablePBR === '1',
-          ProfileTemplate: profileTemplate || 'DEFAULT',
-          SourceFileName: decodedSourceFileName
-        })
-      } catch (error) {
-        throw normalizeHunyuan3DError(error, {
-          mode: resolvedMode,
-          sourceFileName: decodedSourceFileName
-        })
-      }
-      throwIfAborted(options?.signal)
-      const response = { content }
-      // Hunyuan is a provider-specific route, but it still has to honor the
-      // same caller-declared structured-output postcondition as API routes.
-      assertStructuredOutputResult(response, req.structuredOutput)
-      return response
     }
 
     const skillRuntimeToolResp = await tryHandleSkillRuntimeToolCommand(req, options)
@@ -3751,9 +3698,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     }
 
     if (validProfiles.length === 0) {
-      throw new Error(
-        `No LLM profile available. Add one in Settings -> ${getScopedApiProfileSettingsLabel(req.profileScope)}.`
-      )
+      throw new Error('No LLM profile available. Add one in Settings -> Agent API.')
     }
 
     let profile: LLMAPIProfile | undefined
@@ -3769,9 +3714,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     }
 
     if (!profile) {
-      throw new Error(
-        `No suitable LLM profile available. Add one in Settings -> ${getScopedApiProfileSettingsLabel(req.profileScope)}.`
-      )
+      throw new Error('No suitable LLM profile available. Add one in Settings -> Agent API.')
     }
 
     if (options?.goalProgress && profile.id !== req.profileId)
@@ -3860,7 +3803,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       )
       .find((client) => Boolean(client))
     const modelUse = resolveProfileModelUse(profileWithSelectedKey)
-    if (!extensionCli && modelUse !== 'video') {
+    if (!extensionCli) {
       validateInlineImageAttachmentTransport(
         profileWithSelectedKey,
         req.messages,
@@ -3868,13 +3811,10 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         req.apiMode
       )
     }
-    if (modelUse === 'video') {
-      validateVideoImageAttachmentTransport(profileWithSelectedKey, req.messages)
-    }
     if (options?.goalProgress) {
       options.goalProgress.assertLive()
       if (getConfig().use_remote_llm) throw new Error('Goal progress routing changed.')
-      if (modelUse === 'image' || modelUse === 'video')
+      if (modelUse === 'image')
         throw new Error('Goal progress does not support media generation profiles.')
     }
     const effectiveProfile = {
@@ -3902,8 +3842,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       !cappedAdmission &&
       !extensionCli &&
       resolveProfileProvider(effectiveProfile) === 'openai' &&
-      modelUse !== 'image' &&
-      modelUse !== 'video'
+      modelUse !== 'image'
         ? createChatImagePreparation()
         : undefined
     try {
@@ -3953,6 +3892,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
 
       const allowedToolNames = extractSkillRuntimeAllowedToolNames(req)
       const hasAllowedMcpTools =
+        !options?.general &&
         !options?.goalProgress &&
         Boolean(allowedToolNames?.some((toolName) => toolName.toLowerCase().startsWith('mcp.')))
       if (hasAllowedMcpTools) {
@@ -3967,6 +3907,11 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       }
       const runtime = options?.goalProgress ? undefined : getAssistantRuntime()
       const availableSkillTools = listRequestTools(runtime, allowedToolNames, options)
+      if (options?.general) {
+        const guidance = generalFamilyGuidance(generalProfileModel(effectiveProfile, req.profileId))
+        if (guidance)
+          req = { ...req, systemPrompt: [req.systemPrompt, guidance].filter(Boolean).join('\n\n') }
+      }
       return await this.#runToolLoop(req, options, cli, availableSkillTools, runtime)
     } finally {
       imagePreparation?.clear()
@@ -4000,6 +3945,13 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         ? options.readExternalFile
         : undefined
     let visibleText = ''
+    const stepReasoning: string[] = []
+    let stepReasoningBytes = 0
+    const rememberReasoning = (reasoning?: string) => {
+      if (!reasoning || restricted) return
+      stepReasoningBytes = countReasoningBytes(reasoning, stepReasoningBytes)
+      stepReasoning.push(reasoning)
+    }
     let failedEditExplanation: AssistantToolResultError | undefined
     // Callers that cannot accept a plain-text landing keep the budget error: managed
     // real-chat and goal runs (exact dispatch accounting, 'length' is a failure there)
@@ -4011,6 +3963,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       req.skillRuntime?.execution?.outputMode !== 'structured'
     // Latched once at 75 % of the tool-call cap: one note in the system prompt, never repeated.
     let softBudgetNoted = false
+    const generalUsage = options?.general ? generalUsageInstructions(availableSkillTools) : ''
     const toolAwareSystemPrompt = (): string | undefined => {
       if (failedEditExplanation)
         return [
@@ -4022,11 +3975,13 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       const toolInstructionBlock = nativeToolsEnabled
         ? 'Use the provided native functions when needed. Do not print tool invocation JSON as an answer. Wait for actual tool results before claiming a file was read or an operation succeeded. Local file permissions remain enforced by the application.'
         : buildSkillRuntimeToolInstructions(availableSkillTools, {
+            workspaceOnly: options?.general,
             outputMode: req.skillRuntime?.execution?.outputMode
           })
       return (
         [
           req.systemPrompt?.trim() || '',
+          generalUsage,
           toolInstructionBlock,
           softBudgetNoted ? AGENT_TOOL_BUDGET_SOFT_NOTE : ''
         ]
@@ -4104,6 +4059,10 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         // member's team has ended; a step already sent is never recalled.
         teamEndCheck()
         restricted?.assertCurrent()
+        if (options?.generalWorkspace) {
+          if (!options.signal) throw new Error('General requires a live request.')
+          await options.generalWorkspace.assertCurrent(options.signal)
+        }
         options?.assertSkillContext?.()
         if (modelStepCount >= MAX_AGENT_MODEL_STEPS) {
           limitReached = 'model_steps'
@@ -4111,7 +4070,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         }
         if (budgetLandingAllowed && step >= AGENT_TOOL_CALL_SOFT_BUDGET) softBudgetNoted = true
         const stepStream =
-          availableSkillTools.length > 0 && !failedEditExplanation
+          (availableSkillTools.length > 0 || options?.general) && !failedEditExplanation
             ? createSkillToolStream(
                 ordinaryDesktopRead && options?.onDelta
                   ? (event) => {
@@ -4128,17 +4087,23 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             correlationId: req.correlationId,
             // A message delivery is admitted once: after any provider attempt
             // fails its result may be unknown, even before output is visible.
-            ...(failedEditExplanation || req.teamMessageHop || req.threadEventOrigin
+            ...(failedEditExplanation ||
+            req.teamMessageHop ||
+            req.threadEventOrigin ||
+            options?.general
               ? { retryCapacity: false }
-              : !req.videoGenerationOptions && this.retryModelCapacity
+              : this.retryModelCapacity
                 ? { retryCapacity: true }
                 : {}),
-            ...(failedEditExplanation || options?.goalProgress || restricted
+            ...(failedEditExplanation || options?.goalProgress || restricted || options?.general
               ? { disableProviderTools: true }
               : {}),
             // The admitted ordinary image tool owns generation and its approval. Event text is
             // untrusted data: never an inferred image request.
-            ...(failedEditExplanation || options?.imageToolAttachments || req.threadEventOrigin
+            ...(failedEditExplanation ||
+            options?.imageToolAttachments ||
+            req.threadEventOrigin ||
+            options?.general
               ? { disableAutomaticImageGeneration: true }
               : {}),
             ...(nativeToolsEnabled
@@ -4159,7 +4124,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
               : req.imageGenerationOptions,
             imageRequest: failedEditExplanation ? undefined : req.imageRequest,
             imageHistoryPolicy: req.imageHistoryPolicy,
-            videoGenerationOptions: failedEditExplanation ? undefined : req.videoGenerationOptions,
             structuredOutput: failedEditExplanation ? undefined : req.structuredOutput,
             invocation: invocationForStep(step),
             signal: options?.signal,
@@ -4173,7 +4137,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
                     // A capacity retry is a new provider request: refuse it after End.
                     if (event.type === 'retry') teamEndCheck()
                     if (
-                      (event.type === 'text-delta' && event.delta) ||
+                      (event.type === 'text-delta' && (event.delta || event.reasoningDelta)) ||
                       event.type === 'attachment' ||
                       event.type === 'tool-status'
                     )
@@ -4199,6 +4163,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
           throw error
         }
         chatResult = normalizeLLMChatResult(nextChatResult)
+        rememberReasoning(chatResult.reasoningContent)
         restricted?.assertCurrent()
         if (restricted) {
           if (['length', 'error', 'cancelled'].includes(chatResult.finishReason || ''))
@@ -4257,15 +4222,32 @@ export class LLMProxySvcImpl implements LLMProxySvc {
           ['length', 'cancelled', 'error'].includes(chatResult.finishReason || '')
         )
           throw new Error('Incomplete native tool calls are not executable.')
+        if (
+          options?.general &&
+          ['length', 'cancelled', 'error'].includes(chatResult.finishReason || '') &&
+          (chatResult.toolCalls?.length || classifySkillToolPrefix(content) !== 'text')
+        )
+          throw new Error('Incomplete general tool calls are not executable.')
         const nativeBatch =
           nativeToolsEnabled && chatResult.toolCalls?.length
             ? prepareNativeToolBatch(chatResult.toolCalls, availableSkillTools)
             : []
+        if (options?.general && !nativeToolsEnabled && chatResult.toolCalls?.length)
+          throw new Error('Native tools are not available for this request.')
         const parsedTool = nativeBatch.length
           ? { kind: 'text' as const }
           : availableSkillTools.length > 0
             ? parseSkillToolInvocation(content, availableSkillToolNames)
             : { kind: 'text' as const }
+        // The legacy parser permits unknown framed calls as ordinary display text. Do
+        // not report an unoffered general action as a successful answer or reroute it.
+        if (
+          options?.general &&
+          !nativeBatch.length &&
+          parsedTool.kind === 'text' &&
+          classifySkillToolPrefix(content) === 'tool'
+        )
+          throw new Error('The requested tool is not available for this request.')
         if (parsedTool.kind === 'invalid') {
           stepStream?.finish(true)
           throwIfAborted(options?.signal)
@@ -4359,6 +4341,8 @@ export class LLMProxySvcImpl implements LLMProxySvc {
               : undefined
           const toolOptions = {
             allowedToolNames,
+            generalTools: options?.general,
+            generalWorkspace: options?.generalWorkspace,
             signal: options?.signal,
             runId,
             toolCallId,
@@ -4590,6 +4574,10 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         } catch {
           throw limitError
         }
+        if (options?.generalWorkspace) {
+          if (!options.signal) throw new Error('General requires a live request.')
+          await options.generalWorkspace.assertCurrent(options.signal)
+        }
         options?.assertSkillContext?.()
         throwIfAborted(options?.signal)
         // Exactly one more model call: no tools, no provider tools, no media, no structured output.
@@ -4599,9 +4587,9 @@ export class LLMProxySvcImpl implements LLMProxySvc {
           landed = normalizeLLMChatResult(
             await cli.chat({
               correlationId: req.correlationId,
-              ...(req.teamMessageHop || req.threadEventOrigin
+              ...(req.teamMessageHop || req.threadEventOrigin || options?.general
                 ? { retryCapacity: false }
-                : !req.videoGenerationOptions && this.retryModelCapacity
+                : this.retryModelCapacity
                   ? { retryCapacity: true }
                   : {}),
               disableProviderTools: true,
@@ -4647,6 +4635,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         }
         finalStream.finish(false)
         content = landed.content
+        rememberReasoning(landed.reasoningContent)
         chatResult = {
           content,
           finishReason: 'length',
@@ -4677,6 +4666,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       }
       throw failure
     }
+    if (stepReasoning.length) chatResult.reasoningContent = stepReasoning.join('')
     if (totalUsage) chatResult.usage = totalUsage
     const generatedImages = options?.imageToolAttachments?.()
     if (generatedImages?.length)
@@ -4761,14 +4751,19 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     resp: ServerStreaming<LLMChatStreamResp>,
     invocation?: ServiceInvocationContext
   ): Promise<void> => {
-    // A thread event turn: MAIN records its start (or refuses it) before any other set-up, and
-    // marks it threadEventOrigin (no user authority).
+    admitAgentTeamMember(req, invocation, 'chatStream')
     req = this.threadInbox.admitEvent(req, invocation, this.isConversationBusy)
     const admittedRequest = req
     assertTeamRequestActive(req)
     // The turn's End checks, built from the request as it entered; requests without teamMember get none.
     const teamChecks = createMemberTeamChecks(req)
-    const { threadImageReview, threadImageHistory, ...chatRequest } = req
+    const {
+      assistantPreset,
+      threadImageReview,
+      threadImageHistory,
+      expectedStreamDestination,
+      ...chatRequest
+    } = req
     req = ensureCorrelationId(chatRequest)
     // A member-message delivery: MAIN records its start (or refuses it) before any other set-up.
     req = this.teamMessageQueue.admitDelivery(req, invocation)
@@ -4799,6 +4794,16 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     let localFailure: unknown
     let localCanvasSuccess = false
     let streamedText = ''
+    let streamedReasoning = ''
+    let streamedReasoningBytes = 0
+    const appendReasoning = (delta: string) => {
+      streamedReasoningBytes = countReasoningBytes(delta, streamedReasoningBytes)
+      streamedReasoning += delta
+    }
+    const terminalReasoning = (complete?: string) => {
+      const reasoningContent = complete || streamedReasoning
+      return reasoningContent ? { reasoningContent } : {}
+    }
     let lastSessionUrl = req.sessionUrl?.trim() || undefined
     const seenAttachmentKeys = new Set<string>()
 
@@ -4850,6 +4855,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         done: true,
         fullContent: visibleStreamedText(),
         content: visibleStreamContent(),
+        ...(!structuredOutput ? terminalReasoning() : {}),
         finishReason: 'cancelled'
       })
     }
@@ -4923,6 +4929,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
           done: true,
           fullContent: visibleStreamedText(),
           content: visibleStreamContent(),
+          ...(!structuredOutput ? terminalReasoning() : {}),
           error: message,
           finishReason: 'error',
           ...diagnosticFields
@@ -4943,8 +4950,9 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       if (!canWriteData()) return false
 
       if (event.type === 'session' && localGoalProgress) return true // Do not persist a provider continuation containing shared goal data.
-      if (event.type === 'text-delta' && event.delta) {
-        streamedText += event.delta
+      if (event.type === 'text-delta') {
+        streamedText += event.delta || ''
+        if (event.reasoningDelta) appendReasoning(event.reasoningDelta)
         // Do not expose an unvalidated prefix of a structured response.
         if (structuredOutput) return true
       }
@@ -4960,6 +4968,9 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       return emitData({
         type: event.type,
         delta: event.delta || '',
+        ...(event.type === 'text-delta' && event.reasoningDelta
+          ? { reasoningDelta: event.reasoningDelta }
+          : {}),
         done: false,
         fullContent: streamedText || undefined,
         ...(event.content !== undefined ? { content: event.content } : {}),
@@ -4975,41 +4986,39 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       })
     }
 
+    const assertStreamDestination = (actual: string): void => {
+      if (expectedStreamDestination !== undefined && expectedStreamDestination !== actual) {
+        throw new Error('Chat settings changed before sending. Please try again.')
+      }
+    }
+
     let cleanupRemoteStream: (() => void) | undefined
-    const remoteStream = async (): Promise<void> => {
-      const remoteConfig = getConfig().remote_llm_server_config
+    const remoteStream = async (
+      remoteConfig: Config['remote_llm_server_config']
+    ): Promise<void> => {
       const origin = remoteConfig?.server_origin?.trim()
       const accessToken = remoteConfig?.access_token?.trim()
       if (!origin || !accessToken) {
         throw new Error('Remote LLM streaming is enabled but the remote server is not configured.')
       }
 
-      let endpointOrigin: string
-      let trustedRemoteOrigin: string
+      let server: ReturnType<typeof resolveRemoteChatServer>
       try {
-        const parsedOrigin = new URL(origin)
-        if (
-          !['http:', 'https:'].includes(parsedOrigin.protocol) ||
-          parsedOrigin.username ||
-          parsedOrigin.password ||
-          parsedOrigin.hash
-        ) {
-          throw new Error('only HTTP(S) origins without credentials or fragments are allowed')
-        }
-        // Access tokens are sent in the request headers below. Keep HTTP for
-        // loopback/private LAN deployments, but require TLS before sending a
-        // token to a public host so a misconfigured remote origin cannot leak
-        // credentials over the network.
-        if (
-          parsedOrigin.protocol === 'http:' &&
-          !isPrivateOrLocalRemoteFetchHost(parsedOrigin.hostname)
-        ) {
+        server = resolveRemoteChatServer(origin)
+        // Keep HTTP for loopback/private LAN deployments; never send tokens to a public host without TLS.
+        if (server.protocol === 'http:' && !isPrivateOrLocalRemoteFetchHost(server.hostname)) {
           throw new Error('non-local remote origins must use HTTPS')
         }
-        endpointOrigin = parsedOrigin.toString()
-        trustedRemoteOrigin = parsedOrigin.origin
       } catch {
         throw new Error('Remote LLM streaming server origin is invalid.')
+      }
+      const { endpointBase, origin: trustedRemoteOrigin } = server
+      if (expectedStreamDestination !== undefined) {
+        assertStreamDestination(
+          createHash('sha256')
+            .update(serializeRemoteChatStreamDestination(endpointBase, accessToken))
+            .digest('hex')
+        )
       }
 
       let activeReader: ReadableStreamDefaultReader<Uint8Array> | undefined
@@ -5114,7 +5123,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       let responseBodyText = ''
       for (const path of REMOTE_STREAM_ENDPOINTS) {
         response = await runWithRemoteAbort(() => {
-          const pendingResponse = this.getFetchImpl()(new URL(path, endpointOrigin).toString(), {
+          const pendingResponse = this.getFetchImpl()(`${endpointBase}${path}`, {
             method: 'POST',
             // Never follow an upstream redirect: it could move the bearer and
             // proxy-secret headers to an origin outside the configured trust
@@ -5185,6 +5194,15 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         if (!isPlainRecord(event) || typeof event.type !== 'string') {
           throw new Error('Remote LLM streaming response contained an invalid event.')
         }
+        if (
+          (event.reasoningDelta !== undefined &&
+            (event.type !== 'text-delta' || typeof event.reasoningDelta !== 'string')) ||
+          (event.reasoningContent !== undefined &&
+            (event.type !== 'done' || typeof event.reasoningContent !== 'string'))
+        ) {
+          throw new Error('Remote LLM streaming response contained an invalid reasoning field.')
+        }
+        if (event.reasoningContent) countReasoningBytes(event.reasoningContent)
         const { errorCode: _untrustedErrorCode, ...remoteEvent } = event
         const safeEvent: LLMChatStreamResp =
           remoteEvent.type === 'error' && remoteEvent.error
@@ -5223,8 +5241,9 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             `Remote LLM streaming response contained an unknown event type: ${safeEvent.type}`
           )
         }
-        if (safeEvent.type === 'text-delta' && safeEvent.delta) {
-          streamedText += safeEvent.delta
+        if (safeEvent.type === 'text-delta') {
+          streamedText += safeEvent.delta || ''
+          if (safeEvent.reasoningDelta) appendReasoning(safeEvent.reasoningDelta)
           // Structured responses are emitted atomically after the terminal
           // event has been parsed and validated below.
           if (structuredOutput) return true
@@ -5248,18 +5267,15 @@ export class LLMProxySvcImpl implements LLMProxySvc {
           }
           terminalStarted = true
           abortContext.cleanup()
-          resp.onData(
-            structuredOutput
-              ? {
-                  ...safeEvent,
-                  type: 'done',
-                  done: true,
-                  delta: '',
-                  fullContent: finalContent,
-                  content: finalContent
-                }
-              : { ...safeEvent, type: 'done', done: true }
-          )
+          resp.onData({
+            ...safeEvent,
+            ...terminalReasoning(safeEvent.reasoningContent),
+            type: 'done',
+            done: true,
+            ...(structuredOutput
+              ? { delta: '', fullContent: finalContent, content: finalContent }
+              : {})
+          })
           return false
         }
         if (safeEvent.type === 'error') {
@@ -5282,6 +5298,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             done: true,
             fullContent: visibleStreamedText(),
             content: visibleStreamContent(),
+            ...(!structuredOutput ? terminalReasoning() : {}),
             ...(safeEvent.attachments ? { attachments: safeEvent.attachments } : {}),
             ...(safeEvent.imageUrl ? { imageUrl: safeEvent.imageUrl } : {}),
             ...(safeEvent.sessionUrl ? { sessionUrl: safeEvent.sessionUrl } : {}),
@@ -5353,6 +5370,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             done: true,
             fullContent: streamedText || undefined,
             content: result.content,
+            ...(result.reasoningContent ? { reasoningContent: result.reasoningContent } : {}),
             ...(result.imageUrl ? { imageUrl: result.imageUrl } : {}),
             ...(result.attachments ? { attachments: result.attachments } : {}),
             ...(result.sessionUrl ? { sessionUrl: result.sessionUrl } : {}),
@@ -5428,6 +5446,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
               done: true,
               fullContent: streamedText || undefined,
               content: streamedText,
+              ...terminalReasoning(),
               finishReason: 'stop'
             })
           }
@@ -5539,30 +5558,60 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         req = { ...req, structuredOutput: normalizeLLMStructuredOutput(req.structuredOutput) }
         structuredOutput = req.structuredOutput
       }
-      if (getConfig().use_remote_llm) {
+      // Renderer preflight and persisted continuation ownership use its config snapshot.
+      // Compare it to the snapshot actually used for this dispatch. Neither the IPC
+      // digest nor the account credential belongs in the forwarded request body.
+      // A renderer may have sent a local ordinary turn just before transport settings changed.
+      // Never hand that marked request to remote (including the streaming shortcut).
+      const streamConfig = getConfig()
+      const general = this.bindGeneralChatProfile(req, assistantPreset)
+      if (streamConfig.use_remote_llm) {
+        if (general) throw new Error('The selected profile is unavailable for local general chat.')
         if (threadImageReview !== undefined)
           throw new Error('远程会话不能读取本地历史图片；请把图片作为本轮附件。')
-        await remoteStream()
+        await remoteStream(streamConfig.remote_llm_server_config)
         return
       }
+      assertStreamDestination('local')
 
       // Keep local workspace tools out of the remote transport. The remote
       // server has its own policy and must not receive this renderer-scoped
       // binding or its local workspace instructions.
-      const readExternalFile = createCanvasPathReadHandler(req, invocation)
       const parentRoute = buildSkillRuntimeRoute(req)
       const createSubagentClient =
         localGoalProgress || localGoalStep ? undefined : this.subagentClientFactory(req)
       const createMemoryClient =
         localGoalProgress || localGoalStep ? undefined : this.memoryHelperClientFactory(req)
       const requestRoute = req.route ? Object.freeze({ ...req.route }) : undefined
-      const canvas = (localCanvas = prepareCanvasAgentTools(req, invocation, {
+      let canvas = (localCanvas = prepareCanvasAgentTools(req, invocation, {
+        general,
         threadImageReview,
         threadImageHistory,
         createImageGenerator: () => this.createThreadImageGenerator(req),
         triggers: this.threadTriggers,
         goalProgress: localGoalProgress,
         goalStep: localGoalStep,
+        teamStatus:
+          invocation && requestRoute && req.conversationId
+            ? {
+                hasTeam: (team) => {
+                  try {
+                    return Boolean(getAgentTeamStore().get(team))
+                  } catch {
+                    return false
+                  }
+                },
+                readStatus: (team) => {
+                  authorizeAgentTeamPane(
+                    { route: requestRoute, conversationId: req.conversationId! },
+                    team.scope,
+                    invocation,
+                    invocation.methodName.split('.').at(-1)!
+                  )
+                  return getAgentTeamStore().get(team)
+                }
+              }
+            : undefined,
         teamMessages:
           invocation && requestRoute
             ? {
@@ -5629,15 +5678,44 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             () =>
               getAssistantRuntime().callTool(parentRoute, name, args, {
                 allowedToolNames: [...SUBAGENT_READ_TOOLS],
+                generalTools: canvas?.general,
+                generalWorkspace: canvas?.generalWorkspace,
                 signal: child.signal,
                 runId: child.runId,
                 toolCallId: child.toolCallId,
-                readExternalFile
+                readExternalFile: canvas?.general ? undefined : readExternalFile
+              }),
+            assertDocument
+          )
+        },
+        callSubagentWriteTool: (name, args, child, assertDocument) => {
+          if (
+            !SUBAGENT_WORKER_WRITE_TOOLS.includes(
+              name as (typeof SUBAGENT_WORKER_WRITE_TOOLS)[number]
+            ) ||
+            getConfig().use_remote_llm
+          )
+            throw new Error('Sub-agent write tool is unavailable.')
+          return canvas.workerWriteAdmission!.run(
+            name,
+            child.signal,
+            () =>
+              getAssistantRuntime().callTool(parentRoute, name, args, {
+                allowedToolNames: [...SUBAGENT_WORKER_WRITE_TOOLS],
+                generalTools: canvas?.general,
+                generalWorkspace: canvas?.generalWorkspace,
+                autoApproveWorkspaceFileWrites: canvas?.general,
+                signal: child.signal,
+                runId: child.runId,
+                toolCallId: child.toolCallId
               }),
             assertDocument
           )
         }
       }))
+      const readExternalFile: CanvasPathReadHandler | undefined = getConfig().use_remote_llm
+        ? undefined
+        : createCanvasPathReadHandler(req, invocation)
       const documentSignal = canvas.signal
       if (documentSignal) {
         const onDocumentAbort = () => abortContext.abort(documentSignal.reason)
@@ -5645,6 +5723,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         detachDocumentAbort = () => documentSignal.removeEventListener('abort', onDocumentAbort)
         if (documentSignal.aborted) onDocumentAbort()
       }
+      canvas = await bindGeneralWorkspaceForTurn(canvas, req, abortContext.signal)
       const skillContext = await canvas.prepareSkillContext?.(abortContext.signal)
       throwIfAborted(abortContext.signal)
       req = skillContext
@@ -5660,6 +5739,8 @@ export class LLMProxySvcImpl implements LLMProxySvc {
           }
         : canvas.request
       const result = await this.chatViaAPI(req, {
+        general: canvas.general,
+        generalWorkspace: canvas.generalWorkspace,
         canvasToolAdmission: canvas.admission,
         canvasToolProvider: canvas.toolProvider,
         imageToolAttachments: canvas.imageAttachments,
@@ -5752,6 +5833,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         done: true,
         fullContent: finalFullContent,
         content: result.content,
+        ...terminalReasoning(result.reasoningContent),
         ...(result.imageUrl ? { imageUrl: result.imageUrl } : {}),
         ...(result.attachments ? { attachments: result.attachments } : {}),
         ...(result.sessionUrl ? { sessionUrl: result.sessionUrl } : {}),
@@ -5800,6 +5882,54 @@ export class LLMProxySvcImpl implements LLMProxySvc {
   /** Main-only lifetime subscription. Not registered as renderer IPC or exposed to a host. */
   onProfileConfigurationChanged(listener: () => void): () => void {
     return onConfigCommitted(listener)
+  }
+
+  generateThreadImage = async (
+    req: LLMGenerateThreadImageReq,
+    invocation?: ServiceInvocationContext
+  ): Promise<LLMChatResp> => {
+    req = captureExplicitImageRequest(req)
+    const { scope } = req
+    const sender = authorizeAgentThreadScope(scope, invocation, 'generateThreadImage')
+    const pane = this.imagePanes.get(sender)
+    if (!pane || pane.key !== imagePaneKey(scope))
+      throw new ServiceError('Image action is outside the active conversation.', {
+        code: 'FORBIDDEN'
+      })
+    const abort = this.createConversationAbortContext(
+      scope.conversationId,
+      pane.lease.signal,
+      req.cancellationId,
+      { invocation, scope }
+    )
+    const signal = abort.signal!
+    try {
+      const assertPane = () => {
+        signal.throwIfAborted()
+        pane.lease.assertLive()
+        authorizeAgentThreadScope(scope, invocation, 'generateThreadImage')
+        if (this.imagePanes.get(sender) !== pane || getConfig().use_remote_llm)
+          throw Error('Local image action is no longer active.')
+      }
+      assertPane()
+      const generator = this.createExplicitThreadImageGenerator({
+        messages: [],
+        profileId: req.profileId,
+        conversationId: scope.conversationId,
+        route: scope.route
+      })
+      if (!generator)
+        throw new ServiceError('Selected profile has no supported image service.', {
+          code: 'UNSUPPORTED'
+        })
+      const assertLive = () => {
+        assertPane()
+        generator.assertCurrent()
+      }
+      return await executeExplicitImage(req, generator, signal, assertLive)
+    } finally {
+      abort.cleanup()
+    }
   }
 
   listProfiles = async (req: LLMListProfilesReq): Promise<LLMListProfilesResp> => {
@@ -5890,64 +6020,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     }
   }
 
-  uploadHy3DModel = async (req: LLMUploadHy3DModelReq): Promise<LLMUploadHy3DModelResp> => {
-    const config = getConfig()
-    const credentials = this.getHunyuan3DCredentials(config)
-    const cosConfig = this.getHunyuan3DCosConfig(config)
-
-    try {
-      if (req.filePath) {
-        const trustedPath = consumeTrustedLocalFileSelection(req.filePath)
-        return await uploadLocalHy3dModel(credentials, cosConfig, trustedPath)
-      }
-
-      if (req.fileName && req.fileDataBase64) {
-        return await uploadBufferedHy3dModel(
-          credentials,
-          cosConfig,
-          req.fileName,
-          Buffer.from(req.fileDataBase64, 'base64')
-        )
-      }
-
-      throw new Error('[Hunyuan3D] Missing model file to upload.')
-    } catch (error) {
-      throw normalizeHunyuan3DError(error)
-    }
-  }
-  signHy3DModel = async (req: LLMSignHy3DModelReq): Promise<LLMSignHy3DModelResp> => {
-    const config = getConfig()
-    const credentials = this.getHunyuan3DCredentials(config)
-    const cosConfig = this.getHunyuan3DCosConfig(config)
-
-    try {
-      if (req.bucket.trim() !== cosConfig.bucket || req.region.trim() !== cosConfig.region) {
-        throw new Error(
-          '[Hunyuan3D] Refusing to sign a COS object outside the configured bucket and region.'
-        )
-      }
-
-      return signHy3dCosModel(credentials, cosConfig, req.key)
-    } catch (error) {
-      throw normalizeHunyuan3DError(error)
-    }
-  }
-
-  clearHy3DCosPrefix = async (
-    req: LLMClearHy3DCosPrefixReq
-  ): Promise<LLMClearHy3DCosPrefixResp> => {
-    const config = getConfig()
-    const profileId = typeof req.profileId === 'string' ? req.profileId : undefined
-    const credentials = this.getHunyuan3DCredentials(config, profileId)
-    const cosConfig = this.getHunyuan3DCosConfig(config, profileId)
-
-    try {
-      return await clearHy3dCosPrefix(credentials, cosConfig)
-    } catch (error) {
-      throw normalizeHunyuan3DError(error)
-    }
-  }
-
   cancelConversation = async (
     req: LLMCancelConversationReq,
     invocation?: ServiceInvocationContext
@@ -5969,6 +6041,8 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     if (
       !owner ||
       owner.controller.signal.aborted ||
+      (owner.invocation?.methodName === 'svcLLMProxy.generateThreadImage' &&
+        req.cancellationId !== owner.cancellationId) ||
       (req.cancellationId !== undefined && req.cancellationId !== owner.cancellationId)
     ) {
       return { cancelled: jobsCancelled }

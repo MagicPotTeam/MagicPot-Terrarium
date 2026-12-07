@@ -3,16 +3,18 @@ import type { ChatMessage } from '../QuickAppPage/QAppExecutePanel/qAppExecuteIn
 import {
   buildChatContextCompressionPlan,
   resolveChatContextCompactWindow,
-  type ChatContextCompressionSummary
+  type ChatContextCompressionSummary,
+  assertChatContextBudget,
+  createContextCompressionSourceHash
 } from './chatContextCompression'
 
-const createTurnMessages = (turnCount: number): ChatMessage[] =>
-  Array.from({ length: turnCount }, (_, index) => [
-    { role: 'user' as const, content: `request ${index + 1}` },
-    { role: 'assistant' as const, content: `answer ${index + 1}` }
-  ]).flat()
-
 describe('chatContextCompression', () => {
+  const createTurnMessages = (turnCount: number): ChatMessage[] =>
+    Array.from({ length: turnCount }, (_, index) => [
+      { role: 'user' as const, content: `request ${index + 1}` },
+      { role: 'assistant' as const, content: `answer ${index + 1}` }
+    ]).flat()
+
   it('keeps the latest user-turn live zone after compaction', () => {
     const messages = createTurnMessages(10)
 
@@ -191,5 +193,99 @@ describe('chatContextCompression', () => {
       content: 'Historical image replay from compacted assistant message 2.',
       attachments: [generatedImage]
     })
+  })
+})
+
+describe('non-converging multimodal context budget', () => {
+  it('rejects a still-over-budget plan instead of silently dropping historical images', () => {
+    const plan = { contextBudgetTokens: 1000, estimatedCompressedInputTokens: 2000 }
+    expect(() => assertChatContextBudget(plan)).toThrow(/Historical images were preserved/)
+    expect(plan).toEqual({ contextBudgetTokens: 1000, estimatedCompressedInputTokens: 2000 })
+  })
+  it('allows exact budget and unknown model budgets', () => {
+    expect(() =>
+      assertChatContextBudget({ contextBudgetTokens: 1000, estimatedCompressedInputTokens: 1000 })
+    ).not.toThrow()
+    expect(() =>
+      assertChatContextBudget({ contextBudgetTokens: null, estimatedCompressedInputTokens: 2000 })
+    ).not.toThrow()
+  })
+})
+
+describe('chatContextCompression cached summary reuse', () => {
+  const createTurnMessages = (turnCount: number): ChatMessage[] =>
+    Array.from({ length: turnCount }, (_, index) => [
+      { role: 'user' as const, content: `request ${index + 1}` },
+      { role: 'assistant' as const, content: `answer ${index + 1}` }
+    ]).flat()
+
+  it('does not mutate a caller-owned cached summary while reusing it', () => {
+    const historyMessages = createTurnMessages(10)
+    const compactWindow = resolveChatContextCompactWindow(historyMessages)
+    const replayImageMessages: ChatMessage[] = [
+      {
+        role: 'user',
+        content: 'Historical image replay from an earlier compact round.',
+        attachments: [{ type: 'image', url: 'local-media:///cached-replay.png' }]
+      }
+    ]
+    const cachedSummary = Object.freeze({
+      summary: 'cached compact summary',
+      coveredMessageCount: compactWindow.compactCount,
+      sourceHash: createContextCompressionSourceHash(compactWindow.compactMessages),
+      estimatedSourceTokens: 120,
+      estimatedSummaryTokens: 999,
+      updatedAt: 100,
+      compactRound: 2,
+      replayImageMessages: Object.freeze(replayImageMessages)
+    }) as unknown as ChatContextCompressionSummary
+    const cachedSnapshot = structuredClone(cachedSummary)
+
+    const plan = buildChatContextCompressionPlan({
+      historyMessages,
+      requestMessage: { role: 'user', content: 'continue' },
+      profile: { context_budget_tokens: 1_000, context_window_tokens: 2_000 },
+      enabled: true,
+      cachedSummary,
+      imageHistoryPolicy: 'all',
+      force: true
+    })
+
+    expect(cachedSummary).toEqual(cachedSnapshot)
+    expect(plan.compressionSummary).not.toBe(cachedSummary)
+    expect(plan.compressionSummary?.replayImageMessages).not.toBe(cachedSummary.replayImageMessages)
+    expect(plan.requestReplayImageMessages).not.toBe(cachedSummary.replayImageMessages)
+    expect(plan.compressionSummary?.summary).toBe(cachedSummary.summary)
+    expect(plan.compressionSummary?.estimatedSummaryTokens).toBeGreaterThan(0)
+    expect(plan.requestReplayImageMessages).toEqual(replayImageMessages)
+  })
+})
+
+describe('ordinary chat compact short-history boundary', () => {
+  it('preserves short low-turn history automatically while allowing explicit manual compaction', () => {
+    const messages: ChatMessage[] = [
+      { role: 'user', content: 'original request' },
+      ...Array.from({ length: 6 }, (_, index) => ({
+        role: 'assistant' as const,
+        content: `result ${index + 1}`
+      }))
+    ]
+    const original = structuredClone(messages)
+
+    const automatic = resolveChatContextCompactWindow(messages)
+    expect(automatic.reason).toBe('too_short')
+    expect(automatic.compactCount).toBe(0)
+    expect(automatic.keepRecentCount).toBe(7)
+    expect(automatic.compactMessages).toEqual([])
+    expect(automatic.liveMessages).toEqual(original)
+
+    const manual = resolveChatContextCompactWindow(messages, { minCompactableMessages: 2 })
+    expect(manual.reason).toBe('ready')
+    expect(manual.compactCount).toBe(4)
+    expect(manual.keepRecentCount).toBe(3)
+    expect(manual.compactMessages).toEqual(original.slice(0, 4))
+    expect(manual.liveMessages).toEqual(original.slice(4))
+    expect([...manual.compactMessages, ...manual.liveMessages]).toEqual(original)
+    expect(messages).toEqual(original)
   })
 })

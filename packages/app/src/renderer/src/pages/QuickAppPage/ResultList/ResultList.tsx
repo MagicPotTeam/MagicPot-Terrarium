@@ -1,5 +1,7 @@
 import { Box, Stack, Typography, IconButton, Tooltip, useTheme } from '@mui/material'
-import { Image as ImageIcon, ChevronLeft, ChevronRight } from '@mui/icons-material'
+import ImageIcon from '@mui/icons-material/Image'
+import ChevronLeft from '@mui/icons-material/ChevronLeft'
+import ChevronRight from '@mui/icons-material/ChevronRight'
 import { useComfyStatus } from '@renderer/store/hooks/comfyStatus'
 import { useConfig } from '@renderer/hooks/useConfig'
 import { useState, useEffect, useMemo, useCallback } from 'react'
@@ -155,9 +157,13 @@ export default function ResultList({}: ResultListProps) {
               variant="caption"
               sx={{ color: 'text.disabled', mr: 1, fontSize: '0.7rem', userSelect: 'none' }}
             >
-              可拖拽图片到左侧加载参数
+              {t('quickapp.results.drag_hint')}
             </Typography>
-            <Tooltip title={isTwoColumn ? '切换为单列' : '切换为双列'}>
+            <Tooltip
+              title={
+                isTwoColumn ? t('quickapp.results.single_column') : t('quickapp.results.two_column')
+              }
+            >
               <IconButton
                 onClick={() => setIsTwoColumn(!isTwoColumn)}
                 size="small"

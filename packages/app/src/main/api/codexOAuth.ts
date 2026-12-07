@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import os from 'node:os'
@@ -14,6 +14,7 @@ import type {
   LogoutCodexResp,
   LoginWithCodexResp
 } from '@shared/api/svcCodexAuth'
+import { writeJsonFileAtomic } from '../magicAgentRuntime/graph/jsonPersistence'
 
 export const CODEX_OAUTH_ISSUER = 'https://auth.openai.com'
 export const CODEX_OAUTH_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann'
@@ -31,6 +32,16 @@ const DEFAULT_DEVICE_LOGIN_TIMEOUT_MS = 15 * 60 * 1000
 const CODEX_ACCESS_TOKEN_WINDOW_MS = 55 * 60 * 1000
 export const CODEX_BACKEND_BASE_URL = 'https://api.openai.com/v1'
 const CODEX_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage'
+/** Deadline for one Codex token-refresh, usage or model-list request. Without it a stalled proxy
+ * holds every Codex caller waiting on the shared refresh for minutes. */
+export const CODEX_REQUEST_TIMEOUT_MS = 30_000
+/** Token-endpoint error codes for a refresh token that can no longer be used. */
+const REJECTED_REFRESH_TOKEN_CODES = new Set([
+  'invalid_grant',
+  'refresh_token_reused',
+  'refresh_token_expired',
+  'refresh_token_invalidated'
+])
 
 type PkceCodes = {
   codeChallenge: string
@@ -83,6 +94,9 @@ export type CodexAuthSessionOptions = CodexAuthFileOptions & {
   clientId?: string
   fetchFn?: FetchFn
   issuer?: string
+  /** Deadline for one token-refresh or usage request. Default CODEX_REQUEST_TIMEOUT_MS (30 s);
+   * tests pass a short one. Never a caller's cancellation: the refresh is shared. */
+  requestTimeoutMs?: number
 }
 
 export type CodexOAuthLoginOptions = CodexAuthSessionOptions & {
@@ -243,6 +257,98 @@ async function readJsonOrText(response: Response): Promise<unknown> {
   }
 }
 
+/** The token endpoint's machine-readable error code: `error` as a string (OAuth form) or
+ * `error.code` (OpenAI form). Judged apart from the message, which prefers error_description. */
+function readTokenEndpointErrorCode(body: unknown): string | undefined {
+  if (!body || typeof body !== 'object') {
+    return undefined
+  }
+
+  const error = (body as Record<string, unknown>).error
+  if (typeof error === 'string') {
+    return error.trim().toLowerCase() || undefined
+  }
+  if (error && typeof error === 'object') {
+    const code = (error as Record<string, unknown>).code
+    if (typeof code === 'string') {
+      return code.trim().toLowerCase() || undefined
+    }
+  }
+  return undefined
+}
+
+class CodexTokenEndpointError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly errorCode: string | undefined
+  ) {
+    super(message)
+    this.name = 'CodexTokenEndpointError'
+  }
+}
+
+function isRejectedRefreshTokenError(error: unknown): error is CodexTokenEndpointError {
+  return (
+    error instanceof CodexTokenEndpointError &&
+    error.errorCode !== undefined &&
+    REJECTED_REFRESH_TOKEN_CODES.has(error.errorCode)
+  )
+}
+
+/** A Codex request that got no answer in time. The message names no 401, unauthorized or
+ * refresh, and the name lets callers skip their 401 retry: retrying would only wait again. */
+export class CodexRequestTimeoutError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'TimeoutError'
+  }
+}
+
+export function isCodexRequestTimeoutError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'TimeoutError'
+}
+
+function formatCodexTimeout(timeoutMs: number): string {
+  return timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} s` : `${timeoutMs} ms`
+}
+
+/** Runs one Codex request under its own deadline, plus the caller's signal when there is one.
+ * It settles at the deadline even when fetchFn ignores the signal. */
+export async function runCodexRequestWithTimeout<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  options: { description: string; timeoutMs?: number; signal?: AbortSignal }
+): Promise<T> {
+  const timeoutMs = options.timeoutMs ?? CODEX_REQUEST_TIMEOUT_MS
+  const timeoutSignal = AbortSignal.timeout(timeoutMs)
+  const signal = options.signal ? AbortSignal.any([timeoutSignal, options.signal]) : timeoutSignal
+  const timedOut = () =>
+    new CodexRequestTimeoutError(
+      `${options.description} timed out after ${formatCodexTimeout(timeoutMs)}.`
+    )
+  let stopWatching = (): void => {}
+  const aborted = new Promise<never>((_resolve, reject) => {
+    const onAbort = () => reject(timeoutSignal.aborted ? timedOut() : signal.reason)
+    if (signal.aborted) {
+      onAbort()
+      return
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    stopWatching = () => signal.removeEventListener('abort', onAbort)
+  })
+
+  try {
+    return await Promise.race([run(signal), aborted])
+  } catch (error) {
+    if (timeoutSignal.aborted) {
+      throw timedOut()
+    }
+    throw error
+  } finally {
+    stopWatching()
+  }
+}
+
 async function exchangeCodeForTokens(options: {
   clientId: string
   code: string
@@ -305,6 +411,7 @@ async function refreshCodexTokens(options: {
   fetchFn: FetchFn
   issuer?: string
   refreshToken: string
+  timeoutMs?: number
 }): Promise<ExchangedTokens> {
   const issuer = (options.issuer || CODEX_OAUTH_ISSUER).replace(/\/+$/g, '')
   const body = new URLSearchParams({
@@ -313,42 +420,52 @@ async function refreshCodexTokens(options: {
     client_id: options.clientId
   })
 
-  const response = await options.fetchFn(`${issuer}/oauth/token`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'User-Agent': 'codex-cli'
+  // A fixed internal deadline only: every waiter of the single-flight refresh shares this request,
+  // so one caller's cancellation must never reject it for the others.
+  return await runCodexRequestWithTimeout(
+    async (signal) => {
+      const response = await options.fetchFn(`${issuer}/oauth/token`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': 'codex-cli'
+        },
+        body: body.toString(),
+        signal
+      })
+
+      if (!response.ok) {
+        const errorBody = await readJsonOrText(response)
+        throw new CodexTokenEndpointError(
+          `Codex OAuth refresh failed (${response.status}): ${parseTokenEndpointError(errorBody)}`,
+          response.status,
+          readTokenEndpointErrorCode(errorBody)
+        )
+      }
+
+      const data = (await response.json()) as {
+        id_token?: string
+        access_token?: string
+        refresh_token?: string
+      }
+
+      const idToken = data.id_token || options.currentIdToken
+      if (!idToken || !data.access_token) {
+        throw new Error('Codex OAuth refresh returned incomplete credentials.')
+      }
+
+      const tokens = {
+        idToken,
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token || options.refreshToken
+      }
+      return {
+        ...tokens,
+        accountId: extractCodexOAuthAccountId(tokens)
+      }
     },
-    body: body.toString()
-  })
-
-  if (!response.ok) {
-    const errorBody = await readJsonOrText(response)
-    throw new Error(
-      `Codex OAuth refresh failed (${response.status}): ${parseTokenEndpointError(errorBody)}`
-    )
-  }
-
-  const data = (await response.json()) as {
-    id_token?: string
-    access_token?: string
-    refresh_token?: string
-  }
-
-  const idToken = data.id_token || options.currentIdToken
-  if (!idToken || !data.access_token) {
-    throw new Error('Codex OAuth refresh returned incomplete credentials.')
-  }
-
-  const tokens = {
-    idToken,
-    accessToken: data.access_token,
-    refreshToken: data.refresh_token || options.refreshToken
-  }
-  return {
-    ...tokens,
-    accountId: extractCodexOAuthAccountId(tokens)
-  }
+    { description: 'Codex sign-in renewal', timeoutMs: options.timeoutMs }
+  )
 }
 
 type CodexDeviceAuthorization = {
@@ -707,6 +824,15 @@ function isCodexAccessTokenExpired(authFile: CodexAuthFile, skewMs: number = 60_
   return lastRefresh + CODEX_ACCESS_TOKEN_WINDOW_MS <= Date.now() + skewMs
 }
 
+/** Access and id tokens are present and neither is expired (or about to be). */
+function hasFreshCodexTokens(authFile: CodexAuthFile): boolean {
+  const idToken = authFile.tokens?.id_token?.trim()
+  const accessToken = authFile.tokens?.access_token?.trim()
+  return Boolean(
+    accessToken && idToken && !isJwtExpired(idToken) && !isCodexAccessTokenExpired(authFile)
+  )
+}
+
 function buildPersistedCodexAuthFile(
   previous: CodexAuthFile | undefined,
   tokens: ExchangedTokens
@@ -726,8 +852,22 @@ function buildPersistedCodexAuthFile(
   }
 }
 
+/** auth.json is shared with the Codex CLI. It is written through a flushed temp file in the same
+ * folder and a rename, so a crash or another reader never sees it truncated or half written. That
+ * cannot keep rotated tokens if the process dies before the write. When another process keeps the
+ * file open past the rename retries on Windows, the bytes go into it in place rather than being
+ * lost. The folder is created when missing (first login); on POSIX the file is always 0o600 and a
+ * created folder 0o700. */
 async function persistCodexAuthFile(authFilePath: string, authFile: CodexAuthFile): Promise<void> {
-  await writeFile(authFilePath, `${JSON.stringify(authFile, null, 2)}\n`, 'utf8')
+  // Write through a symlinked auth.json instead of replacing the link with a regular file.
+  const targetPath = await realpath(authFilePath).catch(() => authFilePath)
+  await writeJsonFileAtomic(targetPath, authFile, {
+    mode: 0o600,
+    dirMode: 0o700,
+    fsync: true,
+    retryWindowsRename: true,
+    inPlaceFallbackOnLock: true
+  })
 }
 
 export function extractCodexOAuthEmail(idToken: string): string | undefined {
@@ -906,7 +1046,69 @@ function resolveCodexSessionMetadata(
 async function forceRefreshCodexCliAuthTokensInternal(
   options?: CodexAuthSessionOptions
 ): Promise<CodexResolvedTokens> {
-  const { authFile, authFilePath } = await loadCodexAuthFile(options)
+  return await refreshAndPersistCodexAuthFile(options, await loadCodexAuthFile(options), true)
+}
+
+/** One in-flight refresh per auth.json for the whole main process. Refresh tokens rotate, so two
+ * adapters (the default one and an extension's own) refreshing at once would make one of them
+ * fail with invalid_grant. Waiters share it, so it carries no caller's cancellation. */
+const activeCodexSessionRefreshes = new Map<string, Promise<CodexResolvedTokens>>()
+
+function getCodexSessionRefreshKey(options?: CodexAuthFileOptions): string {
+  const resolved = path.resolve(getCodexAuthFilePath(options))
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+function refreshCodexSessionShared(
+  options?: CodexAuthSessionOptions
+): Promise<CodexResolvedTokens> {
+  const key = getCodexSessionRefreshKey(options)
+  const active = activeCodexSessionRefreshes.get(key)
+  if (active) {
+    return active
+  }
+
+  // finally() also runs on a timeout, so a stalled refresh never stays shared.
+  const refresh = forceRefreshCodexCliAuthTokensInternal(options).finally(() => {
+    if (activeCodexSessionRefreshes.get(key) === refresh) {
+      activeCodexSessionRefreshes.delete(key)
+    }
+  })
+  activeCodexSessionRefreshes.set(key, refresh)
+  return refresh
+}
+
+/** The token endpoint rejected the refresh token that was sent. Usually another writer of the
+ * shared auth.json (the Codex CLI, or another MagicPot process) rotated it first: use what it
+ * wrote. Fresh tokens are returned without writing; stale ones get one refresh of their own. */
+async function recoverCodexSessionFromDisk(
+  options: CodexAuthSessionOptions | undefined,
+  sentRefreshToken: string,
+  originalError: CodexTokenEndpointError
+): Promise<CodexResolvedTokens> {
+  let loaded: { authFile: CodexAuthFile; authFilePath: string }
+  try {
+    loaded = await loadCodexAuthFile(options)
+  } catch {
+    throw originalError
+  }
+
+  const diskRefreshToken = loaded.authFile.tokens?.refresh_token?.trim()
+  if (!diskRefreshToken || diskRefreshToken === sentRefreshToken) {
+    throw originalError
+  }
+  if (hasFreshCodexTokens(loaded.authFile)) {
+    return resolveCodexSessionMetadata(loaded.authFilePath, loaded.authFile)
+  }
+  return await refreshAndPersistCodexAuthFile(options, loaded, false)
+}
+
+async function refreshAndPersistCodexAuthFile(
+  options: CodexAuthSessionOptions | undefined,
+  loaded: { authFile: CodexAuthFile; authFilePath: string },
+  recoverFromDisk: boolean
+): Promise<CodexResolvedTokens> {
+  const { authFile, authFilePath } = loaded
   const currentIdToken = authFile.tokens?.id_token?.trim()
   const refreshToken = authFile.tokens?.refresh_token?.trim()
   const fetchFn = options?.fetchFn || globalThis.fetch
@@ -925,13 +1127,22 @@ async function forceRefreshCodexCliAuthTokensInternal(
     throw new Error('Codex OAuth requires fetch support in the main process.')
   }
 
-  const refreshedTokens = await refreshCodexTokens({
-    clientId: options?.clientId || CODEX_OAUTH_CLIENT_ID,
-    currentIdToken,
-    fetchFn,
-    issuer: options?.issuer || CODEX_OAUTH_ISSUER,
-    refreshToken
-  })
+  let refreshedTokens: ExchangedTokens
+  try {
+    refreshedTokens = await refreshCodexTokens({
+      clientId: options?.clientId || CODEX_OAUTH_CLIENT_ID,
+      currentIdToken,
+      fetchFn,
+      issuer: options?.issuer || CODEX_OAUTH_ISSUER,
+      refreshToken,
+      timeoutMs: options?.requestTimeoutMs
+    })
+  } catch (error) {
+    if (recoverFromDisk && isRejectedRefreshTokenError(error)) {
+      return await recoverCodexSessionFromDisk(options, refreshToken, error)
+    }
+    throw error
+  }
   const nextAuthFile = buildPersistedCodexAuthFile(authFile, refreshedTokens)
   await persistCodexAuthFile(authFilePath, nextAuthFile)
   return resolveCodexSessionMetadata(authFilePath, nextAuthFile, refreshedTokens)
@@ -941,7 +1152,6 @@ async function ensureCodexCliAuthTokensInternal(
   options?: CodexAuthSessionOptions
 ): Promise<CodexResolvedTokens> {
   const { authFile, authFilePath } = await loadCodexAuthFile(options)
-  const idToken = authFile.tokens?.id_token?.trim()
   const accessToken = authFile.tokens?.access_token?.trim()
   const refreshToken = authFile.tokens?.refresh_token?.trim()
 
@@ -955,8 +1165,8 @@ async function ensureCodexCliAuthTokensInternal(
     throw new Error(`No reusable Codex ChatGPT login was found in ${authFilePath}.`)
   }
 
-  if (!accessToken || !idToken || isJwtExpired(idToken) || isCodexAccessTokenExpired(authFile)) {
-    return await forceRefreshCodexCliAuthTokensInternal(options)
+  if (!hasFreshCodexTokens(authFile)) {
+    return await refreshCodexSessionShared(options)
   }
 
   return resolveCodexSessionMetadata(authFilePath, authFile)
@@ -1013,49 +1223,55 @@ async function logoutCodexCliAuthInternal(
 
 async function fetchCodexUsageWithSession(
   session: CodexResolvedTokens,
-  fetchFn: FetchFn
+  fetchFn: FetchFn,
+  timeoutMs?: number
 ): Promise<GetCodexUsageResp> {
-  const response = await fetchFn(CODEX_USAGE_URL, {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${session.accessToken}`,
-      ...(session.accountId
-        ? {
-            'ChatGPT-Account-Id': session.accountId
-          }
-        : {}),
-      'User-Agent': 'codex-cli'
-    }
-  })
+  return await runCodexRequestWithTimeout(
+    async (signal) => {
+      const response = await fetchFn(CODEX_USAGE_URL, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${session.accessToken}`,
+          ...(session.accountId
+            ? {
+                'ChatGPT-Account-Id': session.accountId
+              }
+            : {}),
+          'User-Agent': 'codex-cli'
+        },
+        signal
+      })
 
-  if (!response.ok) {
-    const errorBody = await readJsonOrText(response)
-    throw new Error(
-      `Codex usage fetch failed (${response.status}): ${parseTokenEndpointError(errorBody)}`
-    )
-  }
+      if (!response.ok) {
+        const errorBody = await readJsonOrText(response)
+        throw new Error(
+          `Codex usage fetch failed (${response.status}): ${parseTokenEndpointError(errorBody)}`
+        )
+      }
 
-  const payload = (await response.json()) as CodexUsageApiPayload
-  const planType =
-    typeof payload.plan_type === 'string' && payload.plan_type.trim()
-      ? payload.plan_type.trim()
-      : undefined
-  const rateLimit = normalizeCodexUsageRateLimit(payload.rate_limit)
-  const credits = normalizeCodexUsageCredits(payload.credits)
+      const payload = (await response.json()) as CodexUsageApiPayload
+      const planType =
+        typeof payload.plan_type === 'string' && payload.plan_type.trim()
+          ? payload.plan_type.trim()
+          : undefined
+      const rateLimit = normalizeCodexUsageRateLimit(payload.rate_limit)
+      const credits = normalizeCodexUsageCredits(payload.credits)
 
-  return {
-    email: session.email,
-    fetchedAt: new Date().toISOString(),
-    ...(planType ? { planType } : {}),
-    ...(rateLimit ? { rateLimit } : {}),
-    ...(credits ? { credits } : {})
-  }
+      return {
+        email: session.email,
+        fetchedAt: new Date().toISOString(),
+        ...(planType ? { planType } : {}),
+        ...(rateLimit ? { rateLimit } : {}),
+        ...(credits ? { credits } : {})
+      }
+    },
+    { description: 'Codex usage request', timeoutMs }
+  )
 }
 
 class CodexBetterAuthLifecycleAdapterImpl implements CodexBetterAuthAdapter {
   private activeBrowserLogin: Promise<LoginWithCodexResp> | null = null
   private activeSessionLoad: Promise<CodexResolvedTokens> | null = null
-  private activeSessionRefresh: Promise<CodexResolvedTokens> | null = null
 
   constructor(private readonly options?: CodexBetterAuthAdapterOptions) {}
 
@@ -1064,21 +1280,14 @@ class CodexBetterAuthLifecycleAdapterImpl implements CodexBetterAuthAdapter {
   }
 
   async getSession(options?: CodexSessionRequest): Promise<CodexResolvedTokens> {
-    if (this.activeSessionRefresh) {
-      return await this.activeSessionRefresh
+    // The refresh single-flight is shared by every adapter for the same auth.json.
+    const activeRefresh = activeCodexSessionRefreshes.get(getCodexSessionRefreshKey(this.options))
+    if (activeRefresh) {
+      return await activeRefresh
     }
 
     if (options?.forceRefresh) {
-      if (!this.activeSessionRefresh) {
-        const refreshPromise = forceRefreshCodexCliAuthTokensInternal(this.options).finally(() => {
-          if (this.activeSessionRefresh === refreshPromise) {
-            this.activeSessionRefresh = null
-          }
-        })
-        this.activeSessionRefresh = refreshPromise
-      }
-
-      return await this.activeSessionRefresh
+      return await refreshCodexSessionShared(this.options)
     }
 
     if (!this.activeSessionLoad) {
@@ -1126,7 +1335,7 @@ class CodexBetterAuthLifecycleAdapterImpl implements CodexBetterAuthAdapter {
   async logout(): Promise<LogoutCodexResp> {
     const result = await logoutCodexCliAuthInternal(this.options)
     this.activeSessionLoad = null
-    this.activeSessionRefresh = null
+    activeCodexSessionRefreshes.delete(getCodexSessionRefreshKey(this.options))
     return result
   }
 
@@ -1135,12 +1344,17 @@ class CodexBetterAuthLifecycleAdapterImpl implements CodexBetterAuthAdapter {
     if (typeof fetchFn !== 'function') {
       throw new Error('Codex usage fetch requires fetch support in the main process.')
     }
+    const timeoutMs = this.options?.requestTimeoutMs
 
     try {
       const session = await this.getSession()
-      return await fetchCodexUsageWithSession(session, fetchFn)
+      return await fetchCodexUsageWithSession(session, fetchFn, timeoutMs)
     } catch (error) {
       const normalized = normalizeError(error)
+      // A timeout is not an expired sign-in: a forced refresh would only wait a second time.
+      if (isCodexRequestTimeoutError(normalized)) {
+        throw normalized
+      }
       if (
         /401|unauthorized/i.test(normalized.message) ||
         /token expired|refresh/i.test(normalized.message)
@@ -1148,7 +1362,7 @@ class CodexBetterAuthLifecycleAdapterImpl implements CodexBetterAuthAdapter {
         const refreshedSession = await this.getSession({
           forceRefresh: true
         })
-        return await fetchCodexUsageWithSession(refreshedSession, fetchFn)
+        return await fetchCodexUsageWithSession(refreshedSession, fetchFn, timeoutMs)
       }
 
       throw normalized
@@ -1340,7 +1554,10 @@ export async function readExistingCodexReviewSession(
   options?: CodexAuthFileOptions
 ): Promise<Pick<CodexResolvedTokens, 'accessToken' | 'accountId'>> {
   // Review never refreshes the sign-in itself; an ordinary message does.
-  const unavailable = () => new Error('Codex image review needs a fresh Codex session. Send an ordinary message first (it renews the sign-in), then ask again.')
+  const unavailable = () =>
+    new Error(
+      'Codex image review needs a fresh Codex session. Send an ordinary message first (it renews the sign-in), then ask again.'
+    )
   try {
     const { authFile } = await loadCodexAuthFile(options)
     const accessToken = authFile.tokens?.access_token?.trim()
@@ -1349,12 +1566,20 @@ export async function readExistingCodexReviewSession(
     const lastRefresh = parseIsoTimestamp(authFile.last_refresh)
     const now = Date.now()
     const freshAfter = now + 60_000
-    if ((authFile.auth_mode !== undefined && authFile.auth_mode !== 'chatgpt') ||
-        authFile.OPENAI_API_KEY?.trim() || !accessToken ||
-        idExpiry === null || !Number.isFinite(idExpiry) || idExpiry <= freshAfter ||
-        (lastRefresh !== null && (lastRefresh > now || lastRefresh + CODEX_ACCESS_TOKEN_WINDOW_MS <= freshAfter)) ||
-        (accessExpiry !== null ? !Number.isFinite(accessExpiry) || accessExpiry <= freshAfter
-          : accessToken.includes('.') || lastRefresh === null)) throw unavailable()
+    if (
+      (authFile.auth_mode !== undefined && authFile.auth_mode !== 'chatgpt') ||
+      authFile.OPENAI_API_KEY?.trim() ||
+      !accessToken ||
+      idExpiry === null ||
+      !Number.isFinite(idExpiry) ||
+      idExpiry <= freshAfter ||
+      (lastRefresh !== null &&
+        (lastRefresh > now || lastRefresh + CODEX_ACCESS_TOKEN_WINDOW_MS <= freshAfter)) ||
+      (accessExpiry !== null
+        ? !Number.isFinite(accessExpiry) || accessExpiry <= freshAfter
+        : accessToken.includes('.') || lastRefresh === null)
+    )
+      throw unavailable()
     return { accessToken, accountId: authFile.tokens?.account_id?.trim() || undefined }
   } catch {
     // Do not leak filesystem paths or token/parser details in a chat-facing error.

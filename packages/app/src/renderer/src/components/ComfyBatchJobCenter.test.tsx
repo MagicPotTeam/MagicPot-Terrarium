@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ThemeProvider } from '@mui/material'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComfyBatchStatus } from '@shared/api/svcComfyBatch'
@@ -144,6 +144,41 @@ describe('ComfyBatchJobCenter', () => {
     expect(cancelMock).toHaveBeenCalledWith('job-1')
     await vi.waitFor(() => expect(removeMock).toHaveBeenCalledWith('job-1'))
     expect(screen.queryByText('qapp.batch.detail_title')).not.toBeInTheDocument()
+  })
+
+  it.each(['running', 'queued'] as const)(
+    'asks before stopping and removing a %s batch',
+    async (jobState) => {
+      state.jobs = [{ ...state.jobs[0], state: jobState, success: 0, pending: 1 }]
+      renderCenter()
+
+      fireEvent.click(screen.getByRole('button', { name: 'qapp.batch.cancel_and_remove' }))
+
+      const confirm = await screen.findByRole('alertdialog', {
+        name: 'qapp.batch.cancel_and_remove_confirm'
+      })
+      expect(cancelMock).not.toHaveBeenCalled()
+      expect(removeMock).not.toHaveBeenCalled()
+
+      fireEvent.click(within(confirm).getByRole('button', { name: 'qapp.batch.stop_and_remove' }))
+
+      expect(cancelMock).toHaveBeenCalledWith('job-1')
+      await vi.waitFor(() => expect(removeMock).toHaveBeenCalledWith('job-1'))
+      expect(screen.queryByText('qapp.batch.detail_title')).not.toBeInTheDocument()
+    }
+  )
+
+  it('keeps a running batch when its stop confirmation is dismissed', async () => {
+    state.jobs = [{ ...state.jobs[0], state: 'running', success: 0, pending: 1 }]
+    renderCenter()
+
+    fireEvent.click(screen.getByRole('button', { name: 'qapp.batch.cancel_and_remove' }))
+    const confirm = await screen.findByRole('alertdialog')
+    fireEvent.click(within(confirm).getByRole('button', { name: 'qapp.batch.keep_running' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(cancelMock).not.toHaveBeenCalled()
+    expect(removeMock).not.toHaveBeenCalled()
   })
 
   it('allows retrying failed items while the batch is running', async () => {

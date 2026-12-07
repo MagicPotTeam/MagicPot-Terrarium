@@ -1,4 +1,9 @@
 import { OpenAIRequestControl, OPENAI_IMAGE_JSON_MAX_BYTES } from './openaiRequestControl'
+import {
+  countReasoningBytes,
+  isResponsesReasoningDelta,
+  readChatCompletionReasoning
+} from './openaiReasoning'
 import { extractOpenAIResponsesOutput } from './openaiResponses'
 import { parseModelRetryAfter } from './modelCapacityRetry'
 import type { LLMChatFinishReason, LLMChatMetadata, LLMChatParams } from './types'
@@ -43,7 +48,7 @@ const hasStructuredResponseOutput = (value: Record<string, unknown> | undefined)
   if (!value) return false
   const output = extractOpenAIResponsesOutput(value)
   return (
-    Boolean(output.text) ||
+    Boolean(output.text || output.reasoning) ||
     output.images.length > 0 ||
     Boolean(responseImageSource(value)) ||
     (typeof value.refusal === 'string' && Boolean(value.refusal.trim())) ||
@@ -150,10 +155,16 @@ export async function readOpenAIStream(
   mode: 'responses' | 'chat-completions',
   onDelta: NonNullable<LLMChatParams['onDelta']>,
   options?: { imageGeneration?: boolean }
-): Promise<{ payload: Record<string, unknown>; finishReason: LLMChatFinishReason }> {
+): Promise<{
+  payload: Record<string, unknown>
+  finishReason: LLMChatFinishReason
+  reasoningContent?: string
+}> {
   let text = '',
     textBytes = 0,
     finish: LLMChatFinishReason | undefined
+  let reasoningText = ''
+  let reasoningBytes = 0
   let usage: unknown
   let hostedWorkStarted = false
   let onlyImageProgress = true
@@ -185,6 +196,14 @@ export async function readOpenAIStream(
       upstreamIncremental: true
     }
   }
+  const emitReasoning = (delta: unknown) => {
+    if (typeof delta !== 'string' || !delta) return
+    control.check()
+    reasoningBytes = countReasoningBytes(delta, reasoningBytes)
+    reasoningText += delta
+    onDelta({ type: 'text-delta', delta: '', reasoningDelta: delta, metadata: streamMetadata })
+    control.check()
+  }
   const emit = (delta: unknown) => {
     if (typeof delta !== 'string' || !delta) return
     control.check()
@@ -207,6 +226,7 @@ export async function readOpenAIStream(
             {
               message: {
                 content,
+                ...(reasoningText ? { reasoning_content: reasoningText } : {}),
                 ...(toolCalls.size ? { tool_calls: [...toolCalls.values()] } : {})
               }
             }
@@ -263,7 +283,7 @@ export async function readOpenAIStream(
               structuredOutputStarted ||
               hasTerminalOutput ||
               (hostedWorkStarted && !failedImageWithoutOutput) ||
-              Boolean(text) ||
+              Boolean(text || reasoningText) ||
               toolCalls.size > 0 ||
               imageParts.length > 0 ||
               responseImageFallbacks.length > 0
@@ -303,6 +323,8 @@ export async function readOpenAIStream(
           event.type === 'response.refusal.delta'
         ) {
           emit(event.delta)
+        } else if (isResponsesReasoningDelta(type)) {
+          emitReasoning(event.delta)
         } else if (event.type === 'response.image_generation_call.partial_image') {
           // A preview is not a completed image. partial_image_index counts previews,
           // not output items; never promote it to an output_index or a final result.
@@ -376,6 +398,7 @@ export async function readOpenAIStream(
           control.check()
           return {
             payload: normalized,
+            ...(reasoningText ? { reasoningContent: reasoningText } : {}),
             finishReason: event.type === 'response.incomplete' ? 'length' : 'stop'
           }
         }
@@ -385,9 +408,14 @@ export async function readOpenAIStream(
         const choice = choices.map(record).find((entry) => entry?.index === 0)
         if (!choice) continue
         const delta = record(choice.delta)
-        if (finish && (delta?.content || delta?.refusal || delta?.images || delta?.tool_calls)) {
+        const reasoning = readChatCompletionReasoning(delta)
+        if (
+          finish &&
+          (delta?.content || delta?.refusal || delta?.images || delta?.tool_calls || reasoning)
+        ) {
           throw new Error('OpenAI stream returned content after its finish marker.')
         }
+        emitReasoning(reasoning)
         if (Array.isArray(delta?.content)) {
           for (const part of delta.content) {
             const value = record(part)
@@ -454,7 +482,7 @@ export async function readOpenAIStream(
       ((hostedWorkStarted && error !== replaySafeImageFailure) ||
         refusalReceived ||
         structuredOutputStarted ||
-        Boolean(text) ||
+        Boolean(text || reasoningText) ||
         toolCalls.size > 0 ||
         imageParts.length > 0 ||
         responseImageFallbacks.length > 0)

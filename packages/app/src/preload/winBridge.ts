@@ -18,5 +18,6 @@ export const winBridge: WinBridge = {
     const listener = (_e: unknown, isMax: boolean) => cb(isMax)
     ipcRenderer.on('win:maximize-changed', listener)
     return () => ipcRenderer.removeListener('win:maximize-changed', listener)
-  }
+  },
+  setUiLanguage: (language) => ipcRenderer.invoke('win:set-ui-language', language)
 }

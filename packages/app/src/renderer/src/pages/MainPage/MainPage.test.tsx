@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { configureStore } from '@reduxjs/toolkit'
 import { Provider } from 'react-redux'
@@ -28,24 +29,27 @@ vi.mock('../../utils/windowUtils', () => ({
   api: () => ({ svcLLMProxy: { listProfiles, chat, runTools }, svcReportBundles: { purge } })
 }))
 vi.mock('../ProjectCanvasPage/ProjectCanvasPage', () => ({ default: () => null }))
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, options?: { defaultValue?: string; id?: string }) =>
-      (
-        ({
-          'project.my': 'My Projects',
-          'project.new': 'New Project',
-          'project.delete_title': 'Delete Project',
-          'project.delete_desc': 'Delete this project?',
-          'project.delete_dont_ask': "Don't ask again",
-          'project.cancel': 'Cancel',
-          'project.delete_confirm': 'Delete'
-        }) as Record<string, string>
-      )[key] ??
-      options?.defaultValue?.replace('{{id}}', options.id ?? '') ??
-      key
-  })
-}))
+vi.mock('react-i18next', () => {
+  const messages: Record<string, string> = {
+    'project.my': 'My Projects',
+    'project.new': 'New Project',
+    'project.open_named': 'Open project {{name}}',
+    'project.delete_title': 'Delete Project',
+    'project.delete_project': 'Delete project',
+    'project.delete_desc': 'Delete this project?',
+    'project.delete_desc_named': 'Delete project "{{name}}"?',
+    'project.delete_dont_ask': "Don't ask again",
+    'project.cancel': 'Cancel',
+    'project.delete_confirm': 'Delete'
+  }
+  const t = (key: string, options?: { defaultValue?: string; id?: string; name?: string }) =>
+    (messages[key] ?? options?.defaultValue ?? key)
+      .replace('{{id}}', options?.id ?? '')
+      .replace('{{name}}', options?.name ?? '')
+  return {
+    useTranslation: () => ({ t, i18n: { language: 'en-US', resolvedLanguage: 'en-US' } })
+  }
+})
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom')
   return { ...actual, useNavigate: vi.fn() }
@@ -218,7 +222,7 @@ describe('MainPage immediate project creation', () => {
     saveProjects([createProjectRecord({ id: 'delete-failure', name: 'Keep me', createdAt: 100 })])
     const { store } = renderPage()
     const raw = localStorage.getItem(PROJECTS_STORAGE_KEY)
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Project' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete project' }))
     fireEvent.click(screen.getByRole('checkbox'))
     const writes = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('private-storage-detail')
@@ -338,7 +342,7 @@ describe('MainPage immediate project creation', () => {
       createdAt: 200
     })
     localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify([external, original]))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Project' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete project' }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
 
     expect(listProjects()).toEqual([
@@ -395,5 +399,95 @@ describe('MainPage immediate project creation', () => {
       analysisProfileId: 'missing-but-preserved-profile'
     })
     expectNoModelWork()
+  })
+})
+
+describe('MainPage project card keyboard access, delete naming and dates', () => {
+  const saveOne = (name: string) => {
+    const project = createProjectRecord({ id: 'tab-project-kb', name, createdAt: 1711324800000 })
+    saveProjects([project])
+    return listProjects()[0]
+  }
+
+  it.each([
+    ['Enter', '{Enter}'],
+    ['Space', ' ']
+  ])('reaches a project card with Tab and opens its canvas with %s', async (_label, keys) => {
+    const project = saveOne('Keyboard project')
+    const user = userEvent.setup()
+    const { store } = renderPage()
+    const card = screen.getByRole('button', { name: 'Open project Keyboard project' })
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'New Project' })).toHaveFocus()
+    await user.tab()
+    expect(card).toHaveFocus()
+    await user.keyboard(keys)
+    expect(navigateMock).toHaveBeenCalledExactlyOnceWith(
+      `${PROJECT_CANVAS_ROUTE_PATH}?id=${project.id}`
+    )
+    expect(store.getState().layout.activeTabId).toBe(project.id)
+    expect(listProjects()).toHaveLength(1)
+    expectNoModelWork()
+  })
+
+  it('ignores Enter and Space that bubble up from the action buttons and the rename input', async () => {
+    saveOne('Original')
+    const user = userEvent.setup()
+    const { store } = renderPage()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Delete project' }), { key: 'Enter' })
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Rename project' }), { key: ' ' })
+    expect(navigateMock).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rename project' }))
+    const input = screen.getByRole('textbox', { name: 'Project name' })
+    await user.clear(input)
+    await user.type(input, 'New name')
+    expect(input).toHaveValue('New name')
+    expect(navigateMock).not.toHaveBeenCalled()
+    expect(store.getState().layout.openTabs).toEqual([])
+  })
+
+  it.each([
+    ['Enter', { isComposing: true }],
+    ['Enter', { keyCode: 229 }],
+    ['Escape', { isComposing: true }],
+    ['Escape', { keyCode: 229 }]
+  ])('leaves an IME %s %j to the composition during an inline rename', (key, init) => {
+    const original = saveOne('Original')
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Rename project' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Composing' } })
+    fireEvent.keyDown(screen.getByRole('textbox'), { key, ...init })
+    expect(listProjects()[0]).toEqual(original)
+    expect(screen.getByRole('textbox', { name: 'Project name' })).toHaveValue('Composing')
+    expect(navigateMock).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
+    expect(listProjects()[0].name).toBe('Composing')
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  })
+
+  it('names the project in the delete confirmation and keeps the opt-out checkbox', () => {
+    saveOne('Quarterly report')
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete project' }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent('Delete project "Quarterly report"?')
+    expect(within(dialog).getByRole('checkbox', { name: "Don't ask again" })).toBeInTheDocument()
+    expect(navigateMock).not.toHaveBeenCalled()
+  })
+
+  it('formats creation dates for the UI language and survives a corrupted timestamp', () => {
+    const createdAt = 1711324800000
+    saveProjects([
+      createProjectRecord({ id: 'dated', name: 'Dated', createdAt }),
+      createProjectRecord({ id: 'corrupted', name: 'Corrupted', createdAt: 1e20 })
+    ])
+    renderPage()
+    const expected = new Intl.DateTimeFormat('en-US', { dateStyle: 'short', timeStyle: 'short' })
+      .format(createdAt)
+      .replace(/\s+/g, ' ')
+    expect(screen.getByText(expected)).toBeInTheDocument()
+    expect(screen.getByText('Corrupted')).toBeInTheDocument()
   })
 })

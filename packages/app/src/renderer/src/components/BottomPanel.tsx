@@ -1,16 +1,14 @@
-import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
+import React, { useState, useRef, useEffect, useCallback, useId, useMemo } from 'react'
 import { Box, IconButton, Tooltip, Typography, useTheme } from '@mui/material'
-import {
-  Close as CloseIcon,
-  Terminal as TerminalIcon,
-  Dvr as ComfyIcon,
-  InfoOutlined as InfoOutlinedIcon,
-  Fullscreen as FullscreenIcon,
-  FullscreenExit as FullscreenExitIcon,
-  PlayArrow as PlayArrowIcon,
-  Stop as StopIcon,
-  DeleteOutline as ClearIcon
-} from '@mui/icons-material'
+import CloseIcon from '@mui/icons-material/Close'
+import TerminalIcon from '@mui/icons-material/Terminal'
+import ComfyIcon from '@mui/icons-material/Dvr'
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
+import FullscreenIcon from '@mui/icons-material/Fullscreen'
+import FullscreenExitIcon from '@mui/icons-material/FullscreenExit'
+import PlayArrowIcon from '@mui/icons-material/PlayArrow'
+import StopIcon from '@mui/icons-material/Stop'
+import ClearIcon from '@mui/icons-material/DeleteOutline'
 import { useAppDispatch, useAppSelector } from '../store'
 import {
   toggleBottomPanel,
@@ -18,13 +16,13 @@ import {
   setBottomPanelTab
 } from '../store/slices/layoutSlice'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { api } from '@renderer/utils/windowUtils'
 import { useComfyProcess } from '@renderer/store/hooks/comfyProcess'
 import { useAppLogs } from '@renderer/hooks/useAppLogs'
 import { normalizeLogBatch } from '@renderer/utils/logText'
 import VirtualLogViewport from './VirtualLogViewport'
-import { detectManagedComfyProcess } from './managedComfyDetectionCoordinator'
-import { isServerStreamingError } from '@shared/api/apiUtils/streaming'
+import { useStartComfyUI } from '@renderer/hooks/useStartComfyUI'
 import type { CanvasTargetAssetMetadata } from '@shared/canvasTarget'
 import type {
   DesignInspectionContextPack,
@@ -34,91 +32,101 @@ import type {
 
 const ELEMENT_PANEL_MAX_RENDERED_CARDS = 60
 
-const ELEMENT_PANEL_COPY = {
-  tabLabel: '\u5143\u7d20',
-  emptyTitle: '\u8fd8\u672a\u9009\u4e2d\u5143\u7d20',
-  emptyDescription:
-    '\u5728\u753b\u5e03\u4e2d\u6846\u9009\u6216\u70b9\u9009\u5143\u7d20\u540e\uff0c\u8fd9\u91cc\u4f1a\u663e\u793a\u5f53\u524d\u9009\u533a\u7684\u5173\u952e\u4fe1\u606f\u3002',
-  selectionSummary: '\u9009\u533a\u6982\u89c8',
-  currentElements: '\u5f53\u524d\u5143\u7d20',
-  currentCanvas: '\u5f53\u524d\u753b\u5e03',
-  projectName: '\u9879\u76ee',
-  canvasId: 'Canvas ID',
-  selectionCount: '\u5df2\u9009\u5143\u7d20',
-  bounds: '\u9009\u533a\u8fb9\u754c',
-  groupCount: '\u9009\u4e2d\u7ec4',
-  referenceCount: '\u5f15\u7528\u8d44\u6e90',
-  documentCount: '\u6587\u6863',
-  id: 'ID',
-  type: '\u7c7b\u578b',
-  originalFileName: '\u539f\u59cb\u6587\u4ef6\u540d',
-  localFileName: '\u672c\u5730\u6587\u4ef6\u540d',
-  fileFormat: '\u6587\u4ef6\u683c\u5f0f',
-  position: '\u4f4d\u7f6e',
-  size: '\u5c3a\u5bf8',
-  displayAspectRatio: '\u663e\u793a\u5bbd\u9ad8\u6bd4',
-  layer: '\u5c42\u7ea7',
-  source: '\u6765\u6e90',
-  sourceUrl: '\u8d44\u6e90',
-  resourceKind: '\u8d44\u6e90\u7c7b\u578b',
-  promptId: 'Prompt ID',
-  sourceResolution: '\u539f\u59cb\u5206\u8fa8\u7387',
-  sourceAspectRatio: '\u539f\u59cb\u5bbd\u9ad8\u6bd4',
-  crop: '\u88c1\u5207',
-  alphaChannel: '\u900f\u660e\u901a\u9053',
-  colorSpace: '\u8272\u5f69\u7a7a\u95f4',
-  textureUsage: '\u8d34\u56fe\u7528\u9014',
-  rotation: '\u65cb\u8f6c',
-  scale: '\u7f29\u653e',
-  locked: '\u9501\u5b9a',
-  duration: '\u65f6\u957f',
-  currentTime: '\u5f53\u524d\u65f6\u95f4',
-  fps: 'FPS',
-  codec: '\u7f16\u7801',
-  bitrate: '\u7801\u7387',
-  playing: '\u64ad\u653e\u4e2d',
-  muted: '\u9759\u97f3',
-  volume: '\u97f3\u91cf',
-  loop: '\u5faa\u73af',
-  audioChannels: '\u97f3\u9891\u58f0\u9053',
-  textures: '\u7eb9\u7406',
-  textureCount: '\u8d34\u56fe\u6570\u91cf',
-  vertexCount: '\u9876\u70b9\u6570',
-  faceCount: '\u9762\u6570',
-  materialCount: '\u6750\u8d28\u6570',
-  animationCount: '\u52a8\u753b\u6570',
-  boneCount: '\u9aa8\u9abc\u6570',
-  uvSetCount: 'UV \u901a\u9053',
-  normalData: '\u6cd5\u7ebf',
-  tangentData: '\u5207\u7ebf',
-  mimeType: 'MIME',
-  previewText: '\u6458\u8981',
-  textContent: '\u6587\u672c',
-  fontSize: '\u5b57\u53f7',
-  fontFamily: '\u5b57\u4f53',
-  fontWeight: '\u5b57\u91cd',
-  color: '\u989c\u8272',
-  fillColor: '\u586b\u5145\u989c\u8272',
-  strokeColor: '\u7ebf\u6761\u989c\u8272',
-  label: '\u6807\u7b7e',
-  shape: '\u5f62\u72b6',
-  previewImageCount: '\u9884\u89c8\u56fe',
-  fileKind: '\u6587\u4ef6\u7c7b\u522b',
-  sizeBytes: '\u6587\u4ef6\u5927\u5c0f',
-  editable: '\u53ef\u7f16\u8f91',
-  interactive: '\u53ef\u4ea4\u4e92',
-  none: '\u65e0',
-  yes: '\u662f',
-  no: '\u5426',
-  noExtraInfo: '\u6682\u65e0\u66f4\u591a\u53ef\u5c55\u793a\u7684\u5143\u7d20\u7ec6\u8282',
-  originMagicPotNative: 'MagicPot',
-  originImportedFile: '\u5bfc\u5165\u6587\u4ef6',
-  originExternal: '\u5916\u90e8\u8d44\u6e90',
-  originFigma: 'Figma',
-  originPsd: 'PSD',
-  originPsb: 'PSB',
-  originSvg: 'SVG'
-} as const
+/**
+ * Element inspector copy for the current language, built once per `t` and passed to the
+ * module-level builders below. Brand and format names (ID, Prompt ID, MIME, FPS, MagicPot,
+ * Figma, PSD, PSB, SVG) read the same in every language.
+ */
+function buildElementPanelCopy(t: TFunction<'translation'>) {
+  return {
+    emptyTitle: t('bottom_panel.element.empty_title'),
+    emptyDescription: t('bottom_panel.element.empty_description'),
+    bounds: t('bottom_panel.element.bounds'),
+    id: 'ID',
+    type: t('bottom_panel.element.type'),
+    originalFileName: t('bottom_panel.element.original_file_name'),
+    localFileName: t('bottom_panel.element.local_file_name'),
+    fileFormat: t('bottom_panel.element.file_format'),
+    position: t('bottom_panel.element.position'),
+    size: t('bottom_panel.element.size'),
+    displayAspectRatio: t('bottom_panel.element.display_aspect_ratio'),
+    layer: t('bottom_panel.element.layer'),
+    source: t('bottom_panel.element.source'),
+    sourceUrl: t('bottom_panel.element.source_url'),
+    resourceKind: t('bottom_panel.element.resource_kind'),
+    promptId: 'Prompt ID',
+    sourceResolution: t('bottom_panel.element.source_resolution'),
+    sourceAspectRatio: t('bottom_panel.element.source_aspect_ratio'),
+    crop: t('bottom_panel.element.crop'),
+    alphaChannel: t('bottom_panel.element.alpha_channel'),
+    colorSpace: t('bottom_panel.element.color_space'),
+    textureUsage: t('bottom_panel.element.texture_usage'),
+    rotation: t('bottom_panel.element.rotation'),
+    scale: t('bottom_panel.element.scale'),
+    locked: t('bottom_panel.element.locked'),
+    duration: t('bottom_panel.element.duration'),
+    currentTime: t('bottom_panel.element.current_time'),
+    fps: 'FPS',
+    codec: t('bottom_panel.element.codec'),
+    bitrate: t('bottom_panel.element.bitrate'),
+    playing: t('bottom_panel.element.playing'),
+    muted: t('bottom_panel.element.muted'),
+    volume: t('bottom_panel.element.volume'),
+    loop: t('bottom_panel.element.loop'),
+    audioChannels: t('bottom_panel.element.audio_channels'),
+    textures: t('bottom_panel.element.textures'),
+    textureCount: t('bottom_panel.element.texture_count'),
+    vertexCount: t('bottom_panel.element.vertex_count'),
+    faceCount: t('bottom_panel.element.face_count'),
+    materialCount: t('bottom_panel.element.material_count'),
+    animationCount: t('bottom_panel.element.animation_count'),
+    boneCount: t('bottom_panel.element.bone_count'),
+    uvSetCount: t('bottom_panel.element.uv_set_count'),
+    normalData: t('bottom_panel.element.normal_data'),
+    tangentData: t('bottom_panel.element.tangent_data'),
+    mimeType: 'MIME',
+    previewText: t('bottom_panel.element.preview_text'),
+    textContent: t('bottom_panel.element.text_content'),
+    fontSize: t('bottom_panel.element.font_size'),
+    fontFamily: t('bottom_panel.element.font_family'),
+    fontWeight: t('bottom_panel.element.font_weight'),
+    color: t('bottom_panel.element.color'),
+    fillColor: t('bottom_panel.element.fill_color'),
+    strokeColor: t('bottom_panel.element.stroke_color'),
+    label: t('bottom_panel.element.label'),
+    shape: t('bottom_panel.element.shape'),
+    previewImageCount: t('bottom_panel.element.preview_image_count'),
+    fileKind: t('bottom_panel.element.file_kind'),
+    sizeBytes: t('bottom_panel.element.size_bytes'),
+    editable: t('bottom_panel.element.editable'),
+    interactive: t('bottom_panel.element.interactive'),
+    none: t('bottom_panel.element.none'),
+    yes: t('bottom_panel.element.yes'),
+    no: t('bottom_panel.element.no'),
+    noExtraInfo: t('bottom_panel.element.no_extra_info'),
+    originMagicPotNative: 'MagicPot',
+    originImportedFile: t('bottom_panel.element.origin_imported_file'),
+    originExternal: t('bottom_panel.element.origin_external'),
+    originFigma: 'Figma',
+    originPsd: 'PSD',
+    originPsb: 'PSB',
+    originSvg: 'SVG',
+    resourceRemoteUrl: t('bottom_panel.element.resource_remote_url'),
+    resourceLocalPath: t('bottom_panel.element.resource_local_path'),
+    resourceRelativePath: t('bottom_panel.element.resource_relative_path'),
+    unknown: t('bottom_panel.element.unknown'),
+    typeImage: t('bottom_panel.element.type_image'),
+    typeVideo: t('bottom_panel.element.type_video'),
+    typeFile: t('bottom_panel.element.type_file'),
+    typeText: t('bottom_panel.element.type_text'),
+    typeAnnotation: t('bottom_panel.element.type_annotation'),
+    typeGroup: t('bottom_panel.element.type_group'),
+    renderLimit: (total: number, shown: number): string =>
+      t('bottom_panel.element.render_limit', { total, shown })
+  }
+}
+
+type ElementPanelCopy = ReturnType<typeof buildElementPanelCopy>
 
 type ElementInfoPayload = {
   canvasId?: string
@@ -185,12 +193,16 @@ function summarizeSourceUrl(sourceUrl: string | undefined): string | null {
   }
 }
 
-function withFallback(value: string | null | undefined): string {
-  return value && value.trim() ? value : ELEMENT_PANEL_COPY.none
+function withFallback(copy: ElementPanelCopy, value: string | null | undefined): string {
+  return value && value.trim() ? value : copy.none
 }
 
-function createField(label: string, value: string | null | undefined): ElementInfoField {
-  return { label, value: withFallback(value) }
+function createField(
+  copy: ElementPanelCopy,
+  label: string,
+  value: string | null | undefined
+): ElementInfoField {
+  return { label, value: withFallback(copy, value) }
 }
 
 function normalizeDisplayString(value: unknown): string | null {
@@ -251,38 +263,40 @@ function formatBitrate(value: unknown): string | null {
   return normalized ? `${normalized} kbps` : null
 }
 
-function formatResourceKind(value: unknown): string | null {
+function formatResourceKind(copy: ElementPanelCopy, value: unknown): string | null {
   switch (value) {
     case 'data-url':
       return 'Data URL'
     case 'blob-url':
       return 'Blob URL'
     case 'remote-url':
-      return '\u8fdc\u7a0b URL'
+      return copy.resourceRemoteUrl
     case 'local-path':
-      return '\u672c\u5730\u8def\u5f84'
+      return copy.resourceLocalPath
     case 'relative-path':
-      return '\u76f8\u5bf9\u8def\u5f84'
+      return copy.resourceRelativePath
     case 'unknown':
-      return '\u672a\u77e5'
+      return copy.unknown
     default:
-      return summarizeUnknownValue(value)
+      return summarizeUnknownValue(copy, value)
   }
 }
 
-function summarizeUnknownValue(value: unknown): string | null {
+function summarizeUnknownValue(copy: ElementPanelCopy, value: unknown): string | null {
   if (value == null) return null
   if (typeof value === 'string') return truncateDisplayText(value, 120)
   if (typeof value === 'number') return formatMetric(value) ?? String(value)
-  if (typeof value === 'boolean') return value ? ELEMENT_PANEL_COPY.yes : ELEMENT_PANEL_COPY.no
+  if (typeof value === 'boolean') return value ? copy.yes : copy.no
   if (Array.isArray(value)) {
-    const parts = value.map((entry) => summarizeUnknownValue(entry)).filter(Boolean) as string[]
+    const parts = value
+      .map((entry) => summarizeUnknownValue(copy, entry))
+      .filter(Boolean) as string[]
     return parts.length > 0 ? parts.join(', ') : null
   }
   if (typeof value === 'object') {
     const entries = Object.entries(value as Record<string, unknown>)
       .map(([key, entryValue]) => {
-        const summary = summarizeUnknownValue(entryValue)
+        const summary = summarizeUnknownValue(copy, entryValue)
         return summary ? `${key}: ${summary}` : null
       })
       .filter(Boolean) as string[]
@@ -291,55 +305,55 @@ function summarizeUnknownValue(value: unknown): string | null {
   return String(value)
 }
 
-function formatElementTypeLabel(type: string | undefined): string {
+function formatElementTypeLabel(copy: ElementPanelCopy, type: string | undefined): string {
   switch (type) {
     case 'image':
-      return '\u56fe\u7247'
+      return copy.typeImage
     case 'video':
-      return '\u89c6\u9891'
+      return copy.typeVideo
     case 'model3d':
       return '3D'
     case 'file':
-      return '\u6587\u4ef6'
+      return copy.typeFile
     case 'text':
-      return '\u6587\u672c'
+      return copy.typeText
     case 'annotation':
-      return '\u6807\u6ce8'
+      return copy.typeAnnotation
     case 'html':
       return 'HTML'
     case 'group':
-      return '\u7ec4'
+      return copy.typeGroup
     default:
-      return type || '\u672a\u77e5'
+      return type || copy.unknown
   }
 }
 
-function formatProvenanceLabel(kind: string | undefined): string | null {
+function formatProvenanceLabel(copy: ElementPanelCopy, kind: string | undefined): string | null {
   switch (kind) {
     case 'magicpot-native':
-      return ELEMENT_PANEL_COPY.originMagicPotNative
+      return copy.originMagicPotNative
     case 'imported-file':
-      return ELEMENT_PANEL_COPY.originImportedFile
+      return copy.originImportedFile
     case 'external':
-      return ELEMENT_PANEL_COPY.originExternal
+      return copy.originExternal
     case 'figma':
-      return ELEMENT_PANEL_COPY.originFigma
+      return copy.originFigma
     case 'psd':
-      return ELEMENT_PANEL_COPY.originPsd
+      return copy.originPsd
     case 'psb':
-      return ELEMENT_PANEL_COPY.originPsb
+      return copy.originPsb
     case 'svg':
-      return ELEMENT_PANEL_COPY.originSvg
+      return copy.originSvg
     default:
       return kind || null
   }
 }
 
-function summarizeProvenance(provenance: unknown): string | null {
+function summarizeProvenance(copy: ElementPanelCopy, provenance: unknown): string | null {
   if (!provenance || typeof provenance !== 'object') return null
   const record = provenance as Record<string, unknown>
   const parts = [
-    formatProvenanceLabel(typeof record.kind === 'string' ? record.kind : undefined),
+    formatProvenanceLabel(copy, typeof record.kind === 'string' ? record.kind : undefined),
     typeof record.sourceFileName === 'string' ? record.sourceFileName : null,
     typeof record.sourceNodeName === 'string' ? record.sourceNodeName : null,
     typeof record.sourceNodeId === 'string' ? `node: ${record.sourceNodeId}` : null,
@@ -386,6 +400,7 @@ function pushField(
 }
 
 function buildRichMediaElementFields(
+  copy: ElementPanelCopy,
   item: DesignInspectionItemSummary,
   assetMetadata: CanvasTargetAssetMetadata | undefined,
   layerIndexByItemId?: Record<string, number>
@@ -401,65 +416,68 @@ function buildRichMediaElementFields(
         : null
 
   const commonFields = [
-    createField(ELEMENT_PANEL_COPY.id, item.id),
-    createField(ELEMENT_PANEL_COPY.type, formatElementTypeLabel(assetMetadata?.type || item.type)),
-    createField(ELEMENT_PANEL_COPY.originalFileName, fileNames.originalFileName),
-    createField(ELEMENT_PANEL_COPY.localFileName, fileNames.localFileName),
-    createField(ELEMENT_PANEL_COPY.fileFormat, summarizeUnknownValue(extra.fileFormat)),
-    createField(ELEMENT_PANEL_COPY.mimeType, assetMetadata?.mimeType || item.mimeType || null),
+    createField(copy, copy.id, item.id),
+    createField(copy, copy.type, formatElementTypeLabel(copy, assetMetadata?.type || item.type)),
+    createField(copy, copy.originalFileName, fileNames.originalFileName),
+    createField(copy, copy.localFileName, fileNames.localFileName),
+    createField(copy, copy.fileFormat, summarizeUnknownValue(copy, extra.fileFormat)),
+    createField(copy, copy.mimeType, assetMetadata?.mimeType || item.mimeType || null),
     createField(
-      ELEMENT_PANEL_COPY.source,
-      summarizeProvenance(item.provenance ?? assetMetadata?.provenance)
+      copy,
+      copy.source,
+      summarizeProvenance(copy, item.provenance ?? assetMetadata?.provenance)
     ),
-    createField(ELEMENT_PANEL_COPY.sourceUrl, summarizeSourceUrl(assetMetadata?.sourceUrl)),
-    createField(ELEMENT_PANEL_COPY.resourceKind, formatResourceKind(extra.resourceKind)),
-    createField(ELEMENT_PANEL_COPY.promptId, assetMetadata?.promptId || null),
+    createField(copy, copy.sourceUrl, summarizeSourceUrl(assetMetadata?.sourceUrl)),
+    createField(copy, copy.resourceKind, formatResourceKind(copy, extra.resourceKind)),
+    createField(copy, copy.promptId, assetMetadata?.promptId || null),
     createField(
-      ELEMENT_PANEL_COPY.position,
+      copy,
+      copy.position,
       `x: ${formatMetric(item.x) || '0'}, y: ${formatMetric(item.y) || '0'}`
     ),
     createField(
-      ELEMENT_PANEL_COPY.size,
+      copy,
+      copy.size,
       `w: ${formatMetric(item.width) || '0'}, h: ${formatMetric(item.height) || '0'}`
     ),
-    createField(ELEMENT_PANEL_COPY.displayAspectRatio, formatAspectRatio(displayAspectRatio)),
-    createField(ELEMENT_PANEL_COPY.bounds, formatBounds(item.bounds)),
-    createField(ELEMENT_PANEL_COPY.layer, layerIndex == null ? null : String(layerIndex)),
+    createField(copy, copy.displayAspectRatio, formatAspectRatio(displayAspectRatio)),
+    createField(copy, copy.bounds, formatBounds(item.bounds)),
+    createField(copy, copy.layer, layerIndex == null ? null : String(layerIndex)),
     createField(
-      ELEMENT_PANEL_COPY.rotation,
+      copy,
+      copy.rotation,
       formatMetric(typeof extra.rotation === 'number' ? extra.rotation : null)
     ),
-    createField(ELEMENT_PANEL_COPY.scale, formatScale(extra.scaleX, extra.scaleY)),
+    createField(copy, copy.scale, formatScale(extra.scaleX, extra.scaleY)),
     createField(
-      ELEMENT_PANEL_COPY.locked,
+      copy,
+      copy.locked,
       formatBoolean(
         typeof extra.locked === 'boolean' ? extra.locked : item.locked,
-        ELEMENT_PANEL_COPY.yes,
-        ELEMENT_PANEL_COPY.no
+        copy.yes,
+        copy.no
       )
     ),
-    createField(ELEMENT_PANEL_COPY.sizeBytes, formatBytes(assetMetadata?.sizeBytes))
+    createField(copy, copy.sizeBytes, formatBytes(assetMetadata?.sizeBytes))
   ]
 
   if (assetMetadata?.type === 'image' || item.type === 'image') {
     return [
       ...commonFields,
       createField(
-        ELEMENT_PANEL_COPY.sourceResolution,
+        copy,
+        copy.sourceResolution,
         formatResolution(extra.sourceWidth, extra.sourceHeight)
       ),
-      createField(ELEMENT_PANEL_COPY.sourceAspectRatio, formatAspectRatio(extra.sourceAspectRatio)),
-      createField(ELEMENT_PANEL_COPY.crop, summarizeUnknownValue(extra.crop)),
+      createField(copy, copy.sourceAspectRatio, formatAspectRatio(extra.sourceAspectRatio)),
+      createField(copy, copy.crop, summarizeUnknownValue(copy, extra.crop)),
       createField(
-        ELEMENT_PANEL_COPY.alphaChannel,
-        formatBoolean(
-          extra.hasAlpha as boolean | undefined,
-          ELEMENT_PANEL_COPY.yes,
-          ELEMENT_PANEL_COPY.no
-        )
+        copy,
+        copy.alphaChannel,
+        formatBoolean(extra.hasAlpha as boolean | undefined, copy.yes, copy.no)
       ),
-      createField(ELEMENT_PANEL_COPY.colorSpace, summarizeUnknownValue(extra.colorSpace)),
-      createField(ELEMENT_PANEL_COPY.textureUsage, summarizeUnknownValue(extra.textureUsage))
+      createField(copy, copy.colorSpace, summarizeUnknownValue(copy, extra.colorSpace)),
+      createField(copy, copy.textureUsage, summarizeUnknownValue(copy, extra.textureUsage))
     ]
   }
 
@@ -467,90 +485,79 @@ function buildRichMediaElementFields(
     return [
       ...commonFields,
       createField(
-        ELEMENT_PANEL_COPY.sourceResolution,
+        copy,
+        copy.sourceResolution,
         formatResolution(extra.sourceWidth, extra.sourceHeight)
       ),
-      createField(ELEMENT_PANEL_COPY.sourceAspectRatio, formatAspectRatio(extra.sourceAspectRatio)),
-      createField(ELEMENT_PANEL_COPY.duration, formatDurationSeconds(extra.durationSeconds)),
-      createField(ELEMENT_PANEL_COPY.currentTime, formatDurationSeconds(extra.currentTimeSeconds)),
-      createField(ELEMENT_PANEL_COPY.fps, summarizeUnknownValue(extra.fps)),
-      createField(ELEMENT_PANEL_COPY.codec, summarizeUnknownValue(extra.codec)),
-      createField(ELEMENT_PANEL_COPY.bitrate, formatBitrate(extra.bitrateKbps)),
+      createField(copy, copy.sourceAspectRatio, formatAspectRatio(extra.sourceAspectRatio)),
+      createField(copy, copy.duration, formatDurationSeconds(extra.durationSeconds)),
+      createField(copy, copy.currentTime, formatDurationSeconds(extra.currentTimeSeconds)),
+      createField(copy, copy.fps, summarizeUnknownValue(copy, extra.fps)),
+      createField(copy, copy.codec, summarizeUnknownValue(copy, extra.codec)),
+      createField(copy, copy.bitrate, formatBitrate(extra.bitrateKbps)),
       createField(
-        ELEMENT_PANEL_COPY.playing,
-        formatBoolean(
-          extra.playing as boolean | undefined,
-          ELEMENT_PANEL_COPY.yes,
-          ELEMENT_PANEL_COPY.no
-        )
+        copy,
+        copy.playing,
+        formatBoolean(extra.playing as boolean | undefined, copy.yes, copy.no)
       ),
       createField(
-        ELEMENT_PANEL_COPY.muted,
-        formatBoolean(
-          extra.muted as boolean | undefined,
-          ELEMENT_PANEL_COPY.yes,
-          ELEMENT_PANEL_COPY.no
-        )
+        copy,
+        copy.muted,
+        formatBoolean(extra.muted as boolean | undefined, copy.yes, copy.no)
       ),
-      createField(ELEMENT_PANEL_COPY.volume, formatVolume(extra.volume)),
+      createField(copy, copy.volume, formatVolume(extra.volume)),
       createField(
-        ELEMENT_PANEL_COPY.loop,
-        formatBoolean(
-          extra.loop as boolean | undefined,
-          ELEMENT_PANEL_COPY.yes,
-          ELEMENT_PANEL_COPY.no
-        )
+        copy,
+        copy.loop,
+        formatBoolean(extra.loop as boolean | undefined, copy.yes, copy.no)
       ),
-      createField(ELEMENT_PANEL_COPY.colorSpace, summarizeUnknownValue(extra.colorSpace)),
-      createField(ELEMENT_PANEL_COPY.audioChannels, summarizeUnknownValue(extra.audioChannels))
+      createField(copy, copy.colorSpace, summarizeUnknownValue(copy, extra.colorSpace)),
+      createField(copy, copy.audioChannels, summarizeUnknownValue(copy, extra.audioChannels))
     ]
   }
 
   return [
     ...commonFields,
-    createField(ELEMENT_PANEL_COPY.textureCount, summarizeUnknownValue(extra.textureCount)),
+    createField(copy, copy.textureCount, summarizeUnknownValue(copy, extra.textureCount)),
     createField(
-      ELEMENT_PANEL_COPY.textures,
+      copy,
+      copy.textures,
       assetMetadata?.textures && assetMetadata.textures.length > 0
         ? assetMetadata.textures.join(', ')
         : null
     ),
-    createField(ELEMENT_PANEL_COPY.vertexCount, summarizeUnknownValue(extra.vertexCount)),
+    createField(copy, copy.vertexCount, summarizeUnknownValue(copy, extra.vertexCount)),
     createField(
-      ELEMENT_PANEL_COPY.faceCount,
-      summarizeUnknownValue(extra.faceCount ?? extra.triangleCount)
+      copy,
+      copy.faceCount,
+      summarizeUnknownValue(copy, extra.faceCount ?? extra.triangleCount)
     ),
-    createField(ELEMENT_PANEL_COPY.materialCount, summarizeUnknownValue(extra.materialCount)),
-    createField(ELEMENT_PANEL_COPY.animationCount, summarizeUnknownValue(extra.animationCount)),
-    createField(ELEMENT_PANEL_COPY.boneCount, summarizeUnknownValue(extra.boneCount)),
-    createField(ELEMENT_PANEL_COPY.uvSetCount, summarizeUnknownValue(extra.uvSetCount)),
+    createField(copy, copy.materialCount, summarizeUnknownValue(copy, extra.materialCount)),
+    createField(copy, copy.animationCount, summarizeUnknownValue(copy, extra.animationCount)),
+    createField(copy, copy.boneCount, summarizeUnknownValue(copy, extra.boneCount)),
+    createField(copy, copy.uvSetCount, summarizeUnknownValue(copy, extra.uvSetCount)),
     createField(
-      ELEMENT_PANEL_COPY.normalData,
-      formatBoolean(
-        extra.normalData as boolean | undefined,
-        ELEMENT_PANEL_COPY.yes,
-        ELEMENT_PANEL_COPY.no
-      )
+      copy,
+      copy.normalData,
+      formatBoolean(extra.normalData as boolean | undefined, copy.yes, copy.no)
     ),
     createField(
-      ELEMENT_PANEL_COPY.tangentData,
-      formatBoolean(
-        extra.tangentData as boolean | undefined,
-        ELEMENT_PANEL_COPY.yes,
-        ELEMENT_PANEL_COPY.no
-      )
+      copy,
+      copy.tangentData,
+      formatBoolean(extra.tangentData as boolean | undefined, copy.yes, copy.no)
     )
   ]
 }
 
 function buildElementFields(
+  copy: ElementPanelCopy,
   item: DesignInspectionItemSummary,
   assetMetadata?: CanvasTargetAssetMetadata,
   layerIndexByItemId?: Record<string, number>
 ): ElementInfoField[] {
   const resolvedType = assetMetadata?.type || item.type
   if (isRichMediaAssetType(resolvedType)) {
-    return buildRichMediaElementFields(item, assetMetadata, layerIndexByItemId)
+    return buildRichMediaElementFields(copy, item, assetMetadata, layerIndexByItemId)
   }
 
   const fields: ElementInfoField[] = []
@@ -559,91 +566,78 @@ function buildElementFields(
   const layerIndex = layerIndexByItemId?.[item.id]
   const hasFill = Boolean(item.fill)
   const hasStroke = Boolean(item.stroke)
-  const fillLabel = hasFill && hasStroke ? ELEMENT_PANEL_COPY.fillColor : ELEMENT_PANEL_COPY.color
-  const strokeLabel =
-    hasFill && hasStroke ? ELEMENT_PANEL_COPY.strokeColor : ELEMENT_PANEL_COPY.color
+  const fillLabel = hasFill && hasStroke ? copy.fillColor : copy.color
+  const strokeLabel = hasFill && hasStroke ? copy.strokeColor : copy.color
 
-  pushField(fields, ELEMENT_PANEL_COPY.id, item.id)
+  pushField(fields, copy.id, item.id)
+  pushField(fields, copy.type, formatElementTypeLabel(copy, assetMetadata?.type || item.type))
+  fields.push(createField(copy, copy.originalFileName, fileNames.originalFileName))
+  fields.push(createField(copy, copy.localFileName, fileNames.localFileName))
   pushField(
     fields,
-    ELEMENT_PANEL_COPY.type,
-    formatElementTypeLabel(assetMetadata?.type || item.type)
-  )
-  fields.push(createField(ELEMENT_PANEL_COPY.originalFileName, fileNames.originalFileName))
-  fields.push(createField(ELEMENT_PANEL_COPY.localFileName, fileNames.localFileName))
-  pushField(
-    fields,
-    ELEMENT_PANEL_COPY.position,
+    copy.position,
     `x: ${formatMetric(item.x) || '0'}, y: ${formatMetric(item.y) || '0'}`
   )
   pushField(
     fields,
-    ELEMENT_PANEL_COPY.size,
+    copy.size,
     `w: ${formatMetric(item.width) || '0'}, h: ${formatMetric(item.height) || '0'}`
   )
-  pushField(fields, ELEMENT_PANEL_COPY.bounds, formatBounds(item.bounds))
-  pushField(fields, ELEMENT_PANEL_COPY.layer, layerIndex ? String(layerIndex) : null)
+  pushField(fields, copy.bounds, formatBounds(item.bounds))
+  pushField(fields, copy.layer, layerIndex ? String(layerIndex) : null)
   pushField(
     fields,
-    ELEMENT_PANEL_COPY.source,
-    summarizeProvenance(item.provenance ?? assetMetadata?.provenance)
+    copy.source,
+    summarizeProvenance(copy, item.provenance ?? assetMetadata?.provenance)
   )
-  pushField(fields, ELEMENT_PANEL_COPY.textContent, truncateDisplayText(item.textContent))
+  pushField(fields, copy.textContent, truncateDisplayText(item.textContent))
   pushField(
     fields,
-    ELEMENT_PANEL_COPY.previewText,
+    copy.previewText,
     truncateDisplayText(assetMetadata?.previewText || item.previewText, 120)
   )
-  pushField(fields, ELEMENT_PANEL_COPY.sourceUrl, summarizeSourceUrl(assetMetadata?.sourceUrl))
-  pushField(fields, ELEMENT_PANEL_COPY.promptId, assetMetadata?.promptId || null)
-  pushField(fields, ELEMENT_PANEL_COPY.mimeType, assetMetadata?.mimeType || item.mimeType || null)
-  pushField(fields, ELEMENT_PANEL_COPY.fileKind, assetMetadata?.fileKind || null)
-  pushField(fields, ELEMENT_PANEL_COPY.sizeBytes, formatBytes(assetMetadata?.sizeBytes))
-  pushField(fields, ELEMENT_PANEL_COPY.fontSize, formatMetric(item.fontSize))
-  pushField(fields, ELEMENT_PANEL_COPY.fontFamily, item.fontFamily || null)
-  pushField(fields, ELEMENT_PANEL_COPY.fontWeight, item.fontWeight || null)
+  pushField(fields, copy.sourceUrl, summarizeSourceUrl(assetMetadata?.sourceUrl))
+  pushField(fields, copy.promptId, assetMetadata?.promptId || null)
+  pushField(fields, copy.mimeType, assetMetadata?.mimeType || item.mimeType || null)
+  pushField(fields, copy.fileKind, assetMetadata?.fileKind || null)
+  pushField(fields, copy.sizeBytes, formatBytes(assetMetadata?.sizeBytes))
+  pushField(fields, copy.fontSize, formatMetric(item.fontSize))
+  pushField(fields, copy.fontFamily, item.fontFamily || null)
+  pushField(fields, copy.fontWeight, item.fontWeight || null)
   pushField(fields, fillLabel, item.fill || null)
   pushField(fields, strokeLabel, item.stroke || null)
-  pushField(fields, ELEMENT_PANEL_COPY.label, item.label || null)
-  pushField(fields, ELEMENT_PANEL_COPY.shape, item.shape || null)
+  pushField(fields, copy.label, item.label || null)
+  pushField(fields, copy.shape, item.shape || null)
   pushField(
     fields,
-    ELEMENT_PANEL_COPY.previewImageCount,
+    copy.previewImageCount,
     typeof assetMetadata?.previewImageCount === 'number'
       ? String(assetMetadata.previewImageCount)
       : null
   )
 
   if (assetMetadata?.type === 'image') {
-    pushField(fields, ELEMENT_PANEL_COPY.crop, summarizeUnknownValue(assetMetadata.extra?.crop))
+    pushField(fields, copy.crop, summarizeUnknownValue(copy, assetMetadata.extra?.crop))
   }
 
   if (assetMetadata?.type === 'video') {
     pushField(
       fields,
-      ELEMENT_PANEL_COPY.playing,
-      formatBoolean(
-        extra.playing as boolean | undefined,
-        ELEMENT_PANEL_COPY.yes,
-        ELEMENT_PANEL_COPY.no
-      )
+      copy.playing,
+      formatBoolean(extra.playing as boolean | undefined, copy.yes, copy.no)
     )
     pushField(
       fields,
-      ELEMENT_PANEL_COPY.muted,
-      formatBoolean(
-        extra.muted as boolean | undefined,
-        ELEMENT_PANEL_COPY.yes,
-        ELEMENT_PANEL_COPY.no
-      )
+      copy.muted,
+      formatBoolean(extra.muted as boolean | undefined, copy.yes, copy.no)
     )
-    pushField(fields, ELEMENT_PANEL_COPY.volume, summarizeUnknownValue(extra.volume))
+    pushField(fields, copy.volume, summarizeUnknownValue(copy, extra.volume))
   }
 
   if (assetMetadata?.type === 'model3d') {
     pushField(
       fields,
-      ELEMENT_PANEL_COPY.textures,
+      copy.textures,
       assetMetadata.textures && assetMetadata.textures.length > 0
         ? assetMetadata.textures.join(', ')
         : null
@@ -653,24 +647,16 @@ function buildElementFields(
   if (assetMetadata?.type === 'file') {
     pushField(
       fields,
-      ELEMENT_PANEL_COPY.editable,
-      formatBoolean(
-        extra.editable as boolean | undefined,
-        ELEMENT_PANEL_COPY.yes,
-        ELEMENT_PANEL_COPY.no
-      )
+      copy.editable,
+      formatBoolean(extra.editable as boolean | undefined, copy.yes, copy.no)
     )
   }
 
   if (assetMetadata?.type === 'html') {
     pushField(
       fields,
-      ELEMENT_PANEL_COPY.interactive,
-      formatBoolean(
-        extra.interactive as boolean | undefined,
-        ELEMENT_PANEL_COPY.yes,
-        ELEMENT_PANEL_COPY.no
-      )
+      copy.interactive,
+      formatBoolean(extra.interactive as boolean | undefined, copy.yes, copy.no)
     )
   }
 
@@ -678,6 +664,7 @@ function buildElementFields(
 }
 
 function buildElementCardTitle(
+  copy: ElementPanelCopy,
   item: DesignInspectionItemSummary,
   assetMetadata?: CanvasTargetAssetMetadata
 ): string {
@@ -686,7 +673,7 @@ function buildElementCardTitle(
     item.fileName ||
     item.label ||
     truncateDisplayText(item.textContent, 40) ||
-    formatElementTypeLabel(assetMetadata?.type || item.type)
+    formatElementTypeLabel(copy, assetMetadata?.type || item.type)
   )
 }
 
@@ -768,7 +755,8 @@ const ElementInfoCard: React.FC<{
   title: string
   subtitle?: string | null
   fields: ElementInfoField[]
-}> = ({ title, subtitle, fields }) => (
+  noExtraInfo: string
+}> = ({ title, subtitle, fields, noExtraInfo }) => (
   <Box
     data-testid="element-info-card"
     sx={(theme) => {
@@ -824,7 +812,7 @@ const ElementInfoCard: React.FC<{
           return { color: palette.muted }
         }}
       >
-        {ELEMENT_PANEL_COPY.noExtraInfo}
+        {noExtraInfo}
       </Typography>
     )}
   </Box>
@@ -855,6 +843,7 @@ const TerminalPanel: React.FC = () => {
         firstIndex={firstIndex}
         generation={generation}
         label={t('terminal.terminal_log')}
+        emptyText={t('terminal.empty_log')}
         style={{ background: consolePalette.background, color: consolePalette.text }}
       />
     </Box>
@@ -865,58 +854,26 @@ const ComfyUIPanel: React.FC = () => {
   const { t } = useTranslation()
   const theme = useTheme()
   const consolePalette = getConsolePalette(theme.palette.mode as 'light' | 'dark')
-  const { state, setPid, setIsRunning, setIsManaged, addOutput, clearOutput } = useComfyProcess()
-  // Also bound pre-fix state that may survive renderer HMR.
-  const lines = useMemo(() => normalizeLogBatch(state.output), [state.output])
+  const { state, setIsRunning, addOutput, clearOutput } = useComfyProcess()
+  // The reducer stores rows already normalised and bounded (marked by outputStart), so they are
+  // shown as they are. Only pre-fix state without outputStart, which may survive renderer HMR,
+  // is normalised and bounded again here.
+  const lines = useMemo(
+    () => (state.outputStart === undefined ? normalizeLogBatch(state.output) : state.output),
+    [state.output, state.outputStart]
+  )
 
-  const handleStartServer = useCallback(async () => {
-    if (state.isRunning) {
-      return
-    }
-
-    let startedProcessStream = false
-    try {
-      const { pid } = await detectManagedComfyProcess(() => api().svcHyper.comfyPortDetect({}))
-      if (pid !== 0) {
-        if (pid !== state.pid) {
-          setPid(pid)
-        }
-        setIsManaged(false)
-        setIsRunning(true)
-        window.dispatchEvent(new CustomEvent('comfyui:ready'))
-        return
-      }
-
-      startedProcessStream = true
-      setIsManaged(true)
-      setIsRunning(true)
-      addOutput(t('terminal.starting_server'))
-      await api().svcHyper.startComfyUI(
-        {},
-        {
-          onData: (data) => {
-            if (data.pid !== 0 && data.pid !== state.pid) {
-              setPid(data.pid)
-            }
-          }
-        }
-      )
-    } catch (error: unknown) {
-      if (isServerStreamingError(error)) {
-        addOutput('ERROR> ' + (error as Error).message)
-      } else {
-        addOutput('ERROR> ' + String(error))
-      }
-    } finally {
-      if (startedProcessStream) {
-        setIsRunning(false)
-      }
-    }
-  }, [setIsRunning, setIsManaged, addOutput, setPid, state.isRunning, state.pid, t])
+  const { startComfyUI: handleStartServer } = useStartComfyUI()
 
   const handleStopServer = useCallback(async () => {
     addOutput(t('terminal.stopping_server'))
-    await api().svcHyper.killSubProcess({ pid: state.pid })
+    try {
+      await api().svcHyper.killSubProcess({ pid: state.pid })
+    } catch (error: unknown) {
+      // The process may still be alive, so it stays marked as running and Stop can be retried.
+      addOutput('ERROR> ' + (error instanceof Error ? error.message : String(error)))
+      return
+    }
     addOutput(t('terminal.server_stopped'))
     setIsRunning(false)
   }, [addOutput, t, state.pid, setIsRunning])
@@ -961,6 +918,7 @@ const ComfyUIPanel: React.FC = () => {
               size="small"
               onClick={handleStartServer}
               disabled={state.isRunning}
+              aria-label={t('terminal.btn_start')}
               sx={{
                 p: 0.3,
                 color: '#4ade80',
@@ -977,6 +935,7 @@ const ComfyUIPanel: React.FC = () => {
               size="small"
               onClick={handleStopServer}
               disabled={!state.isRunning || !state.isManaged}
+              aria-label={t('terminal.btn_stop')}
               sx={{
                 p: 0.3,
                 color: '#f87171',
@@ -1002,7 +961,10 @@ const ComfyUIPanel: React.FC = () => {
         lines={lines}
         firstIndex={state.outputStart}
         generation={state.outputGeneration}
-        label="ComfyUI logs"
+        label={t('bottom_panel.comfyui_log')}
+        emptyText={
+          state.isRunning ? t('terminal.empty_log') : t('bottom_panel.comfyui_offline_empty')
+        }
         style={{ background: consolePalette.background, color: consolePalette.text }}
       />
     </Box>
@@ -1010,6 +972,8 @@ const ComfyUIPanel: React.FC = () => {
 }
 
 const ElementInfoPanel: React.FC = () => {
+  const { t } = useTranslation()
+  const copy = useMemo(() => buildElementPanelCopy(t), [t])
   const theme = useTheme()
   const panelPalette = getElementPanelPalette(theme.palette.mode as 'light' | 'dark')
   const [payload, setPayload] = useState<ElementInfoPayload | null>(null)
@@ -1055,10 +1019,10 @@ const ElementInfoPanel: React.FC = () => {
       >
         <Box>
           <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 700 }}>
-            {ELEMENT_PANEL_COPY.emptyTitle}
+            {copy.emptyTitle}
           </Typography>
           <Typography variant="body2" sx={{ color: panelPalette.muted }}>
-            {ELEMENT_PANEL_COPY.emptyDescription}
+            {copy.emptyDescription}
           </Typography>
         </Box>
       </Box>
@@ -1095,7 +1059,7 @@ const ElementInfoPanel: React.FC = () => {
             }}
           >
             <Typography variant="caption" sx={{ color: 'inherit' }}>
-              {`\u5df2\u9009 ${selectionItems.length} \u4e2a\u5143\u7d20\uff0c\u4ec5\u6e32\u67d3\u524d ${visibleSelectionItems.length} \u4e2a\u8be6\u60c5\u5361\u3002`}
+              {copy.renderLimit(selectionItems.length, visibleSelectionItems.length)}
             </Typography>
           </Box>
         )}
@@ -1111,9 +1075,10 @@ const ElementInfoPanel: React.FC = () => {
             return (
               <ElementInfoCard
                 key={item.id}
-                title={buildElementCardTitle(item, assetMetadata)}
-                subtitle={formatElementTypeLabel(assetMetadata?.type || item.type)}
-                fields={buildElementFields(item, assetMetadata, payload.layerIndexByItemId)}
+                title={buildElementCardTitle(copy, item, assetMetadata)}
+                subtitle={formatElementTypeLabel(copy, assetMetadata?.type || item.type)}
+                fields={buildElementFields(copy, item, assetMetadata, payload.layerIndexByItemId)}
+                noExtraInfo={copy.noExtraInfo}
               />
             )
           })}
@@ -1127,6 +1092,22 @@ const BOTTOM_PANEL_DEFAULT_HEIGHT = 220
 
 type BottomTabId = 'terminal' | 'comfyui' | 'elements'
 
+/** Tab strip keys that move focus (with wrap-around); Enter or Space then selects the tab. */
+function nextBottomTabIndex(key: string, index: number, count: number): number | null {
+  switch (key) {
+    case 'ArrowRight':
+      return (index + 1) % count
+    case 'ArrowLeft':
+      return (index - 1 + count) % count
+    case 'Home':
+      return 0
+    case 'End':
+      return count - 1
+    default:
+      return null
+  }
+}
+
 interface BottomPanelProps {
   height?: number | string
 }
@@ -1139,12 +1120,35 @@ const BottomPanel: React.FC<BottomPanelProps> = ({ height = BOTTOM_PANEL_DEFAULT
   const visible = useAppSelector((s) => s.layout.bottomPanelVisible)
   const activeTab = useAppSelector((s) => s.layout.bottomPanelActiveTab)
   const maximized = useAppSelector((s) => s.layout.bottomPanelMaximized)
+  const idPrefix = useId()
+  const tabPanelId = `${idPrefix}-panel`
+  const getTabElementId = (id: BottomTabId): string => `${idPrefix}-tab-${id}`
 
   const bottomTabs: { id: BottomTabId; label: string; Icon: React.ElementType }[] = [
     { id: 'terminal', label: t('terminal.terminal_log'), Icon: TerminalIcon },
     { id: 'comfyui', label: 'ComfyUI', Icon: ComfyIcon },
-    { id: 'elements', label: ELEMENT_PANEL_COPY.tabLabel, Icon: InfoOutlinedIcon }
+    { id: 'elements', label: t('bottom_panel.element.tab_label'), Icon: InfoOutlinedIcon }
   ]
+  // Roving tabIndex: only the selected tab is in the Tab order (the first one if none matches).
+  const focusableTabId = bottomTabs.some((tab) => tab.id === activeTab)
+    ? activeTab
+    : bottomTabs[0].id
+
+  // Manual activation: arrows move focus only, so passing over a tab does not mount its panel
+  // (the Terminal panel opens a log subscription); Enter or Space selects the focused tab.
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLElement>, index: number): void => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      dispatch(setBottomPanelTab(bottomTabs[index].id))
+      return
+    }
+    const nextIndex = nextBottomTabIndex(event.key, index, bottomTabs.length)
+    if (nextIndex === null) return
+    event.preventDefault()
+    const tabs = event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]')
+    tabs?.[nextIndex]?.focus()
+  }
 
   return (
     <Box
@@ -1172,13 +1176,19 @@ const BottomPanel: React.FC<BottomPanelProps> = ({ height = BOTTOM_PANEL_DEFAULT
           backgroundColor: isLight ? '#e2e8f4' : '#181818'
         }}
       >
-        <Box sx={{ display: 'flex', alignItems: 'center' }}>
-          {bottomTabs.map((tab) => {
+        <Box role="tablist" sx={{ display: 'flex', alignItems: 'center' }}>
+          {bottomTabs.map((tab, index) => {
             const isActive = activeTab === tab.id
             return (
               <Box
                 key={tab.id}
+                id={getTabElementId(tab.id)}
+                role="tab"
+                tabIndex={tab.id === focusableTabId ? 0 : -1}
+                aria-selected={isActive}
+                aria-controls={isActive ? tabPanelId : undefined}
                 onClick={() => dispatch(setBottomPanelTab(tab.id))}
+                onKeyDown={(event) => handleTabKeyDown(event, index)}
                 sx={{
                   display: 'flex',
                   alignItems: 'center',
@@ -1200,7 +1210,11 @@ const BottomPanel: React.FC<BottomPanelProps> = ({ height = BOTTOM_PANEL_DEFAULT
                   borderTopLeftRadius: 6,
                   borderTopRightRadius: 6,
                   userSelect: 'none',
-                  '&:hover': { color: isLight ? theme.palette.text.primary : '#ccc' }
+                  '&:hover': { color: isLight ? theme.palette.text.primary : '#ccc' },
+                  '&:focus-visible': {
+                    outline: `2px solid ${theme.palette.primary.main}`,
+                    outlineOffset: -2
+                  }
                 }}
               >
                 {React.createElement(tab.Icon, { sx: { fontSize: 14 } })}
@@ -1244,6 +1258,9 @@ const BottomPanel: React.FC<BottomPanelProps> = ({ height = BOTTOM_PANEL_DEFAULT
       </Box>
 
       <Box
+        id={tabPanelId}
+        role="tabpanel"
+        aria-labelledby={getTabElementId(focusableTabId)}
         sx={{ flex: 1, overflow: 'hidden', minHeight: 0, display: 'flex', flexDirection: 'column' }}
       >
         {visible && activeTab === 'terminal' && <TerminalPanel />}

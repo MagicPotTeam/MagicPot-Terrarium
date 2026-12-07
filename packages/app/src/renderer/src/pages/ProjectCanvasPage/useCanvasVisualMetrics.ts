@@ -3,7 +3,11 @@ import type { RefObject } from 'react'
 import type { CanvasTargetAssetMetadata } from '@shared/canvasTarget'
 import type { CanvasExportBounds } from './groupPlaybackUtils'
 import type { CanvasItem } from './types'
-import { findCanvasItemOverlayElement } from './canvasDomOverlayLookup'
+import {
+  createCanvasOverlayMeasurePass,
+  measureCanvasOverlayStageRect,
+  type CanvasOverlayMeasurePass
+} from './canvasLiveOverlayBounds'
 import { buildCanvasTargetAssetMetadata } from './canvasTargetWorkflow'
 import { getCanvasItemBounds } from './projectCanvasPageShared'
 import {
@@ -31,6 +35,13 @@ type StageLike = {
 
 type StageRefLike = {
   getStage?: () => StageLike | null
+}
+
+// Callers may hand these callbacks to Array#map, which passes an index as the second argument.
+function resolveMeasurePass(value: unknown): CanvasOverlayMeasurePass | undefined {
+  return typeof value === 'object' && value !== null && 'lookupCache' in value
+    ? (value as CanvasOverlayMeasurePass)
+    : undefined
 }
 
 type UseCanvasVisualMetricsOptions = {
@@ -84,36 +95,29 @@ export function useCanvasVisualMetrics({
     [stagePos.x, stagePos.y, stageScale]
   )
 
+  /**
+   * Pass a measurePass (createCanvasOverlayMeasurePass) to share DOM lookups across one
+   * synchronous loop over many items. Never keep a pass across renders or awaits.
+   */
   const getOverlayStageRect = useCallback(
-    (item: CanvasItem): CanvasExportBounds | null => {
-      const container = canvasContainerRef.current
-      if (!container) return null
-
-      const element = findCanvasItemOverlayElement(container, item)
-      if (!element) return null
-
-      const containerRect = container.getBoundingClientRect()
-      const elementRect = element.getBoundingClientRect()
-
-      return {
-        x: elementRect.left - containerRect.left,
-        y: elementRect.top - containerRect.top,
-        width: elementRect.width,
-        height: elementRect.height
-      }
-    },
+    (item: CanvasItem, measurePass?: CanvasOverlayMeasurePass): CanvasExportBounds | null =>
+      measureCanvasOverlayStageRect(
+        canvasContainerRef.current,
+        item,
+        resolveMeasurePass(measurePass)
+      ),
     [canvasContainerRef]
   )
 
   const getCanvasItemVisualBounds = useCallback(
-    (item: CanvasItem): CanvasExportBounds | null => {
+    (item: CanvasItem, measurePass?: CanvasOverlayMeasurePass): CanvasExportBounds | null => {
       if (
         item.type === 'image' ||
         item.type === 'video' ||
         item.type === 'model3d' ||
         item.type === 'html'
       ) {
-        const overlayRect = getOverlayStageRect(item)
+        const overlayRect = getOverlayStageRect(item, resolveMeasurePass(measurePass))
         if (overlayRect && overlayRect.width > 0 && overlayRect.height > 0) {
           return stageRectToCanvasBounds(overlayRect)
         }
@@ -147,9 +151,10 @@ export function useCanvasVisualMetrics({
       let minY = Infinity
       let maxX = -Infinity
       let maxY = -Infinity
+      const measurePass = createCanvasOverlayMeasurePass()
 
       for (const item of targetItems) {
-        const bounds = getCanvasItemVisualBounds(item)
+        const bounds = getCanvasItemVisualBounds(item, measurePass)
         if (!bounds || bounds.width <= 0 || bounds.height <= 0) continue
         minX = Math.min(minX, bounds.x)
         minY = Math.min(minY, bounds.y)

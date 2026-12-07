@@ -6,6 +6,7 @@ import { buildNormalizedTaggingSidecarText, parseNormalizedTaggingResponse } fro
 import { getDownloadFileNameFromUrl, isModel3DUrl, normalizeLocalMediaUrl } from './chatPageShared'
 import { guessMimeTypeFromFileName } from '@renderer/utils/fileDisplay'
 import { BUILT_IN_TAGGING_SKILL_ID } from './builtInSkills'
+import { resolveMessageReasoning } from './chatReasoningDisplay'
 
 const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg']
 const VIDEO_EXTENSIONS = ['.mp4', '.webm', '.mov', '.m4v']
@@ -16,8 +17,6 @@ const MARKDOWN_MODEL_REGEX = /\[(?:Generated 3D Model|3D Model|Model)\]\(([^)]+)
 const MARKDOWN_VIDEO_REGEX =
   /\[(?:Generated Video|Video)\]\(((?:https?:\/\/|file:\/\/|local-media:\/\/)[^)]+)\)/gi
 const MARKDOWN_FILE_REGEX = /\[([^\]]+)\]\(((?:https?:\/\/|file:\/\/|local-media:\/\/)[^)]+)\)/g
-const HUNYUAN_ARTIFACT_REGEX =
-  /^\[Hunyuan3D\]\s+(model|video|image|file):\s+type=([A-Za-z_]+)\s+url=([^\s]+)\s*$/gim
 
 const isImageUrl = (url: string): boolean => {
   if (url.startsWith('data:image/')) {
@@ -145,77 +144,6 @@ const collectVideoAttachments = (response: string): ChatAttachment[] => {
     ) {
       attachments.push(createVideoAttachment(url))
     }
-  }
-
-  return attachments
-}
-
-const collectHunyuanArtifactAttachments = (response: string): ChatAttachment[] => {
-  const attachments: ChatAttachment[] = []
-  HUNYUAN_ARTIFACT_REGEX.lastIndex = 0
-  let match: RegExpExecArray | null = null
-
-  while ((match = HUNYUAN_ARTIFACT_REGEX.exec(response)) !== null) {
-    const kind = match[1].toLowerCase()
-    const normalizedType = match[2].trim().toUpperCase()
-    const url = match[3]
-
-    const attachmentType: ChatAttachment['type'] =
-      normalizedType === 'POSTPROCESS_OBJ' ||
-      normalizedType === 'ZIP' ||
-      normalizedType === 'MTL' ||
-      kind === 'file'
-        ? 'file'
-        : normalizedType === 'MP4' || kind === 'video'
-          ? 'video'
-          : normalizedType === 'IMAGE' ||
-              normalizedType === 'TEXTURE_IMAGE' ||
-              isImageUrl(url) ||
-              kind === 'image'
-            ? 'image'
-            : isModel3DUrl(url) || kind === 'model'
-              ? 'model3d'
-              : 'file'
-
-    if (attachmentType === 'image') {
-      attachments.push({
-        type: 'image',
-        url,
-        mimeType: guessMimeTypeFromFileName(
-          getDownloadFileNameFromUrl(url, 'image.png'),
-          'image/png'
-        )
-      })
-      continue
-    }
-
-    if (attachmentType === 'video') {
-      const fileName = getDownloadFileNameFromUrl(url, 'video.mp4')
-      attachments.push({
-        type: 'video',
-        url,
-        fileName,
-        mimeType: guessMimeTypeFromFileName(fileName, 'video/mp4')
-      })
-      continue
-    }
-
-    if (attachmentType === 'model3d') {
-      attachments.push({
-        type: 'model3d',
-        url,
-        fileName: getDownloadFileNameFromUrl(url, 'model.glb')
-      })
-      continue
-    }
-
-    const fileName = getDownloadFileNameFromUrl(url, 'file')
-    attachments.push({
-      type: 'file',
-      url,
-      fileName,
-      mimeType: guessMimeTypeFromFileName(fileName)
-    })
   }
 
   return attachments
@@ -423,20 +351,17 @@ export const buildAssistantMessageFromResponse = (
   const modelAttachments = collectModelAttachments(trimmedResponse)
   const videoAttachments = collectVideoAttachments(trimmedResponse)
   const inlineFileAttachments = collectFileAttachments(trimmedResponse)
-  const hunyuanArtifactAttachments = collectHunyuanArtifactAttachments(trimmedResponse)
   const inlineAttachments = dedupeAttachments([
     ...imageAttachments,
     ...modelAttachments,
     ...videoAttachments,
-    ...inlineFileAttachments,
-    ...hunyuanArtifactAttachments
+    ...inlineFileAttachments
   ])
 
   if (inlineAttachments.length > 0) {
     MARKDOWN_IMAGE_REGEX.lastIndex = 0
     MARKDOWN_MODEL_REGEX.lastIndex = 0
     MARKDOWN_VIDEO_REGEX.lastIndex = 0
-    HUNYUAN_ARTIFACT_REGEX.lastIndex = 0
     return {
       role: 'assistant',
       content: normalizeAttachmentResidualContent(
@@ -445,7 +370,6 @@ export const buildAssistantMessageFromResponse = (
             .replace(MARKDOWN_IMAGE_REGEX, '')
             .replace(MARKDOWN_MODEL_REGEX, '')
             .replace(MARKDOWN_VIDEO_REGEX, '')
-            .replace(HUNYUAN_ARTIFACT_REGEX, '')
         )
       ),
       attachments: inlineAttachments,
@@ -578,6 +502,8 @@ export const withoutReportBundleBinding = (attachment: ChatAttachment): ChatAtta
 export const buildAssistantMessageFromResult = (
   result: {
     content?: string
+    reasoningContent?: string
+    reasoningDurationMs?: number
     attachments?: ChatAttachment[]
     ocrResult?: ChatMessage['ocrResult']
     toolHistory?: ChatMessage['toolHistory']
@@ -597,15 +523,29 @@ export const buildAssistantMessageFromResult = (
   if (!options?.keepReportBundleBindings && result.attachments?.some(hasReportBundleBinding)) {
     result = { ...result, attachments: result.attachments.map(withoutReportBundleBinding) }
   }
+  // Separate a leading thinking block before interpreting markdown as attachments.
+  const { visibleContent, reasoningText } = resolveMessageReasoning({
+    content: result.content ?? '',
+    reasoningContent: result.reasoningContent
+  })
+  const reasoning = {
+    ...(reasoningText ? { reasoningContent: reasoningText } : {}),
+    ...(result.reasoningDurationMs !== undefined
+      ? { reasoningDurationMs: result.reasoningDurationMs }
+      : {})
+  }
   const toolHistory = normalizeChatToolHistory(result.toolHistory ?? result.metadata?.toolHistory)
   if (options?.skillId === BUILT_IN_TAGGING_SKILL_ID) {
-    const taggingMessage = buildBuiltInTaggingAssistantMessage(result, modelName)
+    const taggingMessage = buildBuiltInTaggingAssistantMessage(
+      { ...result, content: visibleContent },
+      modelName
+    )
     if (taggingMessage) {
-      return { ...taggingMessage, ...(toolHistory ? { toolHistory } : {}) }
+      return { ...taggingMessage, ...reasoning, ...(toolHistory ? { toolHistory } : {}) }
     }
   }
 
-  const message = buildAssistantMessageFromResponse(result.content || '', modelName)
+  const message = buildAssistantMessageFromResponse(visibleContent, modelName)
   const structuredAttachments = normalizeStructuredAttachments(result.attachments, result.ocrResult)
   const attachments =
     structuredAttachments?.length || message.attachments?.length
@@ -616,6 +556,7 @@ export const buildAssistantMessageFromResult = (
   const normalizedMessage: ChatMessage = {
     role: 'assistant',
     content,
+    ...reasoning,
     ...(attachments?.length ? { attachments } : {}),
     ...(result.ocrResult ? { ocrResult: result.ocrResult } : {}),
     ...(toolHistory ? { toolHistory } : {}),

@@ -7,11 +7,9 @@ import {
   Stack,
   Typography
 } from '@mui/material'
-import {
-  Download as InstallIcon,
-  FolderOpen as FolderOpenIcon,
-  OpenInNew as OpenInNewIcon
-} from '@mui/icons-material'
+import InstallIcon from '@mui/icons-material/Download'
+import FolderOpenIcon from '@mui/icons-material/FolderOpen'
+import OpenInNewIcon from '@mui/icons-material/OpenInNew'
 import { useConfig } from '@renderer/hooks/useConfig'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { api } from '@renderer/utils/windowUtils'

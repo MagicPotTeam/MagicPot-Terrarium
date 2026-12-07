@@ -11,6 +11,7 @@ import {
   saveCanvasItems
 } from './canvasStorage'
 import type { CanvasGroup, CanvasGroupBranch, CanvasItem } from './types'
+import { localMediaUrlToFilePath, toLocalMediaUrl } from '@shared/localMediaUrl'
 
 type FakeStoreMap = Map<string, Map<string, unknown>>
 
@@ -28,7 +29,10 @@ class FakeIDBObjectStore {
     private transaction?: FakeIDBTransaction
   ) {}
 
-  put(value: unknown, key: string): { result?: string; onsuccess?: () => void; onerror?: () => void } {
+  put(
+    value: unknown,
+    key: string
+  ): { result?: string; onsuccess?: () => void; onerror?: () => void } {
     this.stores.get(this.storeName)?.set(key, cloneValue(value))
     // Like IDBObjectStore.put, it returns a request that succeeds later in the transaction.
     const request: { result?: string; onsuccess?: () => void; onerror?: () => void } = {}
@@ -37,7 +41,9 @@ class FakeIDBObjectStore {
       try {
         request.result = key
         request.onsuccess?.()
-      } finally { complete?.() }
+      } finally {
+        complete?.()
+      }
     }, 0)
     return request
   }
@@ -57,7 +63,9 @@ class FakeIDBObjectStore {
       try {
         request.result = cloneValue(this.stores.get(this.storeName)?.get(key))
         request.onsuccess?.()
-      } finally { complete?.() }
+      } finally {
+        complete?.()
+      }
     }, 0)
     return request
   }
@@ -69,7 +77,9 @@ class FakeIDBObjectStore {
       try {
         request.result = [...(this.stores.get(this.storeName)?.keys() || [])]
         request.onsuccess?.()
-      } finally { complete?.() }
+      } finally {
+        complete?.()
+      }
     }, 0)
     return request
   }
@@ -90,7 +100,10 @@ class FakeIDBTransaction {
   private pending = 0
   private completed = false
 
-  constructor(private stores: FakeStoreMap, private scope: readonly string[]) {
+  constructor(
+    private stores: FakeStoreMap,
+    private scope: readonly string[]
+  ) {
     this.scheduleCompletion()
   }
 
@@ -105,7 +118,10 @@ class FakeIDBTransaction {
 
   beginRequest(): () => void {
     this.pending += 1
-    return () => { this.pending -= 1; if (this.pending === 0) this.scheduleCompletion() }
+    return () => {
+      this.pending -= 1
+      if (this.pending === 0) this.scheduleCompletion()
+    }
   }
 
   objectStore(name: string): FakeIDBObjectStore {
@@ -663,18 +679,38 @@ describe('canvasStorage provenance metadata', () => {
     // The 200x200 source is a synthetic scenario; no PNG decode or real disk is involved.
     const originalSrc = 'data:image/png;base64,c3ludGhldGlj'
     const common = {
-      type: 'image' as const, x: 0, y: 0, width: 100, height: 100,
-      rotation: 0, scaleX: 1, scaleY: 1, zIndex: 0, locked: false,
-      src: originalSrc, fileName: 'synthetic.png'
+      type: 'image' as const,
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      rotation: 0,
+      scaleX: 1,
+      scaleY: 1,
+      zIndex: 0,
+      locked: false,
+      src: originalSrc,
+      fileName: 'synthetic.png'
     }
     const crop = { x: 0, y: 0, width: 100, height: 100 }
     const items: CanvasItem[] = [
       { ...common, id: 'unknown-source-crop', crop },
-      { ...common, id: 'known-identity', sourceWidth: 200, sourceHeight: 200,
+      {
+        ...common,
+        id: 'known-identity',
+        sourceWidth: 200,
+        sourceHeight: 200,
         crop: { x: 0, y: 0, width: 200, height: 200 },
         // Confirmed on the synthetic bytes: only a record proves an identity crop.
-        cropSource: { version: 1, origin: 'confirm', width: 200, height: 200, sizeBytes: 9,
-          sha256: createHash('sha256').update(Buffer.from('c3ludGhldGlj', 'base64')).digest('hex') } },
+        cropSource: {
+          version: 1,
+          origin: 'confirm',
+          width: 200,
+          height: 200,
+          sizeBytes: 9,
+          sha256: createHash('sha256').update(Buffer.from('c3ludGhldGlj', 'base64')).digest('hex')
+        }
+      },
       { ...common, id: 'uncropped' }
     ]
     await saveCanvasItems(items, 'isolated-unknown-source-crop')
@@ -940,8 +976,18 @@ describe('canvasStorage provenance metadata', () => {
     Object.defineProperty(thumbnail, 'naturalHeight', { value: 100 })
     const crop = { x: 0, y: 0, width: 100, height: 100 }
     const common = {
-      type: 'image' as const, src, fileName: 'original.png', x: 0, y: 0,
-      width: 100, height: 100, rotation: 0, scaleX: 1, scaleY: 1, zIndex: 0, locked: false
+      type: 'image' as const,
+      src,
+      fileName: 'original.png',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      rotation: 0,
+      scaleX: 1,
+      scaleY: 1,
+      zIndex: 0,
+      locked: false
     }
     const items: CanvasItem[] = [
       { ...common, id: 'stale-hint', sourceWidth: 100, sourceHeight: 100, image: thumbnail, crop },
@@ -1078,7 +1124,9 @@ describe('canvasStorage provenance metadata', () => {
     } as unknown as File
     Object.defineProperty(file, 'path', { get: legacyPath })
 
-    await expect(importCanvasFile(file)).rejects.toThrowError('Invalid or oversized MagicPot canvas import')
+    await expect(importCanvasFile(file)).rejects.toThrowError(
+      'Invalid or oversized MagicPot canvas import'
+    )
     expect(legacyPath).not.toHaveBeenCalled()
     expect(decode).not.toHaveBeenCalled()
     expect(URL.createObjectURL).not.toHaveBeenCalled()
@@ -1828,6 +1876,183 @@ describe('canvasStorage provenance metadata', () => {
     })
   })
 
+  it('restores mirror assets of a project whose folder has a hash, a space and a percent sign as encoded URLs', async () => {
+    const blobPayload = new TextEncoder().encode('hash-mirror-image-binary').buffer
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(async (input: RequestInfo | URL) =>
+        String(input) === 'blob:hash-mirror-source'
+          ? ({ ok: true, arrayBuffer: async () => blobPayload.slice(0) } as Response)
+          : ({ ok: false, arrayBuffer: async () => new ArrayBuffer(0) } as Response)
+      )
+    })
+    const textFiles = new Map<string, string>()
+    const binaryFiles = new Map<string, Uint8Array>()
+    const userDataDir = 'C:\\mock-user-data'
+    const autoSaveRoot = path.win32.join(userDataDir, 'AutoSave')
+    const mirrorCalls = createMainSideCanvasMirrorCalls(binaryFiles, autoSaveRoot)
+    // Paths arrive with either separator; the fake file system is keyed by win32 paths.
+    const toKey = (fullPath: string) => path.win32.normalize(fullPath.replaceAll('/', '\\'))
+    Object.defineProperty(window, 'path', {
+      configurable: true,
+      writable: true,
+      value: {
+        join: (...segments: string[]) => path.win32.join(...segments),
+        basename: (targetPath: string) => path.win32.basename(targetPath),
+        dirname: (targetPath: string) => path.win32.dirname(targetPath)
+      } as unknown as Window['path']
+    })
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      writable: true,
+      value: {
+        svcState: {
+          getUserDataDirectoryState: vi.fn(async () => ({
+            state: {
+              currentPath: userDataDir,
+              defaultPath: userDataDir,
+              storageRoot: path.win32.dirname(userDataDir),
+              defaultStorageRoot: path.win32.dirname(userDataDir),
+              projectRoot: path.win32.join(userDataDir, 'renderer-state', 'project-canvas'),
+              autoSaveRoot,
+              legacyLayout: true,
+              isCustom: false,
+              source: 'default'
+            }
+          }))
+        },
+        svcFs: {
+          writeTextFile: vi.fn(async ({ outputPath, filename, content }) => {
+            const fullPath = path.win32.join(outputPath, filename)
+            textFiles.set(fullPath, content)
+            return { success: true, fullPath }
+          }),
+          readTextFile: vi.fn(async ({ fullPath }) => {
+            const content = textFiles.get(toKey(fullPath))
+            if (content === undefined) throw new Error(`File not found: ${fullPath}`)
+            return { content, filename: path.win32.basename(fullPath) }
+          }),
+          saveImageToPath: vi.fn(async () => {
+            throw new Error('Unexpected generic image write')
+          }),
+          readFileFromPath: vi.fn(async ({ fullPath }) => {
+            const data = binaryFiles.get(toKey(fullPath))
+            if (!data) throw new Error(`File not found: ${fullPath}`)
+            return { data, filename: path.win32.basename(fullPath) }
+          }),
+          ...mirrorCalls
+        }
+      } as unknown as Window['api']
+    })
+
+    // No project record: the folder is named after the key, which keeps '#', ' ' and '%'.
+    const storeKey = 'Poster #2 %41'
+    const items = [
+      {
+        id: 'image-hash-mirror-1',
+        type: 'image',
+        x: 0,
+        y: 0,
+        width: 320,
+        height: 240,
+        rotation: 0,
+        scaleX: 1,
+        scaleY: 1,
+        zIndex: 1,
+        locked: false,
+        src: 'blob:hash-mirror-source',
+        fileName: 'poster.png'
+      } as CanvasItem
+    ]
+    await saveCanvasItems(items, storeKey)
+
+    const projectDir = path.win32.join(autoSaveRoot, '.Poster #2 %41__Poster #2 %41')
+    const projectCanvasPath = path.win32.join(projectDir, 'project.mpcanvas')
+    const readProjectItems = () =>
+      (JSON.parse(textFiles.get(projectCanvasPath) || '{}') as { items?: Array<{ src?: string }> })
+        .items
+    const assetRef = expectContentAddressedAssetRef(readProjectItems()?.[0]?.src, {
+      bytes: blobPayload,
+      extension: '.png',
+      sourceSrc: 'blob:hash-mirror-source'
+    })
+    const mirroredAssetPath = path.win32.join(projectDir, ...assetRef.split('/'))
+    expect(binaryFiles.has(mirroredAssetPath)).toBe(true)
+    expect(mirrorCalls.writeCanvasMirrorAsset).toHaveBeenCalledTimes(1)
+
+    // A new origin with an empty IndexedDB restores the board from the mirror.
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      writable: true,
+      value: createFakeIndexedDB()
+    })
+    const restored = await loadCanvasItems(storeKey)
+
+    const forwardSlashAssetPath = mirroredAssetPath.replaceAll('\\', '/')
+    const restoredSrc = (restored.items[0] as { src?: string }).src
+    expect(restoredSrc).toBe(toLocalMediaUrl(mirroredAssetPath))
+    expect(restoredSrc).toContain('.Poster%20%232%20%2541__Poster%20%232%20%2541/assets/')
+    expect(new URL(restoredSrc!).hash).toBe('')
+    expect(localMediaUrlToFilePath(restoredSrc!)).toBe(forwardSlashAssetPath)
+
+    // The restored source is recognised as the mirror's own asset: the next save writes the
+    // relative reference again and neither copies nor rewrites the file.
+    await saveCanvasItems(restored.items, storeKey)
+    expect(readProjectItems()?.[0]?.src).toBe(assetRef)
+    expect(mirrorCalls.writeCanvasMirrorAsset).toHaveBeenCalledTimes(1)
+    expect(mirrorCalls.copyCanvasMirrorAsset).not.toHaveBeenCalled()
+  })
+
+  it('still reads a legacy unencoded local-media source with spaces when exporting', async () => {
+    const assetPath = 'C:\\legacy assets\\photo one.png'
+    const bytes = new TextEncoder().encode('legacy-space-binary')
+    const readFileFromPath = vi.fn(async ({ fullPath }: { fullPath: string }) => {
+      if (path.win32.normalize(fullPath.replaceAll('/', '\\')) !== assetPath) {
+        throw new Error(`File not found: ${fullPath}`)
+      }
+      return { data: bytes, filename: 'photo one.png' }
+    })
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      writable: true,
+      value: { svcFs: { readFileFromPath } } as unknown as Window['api']
+    })
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    let exported: Blob | null = null
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      exported = blob
+      return 'blob:mock-export'
+    })
+    const legacy = createCanvasItem({
+      id: 'legacy-space-image',
+      type: 'image',
+      src: 'local-media:///C:/legacy assets/photo one.png',
+      fileName: 'photo one.png'
+    } as Partial<CanvasItem>)
+    const encoded = createCanvasItem({
+      id: 'encoded-space-image',
+      type: 'image',
+      src: toLocalMediaUrl(assetPath)!,
+      fileName: 'photo one.png'
+    } as Partial<CanvasItem>)
+
+    await exportCanvasFile([legacy, encoded], 'legacy.mpcanvas')
+
+    expect(download).toHaveBeenCalledOnce()
+    expect(readFileFromPath.mock.calls.map(([request]) => request.fullPath)).toEqual([
+      'C:/legacy assets/photo one.png',
+      'C:/legacy assets/photo one.png'
+    ])
+    const payload = JSON.parse(await readBlobAsText(exported!)) as {
+      blobs?: Record<string, unknown>
+    }
+    expect(Object.keys(payload.blobs || {}).sort()).toEqual([
+      'encoded-space-image',
+      'legacy-space-image'
+    ])
+  })
+
   it('restores an imported local image from IndexedDB after its original file is deleted', async () => {
     const userDataDir = 'C:\\mock-user-data-local-import'
     const originalFilePath = 'C:\\external\\imported-photo.png'
@@ -2202,59 +2427,111 @@ describe('canvasStorage provenance metadata', () => {
   it('project cache preserves unknown-source crop rather than flattening against display dimensions', async () => {
     // All bytes, decoder dimensions, canvas output and filesystem operations are synthetic mocks.
     const sourceBytes = new Uint8Array([10, 20, 30, 40])
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, arrayBuffer: async () => sourceBytes.slice().buffer })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, arrayBuffer: async () => sourceBytes.slice().buffer }))
+    )
     const drawImage = vi.fn()
-    const toBlob = vi.fn((callback: BlobCallback, type?: string) => callback(new Blob([new Uint8Array([90, 91])], { type })))
+    const toBlob = vi.fn((callback: BlobCallback, type?: string) =>
+      callback(new Blob([new Uint8Array([90, 91])], { type }))
+    )
     const createElement = document.createElement.bind(document)
-    vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) =>
+    vi.spyOn(document, 'createElement').mockImplementation(((
+      tag: string,
+      options?: ElementCreationOptions
+    ) =>
       tag.toLowerCase() === 'canvas'
-        ? { width: 0, height: 0, getContext: () => ({ drawImage }), toBlob } as unknown as HTMLCanvasElement
+        ? ({
+            width: 0,
+            height: 0,
+            getContext: () => ({ drawImage }),
+            toBlob
+          } as unknown as HTMLCanvasElement)
         : createElement(tag, options)) as typeof document.createElement)
     class MockImage {
       onload: (() => void) | null = null
       onerror: (() => void) | null = null
       naturalWidth = 200
       naturalHeight = 200
-      set src(_value: string) { setTimeout(() => this.onload?.(), 0) }
+      set src(_value: string) {
+        setTimeout(() => this.onload?.(), 0)
+      }
     }
     vi.stubGlobal('Image', MockImage)
     const textFiles = new Map<string, string>()
     const binaries = new Map<string, Uint8Array>()
     const root = 'C:\\mock-isolated-project-crop'
-    Object.defineProperty(window, 'path', { configurable: true, value: {
-      join: (...parts: string[]) => path.win32.join(...parts), basename: path.win32.basename, dirname: path.win32.dirname
-    } })
-    Object.defineProperty(window, 'api', { configurable: true, value: {
-      svcState: { getUserDataDirectoryState: vi.fn(async () => ({ state: {
-        currentPath: root, defaultPath: root, storageRoot: path.win32.dirname(root),
-        defaultStorageRoot: path.win32.dirname(root), projectRoot: path.win32.join(root, 'renderer-state', 'project-canvas'),
-        autoSaveRoot: path.win32.join(root, 'AutoSave'), legacyLayout: true, isCustom: false, source: 'default'
-      } })) },
-      svcFs: {
-        listFilesInFolder: vi.fn(async () => ({ files: [] })),
-        writeTextFile: vi.fn(async ({ outputPath, filename, content }) => {
-          const fullPath = path.win32.join(outputPath, filename); textFiles.set(fullPath, content); return { success: true, fullPath }
-        }),
-        readTextFile: vi.fn(async ({ fullPath }) => {
-          const content = textFiles.get(fullPath); if (content === undefined) throw new Error('missing mock file')
-          return { content, filename: path.win32.basename(fullPath) }
-        }),
-        saveImageToPath: vi.fn(async ({ image, outputPath, filename }) => {
-          const fullPath = path.win32.join(outputPath, filename); binaries.set(fullPath, new Uint8Array(image)); return { success: true, fullPath }
-        }),
-        readFileFromPath: vi.fn(async ({ fullPath }) => {
-          const data = binaries.get(fullPath); if (!data) throw new Error('missing mock binary')
-          return { data, filename: path.win32.basename(fullPath) }
-        })
+    Object.defineProperty(window, 'path', {
+      configurable: true,
+      value: {
+        join: (...parts: string[]) => path.win32.join(...parts),
+        basename: path.win32.basename,
+        dirname: path.win32.dirname
       }
-    } })
+    })
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        svcState: {
+          getUserDataDirectoryState: vi.fn(async () => ({
+            state: {
+              currentPath: root,
+              defaultPath: root,
+              storageRoot: path.win32.dirname(root),
+              defaultStorageRoot: path.win32.dirname(root),
+              projectRoot: path.win32.join(root, 'renderer-state', 'project-canvas'),
+              autoSaveRoot: path.win32.join(root, 'AutoSave'),
+              legacyLayout: true,
+              isCustom: false,
+              source: 'default'
+            }
+          }))
+        },
+        svcFs: {
+          listFilesInFolder: vi.fn(async () => ({ files: [] })),
+          writeTextFile: vi.fn(async ({ outputPath, filename, content }) => {
+            const fullPath = path.win32.join(outputPath, filename)
+            textFiles.set(fullPath, content)
+            return { success: true, fullPath }
+          }),
+          readTextFile: vi.fn(async ({ fullPath }) => {
+            const content = textFiles.get(fullPath)
+            if (content === undefined) throw new Error('missing mock file')
+            return { content, filename: path.win32.basename(fullPath) }
+          }),
+          saveImageToPath: vi.fn(async ({ image, outputPath, filename }) => {
+            const fullPath = path.win32.join(outputPath, filename)
+            binaries.set(fullPath, new Uint8Array(image))
+            return { success: true, fullPath }
+          }),
+          readFileFromPath: vi.fn(async ({ fullPath }) => {
+            const data = binaries.get(fullPath)
+            if (!data) throw new Error('missing mock binary')
+            return { data, filename: path.win32.basename(fullPath) }
+          })
+        }
+      }
+    })
     const item: CanvasItem = {
-      id: 'unknown-crop', type: 'image', x: 0, y: 0, width: 50, height: 50,
-      rotation: 0, scaleX: 1, scaleY: 1, zIndex: 1, locked: false,
-      src: 'blob:synthetic-original', fileName: 'photo.png', crop: { x: 20, y: 20, width: 50, height: 50 }
+      id: 'unknown-crop',
+      type: 'image',
+      x: 0,
+      y: 0,
+      width: 50,
+      height: 50,
+      rotation: 0,
+      scaleX: 1,
+      scaleY: 1,
+      zIndex: 1,
+      locked: false,
+      src: 'blob:synthetic-original',
+      fileName: 'photo.png',
+      crop: { x: 20, y: 20, width: 50, height: 50 }
     }
     await saveCanvasItems([item], 'isolated-project-unknown-crop')
-    const projectText = [...textFiles.entries()].find(([file]) => file.endsWith('project.mpcanvas'))?.[1]
+    const projectText = [...textFiles.entries()].find(([file]) =>
+      file.endsWith('project.mpcanvas')
+    )?.[1]
     expect(projectText).toBeDefined()
     const project = JSON.parse(projectText!) as { items: Array<{ src: string; crop?: unknown }> }
     expect(project.items).toHaveLength(1)
@@ -2263,7 +2540,9 @@ describe('canvasStorage provenance metadata', () => {
     expect(drawImage).not.toHaveBeenCalled()
     expect(toBlob).not.toHaveBeenCalled()
     const assetName = saved.src.split('/').at(-1)
-    const written = [...binaries.entries()].find(([file]) => path.win32.basename(file) === assetName)?.[1]
+    const written = [...binaries.entries()].find(
+      ([file]) => path.win32.basename(file) === assetName
+    )?.[1]
     expect(written).toEqual(sourceBytes)
   })
 
@@ -2271,51 +2550,106 @@ describe('canvasStorage provenance metadata', () => {
     // Hydration can backfill 200x200 hints on a crop previously measured in a
     // 100x100 preview. Matching decode dimensions cannot certify coordinates.
     const sourceBytes = new Uint8Array([10, 20, 30, 40])
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, arrayBuffer: async () => sourceBytes.slice().buffer })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, arrayBuffer: async () => sourceBytes.slice().buffer }))
+    )
     const drawImage = vi.fn()
-    const toBlob = vi.fn((callback: BlobCallback, type?: string) => callback(new Blob([new Uint8Array([90, 91])], { type })))
+    const toBlob = vi.fn((callback: BlobCallback, type?: string) =>
+      callback(new Blob([new Uint8Array([90, 91])], { type }))
+    )
     const createElement = document.createElement.bind(document)
-    vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) =>
+    vi.spyOn(document, 'createElement').mockImplementation(((
+      tag: string,
+      options?: ElementCreationOptions
+    ) =>
       tag.toLowerCase() === 'canvas'
-        ? { width: 0, height: 0, getContext: () => ({ drawImage }), toBlob } as unknown as HTMLCanvasElement
+        ? ({
+            width: 0,
+            height: 0,
+            getContext: () => ({ drawImage }),
+            toBlob
+          } as unknown as HTMLCanvasElement)
         : createElement(tag, options)) as typeof document.createElement)
-    vi.stubGlobal('Image', class {
-      onload: (() => void) | null = null
-      onerror: (() => void) | null = null
-      naturalWidth = 200
-      naturalHeight = 200
-      set src(_value: string) { setTimeout(() => this.onload?.(), 0) }
-    })
-    const textFiles = new Map<string, string>(), binaries = new Map<string, Uint8Array>()
-    const root = 'C:\\mock-isolated-coordinate-provenance'
-    Object.defineProperty(window, 'path', { configurable: true, value: {
-      join: (...parts: string[]) => path.win32.join(...parts), basename: path.win32.basename, dirname: path.win32.dirname
-    } })
-    Object.defineProperty(window, 'api', { configurable: true, value: {
-      svcState: { getUserDataDirectoryState: vi.fn(async () => ({ state: {
-        currentPath: root, defaultPath: root, storageRoot: path.win32.dirname(root),
-        defaultStorageRoot: path.win32.dirname(root), projectRoot: path.win32.join(root, 'renderer-state', 'project-canvas'),
-        autoSaveRoot: path.win32.join(root, 'AutoSave'), legacyLayout: true, isCustom: false, source: 'default'
-      } })) },
-      svcFs: {
-        listFilesInFolder: vi.fn(async () => ({ files: [] })),
-        writeTextFile: vi.fn(async ({ outputPath, filename, content }) => {
-          const fullPath = path.win32.join(outputPath, filename); textFiles.set(fullPath, content); return { success: true, fullPath }
-        }),
-        readTextFile: vi.fn(async ({ fullPath }) => {
-          const content = textFiles.get(fullPath); if (content === undefined) throw new Error('missing mock file')
-          return { content, filename: path.win32.basename(fullPath) }
-        }),
-        saveImageToPath: vi.fn(async ({ image, outputPath, filename }) => {
-          const fullPath = path.win32.join(outputPath, filename); binaries.set(fullPath, new Uint8Array(image)); return { success: true, fullPath }
-        })
+    vi.stubGlobal(
+      'Image',
+      class {
+        onload: (() => void) | null = null
+        onerror: (() => void) | null = null
+        naturalWidth = 200
+        naturalHeight = 200
+        set src(_value: string) {
+          setTimeout(() => this.onload?.(), 0)
+        }
       }
-    } })
+    )
+    const textFiles = new Map<string, string>(),
+      binaries = new Map<string, Uint8Array>()
+    const root = 'C:\\mock-isolated-coordinate-provenance'
+    Object.defineProperty(window, 'path', {
+      configurable: true,
+      value: {
+        join: (...parts: string[]) => path.win32.join(...parts),
+        basename: path.win32.basename,
+        dirname: path.win32.dirname
+      }
+    })
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        svcState: {
+          getUserDataDirectoryState: vi.fn(async () => ({
+            state: {
+              currentPath: root,
+              defaultPath: root,
+              storageRoot: path.win32.dirname(root),
+              defaultStorageRoot: path.win32.dirname(root),
+              projectRoot: path.win32.join(root, 'renderer-state', 'project-canvas'),
+              autoSaveRoot: path.win32.join(root, 'AutoSave'),
+              legacyLayout: true,
+              isCustom: false,
+              source: 'default'
+            }
+          }))
+        },
+        svcFs: {
+          listFilesInFolder: vi.fn(async () => ({ files: [] })),
+          writeTextFile: vi.fn(async ({ outputPath, filename, content }) => {
+            const fullPath = path.win32.join(outputPath, filename)
+            textFiles.set(fullPath, content)
+            return { success: true, fullPath }
+          }),
+          readTextFile: vi.fn(async ({ fullPath }) => {
+            const content = textFiles.get(fullPath)
+            if (content === undefined) throw new Error('missing mock file')
+            return { content, filename: path.win32.basename(fullPath) }
+          }),
+          saveImageToPath: vi.fn(async ({ image, outputPath, filename }) => {
+            const fullPath = path.win32.join(outputPath, filename)
+            binaries.set(fullPath, new Uint8Array(image))
+            return { success: true, fullPath }
+          })
+        }
+      }
+    })
     const crop = { x: 20, y: 10, width: 50, height: 50 }
     const item: CanvasItem = {
-      id: 'backfilled-hint-crop', type: 'image', x: 0, y: 0, width: 50, height: 50,
-      rotation: 0, scaleX: 1, scaleY: 1, zIndex: 1, locked: false,
-      src: 'blob:synthetic-original', fileName: 'photo.png', sourceWidth: 200, sourceHeight: 200, crop
+      id: 'backfilled-hint-crop',
+      type: 'image',
+      x: 0,
+      y: 0,
+      width: 50,
+      height: 50,
+      rotation: 0,
+      scaleX: 1,
+      scaleY: 1,
+      zIndex: 1,
+      locked: false,
+      src: 'blob:synthetic-original',
+      fileName: 'photo.png',
+      sourceWidth: 200,
+      sourceHeight: 200,
+      crop
     }
     await saveCanvasItems([item], 'isolated-project-backfilled-hint')
     const entry = [...textFiles.entries()].find(([file]) => file.endsWith('project.mpcanvas'))
@@ -2323,7 +2657,9 @@ describe('canvasStorage provenance metadata', () => {
     const project = JSON.parse(entry![1]) as { items: Array<{ src: string; crop?: unknown }> }
     expect(project.items).toHaveLength(1)
     expect(project.items[0].crop).toEqual(crop)
-    expect(binaries.get(path.win32.join(path.win32.dirname(entry![0]), project.items[0].src))).toEqual(sourceBytes)
+    expect(
+      binaries.get(path.win32.join(path.win32.dirname(entry![0]), project.items[0].src))
+    ).toEqual(sourceBytes)
     expect(drawImage).not.toHaveBeenCalled()
     expect(toBlob).not.toHaveBeenCalled()
     expect(item).toMatchObject({ src: 'blob:synthetic-original', crop })
@@ -2464,21 +2800,34 @@ describe('canvasStorage provenance metadata', () => {
     // In-memory fake filesystem and synthetic bytes; neither images nor disk are real.
     const original = new Uint8Array([10, 20, 30, 40])
     const flattened = new Uint8Array([90, 91])
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, arrayBuffer: async () => original.slice().buffer })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, arrayBuffer: async () => original.slice().buffer }))
+    )
     let secondSave = false
     const drawImage = vi.fn()
     const createElement = document.createElement.bind(document)
-    vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) =>
+    vi.spyOn(document, 'createElement').mockImplementation(((
+      tag: string,
+      options?: ElementCreationOptions
+    ) =>
       tag.toLowerCase() === 'canvas'
-        ? { width: 0, height: 0, getContext: () => secondSave ? null : { drawImage },
-          toBlob: (callback: BlobCallback, type?: string) => callback(new Blob([flattened], { type })) } as unknown as HTMLCanvasElement
+        ? ({
+            width: 0,
+            height: 0,
+            getContext: () => (secondSave ? null : { drawImage }),
+            toBlob: (callback: BlobCallback, type?: string) =>
+              callback(new Blob([flattened], { type }))
+          } as unknown as HTMLCanvasElement)
         : createElement(tag, options)) as typeof document.createElement)
     class MockImage {
       onload: (() => void) | null = null
       onerror: (() => void) | null = null
       naturalWidth = 200
       naturalHeight = 200
-      set src(_value: string) { setTimeout(() => this.onload?.(), 0) }
+      set src(_value: string) {
+        setTimeout(() => this.onload?.(), 0)
+      }
     }
     vi.stubGlobal('Image', MockImage)
     const textFiles = new Map<string, string>()
@@ -2486,42 +2835,79 @@ describe('canvasStorage provenance metadata', () => {
     const root = 'C:\\mock-isolated-previous-project'
     let projectWrites = 0
     let snapshotAtSecondCommit: Map<string, Uint8Array> | undefined
-    Object.defineProperty(window, 'path', { configurable: true, value: {
-      join: (...parts: string[]) => path.win32.join(...parts), basename: path.win32.basename, dirname: path.win32.dirname
-    } })
-    Object.defineProperty(window, 'api', { configurable: true, value: {
-      svcState: { getUserDataDirectoryState: vi.fn(async () => ({ state: {
-        currentPath: root, defaultPath: root, storageRoot: path.win32.dirname(root),
-        defaultStorageRoot: path.win32.dirname(root), projectRoot: path.win32.join(root, 'renderer-state', 'project-canvas'),
-        autoSaveRoot: path.win32.join(root, 'AutoSave'), legacyLayout: true, isCustom: false, source: 'default'
-      } })) },
-      svcFs: {
-        listFilesInFolder: vi.fn(async () => ({ files: [] })),
-        writeTextFile: vi.fn(async ({ outputPath, filename, content }) => {
-          const fullPath = path.win32.join(outputPath, filename)
-          if (filename === 'project.mpcanvas' && ++projectWrites === 2) {
-            snapshotAtSecondCommit = new Map([...binaries].map(([key, value]) => [key, value.slice()]))
-            throw new Error('synthetic metadata commit interrupted')
-          }
-          textFiles.set(fullPath, content); return { success: true, fullPath }
-        }),
-        readTextFile: vi.fn(async ({ fullPath }) => {
-          const content = textFiles.get(fullPath); if (content === undefined) throw new Error('missing mock file')
-          return { content, filename: path.win32.basename(fullPath) }
-        }),
-        saveImageToPath: vi.fn(async ({ image, outputPath, filename }) => {
-          const fullPath = path.win32.join(outputPath, filename); binaries.set(fullPath, new Uint8Array(image)); return { success: true, fullPath }
-        }),
-        readFileFromPath: vi.fn(async ({ fullPath }) => {
-          const data = binaries.get(fullPath); if (!data) throw new Error('missing mock binary')
-          return { data, filename: path.win32.basename(fullPath) }
-        })
+    Object.defineProperty(window, 'path', {
+      configurable: true,
+      value: {
+        join: (...parts: string[]) => path.win32.join(...parts),
+        basename: path.win32.basename,
+        dirname: path.win32.dirname
       }
-    } })
+    })
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        svcState: {
+          getUserDataDirectoryState: vi.fn(async () => ({
+            state: {
+              currentPath: root,
+              defaultPath: root,
+              storageRoot: path.win32.dirname(root),
+              defaultStorageRoot: path.win32.dirname(root),
+              projectRoot: path.win32.join(root, 'renderer-state', 'project-canvas'),
+              autoSaveRoot: path.win32.join(root, 'AutoSave'),
+              legacyLayout: true,
+              isCustom: false,
+              source: 'default'
+            }
+          }))
+        },
+        svcFs: {
+          listFilesInFolder: vi.fn(async () => ({ files: [] })),
+          writeTextFile: vi.fn(async ({ outputPath, filename, content }) => {
+            const fullPath = path.win32.join(outputPath, filename)
+            if (filename === 'project.mpcanvas' && ++projectWrites === 2) {
+              snapshotAtSecondCommit = new Map(
+                [...binaries].map(([key, value]) => [key, value.slice()])
+              )
+              throw new Error('synthetic metadata commit interrupted')
+            }
+            textFiles.set(fullPath, content)
+            return { success: true, fullPath }
+          }),
+          readTextFile: vi.fn(async ({ fullPath }) => {
+            const content = textFiles.get(fullPath)
+            if (content === undefined) throw new Error('missing mock file')
+            return { content, filename: path.win32.basename(fullPath) }
+          }),
+          saveImageToPath: vi.fn(async ({ image, outputPath, filename }) => {
+            const fullPath = path.win32.join(outputPath, filename)
+            binaries.set(fullPath, new Uint8Array(image))
+            return { success: true, fullPath }
+          }),
+          readFileFromPath: vi.fn(async ({ fullPath }) => {
+            const data = binaries.get(fullPath)
+            if (!data) throw new Error('missing mock binary')
+            return { data, filename: path.win32.basename(fullPath) }
+          })
+        }
+      }
+    })
     const first: CanvasItem = {
-      id: 'shared-image', type: 'image', x: 0, y: 0, width: 50, height: 50,
-      rotation: 0, scaleX: 1, scaleY: 1, zIndex: 1, locked: false,
-      src: 'blob:synthetic-original', fileName: 'photo.png', sourceWidth: 200, sourceHeight: 200,
+      id: 'shared-image',
+      type: 'image',
+      x: 0,
+      y: 0,
+      width: 50,
+      height: 50,
+      rotation: 0,
+      scaleX: 1,
+      scaleY: 1,
+      zIndex: 1,
+      locked: false,
+      src: 'blob:synthetic-original',
+      fileName: 'photo.png',
+      sourceWidth: 200,
+      sourceHeight: 200,
       crop: { x: 20, y: 20, width: 50, height: 50 }
     }
     await saveCanvasItems([first], 'isolated-previous-project')
@@ -2545,7 +2931,9 @@ describe('canvasStorage provenance metadata', () => {
     expect(snapshotAtSecondCommit!.get(oldAssetPath)).toEqual(original)
     expect(
       [...snapshotAtSecondCommit!.values()].some(
-        (bytes) => bytes.length === flattened.length && bytes.every((value, index) => value === flattened[index])
+        (bytes) =>
+          bytes.length === flattened.length &&
+          bytes.every((value, index) => value === flattened[index])
       )
     ).toBe(false)
   })

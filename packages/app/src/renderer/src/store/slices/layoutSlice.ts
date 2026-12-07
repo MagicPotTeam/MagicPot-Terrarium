@@ -35,8 +35,20 @@ const SYSTEM_TAB_ROUTE_PATHS: Record<string, string> = {
   'tab-model': '/model'
 }
 
-const REMOVED_SYSTEM_TAB_IDS = new Set<string>(['tab-agent-studio'])
-const REMOVED_SYSTEM_ROUTE_PATHS = new Set(['/automatic', '/workspace', '/agent-studio'])
+// Saved tabs and routes of removed pages are dropped on restore, so they never open blank.
+const REMOVED_SYSTEM_TAB_IDS = new Set<string>([
+  'tab-agent-studio',
+  'tab-workshop-plugins',
+  'tab-custom-skill-manager'
+])
+const REMOVED_SYSTEM_ROUTE_PATHS = new Set([
+  '/automatic',
+  '/workspace',
+  '/agent-studio',
+  '/workshop/plugins',
+  '/target-manager',
+  '/custom-skill-manager'
+])
 
 export function resolveTabRoutePath(
   tab: Pick<TabItem, 'id'> & Partial<Pick<TabItem, 'routePath'>>

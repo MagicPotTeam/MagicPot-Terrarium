@@ -1,3 +1,4 @@
+import i18next from 'i18next'
 import { ExeInputBuilder } from './types'
 import InputComfyImage from '@renderer/components/inputs/InputComfyImage'
 import baseQAppInputBuilder from './baseBuilder'
@@ -11,7 +12,7 @@ const buildExeInputComfyImage: ExeInputBuilder<'InputComfyImage'> = baseQAppInpu
   // 验证图片是否已上传
   validate: (_workflow, value) => {
     if (!value || value.trim() === '') {
-      return '请加载图像'
+      return i18next.t('qapp.execute.image_required')
     }
     return ''
   }

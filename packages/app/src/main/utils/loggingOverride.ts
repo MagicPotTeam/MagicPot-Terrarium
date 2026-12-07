@@ -167,6 +167,57 @@ log.hooks.push((message, transport) => {
   return message
 })
 
+const COMFY_STATE_RECEIVED_PREFIX = '[ComfyUI State] received'
+// Per-step ComfyUI WebSocket frames. 'executing', status, execution_* and error frames stay.
+const FILE_SKIPPED_COMFY_EVENT_TYPES = new Set<unknown>(['progress', 'progress_state'])
+const COMFY_PROCESS_LOG_PREFIX = '[comfyui] '
+// One tqdm progress bar, e.g. ` 23%|██▎       | 7/30 [00:01<00:04,  5.20it/s]` or
+// `Loading: 100%|██████████| 3/3 [00:00<00:00, 10.00it/s]`.
+const TQDM_PROGRESS_SEGMENT = /^\s*(?:[^|]*:\s*)?\d{1,3}%\|[^|]*\|\s*\d+\/\d+\s*\[[^\]]*\]\s*$/
+
+const isTqdmProgressSegment = (segment: string): boolean =>
+  segment.includes('%|') && TQDM_PROGRESS_SEGMENT.test(segment)
+
+/**
+ * True for the high-frequency ComfyUI lines that main.log does not need: per-step `progress` and
+ * `progress_state` WebSocket frames, and ComfyUI process output that is nothing but tqdm progress
+ * bars. Every other line, lifecycle lines and chunks that mix a bar with a traceback included,
+ * still goes to the file. Only the object's `type` is read; nothing is stringified.
+ */
+export function shouldSkipFileLog(data: readonly unknown[]): boolean {
+  const first = data[0]
+  if (typeof first !== 'string') return false
+  if (first.startsWith(COMFY_STATE_RECEIVED_PREFIX)) {
+    const payload = data[1]
+    return (
+      data.length === 2 &&
+      typeof payload === 'object' &&
+      payload !== null &&
+      FILE_SKIPPED_COMFY_EVENT_TYPES.has((payload as { type?: unknown }).type)
+    )
+  }
+  if (data.length === 1 && first.startsWith(COMFY_PROCESS_LOG_PREFIX)) {
+    const segments = first
+      .slice(COMFY_PROCESS_LOG_PREFIX.length)
+      .split(/[\r\n]+/)
+      .filter((segment) => segment.trim() !== '')
+    return segments.length > 0 && segments.every(isTqdmProgressSegment)
+  }
+  return false
+}
+
+// main.log is written synchronously, one file append per line. Keep the lines above out of it;
+// the console transport (history, live streams, the ComfyUI panel) still receives them unchanged.
+log.hooks.push((message, transport) => {
+  if (transport !== log.transports.file) return message
+  try {
+    return shouldSkipFileLog(message.data) ? false : message
+  } catch {
+    // A throwing hook would make electron-log skip the file for this message.
+    return message
+  }
+})
+
 console.log = log.log
 console.debug = log.debug
 console.info = log.info

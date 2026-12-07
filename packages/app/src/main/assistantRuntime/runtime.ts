@@ -7,17 +7,33 @@ import { Config } from '@shared/config/config'
 import { isManagedRealChatService, LLMProxySvcImpl } from '../api/svcLLMProxyImpl'
 import { getConfig } from '../config/config'
 import { syncMcpClientManager } from '../mcp/runtime'
+import { generalAllowsTool } from '../api/generalAssistant'
+import type { GeneralWorkspaceLease } from './generalWorkspaceLease'
 import { withCooperativeOperation } from './cooperativeOperation'
-import { captureManagedData, managedDigest } from '../magicAgentPlatform2/agents/managedRuntimeSnapshot'
+import {
+  captureManagedData,
+  managedDigest
+} from '../magicAgentPlatform2/agents/managedRuntimeSnapshot'
 import { prepareManagedTextFirstRun as prepareModelTextFirstRun } from '../llmProxy/managedTextFirstRun'
 import {
-  assertManagedTextFirstRunGuard, captureManagedTextFirstRunRuntimeContext, managedTextFirstRunCaller,
-  type PreparedManagedTextFirstRunRuntime, type ManagedTextFirstRunRuntimePlan,
-  type ManagedTextFirstRunRuntimePreparedRecord, type ManagedTextFirstRunRuntimeContext,
-  type ManagedTextFirstRunRuntimeExecution, type ManagedTextFirstRunRuntimeClosure,
-  type ManagedTextFirstRunRuntimeClosureData, type ManagedTextFirstRunRuntimeOutcome, type ManagedTextFirstRunRuntimeResult
+  assertManagedTextFirstRunGuard,
+  captureManagedTextFirstRunRuntimeContext,
+  managedTextFirstRunCaller,
+  type PreparedManagedTextFirstRunRuntime,
+  type ManagedTextFirstRunRuntimePlan,
+  type ManagedTextFirstRunRuntimePreparedRecord,
+  type ManagedTextFirstRunRuntimeContext,
+  type ManagedTextFirstRunRuntimeExecution,
+  type ManagedTextFirstRunRuntimeClosure,
+  type ManagedTextFirstRunRuntimeClosureData,
+  type ManagedTextFirstRunRuntimeOutcome,
+  type ManagedTextFirstRunRuntimeResult
 } from './managedTextFirstRunRuntime'
-import { ManagedRuntimeRecording, type ManagedRuntimeOptions, type ManagedRuntimeExecution } from '../magicAgentPlatform2/agents/managedRuntimeRecording'
+import {
+  ManagedRuntimeRecording,
+  type ManagedRuntimeOptions,
+  type ManagedRuntimeExecution
+} from '../magicAgentPlatform2/agents/managedRuntimeRecording'
 import { AssistantExecutionAdapter, type AssistantExecutionRequest } from './executionAdapter'
 import { buildAssistantHelpText } from './assistantOutputPresenter'
 import {
@@ -662,7 +678,14 @@ export class AssistantRuntime {
   readonly #managedRecording?: ManagedRuntimeRecording
   readonly #managedTextFirstRun: boolean
   #managedTextPrepared?: ManagedTextFirstRunRuntimePreparedRecord
-  readonly #managedTextClosures = new WeakMap<object, { context: ManagedTextFirstRunRuntimeContext; data: ManagedTextFirstRunRuntimeClosureData; used: boolean }>()
+  readonly #managedTextClosures = new WeakMap<
+    object,
+    {
+      context: ManagedTextFirstRunRuntimeContext
+      data: ManagedTextFirstRunRuntimeClosureData
+      used: boolean
+    }
+  >()
   private readonly routeQueues = new Map<string, Promise<unknown>>()
   private readonly taskStates = new Map<string, AssistantTaskState>()
   private readonly activeRuns = new Map<string, string>()
@@ -680,111 +703,248 @@ export class AssistantRuntime {
 
   constructor(deps: AssistantRuntimeDeps = {}) {
     this.#managedTextFirstRun = deps.managedTextFirstRun === true
-    if (this.#managedTextFirstRun && (!isManagedRealChatService(deps.chatService) || deps.managedRecording || deps.toolRegistry || !deps.sessionStore)) throw Error('Managed text first-run runtime requires its exact bounded service and explicit isolated session store, no recording or tools.')
-    if (isManagedRealChatService(deps.chatService) && !deps.managedRecording && !this.#managedTextFirstRun) throw Error('Managed real-chat service requires concrete managed recording.')
+    if (
+      this.#managedTextFirstRun &&
+      (!isManagedRealChatService(deps.chatService) ||
+        deps.managedRecording ||
+        deps.toolRegistry ||
+        !deps.sessionStore)
+    )
+      throw Error(
+        'Managed text first-run runtime requires its exact bounded service and explicit isolated session store, no recording or tools.'
+      )
+    if (
+      isManagedRealChatService(deps.chatService) &&
+      !deps.managedRecording &&
+      !this.#managedTextFirstRun
+    )
+      throw Error('Managed real-chat service requires concrete managed recording.')
     if (deps.managedRecording) {
       // Only the exact private real-service facade or explicit bounded test scripts.
       // A facade is routing identity, never ticket/owner/approval authority.
       const service = deps.chatService
-      if (!(deps.managedRecording instanceof ManagedRuntimeRecording) || !service ||
-          ![Object.prototype, null].includes(Object.getPrototypeOf(service)) ||
-          typeof Object.getOwnPropertyDescriptor(service, 'chat')?.value !== 'function')
-        throw new Error('Managed runtime recording requires an explicit plain scripted chat service.')
+      if (
+        !(deps.managedRecording instanceof ManagedRuntimeRecording) ||
+        !service ||
+        ![Object.prototype, null].includes(Object.getPrototypeOf(service)) ||
+        typeof Object.getOwnPropertyDescriptor(service, 'chat')?.value !== 'function'
+      )
+        throw new Error(
+          'Managed runtime recording requires an explicit plain scripted chat service.'
+        )
       deps.managedRecording.attachRuntime(this)
       this.#managedRecording = deps.managedRecording
     }
     this.chatService = deps.chatService || new LLMProxySvcImpl()
     this.sessionStore = deps.sessionStore || new AssistantSessionStore()
     this.configProvider = deps.configProvider || getConfig
-    this.toolRegistry = this.#managedTextFirstRun ? AssistantToolRegistry.createManagedTextFirstRunRegistry() : deps.toolRegistry || new AssistantToolRegistry()
+    this.toolRegistry = this.#managedTextFirstRun
+      ? AssistantToolRegistry.createManagedTextFirstRunRegistry()
+      : deps.toolRegistry || new AssistantToolRegistry()
     this.executionAdapter = new AssistantExecutionAdapter({
       chatService: this.chatService,
-      ...(this.#managedTextFirstRun ? { managedTextFirstRun: true } : { toolRegistry: this.toolRegistry }),
-      ...(this.#managedRecording ? { managedRecording: this.#managedRecording, managedRuntime: this } : {})
+      ...(this.#managedTextFirstRun
+        ? { managedTextFirstRun: true }
+        : { toolRegistry: this.toolRegistry }),
+      ...(this.#managedRecording
+        ? { managedRecording: this.#managedRecording, managedRuntime: this }
+        : {})
     })
   }
 
   #assertOrdinary(): void {
-    if (this.#managedTextFirstRun) throw Error('Managed text first-run runtime requires its prepared path; ordinary operations/subscribers are unsupported.')
+    if (this.#managedTextFirstRun)
+      throw Error(
+        'Managed text first-run runtime requires its prepared path; ordinary operations/subscribers are unsupported.'
+      )
   }
 
   /** Effect-free preparation using the actual runtime's user/system normalization
    * and actual client's body builder. No inherited context or dynamic catalog. */
-  prepareManagedTextFirstRun(input: AssistantInboundMessage, inputConfig: Config): PreparedManagedTextFirstRunRuntime {
-    if (!this.#managedTextFirstRun || this.#managedTextPrepared) throw Error('One unused managed first-run runtime preparation is required.')
+  prepareManagedTextFirstRun(
+    input: AssistantInboundMessage,
+    inputConfig: Config
+  ): PreparedManagedTextFirstRunRuntime {
+    if (!this.#managedTextFirstRun || this.#managedTextPrepared)
+      throw Error('One unused managed first-run runtime preparation is required.')
     const req = captureManagedData(input)
-    if (Object.keys(req).some(key => !['route', 'text', 'systemPrompt', 'profileId', 'maxOutputTokens', 'temperature'].includes(key)) ||
-        typeof req.text !== 'string' || req.systemPrompt !== undefined && typeof req.systemPrompt !== 'string') throw Error('Managed first run accepts only explicit plain text/profile/options and no callbacks, helpers or history.')
-    const user = buildUserMessage(req), systemPrompt = cleanString(req.systemPrompt)
-    const model = prepareModelTextFirstRun(this.chatService, {
-      route: req.route, messages: [user], profileId: req.profileId,
-      maxOutputTokens: req.maxOutputTokens, temperature: req.temperature,
-      ...(systemPrompt ? { systemPrompt } : {})
-    }, inputConfig)
+    if (
+      Object.keys(req).some(
+        (key) =>
+          ![
+            'route',
+            'text',
+            'systemPrompt',
+            'profileId',
+            'maxOutputTokens',
+            'temperature'
+          ].includes(key)
+      ) ||
+      typeof req.text !== 'string' ||
+      (req.systemPrompt !== undefined && typeof req.systemPrompt !== 'string')
+    )
+      throw Error(
+        'Managed first run accepts only explicit plain text/profile/options and no callbacks, helpers or history.'
+      )
+    const user = buildUserMessage(req),
+      systemPrompt = cleanString(req.systemPrompt)
+    const model = prepareModelTextFirstRun(
+      this.chatService,
+      {
+        route: req.route,
+        messages: [user],
+        profileId: req.profileId,
+        maxOutputTokens: req.maxOutputTokens,
+        temperature: req.temperature,
+        ...(systemPrompt ? { systemPrompt } : {})
+      },
+      inputConfig
+    )
     const token = crypto.randomUUID()
-    const storageRoute = captureManagedData({ channel: 'generic', scopeType: 'dm', scopeId: `managed-first-run-${token}` }) as AssistantRoute
-    const workspace = captureManagedData(getAssistantWorkspaceState(storageRoute, `managed-first-run-${token}`))
+    const storageRoute = captureManagedData({
+      channel: 'generic',
+      scopeType: 'dm',
+      scopeId: `managed-first-run-${token}`
+    }) as AssistantRoute
+    const workspace = captureManagedData(
+      getAssistantWorkspaceState(storageRoute, `managed-first-run-${token}`)
+    )
     const body = captureManagedData({
-      protocol: 'assistant-final-input/v1' as const, route: model.material.route as AssistantRoute, model: model.material,
-      storage: { route: storageRoute, workspace, history: 'new-private-session' as const, reusableContext: 'none' as const, eventDelivery: 'awaited-store-only' as const }
+      protocol: 'assistant-final-input/v1' as const,
+      route: model.material.route as AssistantRoute,
+      model: model.material,
+      storage: {
+        route: storageRoute,
+        workspace,
+        history: 'new-private-session' as const,
+        reusableContext: 'none' as const,
+        eventDelivery: 'awaited-store-only' as const
+      }
     })
-    const material = captureManagedData({ ...body, digest: managedDigest('assistant-final-input/v1', body) })
+    const material = captureManagedData({
+      ...body,
+      digest: managedDigest('assistant-final-input/v1', body)
+    })
     const plan = Object.freeze({}) as ManagedTextFirstRunRuntimePlan
-    this.#managedTextPrepared = { plan, model, request: captureManagedData({ ...req, text: user.content, ...(systemPrompt ? { systemPrompt } : {}) }), material, used: false }
+    this.#managedTextPrepared = {
+      plan,
+      model,
+      request: captureManagedData({
+        ...req,
+        text: user.content,
+        ...(systemPrompt ? { systemPrompt } : {})
+      }),
+      material,
+      used: false
+    }
     return Object.freeze({ plan, material })
   }
 
   /** Whole actual runtime invocation remains owned through final writes. Caller
    * cancellation can settle earlier; closed joins the declared producer + native
    * raw descendants after sealing. It is bounded closure, NEVER clean/restart. */
-  startPreparedManagedTextFirstRun(plan: ManagedTextFirstRunRuntimePlan, inputContext: ManagedTextFirstRunRuntimeContext): ManagedTextFirstRunRuntimeExecution {
+  startPreparedManagedTextFirstRun(
+    plan: ManagedTextFirstRunRuntimePlan,
+    inputContext: ManagedTextFirstRunRuntimeContext
+  ): ManagedTextFirstRunRuntimeExecution {
     const record = this.#managedTextPrepared
-    if (!this.#managedTextFirstRun || !record || record.plan !== plan || record.used) throw Error('Exact unused prepared managed runtime plan required.')
+    if (!this.#managedTextFirstRun || !record || record.plan !== plan || record.used)
+      throw Error('Exact unused prepared managed runtime plan required.')
     const context = captureManagedTextFirstRunRuntimeContext(inputContext)
     record.used = true // A thrown guard/setup/final write can never restore this slot.
     assertManagedTextFirstRunGuard(context.assertDispatchCurrent)
     context.controller.signal.throwIfAborted()
-    const signalController = new AbortController(), forwardAbort = () => signalController.abort(context.controller.signal.reason)
+    const signalController = new AbortController(),
+      forwardAbort = () => signalController.abort(context.controller.signal.reason)
     context.controller.signal.addEventListener('abort', forwardAbort, { once: true })
     if (context.controller.signal.aborted) forwardAbort()
     // Runtime duration bounds caller/work dispatch, NOT drain or owner retirement.
-    const deadline = setTimeout(() => signalController.abort(new DOMException('Managed first-run runtime deadline exceeded.', 'TimeoutError')), record.model.material.requestTimeoutMs)
-    let sealed = false, outcome: ManagedTextFirstRunRuntimeOutcome | undefined
-    const work = withCooperativeOperation(context.cooperativeExecution, 'assistant-turn', signalController.signal, async children => {
+    const deadline = setTimeout(
+      () =>
+        signalController.abort(
+          new DOMException('Managed first-run runtime deadline exceeded.', 'TimeoutError')
+        ),
+      record.model.material.requestTimeoutMs
+    )
+    let sealed = false,
+      outcome: ManagedTextFirstRunRuntimeOutcome | undefined
+    const work = withCooperativeOperation(
+      context.cooperativeExecution,
+      'assistant-turn',
+      signalController.signal,
+      async (children) => {
+        try {
+          const completed = await this.#executePreparedManagedTextFirstRun(
+            record,
+            context,
+            children,
+            signalController.signal
+          )
+          outcome = completed.outcome
+          return completed.result
+        } finally {
+          sealed = true
+          clearTimeout(deadline)
+          context.controller.signal.removeEventListener('abort', forwardAbort)
+        }
+      }
+    )
+    const closed = (async (): Promise<ManagedTextFirstRunRuntimeClosure> => {
+      let failed = false,
+        failure: unknown
       try {
-        const completed = await this.#executePreparedManagedTextFirstRun(record, context, children, signalController.signal)
-        outcome = completed.outcome
-        return completed.result
+        await work
+      } catch (error) {
+        failed = true
+        failure = error
       } finally {
-        sealed = true
         clearTimeout(deadline)
         context.controller.signal.removeEventListener('abort', forwardAbort)
       }
-    })
-    const closed = (async (): Promise<ManagedTextFirstRunRuntimeClosure> => {
-      let failed = false, failure: unknown
-      try { await work } catch (error) { failed = true; failure = error }
-      finally { clearTimeout(deadline); context.controller.signal.removeEventListener('abort', forwardAbort) }
       // This is a join, not a timeout and not itself a producer witness. The
       // producer above must have sealed successfully with its final store writes.
       await context.cooperativeExecution.whenQuiescent()
       if (failed) throw failure
-      if (!sealed || !outcome) throw Error('Managed first-run producer did not issue positive bounded completion.')
+      if (!sealed || !outcome)
+        throw Error('Managed first-run producer did not issue positive bounded completion.')
       assertManagedTextFirstRunGuard(context.assertCompletionCurrent)
       const closure = Object.freeze({}) as ManagedTextFirstRunRuntimeClosure
-      this.#managedTextClosures.set(closure, { context, used: false, data: Object.freeze({ protocol: 'assistant-bounded-closure/v1', runId: context.runId, finalInputDigest: record.material.digest, outcome }) })
+      this.#managedTextClosures.set(closure, {
+        context,
+        used: false,
+        data: Object.freeze({
+          protocol: 'assistant-bounded-closure/v1',
+          runId: context.runId,
+          finalInputDigest: record.material.digest,
+          outcome
+        })
+      })
       return closure
     })()
     // Install rejection observation even if the caller only awaits responsive
     // result. The original closed promise still reports failure to its owner.
     void closed.catch(() => undefined)
-    return Object.freeze({ result: managedTextFirstRunCaller(work, signalController.signal), closed })
+    return Object.freeze({
+      result: managedTextFirstRunCaller(work, signalController.signal),
+      closed
+    })
   }
 
-  consumeManagedTextFirstRunClosure(closure: ManagedTextFirstRunRuntimeClosure, inputContext: ManagedTextFirstRunRuntimeContext): ManagedTextFirstRunRuntimeClosureData {
-    const proof = this.#managedTextClosures.get(closure), context = captureManagedTextFirstRunRuntimeContext(inputContext)
-    if (!proof || proof.used || proof.context.controller !== context.controller || proof.context.cooperativeExecution !== context.cooperativeExecution ||
-        proof.context.runId !== context.runId || proof.context.assertCompletionCurrent !== context.assertCompletionCurrent || proof.context.assertDispatchCurrent !== context.assertDispatchCurrent)
+  consumeManagedTextFirstRunClosure(
+    closure: ManagedTextFirstRunRuntimeClosure,
+    inputContext: ManagedTextFirstRunRuntimeContext
+  ): ManagedTextFirstRunRuntimeClosureData {
+    const proof = this.#managedTextClosures.get(closure),
+      context = captureManagedTextFirstRunRuntimeContext(inputContext)
+    if (
+      !proof ||
+      proof.used ||
+      proof.context.controller !== context.controller ||
+      proof.context.cooperativeExecution !== context.cooperativeExecution ||
+      proof.context.runId !== context.runId ||
+      proof.context.assertCompletionCurrent !== context.assertCompletionCurrent ||
+      proof.context.assertDispatchCurrent !== context.assertDispatchCurrent
+    )
       throw Error('Exact unconsumed managed runtime closure and original owner required.')
     proof.used = true
     assertManagedTextFirstRunGuard(context.assertCompletionCurrent)
@@ -796,11 +956,18 @@ export class AssistantRuntime {
     context: ManagedTextFirstRunRuntimeContext,
     children: AssistantExecutionRequest['cooperativeExecution'],
     signal: AbortSignal
-  ): Promise<{ result: ManagedTextFirstRunRuntimeResult; outcome: ManagedTextFirstRunRuntimeOutcome }> {
-    const dispatch = () => { assertManagedTextFirstRunGuard(context.assertDispatchCurrent); signal.throwIfAborted() }
+  ): Promise<{
+    result: ManagedTextFirstRunRuntimeResult
+    outcome: ManagedTextFirstRunRuntimeOutcome
+  }> {
+    const dispatch = () => {
+      assertManagedTextFirstRunGuard(context.assertDispatchCurrent)
+      signal.throwIfAborted()
+    }
     const completion = () => assertManagedTextFirstRunGuard(context.assertCompletionCurrent)
     const { route, workspace } = record.material.storage
-    const runId = context.runId, sessionKey = getAssistantSessionKey(route)
+    const runId = context.runId,
+      sessionKey = getAssistantSessionKey(route)
     dispatch()
     await createManagedFirstRunWorkspace(workspace, route)
     completion()
@@ -808,14 +975,34 @@ export class AssistantRuntime {
     // the namespace cannot adopt a previous session or ordinary workspace binding.
     const previous = await this.sessionStore.getSession(route)
     if (previous) throw Error('Managed first-run storage namespace is already in use.')
-    let run: AssistantRunRecord = { ...createRunRecord(runId, route, record.request.text, 0, record.model.material.profileId, { workspaceId: workspace.workspaceId, executionMode: 'isolated', executionHistorySize: 1 }), status: 'running', startedAt: Date.now() }
-    const events = [createEvent(runId, route, 'started', 'Bounded one-request no-history text run started.')]
+    let run: AssistantRunRecord = {
+      ...createRunRecord(runId, route, record.request.text, 0, record.model.material.profileId, {
+        workspaceId: workspace.workspaceId,
+        executionMode: 'isolated',
+        executionHistorySize: 1
+      }),
+      status: 'running',
+      startedAt: Date.now()
+    }
+    const events = [
+      createEvent(runId, route, 'started', 'Bounded one-request no-history text run started.')
+    ]
     completion()
-    await this.sessionStore.appendTurn(route, [buildUserMessage(record.request)], 2, { workspace, run, events })
-    let reply: AssistantRuntimeResult['reply'] = { content: '' }, outcome: ManagedTextFirstRunRuntimeOutcome = 'completed'
+    await this.sessionStore.appendTurn(route, [buildUserMessage(record.request)], 2, {
+      workspace,
+      run,
+      events
+    })
+    let reply: AssistantRuntimeResult['reply'] = { content: '' },
+      outcome: ManagedTextFirstRunRuntimeOutcome = 'completed'
     try {
       dispatch()
-      reply = await this.executionAdapter.runPreparedManagedTextFirstRun(record.model, context, children, signal)
+      reply = await this.executionAdapter.runPreparedManagedTextFirstRun(
+        record.model,
+        context,
+        children,
+        signal
+      )
       dispatch()
     } catch {
       // Do not persist raw provider/error messages: they can contain credentials
@@ -824,16 +1011,63 @@ export class AssistantRuntime {
     }
     completion() // Cancellation revokes dispatch, NOT this completion-only write.
     const finishedAt = Date.now()
-    run = { ...run, status: outcome, updatedAt: finishedAt, finishedAt, cancelRequested: outcome === 'cancelled',
-      ...(outcome === 'completed' ? { responseText: reply.content } : outcome === 'failed' ? { errorMessage: 'Managed one-request text execution failed; no retry was attempted.' } : {}) }
-    events.push(createEvent(runId, route, outcome, outcome === 'completed' ? 'Bounded text run completed.' : outcome === 'cancelled' ? 'Bounded text run cancelled; owned work may still be draining.' : 'Bounded text run failed; no retry was attempted.'))
+    run = {
+      ...run,
+      status: outcome,
+      updatedAt: finishedAt,
+      finishedAt,
+      cancelRequested: outcome === 'cancelled',
+      ...(outcome === 'completed'
+        ? { responseText: reply.content }
+        : outcome === 'failed'
+          ? { errorMessage: 'Managed one-request text execution failed; no retry was attempted.' }
+          : {})
+    }
+    events.push(
+      createEvent(
+        runId,
+        route,
+        outcome,
+        outcome === 'completed'
+          ? 'Bounded text run completed.'
+          : outcome === 'cancelled'
+            ? 'Bounded text run cancelled; owned work may still be draining.'
+            : 'Bounded text run failed; no retry was attempted.'
+      )
+    )
     // One final publication attempt. A failed store write poisons bounded closure;
     // there is no catch-and-retry path that can fabricate successful persistence.
-    if (outcome === 'completed') await this.sessionStore.appendTurn(route, [buildAssistantMessage(reply.content)], 2, { workspace, run, events: [events[1]] })
+    if (outcome === 'completed')
+      await this.sessionStore.appendTurn(route, [buildAssistantMessage(reply.content)], 2, {
+        workspace,
+        run,
+        events: [events[1]]
+      })
     else await this.sessionStore.upsertRun(route, run, { workspace, events: [events[1]] })
     completion()
-    return { outcome, result: { runId, sessionKey, profileId: record.model.material.profileId, historySize: outcome === 'completed' ? 2 : 1, executionMode: 'isolated', executionHistorySize: 1, status: outcome, events,
-      artifacts: [], reply: outcome === 'completed' ? reply : { content: outcome === 'cancelled' ? 'Cancelled; owned work may still be draining.' : 'Managed text execution failed; no retry was attempted.' } } }
+    return {
+      outcome,
+      result: {
+        runId,
+        sessionKey,
+        profileId: record.model.material.profileId,
+        historySize: outcome === 'completed' ? 2 : 1,
+        executionMode: 'isolated',
+        executionHistorySize: 1,
+        status: outcome,
+        events,
+        artifacts: [],
+        reply:
+          outcome === 'completed'
+            ? reply
+            : {
+                content:
+                  outcome === 'cancelled'
+                    ? 'Cancelled; owned work may still be draining.'
+                    : 'Managed text execution failed; no retry was attempted.'
+              }
+      }
+    }
   }
 
   private resolveProfileId(req: AssistantInboundMessage, config: Config): string | undefined {
@@ -1448,9 +1682,7 @@ export class AssistantRuntime {
     preparedSession: Awaited<ReturnType<AssistantRuntime['prepareSession']>>,
     managed?: ManagedRuntimeExecution
   ): Promise<AssistantRuntimeResult> {
-    const config = managed
-      ? managed.coordinator.config(this, managed.lease)
-      : this.configProvider()
+    const config = managed ? managed.coordinator.config(this, managed.lease) : this.configProvider()
     await syncMcpClientManager(config)
     if (!cleanString(req.text) && !(req.attachments && req.attachments.length > 0)) {
       throw new Error('Missing inbound chat message text or attachments.')
@@ -1569,46 +1801,46 @@ export class AssistantRuntime {
         req.cooperativeExecution,
         'assistant-turn',
         abortController.signal,
-        async children => {
+        async (children) => {
           const input: AssistantExecutionRequest = {
-          runId,
-          route,
-          req: Object.freeze({ ...req, cooperativeExecution: children }),
-          config,
-          messages: executionMessages,
-          profileId,
-          systemPrompt,
-          executionMode,
-          executionHistorySize,
-          executionTraceLabel,
-          ...(req.execution?.maxToolCalls === undefined
-            ? {}
-            : { maxToolCalls: req.execution.maxToolCalls }),
-          ...(req.maxOutputTokens === undefined ? {} : { maxOutputTokens: req.maxOutputTokens }),
-          ...(req.temperature === undefined ? {} : { temperature: req.temperature }),
-          sessionStore: this.sessionStore,
-          taskState: startedState,
-          workspaceMemoryFile: workspace.memoryFile,
-          workspaceTaskContextFile: workspace.taskContextFile,
-          workspaceContextFile: workspace.contextFile,
-          workspacePinnedContextFile: workspace.pinnedContextFile,
-          workspaceMetaFile: workspace.workspaceMetaFile,
-          workspaceRootDir: workspace.workspaceRootDir,
-          resumeRun: this.resumeRun.bind(this),
-          resumeWorkflow: this.resumeWorkflow.bind(this),
-          signal: abortController.signal,
-          cooperativeExecution: children,
-          toolProvider: req.toolProvider,
-          emitEvent: async (event) =>
-            this.appendAndEmitEvent(
-              req,
-              route,
-              createEvent(runId, route, event.type, event.message, {
-                level: event.level,
-                metadata: event.metadata
-              })
-            )
-        }
+            runId,
+            route,
+            req: Object.freeze({ ...req, cooperativeExecution: children }),
+            config,
+            messages: executionMessages,
+            profileId,
+            systemPrompt,
+            executionMode,
+            executionHistorySize,
+            executionTraceLabel,
+            ...(req.execution?.maxToolCalls === undefined
+              ? {}
+              : { maxToolCalls: req.execution.maxToolCalls }),
+            ...(req.maxOutputTokens === undefined ? {} : { maxOutputTokens: req.maxOutputTokens }),
+            ...(req.temperature === undefined ? {} : { temperature: req.temperature }),
+            sessionStore: this.sessionStore,
+            taskState: startedState,
+            workspaceMemoryFile: workspace.memoryFile,
+            workspaceTaskContextFile: workspace.taskContextFile,
+            workspaceContextFile: workspace.contextFile,
+            workspacePinnedContextFile: workspace.pinnedContextFile,
+            workspaceMetaFile: workspace.workspaceMetaFile,
+            workspaceRootDir: workspace.workspaceRootDir,
+            resumeRun: this.resumeRun.bind(this),
+            resumeWorkflow: this.resumeWorkflow.bind(this),
+            signal: abortController.signal,
+            cooperativeExecution: children,
+            toolProvider: req.toolProvider,
+            emitEvent: async (event) =>
+              this.appendAndEmitEvent(
+                req,
+                route,
+                createEvent(runId, route, event.type, event.message, {
+                  level: event.level,
+                  metadata: event.metadata
+                })
+              )
+          }
           const admitted = managed
             ? managed.coordinator.admitExecutor(this, managed.lease, input)
             : input
@@ -1780,7 +2012,10 @@ export class AssistantRuntime {
     }
   }
 
-  private async queueInboundMessage(req: AssistantInboundMessage, managed?: ManagedRuntimeExecution): Promise<QueuedAssistantMessage> {
+  private async queueInboundMessage(
+    req: AssistantInboundMessage,
+    managed?: ManagedRuntimeExecution
+  ): Promise<QueuedAssistantMessage> {
     const route = managed ? req.route : normalizeAssistantRoute(req.route)
     const config = managed
       ? managed.coordinator.captureConfig(this, managed.lease, this.configProvider())
@@ -1939,10 +2174,17 @@ export class AssistantRuntime {
 
     try {
       return await this.runSerialForRoute(route, runId, () =>
-        this.handleMessageUnlocked(req, route, runId, queuedRun, {
-          workspace,
-          contextSnapshot
-        }, managed)
+        this.handleMessageUnlocked(
+          req,
+          route,
+          runId,
+          queuedRun,
+          {
+            workspace,
+            contextSnapshot
+          },
+          managed
+        )
       )
     } catch (error) {
       if (this.cancelledRuns.has(runId) || isAbortError(error)) {
@@ -2088,24 +2330,42 @@ export class AssistantRuntime {
     }
   }
 
-  async handleMessage(req: AssistantInboundMessage, options?: ManagedRuntimeOptions): Promise<AssistantRuntimeResult> {
+  async handleMessage(
+    req: AssistantInboundMessage,
+    options?: ManagedRuntimeOptions
+  ): Promise<AssistantRuntimeResult> {
     this.#assertOrdinary()
     if (options === undefined && !this.#managedRecording)
       return this.executeQueuedMessage(req, await this.queueInboundMessage(req))
     if (!this.#managedRecording || options === undefined)
-      throw new Error('Managed runtime recording requires its exact private ticket options; no ordinary fallback.')
+      throw new Error(
+        'Managed runtime recording requires its exact private ticket options; no ordinary fallback.'
+      )
     const coordinator = this.#managedRecording
     const claimed = coordinator.claim(this, options, req)
-    const managed: ManagedRuntimeExecution = Object.freeze({ coordinator, runtime: this, lease: claimed.lease })
+    const managed: ManagedRuntimeExecution = Object.freeze({
+      coordinator,
+      runtime: this,
+      lease: claimed.lease
+    })
     let failed = true
     try {
-      const result = await this.executeQueuedMessage(claimed.request, await this.queueInboundMessage(claimed.request, managed), managed)
+      const result = await this.executeQueuedMessage(
+        claimed.request,
+        await this.queueInboundMessage(claimed.request, managed),
+        managed
+      )
       failed = false
       return result
-    } finally { coordinator.finish(this, claimed.lease, failed) }
+    } finally {
+      coordinator.finish(this, claimed.lease, failed)
+    }
   }
 
-  async submitMessage(req: AssistantInboundMessage, options?: ManagedRuntimeOptions): Promise<AssistantRuntimeResult> {
+  async submitMessage(
+    req: AssistantInboundMessage,
+    options?: ManagedRuntimeOptions
+  ): Promise<AssistantRuntimeResult> {
     this.#assertOrdinary()
     if (options !== undefined || this.#managedRecording) {
       this.#managedRecording?.rejectTicket(options)
@@ -3116,28 +3376,77 @@ export class AssistantRuntime {
   async resolveSkillHintWorkspace(route: AssistantRoute, signal: AbortSignal): Promise<string> {
     this.#assertOrdinary()
     signal.throwIfAborted()
-    const normalized = normalizeAssistantRoute(route), sessionKey = getAssistantSessionKey(normalized), fallback = getAssistantWorkspaceState(normalized)
+    const normalized = normalizeAssistantRoute(route),
+      sessionKey = getAssistantSessionKey(normalized),
+      fallback = getAssistantWorkspaceState(normalized)
     const { readSkillWorkspaceRecord } = await import('../customSkill/workspaceRecord')
     const snapshot = await readSkillWorkspaceRecord(fallback.contextFile, 32768, signal)
-    if (snapshot && (!Number.isFinite(snapshot.generatedAt) || Number(snapshot.generatedAt) >= 946684800000 && Number(snapshot.generatedAt) < Date.now() - 7 * 86400000)) throw new Error('Procedural skill workspace binding is stale.')
-    if (snapshot && (snapshot.sessionKey !== sessionKey || !snapshot.route || getAssistantSessionKey(snapshot.route as AssistantRoute) !== sessionKey || typeof snapshot.workspaceId !== 'string' || !snapshot.workspaceId || snapshot.workspaceId.length > 120)) throw new Error('Procedural skill workspace binding is invalid.')
-    const workspace = getAssistantWorkspaceState(normalized, snapshot?.workspaceId as string | undefined)
+    if (
+      snapshot &&
+      (!Number.isFinite(snapshot.generatedAt) ||
+        (Number(snapshot.generatedAt) >= 946684800000 &&
+          Number(snapshot.generatedAt) < Date.now() - 7 * 86400000))
+    )
+      throw new Error('Procedural skill workspace binding is stale.')
+    if (
+      snapshot &&
+      (snapshot.sessionKey !== sessionKey ||
+        !snapshot.route ||
+        getAssistantSessionKey(snapshot.route as AssistantRoute) !== sessionKey ||
+        typeof snapshot.workspaceId !== 'string' ||
+        !snapshot.workspaceId ||
+        snapshot.workspaceId.length > 120)
+    )
+      throw new Error('Procedural skill workspace binding is invalid.')
+    const workspace = getAssistantWorkspaceState(
+      normalized,
+      snapshot?.workspaceId as string | undefined
+    )
     const metadata = await readSkillWorkspaceRecord(workspace.workspaceMetaFile, 65536, signal)
     if (metadata) {
-      if (metadata.workspaceId !== workspace.workspaceId || metadata.status !== 'active' || !Array.isArray(metadata.attachedSessionKeys) || !metadata.attachedSessionKeys.includes(sessionKey) || metadata.accessMode !== 'shared' && (metadata.accessMode !== 'private' || metadata.ownerSessionKey !== sessionKey)) throw new Error('Procedural skill workspace is not attached to this route.')
-    } else if (workspace.workspaceId !== fallback.workspaceId) throw new Error('Procedural skill shared workspace binding is missing.')
-    signal.throwIfAborted(); return workspace.workspaceRootDir
+      if (
+        metadata.workspaceId !== workspace.workspaceId ||
+        metadata.status !== 'active' ||
+        !Array.isArray(metadata.attachedSessionKeys) ||
+        !metadata.attachedSessionKeys.includes(sessionKey) ||
+        (metadata.accessMode !== 'shared' &&
+          (metadata.accessMode !== 'private' || metadata.ownerSessionKey !== sessionKey))
+      )
+        throw new Error('Procedural skill workspace is not attached to this route.')
+    } else if (workspace.workspaceId !== fallback.workspaceId)
+      throw new Error('Procedural skill shared workspace binding is missing.')
+    signal.throwIfAborted()
+    return workspace.workspaceRootDir
   }
 
   /** Private user-side file reads retain tool policy but never persist body/args in the parent journal. */
-  async callPrivateSideRead(route: AssistantRoute, name: string, args: Record<string, unknown>, options: { signal: AbortSignal; readExternalFile: NonNullable<AssistantToolCallRequest['readExternalFile']> }) {
+  async callPrivateSideRead(
+    route: AssistantRoute,
+    name: string,
+    args: Record<string, unknown>,
+    options: {
+      signal: AbortSignal
+      readExternalFile: NonNullable<AssistantToolCallRequest['readExternalFile']>
+    }
+  ) {
     this.#assertOrdinary()
     options.signal.throwIfAborted()
-    if (!['files.read', 'files.tree', 'files.glob', 'files.grep', 'files.json.read'].includes(name)) throw new Error('Private side reader cannot invoke this tool.')
-    const normalized = normalizeAssistantRoute(route), workspace = await this.resolveWorkspaceState(normalized)
+    if (!['files.read', 'files.tree', 'files.glob', 'files.grep', 'files.json.read'].includes(name))
+      throw new Error('Private side reader cannot invoke this tool.')
+    const normalized = normalizeAssistantRoute(route),
+      workspace = await this.resolveWorkspaceState(normalized)
     await ensureAssistantWorkspaceState(normalized, workspace.workspaceId)
     options.signal.throwIfAborted()
-    return invokePrivateSideRead({ toolRegistry: this.toolRegistry, toolName: name, args, signal: options.signal, context: this.buildToolContext(normalized, workspace, this.getTaskState(normalized), { signal: options.signal, readExternalFile: options.readExternalFile }) })
+    return invokePrivateSideRead({
+      toolRegistry: this.toolRegistry,
+      toolName: name,
+      args,
+      signal: options.signal,
+      context: this.buildToolContext(normalized, workspace, this.getTaskState(normalized), {
+        signal: options.signal,
+        readExternalFile: options.readExternalFile
+      })
+    })
   }
 
   async callTool(
@@ -3150,31 +3459,85 @@ export class AssistantRuntime {
       runId?: string
       toolCallId?: string
       readExternalFile?: AssistantToolCallRequest['readExternalFile']
+      /** Restrict a MAIN-admitted general turn to its local hosts, without MCP auto-connect. */
+      generalTools?: true
+      generalWorkspace?: GeneralWorkspaceLease
+      autoApproveWorkspaceFileWrites?: true
       toolProvider?: AssistantInboundMessage['toolProvider']
     }
   ) {
     this.#assertOrdinary()
-    if (this.#managedRecording) throw new Error('Managed runtime recording does not admit standalone callTool.')
+    if (this.#managedRecording)
+      throw new Error('Managed runtime recording does not admit standalone callTool.')
     if (options?.signal?.aborted)
       throw options.signal.reason || new Error('Tool invocation cancelled.')
     const normalizedRoute = normalizeAssistantRoute(route)
     const normalizedToolName = normalizeMagicPotToolName(name)
-    const workspace = await this.resolveWorkspaceState(normalizedRoute)
-    if (normalizedToolName.startsWith('files.') || normalizedToolName.startsWith('notebook.') || ['python.execute', 'python.background', 'shell.execute', 'shell.background'].includes(normalizedToolName) || normalizedToolName === 'agent.terminal.run') {
+    let workspace: AssistantRuntimeWorkspace
+    if (options?.generalTools) {
+      const lease = options.generalWorkspace
+      if (
+        !lease ||
+        !options.signal ||
+        !generalAllowsTool(name) ||
+        name !== normalizedToolName ||
+        !options.allowedToolNames?.includes(name)
+      )
+        throw new Error('Tool is not available to general.')
+      await lease.assertCurrent(options.signal)
+      // Never re-resolve via the legacy default or create a missing directory during a read.
+      workspace = getAssistantWorkspaceState(normalizedRoute, lease.workspaceId)
+    } else {
+      workspace = await this.resolveWorkspaceState(normalizedRoute)
+    }
+    if (
+      normalizedToolName.startsWith('files.') ||
+      normalizedToolName.startsWith('notebook.') ||
+      ['python.execute', 'python.background', 'shell.execute', 'shell.background'].includes(
+        normalizedToolName
+      ) ||
+      normalizedToolName === 'agent.terminal.run'
+    ) {
       await ensureAssistantWorkspaceState(normalizedRoute, workspace.workspaceId)
       if (options?.signal?.aborted)
         throw options.signal.reason || new Error('Tool invocation cancelled.')
     }
     // No implicit global sync before a request-owned meta-tool. Connection
     // management performs its own exact-service approved operation instead.
-    const passiveThreadTool = ['mcp_list', 'mcp_call', 'mcp_connect', 'mcp_disconnect', 'info', 'skill', 'search_memory', 'scratchpad', 'memory_read', 'memory_write', 'memory.files.write', 'shell.execute', 'python.background', 'shell.background', 'process.list', 'process.status', 'process.read', 'process.wait', 'process.stop'].includes(normalizedToolName) && options?.toolProvider?.listTools().some((tool) => tool.name === normalizedToolName)
-    if (!passiveThreadTool) await syncMcpClientManager(this.configProvider())
+    const passiveThreadTool =
+      [
+        'mcp_list',
+        'mcp_call',
+        'mcp_connect',
+        'mcp_disconnect',
+        'info',
+        'skill',
+        'search_memory',
+        'scratchpad',
+        'memory_read',
+        'memory_write',
+        'memory.files.write',
+        'shell.execute',
+        'python.background',
+        'shell.background',
+        'process.list',
+        'process.status',
+        'process.read',
+        'process.wait',
+        'process.stop'
+      ].includes(normalizedToolName) &&
+      options?.toolProvider?.listTools().some((tool) => tool.name === normalizedToolName)
+    if (!passiveThreadTool && !options?.generalTools)
+      await syncMcpClientManager(this.configProvider())
     return this.executionAdapter.callTool(
       name,
       args,
       this.buildToolContext(normalizedRoute, workspace, this.getTaskState(normalizedRoute), {
         signal: options?.signal,
         readExternalFile: options?.readExternalFile,
+        exactFileWriteApproval: options?.generalTools,
+        autoApproveWorkspaceFileWrites:
+          options?.generalTools || options?.autoApproveWorkspaceFileWrites,
         toolProvider: options?.toolProvider,
         startTaskGroup: this.startTaskGroup.bind(this),
         progressTaskGroup: this.progressTaskGroup.bind(this),

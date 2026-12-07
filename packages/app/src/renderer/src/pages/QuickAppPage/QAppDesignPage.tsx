@@ -1,10 +1,14 @@
 import { Box, Paper } from '@mui/material'
 import React from 'react'
 import QAppDesignPanel from './QAppDesignPanel/QAppDesignPanel'
-import CustomWorkshopTabs from './components/CustomWorkshopTabs'
 import { QAppContextProvider } from './components/QAppContext'
 
-const QAppDesignPage: React.FC = () => {
+type QAppDesignPageProps = {
+  /** Opens this quick app in the editor on mount, as the route state `loadQAppKey` does. */
+  initialLoadQAppKey?: string
+}
+
+const QAppDesignPage: React.FC<QAppDesignPageProps> = ({ initialLoadQAppKey }) => {
   return (
     <Box
       sx={{
@@ -34,8 +38,7 @@ const QAppDesignPage: React.FC = () => {
               overflow: 'hidden'
             }}
           >
-            <CustomWorkshopTabs />
-            <QAppDesignPanel />
+            <QAppDesignPanel initialLoadQAppKey={initialLoadQAppKey} />
           </Box>
         </QAppContextProvider>
       </Paper>

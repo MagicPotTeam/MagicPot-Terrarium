@@ -1,4 +1,5 @@
 /* eslint-disable react-refresh/only-export-components, @typescript-eslint/no-explicit-any */
+import i18next from 'i18next'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { api } from '@renderer/utils/windowUtils'
 import { Workflow } from '@shared/comfy/types'
@@ -764,7 +765,7 @@ export const QAppContextProvider = ({
           const stateResp = await api().svcState.getConfig({})
           const serverOrigin = stateResp.config.remote_llm_server_config?.server_origin
           if (!serverOrigin) {
-            throw new Error('未配置远程 LLM 服务器地址')
+            throw new Error(i18next.t('qapp.execute.remote_llm_server_missing'))
           }
           const remoteRes = await fetchRemoteQAppCfg(serverOrigin, qAppKey, stateResp.config)
           resCfg = remoteRes.cfg
@@ -791,7 +792,7 @@ export const QAppContextProvider = ({
           return
         }
         console.error('fetchQAppCfg', error)
-        notifyErrorRef.current('获取 QApp 配置失败')
+        notifyErrorRef.current(i18next.t('qapp.execute.load_config_failed'))
         if (!cached?.cfg) {
           setQAppCfg(null)
         }

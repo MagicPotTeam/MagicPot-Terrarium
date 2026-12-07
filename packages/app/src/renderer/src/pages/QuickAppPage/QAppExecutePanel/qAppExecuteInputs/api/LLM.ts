@@ -8,6 +8,7 @@
  *   - defaultCliFromProfile / getLocalCliFromProfile / generatePromptWithFallback
  */
 
+import i18next from 'i18next'
 import { Config, LLMAPIProfile } from '@shared/config/config'
 import {
   OpenAIAPICli as SharedOpenAIAPICli,
@@ -510,7 +511,6 @@ const MAX_REQUEST_IMAGE_BYTES = 25 * 1024 * 1024
 const STRICT_RASTER_DATA_URL = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/
 const SUPPORTED_RASTER_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 const QAPP_INLINE_IMAGE_POLICY_MARKER = 'qapp-renderer-materialized-v1'
-const MAX_PROVIDER_ACCESSIBLE_URL_LENGTH = 8 * 1024
 const RASTER_SIGNATURE_BYTES = 12
 const BASE64_PART_LENGTH = 16 * 1024
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -735,95 +735,18 @@ const materializeRequestImageDataUrl = async (imageUrl: string): Promise<string>
   }
 }
 
-const isPrivateOrLocalProviderHost = (hostname: string): boolean => {
-  const normalized = hostname
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, '')
-  if (
-    !normalized ||
-    normalized === 'localhost' ||
-    normalized === 'ip6-localhost' ||
-    normalized === 'ip6-loopback' ||
-    normalized.endsWith('.localhost') ||
-    normalized.endsWith('.local') ||
-    normalized.endsWith('.localdomain')
-  ) {
-    return true
-  }
-
-  const ipv4Match = normalized.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
-  if (ipv4Match) {
-    const octets = ipv4Match.slice(1).map(Number)
-    if (octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)) return true
-    const [first, second, third] = octets
-    return (
-      first === 0 ||
-      first === 10 ||
-      first === 127 ||
-      (first === 100 && second >= 64 && second <= 127) ||
-      (first === 169 && second === 254) ||
-      (first === 172 && second >= 16 && second <= 31) ||
-      (first === 192 && second === 168) ||
-      (first === 192 && second === 0 && third === 0) ||
-      (first === 198 && (second === 18 || second === 19)) ||
-      first >= 224
-    )
-  }
-
-  return (
-    normalized === '::' ||
-    normalized === '::1' ||
-    /^f[cd][0-9a-f]{2}:/i.test(normalized) ||
-    /^fe[89ab][0-9a-f]:/i.test(normalized) ||
-    /^ff[0-9a-f]{2}:/i.test(normalized) ||
-    /^::ffff:(?:0\.|10\.|127\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)/i.test(normalized)
-  )
-}
-
-const assertProviderAccessibleVideoUrl = (value: string): void => {
-  if (!value || value.length > MAX_PROVIDER_ACCESSIBLE_URL_LENGTH) {
-    throw new Error(
-      `Video attachment transport error: image URL must be non-empty and at most ${MAX_PROVIDER_ACCESSIBLE_URL_LENGTH} characters.`
-    )
-  }
-  try {
-    const parsed = new URL(value)
-    if (
-      parsed.protocol !== 'https:' ||
-      parsed.username ||
-      parsed.password ||
-      isPrivateOrLocalProviderHost(parsed.hostname)
-    ) {
-      throw new Error('unsafe')
-    }
-  } catch {
-    throw new Error(
-      'Video attachment transport error: dedicated video routes require a public HTTPS image URL without credentials; data, blob, file, local-media, localhost, and private-network URLs are not supported.'
-    )
-  }
-}
-
 export class MainProcessQAppLLMProxyCli implements LLMCliWithPrompt {
   private readonly profileId: string
   private readonly requiresInlineRequestImage: boolean
-  private readonly isVideoProfile: boolean
 
   constructor(profile: LLMAPIProfile) {
     this.profileId = profile.id
     const provider = resolveProfileProvider(profile)
-    this.isVideoProfile = resolveProfileModelUse(profile) === 'video'
     this.requiresInlineRequestImage =
-      !this.isVideoProfile &&
-      (provider === 'gemini' || provider === 'claude' || provider === 'ollama')
+      provider === 'gemini' || provider === 'claude' || provider === 'ollama'
   }
 
   async chat(params: LLMChatParams): Promise<LLMChatResult> {
-    if (this.isVideoProfile) {
-      for (const attachment of params.messages.flatMap((message) => message.attachments || [])) {
-        if (attachment.type === 'image') assertProviderAccessibleVideoUrl(attachment.url)
-      }
-    }
     const result = await api().svcLLMProxy.chat({
       messages: params.messages,
       systemPrompt: params.systemPrompt,
@@ -897,7 +820,7 @@ export const cliFromProfile = (profile: LLMAPIProfile): LLMCli | undefined => {
   }
 
   const callType = resolveProfileCallType(profile)
-  if (callType !== 'api' && callType !== 'local') {
+  if (callType !== 'api') {
     return new MainProcessQAppLLMProxyCli(profile)
   }
 
@@ -905,8 +828,6 @@ export const cliFromProfile = (profile: LLMAPIProfile): LLMCli | undefined => {
     case 'ollama':
     case 'gemini':
     case 'claude':
-    case 'kling':
-    case 'volcengine':
       return new MainProcessQAppLLMProxyCli(profile)
     case 'openai':
     default:
@@ -1003,7 +924,7 @@ export const generatePromptWithFallback = async (
 
   const primaryCli = defaultCliFromProfile(config, needVision)
   if (!primaryCli) {
-    throw new Error('没有可用的 LLM API 配置')
+    throw new Error(i18next.t('qapp.execute.no_llm_api_profile'))
   }
 
   return primaryCli.generatePrompt(params)

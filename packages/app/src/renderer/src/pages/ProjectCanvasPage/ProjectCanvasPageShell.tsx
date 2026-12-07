@@ -17,30 +17,28 @@ import {
   LinearProgress
 } from '@mui/material'
 import { alpha as muiAlpha } from '@mui/material/styles'
-import {
-  BackHand as HandIcon,
-  NearMe as SelectIcon,
-  PlayArrow as PlayArrowIcon,
-  PauseCircleFilled as PauseIcon,
-  CenterFocusStrong as FitIcon,
-  DeleteSweep as ClearIcon,
-  ViewInAr as Model3DIcon,
-  ContentCut as ScreenshotIcon,
-  FileDownload as ExportIcon,
-  Send as DccExportIcon,
-  FileUpload as ImportIcon,
-  RadioButtonUnchecked as EllipseIcon,
-  CropSquare as RectIcon,
-  CallMade as ArrowIcon,
-  HorizontalRule as LineIcon,
-  Brush as BrushIcon,
-  Title as TextAnnoIcon,
-  AutoAwesome as AutoAwesomeIcon,
-  AppsOutlined as AppsOutlinedIcon,
-  LayersOutlined as LayersOutlinedIcon,
-  ChevronRight as ChevronRightIcon,
-  FormatBold as FormatBoldIcon
-} from '@mui/icons-material'
+import HandIcon from '@mui/icons-material/BackHand'
+import SelectIcon from '@mui/icons-material/NearMe'
+import PlayArrowIcon from '@mui/icons-material/PlayArrow'
+import PauseIcon from '@mui/icons-material/PauseCircleFilled'
+import FitIcon from '@mui/icons-material/CenterFocusStrong'
+import ClearIcon from '@mui/icons-material/DeleteSweep'
+import Model3DIcon from '@mui/icons-material/ViewInAr'
+import ScreenshotIcon from '@mui/icons-material/ContentCut'
+import ExportIcon from '@mui/icons-material/FileDownload'
+import DccExportIcon from '@mui/icons-material/Send'
+import ImportIcon from '@mui/icons-material/FileUpload'
+import EllipseIcon from '@mui/icons-material/RadioButtonUnchecked'
+import RectIcon from '@mui/icons-material/CropSquare'
+import ArrowIcon from '@mui/icons-material/CallMade'
+import LineIcon from '@mui/icons-material/HorizontalRule'
+import BrushIcon from '@mui/icons-material/Brush'
+import TextAnnoIcon from '@mui/icons-material/Title'
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
+import AppsOutlinedIcon from '@mui/icons-material/AppsOutlined'
+import LayersOutlinedIcon from '@mui/icons-material/LayersOutlined'
+import ChevronRightIcon from '@mui/icons-material/ChevronRight'
+import FormatBoldIcon from '@mui/icons-material/FormatBold'
 import {
   DatabaseIconSVG,
   DocumentIconSVG,
@@ -57,6 +55,7 @@ import {
 import ProjectCanvasPageTopToolbar from './ProjectCanvasPageTopToolbar'
 import ProjectCanvasPageOverlayDialogAssembly from './ProjectCanvasPageOverlayDialogAssembly'
 import ProjectCanvasPageStageScene from './ProjectCanvasPageStageScene'
+import ProjectCanvasComfyUIView from './ProjectCanvasComfyUIView'
 import { resolveProjectCanvasRenderBoundary } from './projectCanvasRenderBoundary'
 import {
   isDefaultStableCallbackKey,
@@ -74,9 +73,10 @@ import type {
   CanvasVideoItem
 } from './types'
 import type { AttachedCaptionAnnotation } from './canvasAttachedCaptionUtils'
-import type {
-  ProjectCanvasPageShellRuntimeProps,
-  ProjectCanvasPageTopToolbarProps
+import {
+  PROJECT_CANVAS_TOOLBAR_FORWARDED_PROP_KEYS,
+  type ProjectCanvasPageShellRuntimeProps,
+  type ProjectCanvasPageTopToolbarProps
 } from './ProjectCanvasPageShellContract'
 
 const MemoizedProjectCanvasPageStageScene = React.memo(ProjectCanvasPageStageScene)
@@ -88,31 +88,6 @@ const EMPTY_VIDEO_BUDGET_MODE_BY_ID: ReadonlyMap<
   string,
   'active-playing' | 'visible-paused' | 'poster-frame' | 'unmounted'
 > = new Map()
-// Page props the top toolbar does not render. They change on every pan, zoom, gesture start or page
-// render, so passing them would re-render the whole toolbar (about 250 components) each time.
-// stagePos / stageScale / stageSize are read through getStageViewport, scalePercent is drawn by the
-// zoom chip label from the viewport driver.
-const TOOLBAR_OMITTED_PROP_KEYS = new Set([
-  'selectionOverlayGroups',
-  'selectionRect',
-  'imageBatchImportProgress',
-  'stagePos',
-  'stagePosRef',
-  'stageScale',
-  'stageScaleRef',
-  'stageSize',
-  'scalePercent',
-  'isViewportInteracting',
-  'isCanvasPerformanceThrottled',
-  'suppressSelectionChromeAfterMarquee',
-  'visibleItems',
-  'videoItems',
-  'htmlItems',
-  'renderedModel3DItems',
-  'getQuickCanvasItemsImageUrl',
-  'prepareQuickCanvasItemsImageUrl',
-  'registerViewportLayer'
-])
 // Selection toolbar helpers that are only called from drag / click handlers. The page rebuilds them
 // whenever the committed viewport changes. prepareQuickCanvasItemsImageUrl is deliberately not
 // forwarded: its identity changes with the drag-preview cache key (canvas, viewport, export
@@ -191,10 +166,16 @@ export default function ProjectCanvasPageShell(props: ProjectCanvasPageShellRunt
     stageScale: props.stageScale,
     stageSize: props.stageSize
   }))
+  // The toolbar (about 250 components) gets only the page props it reads (an allow-list checked
+  // against its props type), so page values it does not show, such as the drawing draft, the inline
+  // text being typed, dialog drafts, the OCR hover or the cursor, do not re-render it. The committed
+  // viewport is withheld too: stagePos / stageScale / stageSize are read through getStageViewport and
+  // the zoom chip label follows the viewport driver. An absent page prop stays absent.
   const toolbarSourceProps = React.useMemo(() => {
-    const source = Object.fromEntries(
-      Object.entries(props).filter(([key]) => !TOOLBAR_OMITTED_PROP_KEYS.has(key))
-    )
+    const source: Record<string, unknown> = {}
+    for (const key of PROJECT_CANVAS_TOOLBAR_FORWARDED_PROP_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(props, key)) source[key] = props[key]
+    }
     source.getStageViewport = getStageViewport
     return source
   }, [getStageViewport, props])
@@ -202,6 +183,11 @@ export default function ProjectCanvasPageShell(props: ProjectCanvasPageShellRunt
     toolbarSourceProps,
     isToolbarCallbackKey
   ) as ProjectCanvasPageTopToolbarProps
+  // The ComfyUI view mounts the first time the toolbar switches to it, then stays (hidden while the
+  // canvas is in front) so the ComfyUI page keeps its state.
+  const comfyViewActive = props.canvasView === 'comfyui'
+  const [comfyViewOpened, setComfyViewOpened] = React.useState(comfyViewActive)
+  if (comfyViewActive && !comfyViewOpened) setComfyViewOpened(true)
   const {
     CANVAS_IMPORT_ACCEPT,
     DccExportIcon,
@@ -427,7 +413,6 @@ export default function ProjectCanvasPageShell(props: ProjectCanvasPageShellRunt
     modelInputRef,
     nextZIndex,
     notifyError,
-    openTargetManager,
     openClearConfirmDialog,
     openExportSubmenu,
     pauseGroupPlayback,
@@ -466,7 +451,6 @@ export default function ProjectCanvasPageShell(props: ProjectCanvasPageShellRunt
     setItems,
     setItemsWithHistory,
     setLabelDialogItemId,
-    setSelectedHistoryRevision,
     setLabelDialogOpen,
     setLabelDialogText,
     setLinePickerAnchor,
@@ -866,7 +850,6 @@ export default function ProjectCanvasPageShell(props: ProjectCanvasPageShellRunt
     },
     onSelectedTraceIdsChange: setCanvasTargetSelectedTraceIds,
     onEvidenceModeChange: setCanvasTargetEvidenceMode,
-    onOpenSchemeManager: openTargetManager,
     onRun: () => void handleRunCanvasTarget(),
     onCancelRun: handleCancelCanvasTarget,
     onClose: handleCloseCanvasTargetDialog
@@ -1086,12 +1069,35 @@ export default function ProjectCanvasPageShell(props: ProjectCanvasPageShellRunt
           />
         </Box>
       ) : null}
-      <MemoizedProjectCanvasPageStageScene
-        {...stableStageSceneProps}
-        isViewportInteracting={isViewportInteracting}
-        onLiveMultiSelectionBoundsChange={setLiveMultiSelectionBounds}
-        setCanvasContainerElement={setCanvasContainerElement}
-      />
+      {/* The stage and the ComfyUI view share this area: the view covers the stage only, so the
+          toolbar stays reachable and the canvas stays mounted underneath. */}
+      <Box
+        sx={{
+          position: 'relative',
+          flex: 1,
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column'
+        }}
+      >
+        {/* While ComfyUI covers it, the stage (and the overlays portaled into it) is inert: Tab
+            and screen readers skip it and no hidden canvas control can be reached. The wrapper
+            adds no box, so the stage keeps its layout and is never remounted. */}
+        <Box
+          data-testid="project-canvas-stage-scope"
+          inert={comfyViewActive}
+          aria-hidden={comfyViewActive || undefined}
+          sx={{ display: 'contents' }}
+        >
+          <MemoizedProjectCanvasPageStageScene
+            {...stableStageSceneProps}
+            isViewportInteracting={isViewportInteracting}
+            onLiveMultiSelectionBoundsChange={setLiveMultiSelectionBounds}
+            setCanvasContainerElement={setCanvasContainerElement}
+          />
+        </Box>
+        {comfyViewOpened ? <ProjectCanvasComfyUIView active={comfyViewActive} /> : null}
+      </Box>
 
       <ProjectCanvasPageOverlayDialogAssembly
         suspendViewportChrome={false}

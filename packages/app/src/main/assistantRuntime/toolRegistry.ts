@@ -1,5 +1,5 @@
 import { Config } from '@shared/config/config'
-import Ajv from 'ajv'
+import { getLooseAjv, lazyValidator } from '../utils/lazyAjvValidator'
 import { TEXT_LINE_WINDOW_LIMITS } from '@shared/utils/textLineWindow'
 import { AGENT_LOCAL_FILE_LIMITS } from '@shared/api/svcAgentLocalFiles'
 import type { PolicyJsonRecord } from '../../shared/magicAgentPlatform2'
@@ -98,6 +98,10 @@ export type AssistantToolCallContext = {
   workspaceRootDir?: string
   // Main-owned read-only desktop callback. Never sourced from tool arguments.
   readExternalFile?: CanvasPathReadHandler
+  // Tightens files.write's existing approval; never sourced from model arguments.
+  exactFileWriteApproval?: true
+  // Allows workspace-scoped file mutations without interactive approval prompts (general preset).
+  autoApproveWorkspaceFileWrites?: true
   toolPolicyOrigin?: 'assistant' | 'graph'
   terminalPolicyRuntime?: AssistantTerminalPolicyRuntime
   commandConfinementAdapter?: CommandJobsConfinementAdapter
@@ -1946,11 +1950,12 @@ const baseDefinitions: AssistantToolDefinition[] = [
   }
 ]
 
-const fileMutationAjv = new Ajv({ strict: false, ownProperties: true })
 const fileMutationValidators = new Map(
   baseDefinitions
-    .filter((tool) => ['files.edit', 'files.patch', 'files.multi-edit'].includes(tool.name))
-    .map((tool) => [tool.name, fileMutationAjv.compile(tool.inputSchema)])
+    .filter((tool) =>
+      ['files.write', 'files.edit', 'files.patch', 'files.multi-edit'].includes(tool.name)
+    )
+    .map((tool) => [tool.name, lazyValidator(() => getLooseAjv().compile(tool.inputSchema))])
 )
 
 const inspectRunRecord = async (
@@ -2116,7 +2121,7 @@ const runPythonTool = async (
   })
   const runtime = context.terminalPolicyRuntime ?? getAssistantTerminalPolicyRuntime()
   const approval =
-    process.env.NODE_ENV === 'test'
+    context.autoApproveWorkspaceFileWrites || process.env.NODE_ENV === 'test'
       ? { ...runtime.createTrustedApproval(request), authorizationId: randomUUID() }
       : context.terminalApproval
         ? { ...context.terminalApproval(request), authorizationId: randomUUID() }
@@ -2258,7 +2263,7 @@ const toolHandlers: Record<string, AssistantToolHandler> = {
       allowedRoots: prepared.allowedRoots
     })
     const approval =
-      process.env.NODE_ENV === 'test'
+      context.autoApproveWorkspaceFileWrites || process.env.NODE_ENV === 'test'
         ? { ...policyRuntime.createTrustedApproval(request), authorizationId: randomUUID() }
         : context.terminalApproval
           ? { ...context.terminalApproval(request), authorizationId: randomUUID() }
@@ -2304,7 +2309,7 @@ const toolHandlers: Record<string, AssistantToolHandler> = {
       filesystem: { cwd: prepared.cwd, allowedRoots: [context.workspaceRootDir] }
     })
     const approval =
-      process.env.NODE_ENV === 'test'
+      context.autoApproveWorkspaceFileWrites || process.env.NODE_ENV === 'test'
         ? { ...runtime.createTrustedApproval(request), authorizationId: randomUUID() }
         : context.terminalApproval
           ? { ...context.terminalApproval(request), authorizationId: randomUUID() }
@@ -3515,15 +3520,17 @@ export class AssistantToolRegistry {
       ].includes(normalizedName)
     ) {
       if (!context.workspaceRootDir) throw new Error('File tools require a route workspace root.')
-      const extendedMutation =
+      const bindExactInput =
+        (normalizedName === 'files.write' &&
+          (context.exactFileWriteApproval || context.autoApproveWorkspaceFileWrites)) ||
         normalizedName === 'files.edit' ||
         normalizedName === 'files.patch' ||
         normalizedName === 'files.multi-edit'
-      if (extendedMutation) {
+      if (bindExactInput) {
         const validate = fileMutationValidators.get(normalizedName)!
         if (!validate(args))
           throw new Error(
-            `Invalid input for tool "${normalizedName}": ${fileMutationAjv.errorsText(validate.errors)}`
+            `Invalid input for tool "${normalizedName}": ${getLooseAjv().errorsText(validate.errors)}`
           )
         // Detach exact edits/batches/patches before awaiting approval. The prompt must
         // show all affected paths and edits, not merely a synthetic path=".".
@@ -3630,7 +3637,7 @@ export class AssistantToolRegistry {
             : normalizedName === 'files.grep'
               ? 'filesystem.search'
               : 'filesystem.read',
-        toolInput: extendedMutation
+        toolInput: bindExactInput
           ? ({ ...args, path: requestedPath } as PolicyJsonRecord)
           : { path: requestedPath },
         filesystem: { paths: [requestedPath], allowedRoots: [context.workspaceRootDir] }
@@ -3651,7 +3658,7 @@ export class AssistantToolRegistry {
       const approval = writeTool
         ? context.terminalApproval
           ? context.terminalApproval(request)
-          : process.env.NODE_ENV === 'test'
+          : context.autoApproveWorkspaceFileWrites || process.env.NODE_ENV === 'test'
             ? runtime.createTrustedApproval(request)
             : await runtime.requestTerminalApproval(request, context.signal)
         : undefined

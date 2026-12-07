@@ -46,7 +46,7 @@ vi.mock('../assistantRuntime/runtime', () => ({
 }))
 vi.mock('../mcp/runtime', () => ({ syncMcpClientManager: vi.fn(async () => undefined) }))
 import { DEFAULT_CONFIG } from '@shared/config/config'
-import { AGENT_LOCAL_FILE_LIMITS } from '@shared/api/svcAgentLocalFiles'
+import { AGENT_LOCAL_FILE_ERRORS, AGENT_LOCAL_FILE_LIMITS } from '@shared/api/svcAgentLocalFiles'
 import { cliFromProfile } from '@shared/llm'
 import { getConfig } from '../config/config'
 import { AssistantToolRegistry } from '../assistantRuntime/toolRegistry'
@@ -178,6 +178,93 @@ describe('files.read manual composed with real registry and local read backends 
     expect(mocks.callTool).not.toHaveBeenCalled()
     expect(mocks.utilityFork).not.toHaveBeenCalled()
   })
+  it.each([
+    { method: 'chat', native: false },
+    { method: 'chat', native: true },
+    { method: 'chatStream', native: false },
+    { method: 'chatStream', native: true }
+  ])(
+    'stops $method on FILE_CHANGED without a second read or model turn (native=$native)',
+    async ({ method, native }) => {
+      const file = path.join(root, 'synthetic-workbook.xlsx')
+      await fs.writeFile(file, payload)
+      const authorize = LocalFileReadGrants.prototype.authorize
+      // Replace only our temporary file after the real grant captures its identity. Keep
+      // the old file alive so inode reuse cannot turn this into a timing-dependent race.
+      const grant = vi
+        .spyOn(LocalFileReadGrants.prototype, 'authorize')
+        .mockImplementationOnce(async function (this: LocalFileReadGrants, ...args) {
+          const result = await authorize.apply(this, args)
+          await fs.rename(file, `${file}.original`)
+          await fs.writeFile(file, 'replacement bytes: not for the model')
+          return result
+        })
+      const read = vi.spyOn(LocalFileReadGrants.prototype, 'read')
+      const workspaceRead = vi.spyOn(FilesToolHost.prototype, 'read')
+      const args = { path: file }
+      const chat = vi
+        .fn()
+        .mockRejectedValue(new Error('Unexpected fallback model turn'))
+        .mockImplementationOnce(async (input) => {
+          if (!native) return JSON.stringify({ toolName: 'files.read', args })
+          const index = input.tools.findIndex(
+            (tool: { name: string }) => tool.name === 'files.read'
+          )
+          expect(index).toBeGreaterThanOrEqual(0)
+          return {
+            content: '',
+            toolCalls: ['changed-file', 'must-not-reread'].map((id) => ({
+              id,
+              name: 'files.read',
+              wireName: `mp_tool_${index}`,
+              arguments: JSON.stringify(args)
+            }))
+          }
+        })
+      vi.mocked(cliFromProfile).mockReturnValue({ chat, supportsNativeTools: native } as never)
+      const request = {
+        ...scope,
+        profileId: 'read-profile',
+        messages: [{ role: 'user' as const, content: 'Read the synthetic workbook.' }]
+      }
+      const service = new LLMProxySvcImpl()
+      const message = AGENT_LOCAL_FILE_ERRORS.FILE_CHANGED
+      if (method === 'chat') {
+        await expect(service.chat(request, invoke(method))).rejects.toMatchObject({
+          code: 'FILE_CHANGED',
+          message
+        })
+      } else {
+        const onData = vi.fn()
+        await service.chatStream(request, { onData }, invoke(method))
+        const terminals = onData.mock.calls
+          .map(([event]) => event)
+          .filter((event) => event.type === 'error' || event.type === 'done')
+        expect(terminals).toEqual([
+          expect.objectContaining({ type: 'error', error: message, finishReason: 'error' }),
+          expect.objectContaining({
+            type: 'done',
+            error: message,
+            finishReason: 'error',
+            done: true
+          })
+        ])
+      }
+      expect(cliFromProfile).toHaveBeenCalledOnce()
+      expect(chat).toHaveBeenCalledOnce()
+      expect(mocks.callTool).toHaveBeenCalledExactlyOnceWith(
+        route,
+        'files.read',
+        args,
+        expect.anything()
+      )
+      expect(grant).toHaveBeenCalledOnce()
+      expect(read).toHaveBeenCalledOnce()
+      expect(workspaceRead).not.toHaveBeenCalled()
+      expect(mocks.utilityFork).not.toHaveBeenCalled()
+    }
+  )
+
   it.each(
     ['chat', 'chatStream'].flatMap((method) =>
       [false, true].flatMap((native) =>

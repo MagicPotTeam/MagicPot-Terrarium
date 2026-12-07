@@ -2,7 +2,6 @@
 import { useCallback, useEffect, useMemo } from 'react'
 import { getServiceErrorMessage } from '@shared/api/apiUtils/serviceValidation'
 import { api } from '../../utils/windowUtils'
-import { cloneHy3dMediaState } from '../ChatPage/hy3d/types'
 import {
   buildCanvasAgentAttachmentManifest,
   buildCanvasAgentAttachments,
@@ -499,9 +498,9 @@ Return shape:
     } catch (error: any) {
       console.error('[Smart Cleanup]', error)
       notifyError(
-        `${isChineseUi ? 'AI \u667a\u80fd\u6574\u7406\u5931\u8d25' : 'AI cleanup failed'}: ${
-          getServiceErrorMessage(error)
-        }`
+        `${isChineseUi ? 'AI \u667a\u80fd\u6574\u7406\u5931\u8d25' : 'AI cleanup failed'}: ${getServiceErrorMessage(
+          error
+        )}`
       )
       setItems(backupItems)
     }
@@ -587,10 +586,6 @@ Return shape:
         attachmentSourceItems.length === 1 && attachmentSourceItems[0]?.type === 'image'
           ? (attachmentSourceItems[0] as CanvasImageItem)
           : null
-      const hy3dSourceItem =
-        targetItems.length === 1 && targetItems[0]?.type === 'model3d'
-          ? (targetItems[0] as CanvasModel3DItem)
-          : null
       const itemTypes =
         attachments.length > 0
           ? Array.from(
@@ -625,15 +620,7 @@ Return shape:
         attachments: attachments.length > 0 ? attachments : undefined,
         itemTypes,
         textContent: extractPromptTextFromCanvasItems(expandedTargetItems).trim() || undefined,
-        hiddenTextContent:
-          buildCanvasAgentAttachmentManifest(dragManifestItems).trim() || undefined,
-        ...(hy3dSourceItem?.hy3dQuickAppKey
-          ? { hy3dQuickAppKey: hy3dSourceItem.hy3dQuickAppKey }
-          : {}),
-        ...(hy3dSourceItem?.hy3dParams ? { hy3dParams: { ...hy3dSourceItem.hy3dParams } } : {}),
-        ...(hy3dSourceItem?.hy3dMediaState
-          ? { hy3dMediaState: cloneHy3dMediaState(hy3dSourceItem.hy3dMediaState) }
-          : {})
+        hiddenTextContent: buildCanvasAgentAttachmentManifest(dragManifestItems).trim() || undefined
       }
     },
     [canvasId, extractPromptTextFromCanvasItems, items, notifyError, provenCropRegistry, t]

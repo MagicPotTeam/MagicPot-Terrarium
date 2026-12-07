@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { CanvasTargetReport, CanvasTargetReportStage } from '@shared/canvasTarget'
+import { localMediaUrlToFilePath, toLocalMediaUrl } from '@shared/localMediaUrl'
 import {
   buildCanvasTargetAgentFinalSummaryText,
   buildCanvasTargetAgentMessagePayload,
@@ -454,6 +455,54 @@ describe('canvasTargetAgentArtifacts', () => {
         expect.objectContaining({ role: 'primary-report', imageCount: 1 }),
         expect.objectContaining({ role: 'report-image' })
       ])
+    )
+  })
+
+  it('encodes bundle URLs so a bundle root with a hash, a space or a percent sign keeps its path', async () => {
+    const stage = createStage()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }))
+    )
+    const writeTextFile = vi.fn(async ({ outputPath, filename }) => ({
+      success: true,
+      fullPath: `${outputPath}/${filename}`
+    }))
+    const saveImageToPath = vi.fn(async ({ outputPath, filename }) => ({
+      success: true,
+      fullPath: `${outputPath}/${filename}`
+    }))
+    const bundleRootDir = 'C:/Shots #3/cache %41'
+    const bundleDir = `${bundleRootDir}/.report_bundles/canvas-target-stage-1`
+
+    const payload = await materializeCanvasTargetAgentMessagePayload({
+      report: createReport(stage),
+      stage,
+      isChineseUi: false,
+      includeReportFile: true,
+      bundleRootDir,
+      writeTextFile,
+      saveImageToPath
+    })
+
+    const encodedDir =
+      'local-media:///C:/Shots%20%233/cache%20%2541/.report_bundles/canvas-target-stage-1'
+    const [primary, image] = payload.attachments
+    expect(primary).toMatchObject({
+      reportBundleRole: 'primary-report',
+      url: `${encodedDir}/canvas-target-Visual_Check.md`,
+      reportBundleManifestUrl: `${encodedDir}/manifest.json`
+    })
+    expect(image).toMatchObject({
+      reportBundleRole: 'report-image',
+      url: `${encodedDir}/images/fig-01-reference.png`
+    })
+    // The URLs are the shared helper's and parse back to the exact written files.
+    expect(primary.reportBundleManifestUrl).toBe(toLocalMediaUrl(`${bundleDir}/manifest.json`))
+    expect(localMediaUrlToFilePath(primary.url)).toBe(`${bundleDir}/canvas-target-Visual_Check.md`)
+    expect(localMediaUrlToFilePath(image.url)).toBe(`${bundleDir}/images/fig-01-reference.png`)
+    expect(localMediaUrlToFilePath(primary.reportBundleManifestUrl!)).toBe(
+      `${bundleDir}/manifest.json`
     )
   })
 

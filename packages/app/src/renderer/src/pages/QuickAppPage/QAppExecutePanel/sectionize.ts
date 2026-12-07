@@ -5,6 +5,7 @@ import { buildQAppAutoMap, buildQAppInputMap } from './qAppExecuteInputs'
 import { Workflow } from '@shared/comfy/types'
 import React, { useImperativeHandle } from 'react'
 import { Alert, Typography } from '@mui/material'
+import { useTranslation } from 'react-i18next'
 import { useQAppLabel } from '../hooks/useQAppLabel'
 
 type AutoInputStruct = {
@@ -35,12 +36,13 @@ const buildBrokenInputComponent = (
   error: unknown
 ): ExeInputComponent => {
   const errorText = error instanceof Error ? error.message : String(error)
-  const validationMessage = `${label} 配置异常，请刷新快应用或重新保存配置`
   const id = `QAppInputBroken-${label}`
 
   // eslint-disable-next-line react/prop-types
   const BrokenInputComponent: ExeInputComponent = ({ ref }) => {
+    const { t } = useTranslation()
     const translatedLabel = useQAppLabel(label)
+    const validationMessage = t('qapp.execute.input_config_broken', { label: translatedLabel })
 
     useImperativeHandle(
       ref,
@@ -49,7 +51,7 @@ const buildBrokenInputComponent = (
         modifyWorkflow: () => {},
         validate: () => validationMessage
       }),
-      []
+      [validationMessage]
     )
 
     return React.createElement(
@@ -79,12 +81,13 @@ const buildBrokenAutoComponent = (
   error: unknown
 ): ExeAutoComponent => {
   const errorText = error instanceof Error ? error.message : String(error)
-  const validationMessage = `${label} 配置异常，请刷新快应用或重新保存配置`
   const id = `QAppAutoBroken-${label}`
 
   // eslint-disable-next-line react/prop-types
   const BrokenAutoComponent: ExeAutoComponent = ({ ref }) => {
+    const { t } = useTranslation()
     const translatedLabel = useQAppLabel(label)
+    const validationMessage = t('qapp.execute.input_config_broken', { label: translatedLabel })
 
     useImperativeHandle(
       ref,
@@ -93,7 +96,7 @@ const buildBrokenAutoComponent = (
         modifyWorkflow: () => {},
         validate: () => validationMessage
       }),
-      []
+      [validationMessage]
     )
 
     return React.createElement(

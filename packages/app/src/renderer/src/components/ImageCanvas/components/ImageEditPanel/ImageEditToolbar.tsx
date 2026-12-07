@@ -1,17 +1,15 @@
 import React from 'react'
 import { Box, IconButton, Tooltip, Divider, styled, useTheme } from '@mui/material'
-import {
-  Create as CreateIcon,
-  AutoFixHigh as AutoFixHighIcon,
-  Crop as CropIcon,
-  ZoomOutMap as ZoomOutMapIcon,
-  AspectRatio as AspectRatioIcon,
-  LightMode as LightModeIcon,
-  ThreeSixty as ThreeSixtyIcon,
-  DownloadOutlined,
-  Close as CloseIcon,
-  Clear as EraseIcon
-} from '@mui/icons-material'
+import CreateIcon from '@mui/icons-material/Create'
+import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh'
+import CropIcon from '@mui/icons-material/Crop'
+import ZoomOutMapIcon from '@mui/icons-material/ZoomOutMap'
+import AspectRatioIcon from '@mui/icons-material/AspectRatio'
+import LightModeIcon from '@mui/icons-material/LightMode'
+import ThreeSixtyIcon from '@mui/icons-material/ThreeSixty'
+import DownloadOutlined from '@mui/icons-material/DownloadOutlined'
+import CloseIcon from '@mui/icons-material/Close'
+import EraseIcon from '@mui/icons-material/Clear'
 import { useTranslation } from 'react-i18next'
 
 const ToolbarButton = styled(IconButton)(({ theme }) => ({

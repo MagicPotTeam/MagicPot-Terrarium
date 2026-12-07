@@ -15,6 +15,11 @@ export type UseCanvasDuplicateCheckRuntimeBridgeOptions = {
   items: CanvasItem[]
   selectedIds: Set<string>
   setSelectedIds: (selectedIds: Set<string>) => void
+  /**
+   * Brings the canvas in front of the ComfyUI view before the located items are selected, so the
+   * user sees them. It must have done so when it returns: the stage takes focus right after.
+   */
+  showCanvasView?: () => void
   focusCanvasStage: () => void
   focusCanvasBounds: (bounds: ReturnType<typeof getCanvasItemsBounds>, padding?: number) => void
   publishSnapshot?: (snapshot: CanvasDuplicateCheckRuntimeSnapshot) => void
@@ -26,6 +31,7 @@ export function useCanvasDuplicateCheckRuntimeBridge({
   items,
   selectedIds,
   setSelectedIds,
+  showCanvasView,
   focusCanvasStage,
   focusCanvasBounds,
   publishSnapshot = publishCanvasDuplicateCheckRuntimeSnapshot
@@ -60,6 +66,7 @@ export function useCanvasDuplicateCheckRuntimeBridge({
         return
       }
 
+      showCanvasView?.()
       setSelectedIds(new Set(nextSelectedItems.map((item) => item.id)))
       focusCanvasStage()
       window.requestAnimationFrame(() => {
@@ -71,7 +78,7 @@ export function useCanvasDuplicateCheckRuntimeBridge({
     return () => {
       window.removeEventListener(CANVAS_DUPLICATE_CHECK_FOCUS_EVENT, handleFocusItems)
     }
-  }, [canvasId, focusCanvasBounds, focusCanvasStage, items, setSelectedIds])
+  }, [canvasId, focusCanvasBounds, focusCanvasStage, items, setSelectedIds, showCanvasView])
 
   return { selectedItems }
 }

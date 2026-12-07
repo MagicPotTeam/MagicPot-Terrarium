@@ -2,7 +2,8 @@
 // packages/app/src/renderer/src/components/Layout.tsx
 import React, { Suspense, useState, useCallback, useRef, useEffect } from 'react'
 import { flushSync } from 'react-dom'
-import { Box } from '@mui/material'
+import { Box, CircularProgress } from '@mui/material'
+import { useTranslation } from 'react-i18next'
 import './projectWorkbench.css'
 import TitleBar from './TitleBar'
 import ActivityBar from './ActivityBar'
@@ -25,6 +26,7 @@ import {
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useExistingConversationLayout } from './useExistingConversationLayout'
 import ExistingConversationOpenStatus from './ExistingConversationOpenStatus'
+import { resolveRouteAfterTabClose } from './tabCloseNavigation'
 import {
   AGENT_MANAGEMENT_ROUTE_PATH,
   isAgentManagementRoute
@@ -37,7 +39,8 @@ import { emitCanvasLayoutResizeInteraction } from '../pages/ProjectCanvasPage/ca
 
 const SidePanel = lazyWithRetry(() => import('./SidePanel'))
 const BottomPanel = lazyWithRetry(() => import('./BottomPanel'))
-const AgentWorkspace = lazyWithRetry(() => import('./AgentWorkspace'))
+const loadAgentWorkspace = () => import('./AgentWorkspace')
+const AgentWorkspace = lazyWithRetry(loadAgentWorkspace)
 // Layout re-renders when a panel is resized (the Agent column commits its width once at the end of a
 // drag, the side and bottom panels on every frame). None of these children depends on the panel
 // sizes, so memoise them: a drag then re-renders the layout frame only, not the title bar, the
@@ -46,7 +49,27 @@ const MemoizedTitleBar = React.memo(TitleBar)
 const MemoizedActivityBar = React.memo(ActivityBar)
 const MemoizedExistingConversationOpenStatus = React.memo(ExistingConversationOpenStatus)
 const MemoizedAgentWorkspace = React.memo(AgentWorkspace)
+// Layout re-renders on every frame of a panel drag. The side and bottom panels take only
+// primitive props, so the memo keeps one panel's drag from re-rendering the other. Keep any
+// object or callback prop added later stable (useMemo/useCallback), or the memo stops working.
+const MemoizedSidePanel = React.memo(SidePanel)
+const MemoizedBottomPanel = React.memo(BottomPanel)
 const prefetchPrimaryWorkspaceModules = () => Promise.allSettled([import('./SidePanel')])
+// The longest the Agent column's code waits for an idle moment before it loads anyway.
+const AGENT_WORKSPACE_PRELOAD_TIMEOUT_MS = 2000
+
+// Stands in for the Agent column while its code loads, so the column is never blank.
+const AgentWorkspaceLoading: React.FC = () => {
+  const { t } = useTranslation()
+  return (
+    <Box
+      data-testid="agent-workspace-loading"
+      sx={{ flex: 1, display: 'grid', placeItems: 'center' }}
+    >
+      <CircularProgress size={24} aria-label={t('agent_workspace.loading')} />
+    </Box>
+  )
+}
 
 const RIGHT_PANEL_DEFAULT_WIDTH = 420
 export const SIDE_PANEL_DEFAULT_WIDTH = 460
@@ -82,8 +105,6 @@ const SYSTEM_ROUTE_TAB_IDS: Record<string, string> = {
   '/settings': 'tab-settings',
   '/agent-management': 'tab-agent-management',
   '/qappdesign': 'tab-design',
-  '/target-manager': 'tab-design',
-  '/custom-skill-manager': 'tab-design',
   '/model': 'tab-model'
 }
 
@@ -474,6 +495,25 @@ const Layout: React.FC = () => {
     return () => window.clearTimeout(timer)
   }, [])
 
+  // The Agent column has the largest lazy chunk, and its button only shows once a project tab is
+  // open. Load the chunk then, in an idle moment, so opening the column does not wait for it.
+  const hasProjectTab = openTabs.some((tab) => tab.id.startsWith('tab-project-'))
+  useEffect(() => {
+    if (!hasProjectTab) return
+    const preload = () => {
+      // A failure here is not shown: opening the column loads the chunk again and reports it.
+      loadAgentWorkspace().catch(() => undefined)
+    }
+    if (typeof window.requestIdleCallback === 'function') {
+      const handle = window.requestIdleCallback(preload, {
+        timeout: AGENT_WORKSPACE_PRELOAD_TIMEOUT_MS
+      })
+      return () => window.cancelIdleCallback(handle)
+    }
+    const timer = window.setTimeout(preload, AGENT_WORKSPACE_PRELOAD_TIMEOUT_MS)
+    return () => window.clearTimeout(timer)
+  }, [hasProjectTab])
+
   const activeTabIdRef = React.useRef(activeTabId)
   const openTabsRef = React.useRef(openTabs)
   useEffect(() => {
@@ -490,15 +530,8 @@ const Layout: React.FC = () => {
       if (!tabId) return
       const tab = tabs.find((t) => t.id === tabId)
       if (!tab || tab.closable === false) return
-      const idx = tabs.findIndex((t) => t.id === tabId)
-      const remaining = tabs.filter((t) => t.id !== tabId)
-      if (remaining.length > 0) {
-        const nextTab = remaining[Math.min(idx, remaining.length - 1)]
-        const nextRoutePath = nextTab ? resolveTabRoutePath(nextTab) : ''
-        if (nextRoutePath) navigate(nextRoutePath)
-      } else {
-        navigate('/')
-      }
+      const nextRoutePath = resolveRouteAfterTabClose(tabs, tabId, tabId)
+      if (nextRoutePath) navigate(nextRoutePath)
       dispatch(closeTab(tabId))
     }
 
@@ -839,7 +872,11 @@ const Layout: React.FC = () => {
                   <Box sx={{ width: sidePanelWidth, minWidth: sidePanelWidth, height: '100%' }} />
                 }
               >
-                <SidePanel key={activeTabId} width={sidePanelWidth} projectId={activeTabId} />
+                <MemoizedSidePanel
+                  key={activeTabId}
+                  width={sidePanelWidth}
+                  projectId={activeTabId}
+                />
                 <ResizeHandle direction="horizontal" onMouseDown={handleMouseDown('side')} />
               </Suspense>
             </Box>
@@ -872,7 +909,7 @@ const Layout: React.FC = () => {
                   />
                 }
               >
-                <BottomPanel height={bottomPanelMaximized ? '100%' : bottomPanelHeight} />
+                <MemoizedBottomPanel height={bottomPanelMaximized ? '100%' : bottomPanelHeight} />
               </Suspense>
             </Box>
           )}
@@ -918,7 +955,7 @@ const Layout: React.FC = () => {
                   }
                 })}
               />
-              <Suspense fallback={<Box sx={{ flex: 1 }} />}>
+              <Suspense fallback={<AgentWorkspaceLoading />}>
                 <MemoizedAgentWorkspace
                   key={activeTabId}
                   projectId={activeTabId}

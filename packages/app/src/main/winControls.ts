@@ -1,6 +1,7 @@
 // packages/app/src/main/winControls.ts
 import { BrowserWindow, ipcMain } from 'electron'
 import { unsavedChangesController } from './unsavedChanges'
+import { setUiLanguage } from './i18n/mainText'
 
 class WinController {
   private mainWindow: BrowserWindow | null = null
@@ -49,6 +50,11 @@ class WinController {
     })
     ipcMain.handle('win:close', () => {
       if (!this.mainWindow?.isDestroyed()) this.mainWindow?.close()
+    })
+    // The renderer's UI language, for the main-process native dialogs. Anything that is not a
+    // string is ignored; zh* is zh-CN and every other string en-US. Never throws.
+    ipcMain.handle('win:set-ui-language', (_event, language: unknown) => {
+      setUiLanguage(language)
     })
   }
 }

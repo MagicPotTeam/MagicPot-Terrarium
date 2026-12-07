@@ -792,7 +792,7 @@ describe('AssistantToolRegistry', () => {
             terminalApproval
           })
         )
-      ).rejects.toThrow('Invalid input for tool "files.edit"')
+      ).rejects.toThrow(/^Invalid input for tool "files\.edit": data\/mode must /)
       expect(terminalApproval).not.toHaveBeenCalled()
       expect(await fs.readFile(path.join(tempDir, 'edit.txt'), 'utf8')).toBe('old')
       await expect(fs.stat(path.join(tempDir, '.magicpot'))).rejects.toMatchObject({

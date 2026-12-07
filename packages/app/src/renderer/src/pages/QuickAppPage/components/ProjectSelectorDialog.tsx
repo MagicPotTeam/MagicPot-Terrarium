@@ -14,13 +14,11 @@ import {
   Stack,
   Typography
 } from '@mui/material'
-import {
-  Search as SearchIcon,
-  Close as CloseIcon,
-  FolderOutlined as FolderOutlinedIcon,
-  ChevronRight as ChevronRightIcon,
-  ExpandMore as ExpandMoreIcon
-} from '@mui/icons-material'
+import SearchIcon from '@mui/icons-material/Search'
+import CloseIcon from '@mui/icons-material/Close'
+import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined'
+import ChevronRightIcon from '@mui/icons-material/ChevronRight'
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import { useTranslation } from 'react-i18next'
 import { QAppMenuItem } from '@shared/api/svcQApp'
 import { inferQAppCategory, type QAppCategory } from '@shared/qApp/category'

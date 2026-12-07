@@ -5,6 +5,10 @@ import { CANVAS_MODEL3D_METADATA_UPDATED_EVENT } from './components/modelLoaders
 import { buildDesignInspectionContextPack } from './designInspectionWorkflow'
 import type { CanvasGroup, CanvasItem } from './types'
 import type { CanvasExportBounds } from './groupPlaybackUtils'
+import {
+  createCanvasOverlayMeasurePass,
+  type CanvasOverlayMeasurePass
+} from './canvasLiveOverlayBounds'
 
 type StageNodeLike = {
   getClientRect?: () => CanvasExportBounds
@@ -25,7 +29,10 @@ type UseCanvasSelectionInfoOptions = {
   groups: CanvasGroup[]
   selectedIds: Set<string>
   stageRef: { current: StageRefLike | null }
-  getOverlayStageRect: (item: CanvasItem) => CanvasExportBounds | null
+  getOverlayStageRect: (
+    item: CanvasItem,
+    measurePass?: CanvasOverlayMeasurePass
+  ) => CanvasExportBounds | null
   stageRectToCanvasBounds: (rect: CanvasExportBounds) => CanvasExportBounds
   resolveCanvasTargetItemBounds: (item: CanvasItem) => CanvasExportBounds
   buildCanvasAssetMetadata: (items: CanvasItem[]) => CanvasTargetAssetMetadata[]
@@ -116,14 +123,14 @@ export function useCanvasSelectionInfo({
   const selectionInfoDispatchFrameRef = useRef<number | null>(null)
 
   const getSelectionInfoVisualBounds = useCallback(
-    (item: CanvasItem): CanvasExportBounds => {
+    (item: CanvasItem, measurePass: CanvasOverlayMeasurePass): CanvasExportBounds => {
       if (
         item.type === 'image' ||
         item.type === 'video' ||
         item.type === 'model3d' ||
         item.type === 'html'
       ) {
-        const overlayRect = getOverlayStageRect(item)
+        const overlayRect = getOverlayStageRect(item, measurePass)
         if (overlayRect && overlayRect.width > 0 && overlayRect.height > 0) {
           return normalizeSelectionInfoBounds(stageRectToCanvasBounds(overlayRect))
         }
@@ -155,12 +162,14 @@ export function useCanvasSelectionInfo({
       }
     }
 
+    // One DOM lookup pass for this synchronous build; getItemBounds below runs synchronously too.
+    const measurePass = createCanvasOverlayMeasurePass()
     const selectedItems = items.filter((item) => selectedIds.has(item.id))
     const orderedItems = items
       .map((item, index) => ({
         item,
         index,
-        bounds: getSelectionInfoVisualBounds(item)
+        bounds: getSelectionInfoVisualBounds(item, measurePass)
       }))
       .sort((left, right) => {
         if (left.item.zIndex !== right.item.zIndex) {
@@ -200,7 +209,9 @@ export function useCanvasSelectionInfo({
     }
 
     const visualBoundsByItemId = new Map(
-      selectedItems.map((item) => [item.id, getSelectionInfoVisualBounds(item)] as const)
+      selectedItems.map(
+        (item) => [item.id, getSelectionInfoVisualBounds(item, measurePass)] as const
+      )
     )
     const structure = buildDesignInspectionContextPack({
       task: 'Expose selected element info for local inspection debugging.',
@@ -209,7 +220,7 @@ export function useCanvasSelectionInfo({
       targetItems: selectedItems,
       groups,
       getItemBounds: (item) =>
-        visualBoundsByItemId.get(item.id) ?? getSelectionInfoVisualBounds(item)
+        visualBoundsByItemId.get(item.id) ?? getSelectionInfoVisualBounds(item, measurePass)
     })
     const visualSelectionItems = structure.selectionItems.map((summary) => {
       const liveBounds = visualBoundsByItemId.get(summary.id)

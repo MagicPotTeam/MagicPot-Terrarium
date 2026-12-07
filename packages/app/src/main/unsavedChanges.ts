@@ -1,7 +1,7 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import type { UnsavedDocumentState, UnsavedSaveResult } from '@shared/utils/utilWindow'
+import { getUiLanguage, mainText, type UiLanguage } from './i18n/mainText'
 
-const DEFAULT_DOCUMENT_TITLE = '未命名画布'
 const SAVE_TIMEOUT_MS = 120_000
 
 type PendingSave = {
@@ -19,6 +19,8 @@ export class UnsavedChangesController {
     ipcMain.handle('win:set-unsaved-document-state', (event, state: UnsavedDocumentState) => {
       this.states.set(event.sender.id, {
         dirty: Boolean(state?.dirty),
+        // Stored as given (trimmed): the localized default title is applied when the prompt is
+        // shown, so a language switch without a restart is honoured.
         title: this.normalizeTitle(state?.title)
       })
     })
@@ -39,7 +41,7 @@ export class UnsavedChangesController {
     window.webContents.on('will-prevent-unload', (event) => {
       void this.confirm(window).then((shouldLeave) => {
         if (!shouldLeave || window.isDestroyed()) return
-        this.states.set(window.webContents.id, { dirty: false, title: DEFAULT_DOCUMENT_TITLE })
+        this.states.set(window.webContents.id, { dirty: false, title: '' })
         window.webContents.reload()
       })
       event.preventDefault()
@@ -60,13 +62,26 @@ export class UnsavedChangesController {
     const state = this.states.get(window.webContents.id)
     if (!state?.dirty) return true
 
+    // The language is read when the dialog is shown, never when the state is stored.
+    const language = getUiLanguage()
     const { response } = await dialog.showMessageBox(window, {
       type: 'question',
-      message: `要在退出之前存储对「${this.normalizeTitle(state.title)}」的更改吗？`,
-      buttons: ['是(Y)', '否(N)', '取消'],
+      message: mainText(
+        'unsaved.prompt',
+        { title: this.displayTitle(state.title, language) },
+        language
+      ),
+      // Save / Don't Save / Cancel: the order, defaultId and cancelId are part of the close flow.
+      buttons: [
+        mainText('unsaved.save', undefined, language),
+        mainText('unsaved.dontSave', undefined, language),
+        mainText('unsaved.cancel', undefined, language)
+      ],
       defaultId: 0,
       cancelId: 2,
-      noLink: true
+      noLink: true,
+      // '&' marks the access keys of the English labels ('&Save', "Do&n't Save").
+      normalizeAccessKeys: true
     })
 
     if (response === 1) return true
@@ -78,11 +93,13 @@ export class UnsavedChangesController {
       return true
     }
 
+    const failureLanguage = getUiLanguage()
     await dialog.showMessageBox(window, {
       type: 'error',
-      message: '无法存储画布更改。',
-      detail: result.error || '请重试，窗口将保持打开。',
-      buttons: ['确定']
+      message: mainText('unsaved.saveFailed', undefined, failureLanguage),
+      detail: result.error || mainText('unsaved.saveFailedDetail', undefined, failureLanguage),
+      buttons: [mainText('unsaved.ok', undefined, failureLanguage)],
+      noLink: true
     })
     return false
   }
@@ -92,7 +109,7 @@ export class UnsavedChangesController {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.pendingSaves.delete(requestId)
-        resolve({ requestId, success: false, error: '等待保存响应超时。' })
+        resolve({ requestId, success: false, error: mainText('unsaved.saveTimeout') })
       }, SAVE_TIMEOUT_MS)
       this.pendingSaves.set(requestId, { resolve, timer })
       window.webContents.send('win:request-unsaved-save', requestId)
@@ -100,7 +117,12 @@ export class UnsavedChangesController {
   }
 
   private normalizeTitle(title: string | undefined): string {
-    return `${title || ''}`.trim() || DEFAULT_DOCUMENT_TITLE
+    return `${title || ''}`.trim()
+  }
+
+  /** The title shown in the prompt: the stored one, else the localized default. */
+  private displayTitle(title: string | undefined, language: UiLanguage): string {
+    return this.normalizeTitle(title) || mainText('unsaved.untitledCanvas', undefined, language)
   }
 }
 

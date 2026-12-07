@@ -182,6 +182,85 @@ describe('ShellSvcImpl', () => {
     expect(netRequestMock).not.toHaveBeenCalled()
   })
 
+  it.each([
+    'update.bat',
+    'update.bat.',
+    'update.bat ',
+    '__init__.py',
+    'run.exe',
+    'link.lnk',
+    'model'
+  ])('refuses to download %j because it is not a model file type', async (filename) => {
+    const tempDir = await makeTempDir('magicpot-shell-disallowed-extension')
+    const outputDir = path.join(tempDir, 'Startup')
+    mockDownloadResponse(200, {}, [Buffer.from('@echo off')])
+    const svc = new ShellSvcImpl()
+
+    await expect(
+      svc.downloadFile({ url: 'https://public.example/update.bat', outputDir, filename })
+    ).rejects.toThrow('not an allowed model file type')
+    await expect(
+      svc.downloadFileWithProgress(
+        { url: 'https://public.example/update.bat', outputDir, filename },
+        { onData: vi.fn() }
+      )
+    ).rejects.toThrow('not an allowed model file type')
+    expect(netRequestMock).not.toHaveBeenCalled()
+    expect(fs.existsSync(outputDir)).toBe(false)
+    expect(await fs.promises.readdir(tempDir)).toEqual([])
+    await fs.promises.rm(tempDir, { recursive: true, force: true })
+  })
+
+  it.each([
+    ['a venv root', 'pyvenv.cfg', 'zzz.pth'],
+    ['a Windows Python install', 'python.exe', 'zzz.pth'],
+    ['a venv root, with a trailing dot', 'pyvenv.cfg', 'zzz.PTH.']
+  ])('refuses a .pth download into %s', async (_label, marker, filename) => {
+    const tempDir = await makeTempDir('magicpot-shell-pth-prefix')
+    await fs.promises.writeFile(path.join(tempDir, marker), '')
+    mockDownloadResponse(200, {}, [Buffer.from('import os')])
+    const svc = new ShellSvcImpl()
+
+    await expect(
+      svc.downloadFile({ url: 'https://public.example/zzz.pth', outputDir: tempDir, filename })
+    ).rejects.toThrow('Python environment folder')
+    expect(netRequestMock).not.toHaveBeenCalled()
+    expect(await fs.promises.readdir(tempDir)).toEqual([marker])
+    await fs.promises.rm(tempDir, { recursive: true, force: true })
+  })
+
+  it('refuses a .pth download into a site-packages folder without creating it', async () => {
+    const tempDir = await makeTempDir('magicpot-shell-pth-site-packages')
+    const outputDir = path.join(tempDir, 'Lib', 'Site-Packages')
+    mockDownloadResponse(200, {}, [Buffer.from('import os')])
+    const svc = new ShellSvcImpl()
+
+    await expect(
+      svc.downloadFile({ url: 'https://public.example/zzz.pth', outputDir, filename: 'zzz.pth' })
+    ).rejects.toThrow('Python environment folder')
+    expect(netRequestMock).not.toHaveBeenCalled()
+    expect(await fs.promises.readdir(tempDir)).toEqual([])
+    await fs.promises.rm(tempDir, { recursive: true, force: true })
+  })
+
+  it('downloads a .pth model into an ordinary model folder', async () => {
+    const tempDir = await makeTempDir('magicpot-shell-pth-model')
+    const outputDir = path.join(tempDir, 'models', 'upscale_models')
+    const bytes = Buffer.from('weights')
+    mockDownloadResponse(200, {}, [bytes])
+    const svc = new ShellSvcImpl()
+
+    await expect(
+      svc.downloadFile({
+        url: 'https://public.example/RealESRGAN_x4plus.pth',
+        outputDir,
+        filename: 'RealESRGAN_x4plus.pth'
+      })
+    ).resolves.toMatchObject({ alreadyExists: false })
+    expect(fs.readFileSync(path.join(outputDir, 'RealESRGAN_x4plus.pth'))).toEqual(bytes)
+    await fs.promises.rm(tempDir, { recursive: true, force: true })
+  })
+
   it.each([302, 307])(
     'safely follows a ModelScope-style %s redirect to a public CDN',
     async (statusCode) => {

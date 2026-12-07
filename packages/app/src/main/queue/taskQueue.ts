@@ -8,11 +8,13 @@ import { getComfyInstancePool, type ComfyPoolInstance } from '../comfy/comfyInst
 import { waitPromptId } from '../comfy/logic'
 import { deepCopy, JsonDict, JsonValue } from '@shared/utils/utilTypes'
 import { isComfyPostError } from '../comfy/error'
+import { isRetryableComfyEndpointError } from '../comfy/comfyTransientErrors'
 import { isTaskResultError, TaskResultError } from './taskError'
 import { isPromptError } from '@shared/comfy/error'
 import { parseDeferredComfyImageInputValue } from '@shared/comfy/deferredImages'
 import { fileItemToValue } from '@shared/comfy/funcs'
 import { readTestUiEnv, resolveTestArtifactPath, resolveTestUiPolicy } from '../testUiPolicy'
+import { getUiLanguage, mainText, type MainTextKey } from '../i18n/mainText'
 import { findTaskInBuckets } from './taskMemorySourceUtils'
 
 const MAX_RETAINED_TASKS_PER_STATUS = 200
@@ -252,8 +254,81 @@ class TaskCancelledError extends Error {
   }
 }
 
-const isTaskCancelledError = (error: unknown): boolean =>
-  error instanceof Error && (error.name === 'AbortError' || /cancelled/i.test(error.message))
+const isTaskCancelledError = (error: unknown): boolean => {
+  if (!(error instanceof Error)) return false
+  // A request time limit (AbortSignal.timeout) is a failure, never a user cancellation.
+  if (error.name === 'TimeoutError') return false
+  return error.name === 'AbortError' || /cancelled/i.test(error.message)
+}
+
+/**
+ * One controller per running task. Cancelling the task aborts it, which stops an
+ * in-flight history poll at once so the queue can move on to the next task.
+ */
+const runningTaskAbortControllers = new Map<string, AbortController>()
+
+const abortRunningTask = (taskId: string | undefined): void => {
+  if (!taskId) return
+  runningTaskAbortControllers
+    .get(taskId)
+    ?.abort(new TaskCancelledError(`Task ${taskId} was cancelled`))
+}
+
+/**
+ * waitPromptId failures (ComfyLostContactError, ComfyPromptVanishedError in comfy/logic.ts)
+ * that the user is told about, with the text that says why the task failed. Matched by name,
+ * like AbortError.
+ */
+const COMFY_PROMPT_LOST_TEXT_KEYS: ReadonlyMap<string, MainTextKey> = new Map<string, MainTextKey>([
+  ['ComfyLostContactError', 'comfy.lostContact'],
+  ['ComfyPromptVanishedError', 'comfy.promptVanished']
+])
+
+const isComfyPromptLostError = (error: unknown): error is Error =>
+  error instanceof Error && COMFY_PROMPT_LOST_TEXT_KEYS.has(error.name)
+
+/** The reason for a lost prompt, in the UI language at the time the failure is recorded. */
+const describeComfyPromptLostError = (error: Error): string => {
+  const key = COMFY_PROMPT_LOST_TEXT_KEYS.get(error.name)
+  return key ? mainText(key, undefined, getUiLanguage()) : error.message
+}
+
+/** A task result that carries `message`, shown like a ComfyUI execution error. */
+const createExecutionErrorResult = (
+  task: Task,
+  error: Error,
+  message: string
+): TaskResultError => ({
+  prompt: [
+    0,
+    task.prompt_id ?? '',
+    task.payload,
+    { client_id: task.client_id, created_at: task.created_at },
+    []
+  ],
+  outputs: {},
+  status: {
+    status_str: 'error',
+    completed: false,
+    messages: [
+      [
+        'execution_error',
+        {
+          prompt_id: task.prompt_id ?? '',
+          timestamp: Date.now(),
+          node_id: '',
+          node_type: '',
+          executed: [],
+          exception_message: message,
+          exception_type: error.name,
+          traceback: [],
+          current_inputs: {},
+          current_outputs: []
+        }
+      ]
+    ]
+  }
+})
 
 function rewriteTaskResultPromptMeta(
   task: Task,
@@ -321,12 +396,18 @@ class TaskMemorySource implements QueueSource<Task> {
     }
 
     if (isTaskCancelledError(error)) {
-      this.retainTerminalTask(this.cancelledTasks, item)
+      // cancelTaskWhere already filed a cancelled running task; do not list it twice.
+      if (!this.cancelledTasks.some((task) => task.id === item.id)) {
+        this.retainTerminalTask(this.cancelledTasks, item)
+      }
       return
     }
 
     if (isTaskResultError(error)) {
       item.result = error
+    } else if (isComfyPromptLostError(error)) {
+      // executeTask logged error.message; the user reads the localized reason.
+      item.result = createExecutionErrorResult(item, error, describeComfyPromptLostError(error))
     } else {
       console.error(`[TaskQueue] ${item.id} unknown error:`, error)
       item.result = {
@@ -433,28 +514,37 @@ async function cleanupComfyMemoryAfterRun(task: Task, cli: ComfyHttpCli): Promis
   }
 }
 
+/**
+ * Runs the memory clean-up after a task. A run that was not cancelled waits for it, so the next
+ * task starts on freed memory. Once the user has cancelled the task (before or during the
+ * clean-up) the queue stops waiting: a server that does not answer would otherwise hold the next
+ * task for the clean-up request's whole timeout. The request still runs and logs its outcome.
+ */
+async function runCleanupAfterRun(
+  task: Task,
+  cli: ComfyHttpCli,
+  cancelSignal: AbortSignal
+): Promise<void> {
+  const cleanup = cleanupComfyMemoryAfterRun(task, cli).catch((error) => {
+    console.warn(`[TaskQueue] ${task.id} ComfyUI memory cleanup failed:`, error)
+  })
+  // Cancelled: fire and forget. `cleanup` never rejects, so nothing is left unhandled.
+  if (cancelSignal.aborted) return
+  await new Promise<void>((resolve) => {
+    const onAbort = () => resolve()
+    cancelSignal.addEventListener('abort', onAbort, { once: true })
+    void cleanup.then(() => {
+      cancelSignal.removeEventListener('abort', onAbort)
+      resolve()
+    })
+  })
+}
+
 class RetryableComfyInstanceError extends Error {
   constructor(readonly cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause))
     this.name = 'RetryableComfyInstanceError'
   }
-}
-
-const isRetryableComfyEndpointError = (error: unknown): boolean => {
-  if (isComfyPostError(error)) {
-    return (
-      error.status === 404 ||
-      error.status === 408 ||
-      error.status === 425 ||
-      error.status === 429 ||
-      error.status >= 500
-    )
-  }
-  if (error instanceof TypeError) return true
-  if (!(error instanceof Error)) return false
-  return /(?:fetch failed|network|econn|etimedout|socket|timed? ?out|http(?: error)?!?(?: status)?\s*[:=]?\s*(?:404|408|425|429|5\d\d))/iu.test(
-    error.message
-  )
 }
 
 const isDefinitivelyUnreachableComfyInstance = (error: unknown): boolean => {
@@ -509,7 +599,8 @@ const waitForAdmissionAfterSubmitFailure = async (
 async function executeTaskOnInstance(
   task: Task,
   instance: ComfyPoolInstance,
-  requestedPromptId: string
+  requestedPromptId: string,
+  cancelSignal?: AbortSignal
 ): Promise<{ task: Task; cli: ComfyHttpCli }> {
   const cli = instance.client
   task.comfyInstanceBaseUrl = instance.profile.baseUrl
@@ -573,10 +664,17 @@ async function executeTaskOnInstance(
     throw new TaskCancelledError(`Task ${task.id} was cancelled`)
   }
 
-  const result = await waitPromptId(cli, promptId, undefined, undefined, () => {
-    const [status] = taskSource.getTask(task.id)
-    return status !== 'running'
-  })
+  const result = await waitPromptId(
+    cli,
+    promptId,
+    undefined,
+    undefined,
+    () => {
+      const [status] = taskSource.getTask(task.id)
+      return status !== 'running'
+    },
+    cancelSignal
+  )
 
   const [finalStatus] = taskSource.getTask(task.id)
   if (finalStatus !== 'running') {
@@ -595,6 +693,9 @@ async function executeTaskOnInstance(
 async function executeTask(task: Task): Promise<Task> {
   const pool = getComfyInstancePool()
   let selectedCli: ComfyHttpCli | null = null
+  const taskId = task.id
+  const cancelController = new AbortController()
+  runningTaskAbortControllers.set(taskId, cancelController)
   try {
     console.log(`[TaskQueue] ${task.id} processing task:`, summarizeTaskForLog(task))
     const instances = await pool.orderedAvailableInstances(false, task.payload)
@@ -606,7 +707,12 @@ async function executeTask(task: Task): Promise<Task> {
     for (const instance of instances) {
       selectedCli = instance.client
       try {
-        const result = await executeTaskOnInstance(task, instance, requestedPromptId)
+        const result = await executeTaskOnInstance(
+          task,
+          instance,
+          requestedPromptId,
+          cancelController.signal
+        )
         pool.preferBaseUrl?.(instance.profile.baseUrl)
         return result.task
       } catch (error) {
@@ -648,12 +754,21 @@ async function executeTask(task: Task): Promise<Task> {
     if (isTaskResultError(error) || isTaskCancelledError(error)) {
       throw error
     }
+    if (isComfyPromptLostError(error)) {
+      // The stored result carries a localized reason; the console keeps ComfyUI's details.
+      console.error(`[TaskQueue] ${task.id} ${error.name}: ${error.message}`)
+      throw error
+    }
 
     console.error(`[TaskQueue] ${task.id} unknown error:`, error)
     throw error
   } finally {
     if (selectedCli && task.submissionOutcome !== 'unknown') {
-      await cleanupComfyMemoryAfterRun(task, selectedCli)
+      await runCleanupAfterRun(task, selectedCli, cancelController.signal)
+    }
+    // Kept until the clean-up ends, so a cancel during it still releases the queue.
+    if (runningTaskAbortControllers.get(taskId) === cancelController) {
+      runningTaskAbortControllers.delete(taskId)
     }
   }
 }
@@ -701,6 +816,8 @@ export async function cancelTask(id: string): Promise<boolean> {
   const found = taskSource.cancelTask(id)
 
   if (found && status === 'running') {
+    // Release the queue now; interrupting ComfyUI below is best-effort clean-up.
+    abortRunningTask(task?.id)
     void (async () => {
       try {
         const cli = createTaskCli(task)
@@ -730,6 +847,7 @@ export async function cancelTaskByPromptId(promptId: string): Promise<boolean> {
   const found = taskSource.cancelTaskByPromptId(promptId)
 
   if (found && status === 'running') {
+    abortRunningTask(task?.id)
     void (async () => {
       try {
         const cli = createTaskCli(task)

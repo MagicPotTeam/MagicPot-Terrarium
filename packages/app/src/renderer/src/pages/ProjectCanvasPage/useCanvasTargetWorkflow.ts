@@ -94,6 +94,7 @@ import {
 } from './canvasTargetHistoryTargets'
 import { resolveCanvasProjectTraceProjectRef } from '@renderer/features/projectTrace/projectTraceProjectRef'
 import type { CanvasTool } from './projectCanvasPageShared'
+import type { CanvasSetItemsWithHistory } from './canvasHistorySteps'
 import type { CanvasGroup, CanvasImageItem, CanvasItem } from './types'
 import {
   executeCanvasTargetLocalVisualStage,
@@ -323,7 +324,7 @@ type UseCanvasTargetWorkflowOptions = {
     limits?: CanvasRasterLimits
   ) => Promise<string>
   setSelectionRect: Dispatch<SetStateAction<SelectionRect>>
-  setItemsWithHistory: Dispatch<SetStateAction<CanvasItem[]>>
+  setItemsWithHistory: CanvasSetItemsWithHistory
   setSelectedIds: Dispatch<SetStateAction<Set<string>>>
   setGroups: Dispatch<SetStateAction<CanvasGroup[]>>
   setTool: Dispatch<SetStateAction<CanvasTool>>
@@ -340,7 +341,6 @@ type UseCanvasTargetWorkflowOptions = {
   notifyInfo: NotifyFn
   resolveDefaultProfileId?: () => string | null
   resolveActiveAgentScope: () => string
-  openTargetManager: () => void
 }
 
 function isCanvasTargetImageItem(item: CanvasItem | undefined): item is CanvasImageItem {
@@ -1102,8 +1102,7 @@ export function useCanvasTargetWorkflow({
   notifyWarning,
   notifyInfo,
   resolveDefaultProfileId,
-  resolveActiveAgentScope,
-  openTargetManager
+  resolveActiveAgentScope
 }: UseCanvasTargetWorkflowOptions) {
   const dispatch = useDispatch()
   const { t } = useTranslation()
@@ -1305,7 +1304,13 @@ export function useCanvasTargetWorkflow({
             }
           })
         ])
-        const enabledSchemes = (schemeResponse.schemes || []).filter((scheme) => scheme.enabled)
+        // Every listed scheme is offered. The saved `enabled` flag no longer hides one:
+        // nothing in the app can change it any more, so a scheme switched off
+        // earlier would otherwise stay unusable for good. It only orders them, so the
+        // scheme picked by default is one that was on.
+        const availableSchemes = [...(schemeResponse.schemes || [])].sort(
+          (a, b) => Number(b.enabled !== false) - Number(a.enabled !== false)
+        )
         const profiles = profileResponse.profiles || []
         const historyTargets = historyResponse.targets || []
         const traceDocuments = (traceResponse.traces || []).filter(isUsableProjectTraceReference)
@@ -1327,16 +1332,8 @@ export function useCanvasTargetWorkflow({
         })
         const stageOptions = [...controlOptions, ...canvasTargetLocalVisualOptions]
 
-        if (enabledSchemes.length === 0) {
-          notifyWarning(
-            isChineseUi
-              ? '未找到已启用的目标方案，请先到自定义目标工坊创建并启用。'
-              : 'No enabled target scheme found. Please create one first.'
-          )
-          openTargetManager()
-          return
-        }
-
+        // With no scheme at all the dialog still opens: it says no scheme is
+        // available and keeps Start disabled, and a run is refused below.
         if (profiles.length === 0) {
           notifyWarning(
             isChineseUi ? '当前没有可用的 LLM 配置。' : 'No available LLM profiles were found.'
@@ -1364,7 +1361,7 @@ export function useCanvasTargetWorkflow({
           quickAppOptions
         )
 
-        setTargetSchemes(enabledSchemes)
+        setTargetSchemes(availableSchemes)
         setCanvasTargetHistoryTargets(historyTargets)
         setCanvasTargetReferenceTraces(traceDocuments)
         setCanvasTargetProfileOptions(profiles)
@@ -1378,10 +1375,10 @@ export function useCanvasTargetWorkflow({
           current.filter((traceId) => traceDocuments.some((trace) => trace.id === traceId))
         )
         setCanvasTargetSelectedSchemeId((current) => {
-          if (current && enabledSchemes.some((scheme) => scheme.id === current)) {
+          if (current && availableSchemes.some((scheme) => scheme.id === current)) {
             return current
           }
-          return enabledSchemes[0]?.id || null
+          return availableSchemes[0]?.id || null
         })
         setCanvasTargetControlProfileId(defaultProfileId)
         setCanvasTargetStageProfiles(preservedStageProfiles)
@@ -1411,7 +1408,6 @@ export function useCanvasTargetWorkflow({
       isChineseUi,
       notifyError,
       notifyWarning,
-      openTargetManager,
       projectName,
       resolveDefaultProfileId
     ]
@@ -1660,7 +1656,13 @@ export function useCanvasTargetWorkflow({
     }
 
     if (!selectedScheme) {
-      setCanvasTargetError(isChineseUi ? '请选择目标方案。' : 'Please choose a target scheme.')
+      setCanvasTargetError(
+        targetSchemes.length === 0
+          ? t('project_canvas.target_run.no_scheme')
+          : isChineseUi
+            ? '请选择目标方案。'
+            : 'Please choose a target scheme.'
+      )
       return
     }
 
@@ -2806,11 +2808,16 @@ export function useCanvasTargetWorkflow({
           })
           const before = base.items
           const after = result.items
-          const pending = runPendingItemWrites.addCommitted(collectCanvasTargetRunWrittenIds(before, after))
-          setItemsWithHistory((live) => {
-            runPendingItemWrites.stamp(pending)
-            return mergeCanvasTargetRunChange(live, before, after)
-          })
+          const pending = runPendingItemWrites.addCommitted(
+            collectCanvasTargetRunWrittenIds(before, after)
+          )
+          setItemsWithHistory(
+            (live) => {
+              runPendingItemWrites.stamp(pending)
+              return mergeCanvasTargetRunChange(live, before, after)
+            },
+            { kind: 'agent' }
+          )
         }
         if (result.groups) {
           runtimeCanvasGroups = result.groups
@@ -3875,7 +3882,6 @@ export function useCanvasTargetWorkflow({
     handleApplyCanvasTargetHistoryTarget,
     handleRenameCanvasTargetHistoryTarget,
     handleDeleteCanvasTargetHistoryTarget,
-    handleRunCanvasTarget,
-    openTargetManager
+    handleRunCanvasTarget
   }
 }

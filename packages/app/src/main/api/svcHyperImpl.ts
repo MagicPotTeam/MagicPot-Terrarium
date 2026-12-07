@@ -12,6 +12,7 @@ import { getBuildEnv } from '../config/buildEnv'
 import { getConfig } from '../config/config'
 import { createPortablePythonEnv } from '../config/portablePaths'
 import { ensureVcRedistInstalled } from '../system/vcRedist'
+import { getUiLanguage, mainText } from '../i18n/mainText'
 import {
   HyperSvc,
   StartComfyUIReq,
@@ -20,8 +21,6 @@ import {
   ComfyPortDetectResp,
   ListComfyFilesReq,
   ListComfyFilesResp,
-  StartProcessReq,
-  StartProcessResp,
   KillSubProcessReq,
   KillSubProcessResp,
   ConnectSubProcessReq,
@@ -525,16 +524,19 @@ export class HyperSvcImpl implements HyperSvc {
           },
           {
             confirmInstall: async () => {
+              const language = getUiLanguage()
               const result = await dialog.showMessageBox({
                 type: 'warning',
-                buttons: ['安装并继续', '取消'],
+                buttons: [
+                  mainText('vcRedist.install', undefined, language),
+                  mainText('vcRedist.cancel', undefined, language)
+                ],
                 defaultId: 0,
                 cancelId: 1,
                 noLink: true,
-                title: '需要安装 VC++ 运行库',
-                message: '内置 ComfyUI 需要 Microsoft Visual C++ Redistributable x64',
-                detail:
-                  '检测到系统缺少该运行库。缺失时 ComfyUI 可能会直接崩溃并显示 0xC0000005。是否现在安装随包附带的 Microsoft 官方运行库？'
+                title: mainText('vcRedist.title', undefined, language),
+                message: mainText('vcRedist.message', undefined, language),
+                detail: mainText('vcRedist.detail', undefined, language)
               })
               return result.response === 0
             }
@@ -709,53 +711,6 @@ export class HyperSvcImpl implements HyperSvc {
     }
   }
 
-  startProcess = async (
-    req: StartProcessReq,
-    resp: ServerStreaming<StartProcessResp>
-  ): Promise<void> => {
-    let pid = 0
-    const command = req.command + ' ' + req.args.join(' ')
-    const { logInfo, logError } = createProcessLoggers(
-      `[${req.name}] `,
-      (status, logLine) => ({ pid, name: req.name, command, status, logLine }),
-      resp.onData
-    )
-
-    logInfo('start process...')
-
-    await spawnSubProcess(req.name, {
-      command: req.command,
-      args: req.args,
-      cwd: '',
-      hooks: {
-        afterStart: (gotPid) => {
-          pid = gotPid
-          logInfo('process started with pid: ' + pid)
-        },
-        onStdout: (data) => {
-          logInfo(data)
-        },
-        onStderr: (data) => {
-          logError(data)
-        },
-        onClose: (code, signal) => {
-          const msg = `process closed with code ${code} and signal ${signal}`
-          console.log(msg)
-          resp.onData({
-            pid,
-            name: req.name,
-            command: command,
-            status: 'closed',
-            logLine: msg
-          })
-        },
-        onError: (error) => {
-          logError('process error: ' + error.message.toString())
-        }
-      }
-    })
-  }
-
   async killSubProcess(req: KillSubProcessReq): Promise<KillSubProcessResp> {
     await killSubProcess(req.pid)
     return {}
@@ -801,6 +756,12 @@ export class HyperSvcImpl implements HyperSvc {
     })
   }
 
+  /**
+   * Runs a command and returns its output; only for commands that finish quickly.
+   * Main-side helper of comfyPortDetect / getGPUInfo / environmentDetect: deliberately NOT part
+   * of HyperSvc / hyperSvcDef, so it is never registered as a renderer-callable IPC method
+   * (registerIpcServer only registers apiDef keys). Public so that tests can spy on it.
+   */
   runCommandSync = async (req: RunCommandSyncReq): Promise<RunCommandSyncResp> => {
     const { command, args } = req
     let stdout = ''
@@ -837,6 +798,10 @@ export class HyperSvcImpl implements HyperSvc {
     return { stdOut: stdout.trim(), stdErr: stderr.trim() }
   }
 
+  /**
+   * The GPU name, for environmentDetect. Main-side helper, deliberately NOT part of HyperSvc /
+   * hyperSvcDef (not renderer-callable), like runCommandSync above.
+   */
   getGPUInfo = async (_req: GetGPUInfoReq): Promise<GetGPUInfoResp> => {
     const buildEnv = getBuildEnv()
     try {
@@ -965,7 +930,7 @@ export class HyperSvcImpl implements HyperSvc {
     if (!req.dir) {
       const extension = pathModule.extname(originalFileName).replace(/^\./, '').toLowerCase()
       const result = await dialog.showSaveDialog({
-        title: '保存图片',
+        title: mainText('saveImage.title'),
         defaultPath: pathModule.join(app.getPath('downloads'), originalFileName),
         filters: extension
           ? [{ name: `${extension.toUpperCase()} image`, extensions: [extension] }]

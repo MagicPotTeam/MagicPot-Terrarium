@@ -61,7 +61,12 @@ export type RenameQAppCfgReq = {
    */
   name: string
 }
-export type RenameQAppCfgResp = {}
+export type RenameQAppCfgResp = {
+  /**
+   * The quick app's key after the rename: its folder stays, so a nested app keeps its folder.
+   */
+  key?: string
+}
 
 export type QAppSvc = {
   listQAppCfgs(req: ListQAppCfgsReq): Promise<ListQAppCfgsResp>

@@ -1,12 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Box, IconButton, Slider, Typography } from '@mui/material'
-import {
-  Pause as PauseIcon,
-  PlayArrow as PlayIcon,
-  Videocam as VideoIcon,
-  VolumeOff as MuteIcon,
-  VolumeUp as VolumeIcon
-} from '@mui/icons-material'
+import PauseIcon from '@mui/icons-material/Pause'
+import PlayIcon from '@mui/icons-material/PlayArrow'
+import VideoIcon from '@mui/icons-material/Videocam'
+import MuteIcon from '@mui/icons-material/VolumeOff'
+import VolumeIcon from '@mui/icons-material/VolumeUp'
 import { useTranslation } from 'react-i18next'
 
 import type { CanvasVideoItem } from '../types'

@@ -1,8 +1,9 @@
 import type http from 'node:http'
-import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js'
+import type { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js'
 import { getAssistantRuntime } from '../../assistantRuntime/runtime'
 import { getConfig } from '../../config/config'
-import { createMagicPotMcpServer } from '../serverBridge'
+// Type-only: the SDK and the server factory are loaded on the first legacy SSE request.
+import type { createMagicPotMcpServer } from '../serverBridge'
 import {
   appendMagicPotMcpAudit,
   getMagicPotMcpPlatformRuntime,
@@ -75,6 +76,12 @@ export const handleMagicPotMcpLegacySseOpenRequest = async (options: {
   req: http.IncomingMessage
   res: http.ServerResponse
 }): Promise<void> => {
+  // Load before the capacity check and listener registration, so no check-then-act gap opens.
+  const { SSEServerTransport, createMagicPotMcpServer } = await import('./legacySseSdk')
+  if (options.res.destroyed || options.res.writableEnded) {
+    return
+  }
+
   const config = getConfig()
 
   options.res.setHeader('X-Accel-Buffering', 'no')

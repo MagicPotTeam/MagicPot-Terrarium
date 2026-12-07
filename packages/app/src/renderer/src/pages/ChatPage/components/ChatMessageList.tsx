@@ -2,7 +2,9 @@
 /* eslint-disable react-refresh/only-export-components */
 import React from 'react'
 import { createPortal } from 'react-dom'
+import ChatReasoningBlock from './ChatReasoningBlock'
 import ChatToolCalls from './ChatToolCalls'
+import { resolveMessageReasoning } from '../chatReasoningDisplay'
 import ThreadEventMessage from './ThreadEventMessage'
 import { isEqual } from 'es-toolkit'
 import {
@@ -18,34 +20,42 @@ import {
   CircularProgress,
   useTheme
 } from '@mui/material'
-import {
-  Edit as EditIcon,
-  Download as DownloadIcon,
-  PlayArrow as PlayArrowIcon,
-  DragIndicator as DragIndicatorIcon,
-  ArticleOutlined as TextFileIcon,
-  DescriptionOutlined as WordFileIcon,
-  FolderZipOutlined as ArchiveFileIcon,
-  PictureAsPdfOutlined as PdfFileIcon,
-  ViewInAr as Model3DIcon,
-  InsertDriveFile as FileIcon,
-  SlideshowOutlined as PowerPointFileIcon,
-  KeyboardArrowDown as CollapseIcon,
-  KeyboardArrowRight as ExpandIcon,
-  Close as CloseIcon,
-  Image as ImageIcon
-} from '@mui/icons-material'
-import {
-  CheckCircleOutline as CopyDoneIcon,
-  ContentCopy as ContentCopyIcon
-} from '@mui/icons-material'
+import AddPhotoAlternateOutlinedIcon from '@mui/icons-material/AddPhotoAlternateOutlined'
+import AutorenewIcon from '@mui/icons-material/Autorenew'
+import EditIcon from '@mui/icons-material/Edit'
+import DownloadIcon from '@mui/icons-material/Download'
+import PlayArrowIcon from '@mui/icons-material/PlayArrow'
+import DragIndicatorIcon from '@mui/icons-material/DragIndicator'
+import TextFileIcon from '@mui/icons-material/ArticleOutlined'
+import WordFileIcon from '@mui/icons-material/DescriptionOutlined'
+import ArchiveFileIcon from '@mui/icons-material/FolderZipOutlined'
+import PdfFileIcon from '@mui/icons-material/PictureAsPdfOutlined'
+import Model3DIcon from '@mui/icons-material/ViewInAr'
+import FileIcon from '@mui/icons-material/InsertDriveFile'
+import PowerPointFileIcon from '@mui/icons-material/SlideshowOutlined'
+import CollapseIcon from '@mui/icons-material/KeyboardArrowDown'
+import ExpandIcon from '@mui/icons-material/KeyboardArrowRight'
+import CloseIcon from '@mui/icons-material/Close'
+import ImageIcon from '@mui/icons-material/Image'
+import CopyDoneIcon from '@mui/icons-material/CheckCircleOutline'
+import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import { useTranslation } from 'react-i18next'
 import ChatTranscriptEmptyState from './ChatTranscriptEmptyState'
 import type { TFunction } from 'i18next'
 import ReactMarkdown, { type Components as MarkdownComponents } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Prism } from 'react-syntax-highlighter'
 import { prism, vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism'
+import {
+  ChatPrismLight,
+  chatPrismNeedsAllLanguages,
+  scheduleAllChatPrismLanguages,
+  subscribeChatPrismLanguages
+} from './chatPrismLanguages'
+import { chatPrismRenderer } from './chatCodeRenderer'
+import {
+  STREAMING_MARKDOWN_SPLIT_MIN_LENGTH,
+  splitStreamingMarkdownBlocks
+} from './chatStreamingMarkdownBlocks'
 import {
   ChatMessage,
   ChatAttachment
@@ -175,6 +185,8 @@ interface ChatMessageListProps {
   onDownloadAttachment: (attachment: ChatAttachment) => void
   onSendModelToDcc: (attachment: ChatAttachment, target: DccBridgeTarget) => void
   onResolvePendingConfirmation?: (requestId: string, confirmed: boolean) => void
+  onPlaceAttachmentOnCanvas?: (attachments: readonly ChatAttachment[]) => void
+  onRegenerateLatestReply?: () => void
   chatContainerRef: React.RefObject<HTMLDivElement | null>
   messagesEndRef: React.RefObject<HTMLDivElement | null>
 }
@@ -771,6 +783,9 @@ const CopiableIconButton: React.FC<{
   )
 }
 
+// A thread event row only changes with its own message (its other props are stable).
+const MemoizedThreadEventMessage = React.memo(ThreadEventMessage)
+
 const MeasuredChatRow: React.FC<{
   identity: string
   index: number
@@ -867,6 +882,8 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
   onDownloadAttachment,
   onSendModelToDcc,
   onResolvePendingConfirmation,
+  onPlaceAttachmentOnCanvas,
+  onRegenerateLatestReply,
   chatContainerRef,
   messagesEndRef
 }) => {
@@ -959,6 +976,26 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
     }
   }, [messageIdentities])
   const virtualized = messages.length > CHAT_VIRTUALIZATION_THRESHOLD
+  // `scroll` is read only by the virtual window. The latest position is always kept here, and
+  // goes into state (a render of every row) only while the list is virtualized.
+  const latestScrollRef = React.useRef({ top: 0, viewport: 0 })
+  const setScrollIfChanged = React.useCallback((top: number, viewport: number) => {
+    latestScrollRef.current = { top, viewport }
+    setScroll((previous) =>
+      previous.top === top && previous.viewport === viewport ? previous : { top, viewport }
+    )
+  }, [])
+  // The first virtualized render starts from the latest position, as if it had been in state.
+  const [scrollSeededVirtualized, setScrollSeededVirtualized] = React.useState(virtualized)
+  if (scrollSeededVirtualized !== virtualized) {
+    setScrollSeededVirtualized(virtualized)
+    if (virtualized) {
+      const { top, viewport } = latestScrollRef.current
+      setScroll((previous) =>
+        previous.top === top && previous.viewport === viewport ? previous : { top, viewport }
+      )
+    }
+  }
   const itemHeight = React.useCallback(
     (index: number) =>
       measuredHeights.current.get(messageIdentities[index] ?? '') ?? CHAT_ESTIMATED_MESSAGE_HEIGHT,
@@ -990,7 +1027,8 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
       const top = container.scrollTop
       wasNearBottomRef.current =
         container.scrollHeight - container.clientHeight - top <= CHAT_STICK_TO_BOTTOM_THRESHOLD_PX
-      setScroll({ top, viewport: container.clientHeight })
+      if (virtualized) setScrollIfChanged(top, container.clientHeight)
+      else latestScrollRef.current = { top, viewport: container.clientHeight }
     }
     update()
     container.addEventListener('scroll', update, { passive: true })
@@ -999,7 +1037,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
       container.removeEventListener('scroll', update)
       window.removeEventListener('resize', update)
     }
-  }, [chatContainerRef, messages.length])
+  }, [chatContainerRef, messages.length, virtualized, setScrollIfChanged])
   const loadingIndex = isLoading && messages.length > 0 ? messages.length - 1 : null
   const virtualWindow = React.useMemo(() => {
     void heightRevision
@@ -1092,7 +1130,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
       wasNearBottomRef.current = maxScrollTop - container.scrollTop <= 80
     }
 
-    setScroll({ top: container.scrollTop, viewport: container.clientHeight })
+    setScrollIfChanged(container.scrollTop, container.clientHeight)
 
     const saveScrollPosition = () => {
       chatSessionScrollPositions.delete(sessionId)
@@ -1108,7 +1146,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
       saveScrollPosition()
       container.removeEventListener('scroll', saveScrollPosition)
     }
-  }, [chatContainerRef, currentSession?.id])
+  }, [chatContainerRef, currentSession?.id, setScrollIfChanged])
 
   React.useLayoutEffect(() => {
     const container = chatContainerRef.current
@@ -1121,8 +1159,8 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
     }
     pendingStickToBottomRef.current = false
     pendingScrollAdjustmentRef.current = 0
-    setScroll({ top: container.scrollTop, viewport: container.clientHeight })
-  }, [chatContainerRef, heightRevision])
+    setScrollIfChanged(container.scrollTop, container.clientHeight)
+  }, [chatContainerRef, heightRevision, setScrollIfChanged])
 
   // A row that was just added to the tail is scrolled into view, wherever the list stood.
   const tailScrollTokenRef = React.useRef(tailScrollToken)
@@ -1133,8 +1171,8 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
     if (!container || !hasTail) return
     container.scrollTop = Math.max(0, container.scrollHeight - container.clientHeight)
     wasNearBottomRef.current = true
-    setScroll({ top: container.scrollTop, viewport: container.clientHeight })
-  }, [chatContainerRef, hasTail, tailScrollToken])
+    setScrollIfChanged(container.scrollTop, container.clientHeight)
+  }, [chatContainerRef, hasTail, tailScrollToken, setScrollIfChanged])
   // A tail row that grows afterwards (its content arrives) keeps a list that stood at its end
   // there; so does an approval card that arrives after the tail.
   useKeepEndOnGrowth(tailRef, hasTail, chatContainerRef, wasNearBottomRef)
@@ -1301,11 +1339,12 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
                 </AnchoredTailCards>
               ) : null}
               {message.role === 'user' && message.threadEvent ? (
-                <ThreadEventMessage
+                <MemoizedThreadEventMessage
                   origin={message.threadEvent}
                   content={message.content || ''}
                   isLight={isLight}
                   t={t}
+                  columnTokens={columnTokens}
                 />
               ) : message.role === 'user' ? (
                 editingMessageIndex === index ? (
@@ -1347,9 +1386,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
                     index={index}
                     active={active}
                     isLight={isLight}
-                    onEdit={() => {
-                      handleStartEditing(index, message.content || '')
-                    }}
+                    onStartEditing={handleStartEditing}
                     onPreviewImage={onPreviewImage}
                     onImageContextMenu={onImageContextMenu}
                     onDownloadAttachment={onDownloadAttachment}
@@ -1388,6 +1425,14 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
                   onImageContextMenu={onImageContextMenu}
                   onDownloadAttachment={onDownloadAttachment}
                   onSendModelToDcc={onSendModelToDcc}
+                  onPlaceAttachmentOnCanvas={
+                    message.role === 'assistant' ? onPlaceAttachmentOnCanvas : undefined
+                  }
+                  onRegenerate={
+                    onRegenerateLatestReply && !isLoading && index === messages.length - 1
+                      ? onRegenerateLatestReply
+                      : undefined
+                  }
                   notifySuccess={notifySuccess}
                   t={t}
                   theme={theme}
@@ -1503,6 +1548,11 @@ const ContextCompressionSummaryCard: React.FC<{
   const summaryLabel = t('chat.context_summary_expand_label', {
     defaultValue: 'Compressed context'
   })
+  // Parsed again only when the summary changes; both layouts below show it.
+  const summaryMarkdown = React.useMemo(
+    () => <ReactMarkdown remarkPlugins={CHAT_REMARK_PLUGINS}>{summary}</ReactMarkdown>,
+    [summary]
+  )
 
   if (columnTokens) {
     // One-line accent banner; the summary opens below it in a capped scroll box.
@@ -1601,7 +1651,7 @@ const ContextCompressionSummaryCard: React.FC<{
                 '& code': { fontFamily: columnTokens.monoFont, fontSize: '0.9em' }
               }}
             >
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{summary}</ReactMarkdown>
+              {summaryMarkdown}
             </Box>
           ) : null}
         </Box>
@@ -1730,7 +1780,7 @@ const ContextCompressionSummaryCard: React.FC<{
                 }
               }}
             >
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{summary}</ReactMarkdown>
+              {summaryMarkdown}
             </Box>
           </Box>
         ) : null}
@@ -2537,6 +2587,9 @@ const UserMessageEditForm: React.FC<{
             value={editingContent}
             onChange={handleEditorChange}
             onKeyDown={(e) => {
+              // Keys pressed during IME composition (isComposing, or keyCode 229) belong to the
+              // IME: an Escape there cancels the composition, not the message edit.
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
               if (e.key === 'Escape') onCancel()
             }}
             variant="outlined"
@@ -2678,12 +2731,15 @@ const ColumnUserCaption: React.FC<{ tokens: AgentColumnTokens; label: string }> 
 )
 
 // --- 用户消息气泡 ---
-const UserMessageBubble: React.FC<{
+// The message rows below are memoized: every prop they get must keep its identity between list
+// renders (no inline functions or objects, except on the last row), and messages and their
+// attachments must never be changed in place, or a row would not update.
+type UserMessageBubbleProps = {
   message: ChatMessage
   index: number
   active: boolean
   isLight: boolean
-  onEdit: () => void
+  onStartEditing: (index: number, content: string) => void
   onPreviewImage: (url: string) => void
   onImageContextMenu: (event: React.MouseEvent, imageUrl: string) => void
   onDownloadAttachment: (attachment: ChatAttachment) => void
@@ -2691,11 +2747,13 @@ const UserMessageBubble: React.FC<{
   t: TFunction<'translation'>
   theme: any
   columnTokens?: AgentColumnTokens
-}> = ({
+}
+const UserMessageBubble = React.memo(function UserMessageBubble({
   message,
+  index,
   active,
   isLight,
-  onEdit,
+  onStartEditing,
   onPreviewImage,
   onImageContextMenu,
   onDownloadAttachment,
@@ -2703,7 +2761,7 @@ const UserMessageBubble: React.FC<{
   t,
   theme,
   columnTokens
-}) => {
+}: UserMessageBubbleProps) {
   const visibleAttachments = sortReportBundleAttachmentsForDisplay(message.attachments)
   const attachmentKeys = useChatAttachmentRenderKeys(visibleAttachments)
   const userBubbleBg = isLight ? '#eee7ff' : '#6f5bd6'
@@ -2886,7 +2944,7 @@ const UserMessageBubble: React.FC<{
         <Tooltip title={t('chat.edit_message')} placement="top">
           <IconButton
             size="small"
-            onClick={onEdit}
+            onClick={() => onStartEditing(index, message.content || '')}
             sx={
               columnActionSx ?? {
                 color: 'text.disabled',
@@ -2909,10 +2967,10 @@ const UserMessageBubble: React.FC<{
       </Box>
     </Box>
   )
-}
+})
 
 // --- AI 消息气泡 ---
-const AssistantMessageBubble: React.FC<{
+type AssistantMessageBubbleProps = {
   message: ChatMessage
   replyDownloadBaseName: string
   replyDownloadMode: AssistantReplyDownloadMode
@@ -2925,6 +2983,8 @@ const AssistantMessageBubble: React.FC<{
   onImageContextMenu: (event: React.MouseEvent, imageUrl: string) => void
   onDownloadAttachment: (attachment: ChatAttachment) => void
   onSendModelToDcc: (attachment: ChatAttachment, target: DccBridgeTarget) => void
+  onPlaceAttachmentOnCanvas?: ChatMessageListProps['onPlaceAttachmentOnCanvas']
+  onRegenerate?: () => void
   notifySuccess: (msg: string) => void
   t: TFunction<'translation'>
   theme: any
@@ -2933,7 +2993,8 @@ const AssistantMessageBubble: React.FC<{
   workingLineHost?: HTMLElement | null
   /** No working line at all, e.g. while an approval card waits for the user. */
   workingLineHidden?: boolean
-}> = ({
+}
+const AssistantMessageBubble = React.memo(function AssistantMessageBubble({
   message,
   replyDownloadBaseName,
   replyDownloadMode,
@@ -2948,13 +3009,24 @@ const AssistantMessageBubble: React.FC<{
   onImageContextMenu,
   onDownloadAttachment,
   onSendModelToDcc,
+  onPlaceAttachmentOnCanvas,
+  onRegenerate,
   notifySuccess,
   t,
   theme,
   columnTokens
-}) => {
+}: AssistantMessageBubbleProps) {
   const visibleAttachments = sortReportBundleAttachmentsForDisplay(message.attachments)
   const attachmentKeys = useChatAttachmentRenderKeys(visibleAttachments)
+  const { visibleContent, reasoningText, isThinkingInProgress } =
+    message.role === 'assistant'
+      ? resolveMessageReasoning({
+          content: message.content ?? '',
+          reasoningContent: message.reasoningContent,
+          isStreaming: isLoading
+        })
+      : { visibleContent: message.content ?? '', reasoningText: '', isThinkingInProgress: false }
+  const hasReasoning = Boolean(reasoningText || isThinkingInProgress)
   const retry = isLoading ? loadingStatus?.retry : undefined
   const [retryNow, setRetryNow] = React.useState(Date.now)
   React.useEffect(() => {
@@ -3014,6 +3086,14 @@ const AssistantMessageBubble: React.FC<{
             : {})
         }}
       >
+        {hasReasoning && (
+          <ChatReasoningBlock
+            reasoningText={reasoningText}
+            isThinkingInProgress={isThinkingInProgress}
+            durationMs={message.reasoningDurationMs}
+            columnTokens={columnTokens}
+          />
+        )}
         <ChatToolCalls
           history={message.toolHistory}
           live={isLoading}
@@ -3025,7 +3105,7 @@ const AssistantMessageBubble: React.FC<{
             sx={
               columnTokens
                 ? { display: 'flex', flexDirection: 'column', gap: '6px', minWidth: 0 }
-                : { mb: message.content ? 1.5 : 0 }
+                : { mb: visibleContent ? 1.5 : 0 }
             }
           >
             {visibleAttachments.map((attachment, attIdx) => (
@@ -3070,53 +3150,32 @@ const AssistantMessageBubble: React.FC<{
           </Box>
         )}
         {/* AI 文本回复（Markdown 渲染） */}
-        {message.content ? (
-          <>
-            <AssistantMarkdownContent
-              content={message.content}
-              replyDownloadBaseName={replyDownloadBaseName}
-              downloadMode={replyDownloadMode}
-              batchSidecarExportEntries={batchSidecarExportEntries}
-              attachments={visibleAttachments}
-              attachmentKeys={attachmentKeys}
-              active={active}
-              isLight={isLight}
-              onPreviewImage={onPreviewImage}
-              onImageContextMenu={onImageContextMenu}
-              onDownloadAttachment={onDownloadAttachment}
-              notifySuccess={notifySuccess}
-              t={t}
-              columnTokens={columnTokens}
-            />
-            {showLoadingStatus ? renderWorkingLine(loadingStatus?.label || '') : null}
-          </>
-        ) : visibleAttachments.length > 0 ? (
-          showLoadingStatus ? (
-            renderWorkingLine(loadingStatus?.label || '')
-          ) : (
-            <AssistantMarkdownContent
-              content=""
-              replyDownloadBaseName={replyDownloadBaseName}
-              downloadMode={replyDownloadMode}
-              batchSidecarExportEntries={batchSidecarExportEntries}
-              attachments={visibleAttachments}
-              attachmentKeys={attachmentKeys}
-              active={active}
-              isLight={isLight}
-              onPreviewImage={onPreviewImage}
-              onImageContextMenu={onImageContextMenu}
-              onDownloadAttachment={onDownloadAttachment}
-              notifySuccess={notifySuccess}
-              t={t}
-              columnTokens={columnTokens}
-            />
-          )
-        ) : isLoading ? (
-          renderWorkingLine(
-            loadingStatus?.label || t('chat.loading_status_default', { defaultValue: '正在处理' })
-          )
-        ) : message.toolHistory?.length ||
-          (message.content !== undefined && message.content !== '') ? null : (
+        {visibleContent || (visibleAttachments.length > 0 && !showLoadingStatus) ? (
+          <AssistantMarkdownContent
+            content={visibleContent}
+            isLoading={isLoading}
+            replyDownloadBaseName={replyDownloadBaseName}
+            downloadMode={replyDownloadMode}
+            batchSidecarExportEntries={batchSidecarExportEntries}
+            attachments={visibleAttachments}
+            attachmentKeys={attachmentKeys}
+            active={active}
+            isLight={isLight}
+            onPreviewImage={onPreviewImage}
+            onImageContextMenu={onImageContextMenu}
+            onDownloadAttachment={onDownloadAttachment}
+            onPlaceAttachmentOnCanvas={onPlaceAttachmentOnCanvas}
+            onRegenerate={onRegenerate}
+            notifySuccess={notifySuccess}
+            t={t}
+            columnTokens={columnTokens}
+          />
+        ) : null}
+        {showLoadingStatus ? (
+          renderWorkingLine(loadingStatus?.label || '')
+        ) : visibleContent || visibleAttachments.length || hasReasoning ? null : isLoading ? (
+          renderWorkingLine(loadingStatus?.label || t('chat.loading_status_default'))
+        ) : message.toolHistory?.length ? null : (
           <Typography variant="body2" sx={{ color: 'text.disabled', fontStyle: 'italic' }}>
             {t('chat.response_interrupted')}
           </Typography>
@@ -3125,9 +3184,7 @@ const AssistantMessageBubble: React.FC<{
           // Cut off: the stream broke, or the run ended by a reload, a crash or quitting while
           // the reply was being written (only the exact 'streaming' value counts).
           (message.responseInterrupted || message.runState === 'streaming') &&
-          Boolean(
-            message.toolHistory?.length || (message.content !== undefined && message.content !== '')
-          ) && (
+          Boolean(message.toolHistory?.length || visibleContent || hasReasoning) && (
             <Typography
               component="p"
               variant="caption"
@@ -3140,7 +3197,7 @@ const AssistantMessageBubble: React.FC<{
       </Box>
     </Box>
   )
-}
+})
 
 const AssistantLoadingStatus: React.FC<{
   label: string
@@ -3364,6 +3421,14 @@ const useChatMarkdownRenderContext = (): ChatMarkdownRenderContextValue => {
   return context
 }
 
+/**
+ * Whether the reply is still streaming, read by code blocks when they ask for the full grammar
+ * set. A ref, so the end of a stream does not render its code blocks again.
+ */
+const ChatMarkdownStreamingContext = React.createContext<{ readonly current: boolean }>({
+  current: false
+})
+
 const ChatMarkdownParagraph: React.FC<React.PropsWithChildren> = ({ children }) => {
   const { columnTokens } = useChatMarkdownRenderContext()
   // The Agent column spaces paragraphs from its own style sheet (class, no inline margin).
@@ -3430,6 +3495,87 @@ const ChatMarkdownAnchor: React.FC<React.PropsWithChildren<{ href?: string }>> =
     {children}
   </a>
 )
+
+/**
+ * The highlighted part of a fenced code block. Memoized on its text, language and theme, so a
+ * block that is already complete keeps its output while the reply around it streams or the
+ * list renders again. `rest` holds react-markdown's other props for the element; never pass
+ * `node` (a new object on every parse) or `children` here, or the memo never holds.
+ */
+const ChatHighlightedCode = React.memo(function ChatHighlightedCode({
+  codeText,
+  prismLanguage,
+  variant,
+  isLight,
+  monoFont,
+  ...rest
+}: {
+  codeText: string
+  prismLanguage: string
+  variant: 'column' | 'page'
+  isLight: boolean
+  monoFont?: string
+  [prop: string]: unknown
+}) {
+  // A grammar outside the preloaded set shows as plain text until the full set has loaded.
+  const needsAllLanguages = React.useSyncExternalStore(subscribeChatPrismLanguages, () =>
+    chatPrismNeedsAllLanguages(prismLanguage, codeText)
+  )
+  const streamingRef = React.useContext(ChatMarkdownStreamingContext)
+  React.useEffect(
+    () =>
+      needsAllLanguages
+        ? scheduleAllChatPrismLanguages(prismLanguage, streamingRef.current)
+        : undefined,
+    [needsAllLanguages, prismLanguage, streamingRef]
+  )
+  return variant === 'column' ? (
+    <ChatPrismLight
+      style={vscDarkPlus}
+      language={prismLanguage}
+      PreTag="div"
+      customStyle={{
+        margin: 0,
+        borderRadius: 0,
+        background: 'transparent',
+        fontSize: '0.9em',
+        lineHeight: 1.5,
+        padding: '0.8em 1em',
+        overflowX: 'auto'
+      }}
+      codeTagProps={{
+        style: { fontFamily: monoFont, fontSize: 'inherit', lineHeight: 'inherit' }
+      }}
+      {...rest}
+      renderer={chatPrismRenderer}
+      wrapLines={false}
+    >
+      {codeText}
+    </ChatPrismLight>
+  ) : (
+    <ChatPrismLight
+      style={isLight ? prism : vscDarkPlus}
+      language={prismLanguage}
+      PreTag="div"
+      customStyle={{
+        margin: 0,
+        borderTopLeftRadius: 0,
+        borderTopRightRadius: 0,
+        borderBottomLeftRadius: '8px',
+        borderBottomRightRadius: '8px',
+        backgroundColor: isLight ? '#ffffff' : '#1e1e1e',
+        fontSize: '14px',
+        lineHeight: 1.5,
+        padding: '16px'
+      }}
+      {...rest}
+      renderer={chatPrismRenderer}
+      wrapLines={false}
+    >
+      {codeText}
+    </ChatPrismLight>
+  )
+})
 
 const ChatMarkdownCode = ({ node, inline, className, children, ...props }: any) => {
   const { active, isLight, t, columnTokens } = useChatMarkdownRenderContext()
@@ -3499,26 +3645,14 @@ const ChatMarkdownCode = ({ node, inline, className, children, ...props }: any) 
             }}
           />
         </div>
-        <Prism
-          style={vscDarkPlus}
-          language={language}
-          PreTag="div"
-          customStyle={{
-            margin: 0,
-            borderRadius: 0,
-            background: 'transparent',
-            fontSize: '0.9em',
-            lineHeight: 1.5,
-            padding: '0.8em 1em',
-            overflowX: 'auto'
-          }}
-          codeTagProps={{
-            style: { fontFamily: columnTokens.monoFont, fontSize: 'inherit', lineHeight: 'inherit' }
-          }}
+        <ChatHighlightedCode
           {...props}
-        >
-          {codeContent}
-        </Prism>
+          codeText={codeContent}
+          prismLanguage={language}
+          variant="column"
+          isLight={isLight}
+          monoFont={columnTokens.monoFont}
+        />
       </div>
     )
   }
@@ -3555,25 +3689,13 @@ const ChatMarkdownCode = ({ node, inline, className, children, ...props }: any) 
           }}
         />
       </div>
-      <Prism
-        style={isLight ? prism : vscDarkPlus}
-        language={codeMatch[1]}
-        PreTag="div"
-        customStyle={{
-          margin: 0,
-          borderTopLeftRadius: 0,
-          borderTopRightRadius: 0,
-          borderBottomLeftRadius: '8px',
-          borderBottomRightRadius: '8px',
-          backgroundColor: isLight ? '#ffffff' : '#1e1e1e',
-          fontSize: '14px',
-          lineHeight: 1.5,
-          padding: '16px'
-        }}
+      <ChatHighlightedCode
         {...props}
-      >
-        {codeContent}
-      </Prism>
+        codeText={codeContent}
+        prismLanguage={codeMatch[1]}
+        variant="page"
+        isLight={isLight}
+      />
     </div>
   ) : (
     <code className={className} {...props}>
@@ -3589,6 +3711,51 @@ const CHAT_MARKDOWN_COMPONENTS: MarkdownComponents = {
   code: ChatMarkdownCode,
   pre: ChatMarkdownPre,
   table: ChatMarkdownTable
+}
+const CHAT_REMARK_PLUGINS = [remarkGfm]
+const keepMarkdownUrl = (url: string): string => url
+
+/**
+ * One rendered piece of a reply's Markdown, parsed again only when its text changes. The
+ * ChatMarkdown* components read everything else from ChatMarkdownRenderContext (never from
+ * props here), so they still follow active, theme and callback changes.
+ */
+const ChatMarkdownBlock = React.memo(function ChatMarkdownBlock({ source }: { source: string }) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={CHAT_REMARK_PLUGINS}
+      urlTransform={keepMarkdownUrl}
+      components={CHAT_MARKDOWN_COMPONENTS}
+    >
+      {source}
+    </ReactMarkdown>
+  )
+})
+
+/**
+ * The pieces a reply's Markdown is rendered in: the whole text, or, while a long reply streams,
+ * its top-level blocks (finished blocks then keep their output and only the last one is parsed
+ * again per token). It goes to blocks when the text grows while loading (a finished reply that
+ * is only the last row while loading stays whole) and stays so until the stream ends; the
+ * finished reply is rendered whole again.
+ */
+const useChatMarkdownSources = (textContent: string, isLoading: boolean): string[] => {
+  const splitStartedRef = React.useRef(false)
+  const previousTextRef = React.useRef(textContent)
+  if (!isLoading) splitStartedRef.current = false
+  else if (
+    textContent !== previousTextRef.current &&
+    textContent.length >= STREAMING_MARKDOWN_SPLIT_MIN_LENGTH
+  ) {
+    splitStartedRef.current = true
+  }
+  previousTextRef.current = textContent
+  // The splitter itself keeps texts that cannot be cut whole.
+  const split = splitStartedRef.current
+  return React.useMemo(
+    () => (split ? splitStreamingMarkdownBlocks(textContent) : [textContent]),
+    [split, textContent]
+  )
 }
 
 /** Markdown typography of the Agent column: 13px / 1.65 with compact block spacing. */
@@ -3656,6 +3823,8 @@ const columnMarkdownSx = (tokens: AgentColumnTokens, isLight: boolean): SxProps<
 
 const AssistantMarkdownContent: React.FC<{
   content: string
+  /** This reply is still streaming. */
+  isLoading: boolean
   replyDownloadBaseName: string
   downloadMode: AssistantReplyDownloadMode
   batchSidecarExportEntries?: AssistantSidecarExportEntry[]
@@ -3666,11 +3835,14 @@ const AssistantMarkdownContent: React.FC<{
   onPreviewImage: (url: string) => void
   onImageContextMenu: (event: React.MouseEvent, imageUrl: string) => void
   onDownloadAttachment: (attachment: ChatAttachment) => void
+  onPlaceAttachmentOnCanvas?: ChatMessageListProps['onPlaceAttachmentOnCanvas']
+  onRegenerate?: () => void
   notifySuccess: (msg: string) => void
   t: TFunction<'translation'>
   columnTokens?: AgentColumnTokens
 }> = ({
   content,
+  isLoading,
   replyDownloadBaseName,
   downloadMode,
   batchSidecarExportEntries,
@@ -3681,18 +3853,32 @@ const AssistantMarkdownContent: React.FC<{
   onPreviewImage,
   onImageContextMenu,
   onDownloadAttachment,
+  onPlaceAttachmentOnCanvas,
+  onRegenerate,
   notifySuccess,
   t,
   columnTokens
 }) => {
-  const videoRegex = /\[Generated Video\]\(([^)]+)\)/g
   const [downloadMenuAnchorEl, setDownloadMenuAnchorEl] = React.useState<HTMLElement | null>(null)
-  const videos: string[] = []
-  let match
-  while ((match = videoRegex.exec(content)) !== null) {
-    videos.push(match[1])
-  }
-  const textContent = extractAssistantReplyTextContent(content)
+  const videos = React.useMemo(() => {
+    const videoRegex = /\[Generated Video\]\(([^)]+)\)/g
+    const urls: string[] = []
+    let match
+    while ((match = videoRegex.exec(content)) !== null) {
+      urls.push(match[1])
+    }
+    return urls
+  }, [content])
+  const textContent = React.useMemo(() => extractAssistantReplyTextContent(content), [content])
+  const markdownSources = useChatMarkdownSources(textContent, isLoading)
+  const streamingRef = React.useRef(isLoading)
+  React.useLayoutEffect(() => {
+    streamingRef.current = isLoading
+  }, [isLoading])
+  const markdownContext = React.useMemo(
+    () => ({ active, isLight, onPreviewImage, onImageContextMenu, t, columnTokens }),
+    [active, isLight, onPreviewImage, onImageContextMenu, t, columnTokens]
+  )
   const isDownloadMenuOpen = Boolean(downloadMenuAnchorEl)
   React.useEffect(() => {
     if (!active) {
@@ -3701,7 +3887,6 @@ const AssistantMarkdownContent: React.FC<{
   }, [active])
   const isSidecarDownload = downloadMode === 'sidecar'
   const hasTextContent = Boolean(textContent)
-  const hasImageAttachments = attachments.some((attachment) => attachment.type === 'image')
   const canBatchExportSidecars =
     hasTextContent && isSidecarDownload && (batchSidecarExportEntries?.length ?? 0) > 1
   const textDownloadOptions = !hasTextContent
@@ -3744,10 +3929,16 @@ const AssistantMarkdownContent: React.FC<{
       setDownloadMenuAnchorEl(null)
     }
   }))
+  const placeableOptions = attachmentDownloadOptions.filter(
+    ({ attachment: { type } }) => type === 'image' || type === 'video' || type === 'model3d'
+  )
+  const placeableAttachments = placeableOptions.map(({ attachment }) => attachment)
   const actionBarAttachmentOptions = hasTextContent
     ? attachmentDownloadOptions
-    : attachmentDownloadOptions.filter(({ attachment }) => attachment.type === 'image')
-  const showReplyActions = hasTextContent || hasImageAttachments
+    : onPlaceAttachmentOnCanvas
+      ? placeableOptions
+      : placeableOptions.filter(({ attachment }) => attachment.type === 'image')
+  const showReplyActions = hasTextContent || actionBarAttachmentOptions.length > 0
   const handleDownloadReply = (extension: '.md' | '.txt') => {
     const fileName = `${replyDownloadBaseName}${extension}`
     downloadTextContentFile(
@@ -3791,10 +3982,10 @@ const AssistantMarkdownContent: React.FC<{
   }
   const downloadButtonLabel =
     hasTextContent && isSidecarDownload
-      ? t('chat.export_sidecar', { defaultValue: '导出 sidecar' })
+      ? t('chat.export_sidecar')
       : hasTextContent
-        ? t('chat.download_reply', { defaultValue: '下载回答' })
-        : t('chat.download_attachment', { defaultValue: '下载附件' })
+        ? t('chat.download_reply')
+        : t('chat.download_attachment')
   const handleOpenDownloadMenu = (event: React.MouseEvent<HTMLElement>) => {
     if (!active) {
       event.preventDefault()
@@ -3804,15 +3995,15 @@ const AssistantMarkdownContent: React.FC<{
     setDownloadMenuAnchorEl(event.currentTarget)
   }
   const columnActionSx = columnTokens ? columnActionButtonSx(columnTokens) : undefined
-  const markdown = textContent ? (
-    <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
-      urlTransform={(url) => url}
-      components={CHAT_MARKDOWN_COMPONENTS}
-    >
-      {textContent}
-    </ReactMarkdown>
-  ) : null
+  // Top-level blocks are separated by "\n", as react-markdown separates them in a whole text.
+  const markdown = textContent
+    ? markdownSources.map((source, index) => (
+        <React.Fragment key={index}>
+          {index > 0 ? '\n' : null}
+          <ChatMarkdownBlock source={source} />
+        </React.Fragment>
+      ))
+    : null
 
   return (
     <Box
@@ -3905,15 +4096,15 @@ const AssistantMarkdownContent: React.FC<{
         <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 0.5 }}>
           <TextDragHandle
             content={content}
-            title={t('chat.drag_reply_to_canvas', { defaultValue: '拖拽回复到画板' })}
+            title={t('chat.drag_reply_to_canvas')}
           />
         </Box>
       */}
       {markdown && (
-        <ChatMarkdownRenderContext.Provider
-          value={{ active, isLight, onPreviewImage, onImageContextMenu, t, columnTokens }}
-        >
-          {columnTokens ? <div className="chat-md-body">{markdown}</div> : markdown}
+        <ChatMarkdownRenderContext.Provider value={markdownContext}>
+          <ChatMarkdownStreamingContext.Provider value={streamingRef}>
+            {columnTokens ? <div className="chat-md-body">{markdown}</div> : markdown}
+          </ChatMarkdownStreamingContext.Provider>
         </ChatMarkdownRenderContext.Provider>
       )}
       {videos.map((url) => (
@@ -3964,7 +4155,7 @@ const AssistantMarkdownContent: React.FC<{
                 fileName: getDownloadFileNameFromUrl(url, 'video.mp4')
               })
             }}
-            title={t('chat.download_attachment', { defaultValue: 'Download attachment' })}
+            title={t('chat.download_attachment')}
           >
             <DownloadIcon fontSize="small" />
           </IconButton>
@@ -4000,6 +4191,45 @@ const AssistantMarkdownContent: React.FC<{
                 }
               }
             />
+          ) : null}
+          {onPlaceAttachmentOnCanvas && placeableAttachments.length > 0 ? (
+            <Tooltip title={t('chat.place_on_canvas')} placement="top">
+              <IconButton
+                data-testid="assistant-place-on-canvas-btn"
+                aria-label={t('chat.place_on_canvas')}
+                size="small"
+                disabled={!active}
+                onClick={() => onPlaceAttachmentOnCanvas(placeableAttachments)}
+                sx={columnActionSx}
+              >
+                <AddPhotoAlternateOutlinedIcon
+                  sx={{ fontSize: columnTokens ? COLUMN_ACTION_ICON_SIZE : 17 }}
+                />
+              </IconButton>
+            </Tooltip>
+          ) : null}
+          {onRegenerate ? (
+            <Tooltip
+              title={t('chat.regenerate_reply', { defaultValue: 'Regenerate reply' })}
+              placement="top"
+            >
+              <IconButton
+                size="small"
+                aria-label={t('chat.regenerate_reply', { defaultValue: 'Regenerate reply' })}
+                data-testid="assistant-regenerate-btn"
+                onClick={onRegenerate}
+                sx={
+                  columnActionSx ?? {
+                    color: 'text.disabled',
+                    width: 28,
+                    height: 28,
+                    '&:hover': { color: 'text.secondary' }
+                  }
+                }
+              >
+                <AutorenewIcon sx={{ fontSize: columnTokens ? COLUMN_ACTION_ICON_SIZE : 17 }} />
+              </IconButton>
+            </Tooltip>
           ) : null}
           <Tooltip title={downloadButtonLabel} placement="top">
             <IconButton
@@ -4073,9 +4303,7 @@ const AssistantMarkdownContent: React.FC<{
           {hasTextContent ? (
             <TextDragHandle
               content={textContent}
-              title={t('chat.drag_reply_to_canvas', {
-                defaultValue: '\u62d6\u62fd\u56de\u7b54\u5230\u753b\u677f'
-              })}
+              title={t('chat.drag_reply_to_canvas')}
               columnTokens={columnTokens}
             />
           ) : null}

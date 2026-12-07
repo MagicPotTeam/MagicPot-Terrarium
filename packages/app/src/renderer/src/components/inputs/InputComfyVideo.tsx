@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Box, IconButton, Typography } from '@mui/material'
-import { MovieCreationOutlined, UploadOutlined } from '@mui/icons-material'
+import MovieCreationOutlined from '@mui/icons-material/MovieCreationOutlined'
+import UploadOutlined from '@mui/icons-material/UploadOutlined'
 import { InputProps } from './InputProps'
 import { api } from '@renderer/utils/windowUtils'
 import { FileItem } from '@shared/comfy/types'

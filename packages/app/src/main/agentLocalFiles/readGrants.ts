@@ -1,7 +1,7 @@
 /* eslint-disable no-control-regex -- Explicitly reject control bytes in paths and non-text content. */
 import { createHash, randomBytes } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
-import fs from 'node:fs/promises'
+import fs, { type FileHandle } from 'node:fs/promises'
 import * as path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { TextDecoder } from 'node:util'
@@ -47,6 +47,8 @@ type Grant = {
   senderId: number
   scopeKey: string
   root: Inspection
+  // MAIN only. Never infer a content revision from a path, a timestamp or a renderer digest.
+  selectedXlsxSha256?: string
 }
 type Operation = {
   controller: AbortController
@@ -166,15 +168,44 @@ function sameChain(a: Inspection, b: Inspection): boolean {
   )
 }
 
+function sameSingleFile(a: BigIntStats, b: BigIntStats): boolean {
+  return sameIdentity(a, b) && a.isFile() && a.size === b.size && a.nlink === 1n && b.nlink === 1n
+}
+
 function sameFile(a: BigIntStats, b: BigIntStats): boolean {
-  return (
-    sameIdentity(a, b) &&
-    a.size === b.size &&
-    a.mtimeNs === b.mtimeNs &&
-    a.ctimeNs === b.ctimeNs &&
-    a.nlink === 1n &&
-    b.nlink === 1n
-  )
+  return sameSingleFile(a, b) && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
+}
+
+const openReadOnly = (target: string) =>
+  fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0))
+
+/** Read EXACTLY the admitted length, including one EOF probe, from this handle, never the path.
+ * A digest-only pass needs just one scratch block. Deadlines and revocation apply to every read. */
+async function readExact(
+  handle: FileHandle,
+  size: number,
+  check: () => void,
+  consume: (chunk: Buffer, position: number) => void
+): Promise<void> {
+  const scratch = Buffer.allocUnsafe(Math.min(size + 1, 16 * 1024))
+  let position = 0
+  for (;;) {
+    check()
+    const { bytesRead } = await handle.read(
+      scratch,
+      0,
+      Math.min(scratch.length, size + 1 - position),
+      position
+    )
+    check()
+    if (position + bytesRead > size) fail('FILE_CHANGED')
+    if (!bytesRead) {
+      if (position !== size) fail('FILE_CHANGED')
+      return
+    }
+    consume(scratch.subarray(0, bytesRead), position)
+    position += bytesRead
+  }
 }
 
 function checkSize(stat: BigIntStats, document = false, maxBytes: number = LIMITS.fileBytes): void {
@@ -199,7 +230,9 @@ export class LocalFileReadGrants {
     senderId: number,
     scope: AgentLocalFileScope,
     selectedPath: string,
-    kind: AgentLocalFileGrant['kind']
+    kind: AgentLocalFileGrant['kind'],
+    // MAIN's desktop tool may have a smaller per-call byte budget than a chooser read.
+    limits: Readonly<{ maxBytes?: number; checkCurrent?: () => void }> = {}
   ): Promise<AgentLocalFileGrant> {
     const scopeKey = this.owner(senderId, scope)
     if (kind !== 'file' && kind !== 'directory')
@@ -223,8 +256,31 @@ export class LocalFileReadGrants {
       async (op) => {
         const root = await this.inspect(selected, op)
         if (kind === 'file' ? !root.stat.isFile() : !root.stat.isDirectory()) fail('PATH_DENIED')
+        const selectedXlsx =
+          kind === 'file' && this.documents && path.extname(root.path).toLowerCase() === '.xlsx'
+        let selectedXlsxSha256: string | undefined
+        if (selectedXlsx) {
+          // Select the content version only AFTER path policy and exact-file permission. Do not
+          // retain the workbook, enumerate a selected folder or expose a new read/hash service.
+          const cap = limits.maxBytes ?? LIMITS.documentBytes
+          if (!Number.isSafeInteger(cap) || cap < 1) fail('FILE_TOO_LARGE')
+          checkSize(root.stat, true, Math.min(cap, LIMITS.documentBytes))
+          const check = () => {
+            this.check(op)
+            limits.checkCurrent?.()
+          }
+          check()
+          const handle = await openReadOnly(root.path)
+          try {
+            selectedXlsxSha256 = await this.stableXlsxDigest(root, handle, op, check, true)
+          } finally {
+            await handle.close()
+          }
+          check()
+        }
         this.check(op)
         const grant: Grant = {
+          selectedXlsxSha256,
           senderId,
           scopeKey,
           root,
@@ -278,43 +334,36 @@ export class LocalFileReadGrants {
       if (!documentFormat && unsupportedExtension.test(target.path)) fail('UNSUPPORTED_FORMAT')
       if (binaryExtension.test(target.path)) fail('BINARY_FILE')
 
-      // One read-only handle; nonblocking prevents a raced FIFO from hanging open on POSIX.
-      const handle = await fs.open(
-        target.path,
-        constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0)
-      )
+      const selectedSha = documentFormat === 'xlsx' ? grant.selectedXlsxSha256 : undefined
+      // A timestamp mismatch alone is only resolvable with an independent content witness.
+      // All identity, type, size, hard-link and chain checks apply in either mode.
+      const matchesForRead = selectedSha ? sameSingleFile : sameFile
+      const handle = await openReadOnly(target.path)
       try {
         this.check(op)
         const before = await handle.stat({ bigint: true })
         this.check(op)
         if (!before.isFile() || before.nlink !== 1n) fail('PATH_DENIED')
         checkSize(before, documentFormat !== undefined, maxBytes)
-        if (!sameFile(target.stat, before)) fail('FILE_CHANGED')
+        if (!matchesForRead(target.stat, before)) fail('FILE_CHANGED')
         const opened = await this.inspect(target.path, op)
-        if (!sameChain(target, opened) || !sameFile(before, opened.stat)) fail('FILE_CHANGED')
+        if (!sameChain(target, opened) || !matchesForRead(before, opened.stat)) fail('FILE_CHANGED')
 
-        // One extra byte detects growth, including an initially empty file. Never readFile/hash.
-        const buffer = Buffer.alloc(Number(before.size) + 1)
-        let length = 0
-        while (length < buffer.length) {
-          this.check(op)
-          const { bytesRead } = await handle.read(
-            buffer,
-            length,
-            Math.min(16 * 1024, buffer.length - length),
-            length
-          )
-          this.check(op)
-          if (bytesRead === 0) break
-          length += bytesRead
-        }
+        const length = Number(before.size)
+        const bytes = Buffer.alloc(length)
+        await readExact(
+          handle,
+          length,
+          () => this.check(op),
+          (chunk, pos) => chunk.copy(bytes, pos)
+        )
         const after = await handle.stat({ bigint: true })
         this.check(op)
-        if (!sameFile(before, after) || BigInt(length) !== before.size) fail('FILE_CHANGED')
+        if (!matchesForRead(before, after)) fail('FILE_CHANGED')
         const finished = await this.inspect(target.path, op)
-        if (!sameChain(target, finished) || !sameFile(after, finished.stat)) fail('FILE_CHANGED')
+        if (!sameChain(target, finished) || !matchesForRead(after, finished.stat))
+          fail('FILE_CHANGED')
 
-        const bytes = buffer.subarray(0, length)
         const relativePath =
           grant.public.kind === 'file'
             ? ''
@@ -322,6 +371,7 @@ export class LocalFileReadGrants {
         if (documentFormat) {
           const jobId = randomBytes(16).toString('hex')
           const sourceSha256 = createHash('sha256').update(bytes).digest('hex')
+          if (selectedSha && selectedSha !== sourceSha256) fail('FILE_CHANGED')
           op.awaitingDocumentExit = true
           let extracted: DocumentProcessOutcome
           try {
@@ -339,12 +389,22 @@ export class LocalFileReadGrants {
           }
           this.check(op)
           // Keep the same open handle until parser closeout, then recheck file and path identity.
-          const parsedStat = await handle.stat({ bigint: true })
-          this.check(op)
-          if (!sameFile(before, parsedStat)) fail('FILE_CHANGED')
-          const parsedPath = await this.inspect(target.path, op)
-          if (!sameChain(target, parsedPath) || !sameFile(parsedStat, parsedPath.stat))
-            fail('FILE_CHANGED')
+          if (documentFormat === 'xlsx') {
+            // Revalidate the exact input consumed by the parser, not just mtime: an equal-size
+            // save may preserve the old write time. This is one bounded integrity pass over the
+            // original handle, not a second parse, a new tool invocation or a model retry.
+            const verifiedSha = await this.stableXlsxDigest(target, handle, op, () =>
+              this.check(op)
+            )
+            if (verifiedSha !== sourceSha256) fail('FILE_CHANGED')
+          } else {
+            const parsedStat = await handle.stat({ bigint: true })
+            this.check(op)
+            if (!sameFile(before, parsedStat)) fail('FILE_CHANGED')
+            const parsedPath = await this.inspect(target.path, op)
+            if (!sameChain(target, parsedPath) || !sameFile(parsedStat, parsedPath.stat))
+              fail('FILE_CHANGED')
+          }
           this.check(op)
           const checked = checkDocumentTextResult(extracted, jobId, documentFormat)
           if (!checked.ok) {
@@ -624,6 +684,44 @@ export class LocalFileReadGrants {
     }
   }
 
+  /** Bracket the bounded hash by the handle AND the complete path chain. Compare timestamp
+   * samples within each view; they must stay stable throughout the pass. When no earlier bytes
+   * are available (at selection), also require the selection's own path version to be unchanged. */
+  private async stableXlsxDigest(
+    target: Inspection,
+    handle: FileHandle,
+    op: Operation,
+    check: () => void,
+    selecting = false
+  ): Promise<string> {
+    const start = await handle.stat({ bigint: true })
+    check()
+    const named = await this.inspect(target.path, op)
+    check()
+    if (
+      !sameChain(target, named) ||
+      !sameSingleFile(target.stat, start) ||
+      !sameSingleFile(start, named.stat)
+    )
+      fail('FILE_CHANGED')
+    // lstat and fstat may report a persistent time offset on the same local file. Compare
+    // selection to the named view and bracket each view separately, never one clock to the other.
+    if (selecting && !sameFile(target.stat, named.stat)) fail('FILE_CHANGED')
+    const hash = createHash('sha256')
+    await readExact(handle, Number(start.size), check, (chunk) => hash.update(chunk))
+    const end = await handle.stat({ bigint: true })
+    check()
+    const finalPath = await this.inspect(target.path, op)
+    check()
+    if (
+      !sameFile(start, end) ||
+      !sameChain(named, finalPath) ||
+      !sameFile(named.stat, finalPath.stat)
+    )
+      fail('FILE_CHANGED')
+    return hash.digest('hex')
+  }
+
   private async inspect(selected: string, op: Operation): Promise<Inspection> {
     this.check(op)
     const absolute = localAbsolute(selected, this.policy.allLocalPaths)
@@ -666,7 +764,11 @@ export class LocalFileReadGrants {
       fail('PATH_DENIED')
     if (grant.public.kind === 'file' && relative !== '') fail('PATH_DENIED')
     const root = await this.inspect(grant.root.path, op)
-    if (!sameChain(grant.root, root)) fail('FILE_CHANGED')
+    if (
+      !sameChain(grant.root, root) ||
+      (grant.selectedXlsxSha256 && !sameSingleFile(grant.root.stat, root.stat))
+    )
+      fail('FILE_CHANGED')
     if (!relative) return root
     const childPath = path.resolve(root.path, ...relative.split(/[\\/]/))
     const containment = path.relative(root.path, childPath)

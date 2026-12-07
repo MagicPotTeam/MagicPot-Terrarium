@@ -1,4 +1,3 @@
-import type { Hy3dParams } from './hy3d/types'
 import type { ChatMessage } from '@shared/api/svcLLMProxy'
 import {
   applyScopedChatPageRunEvent,
@@ -106,9 +105,7 @@ export const dispatchScopedChatRunEvent = (
     sessionId,
     ...event
   }) as ChatSessionRunState | null
-  const changed =
-    next !== null &&
-    (current.runId !== next.runId || current.status !== next.status)
+  const changed = next !== null && (current.runId !== next.runId || current.status !== next.status)
   if (changed && typeof window !== 'undefined') {
     window.dispatchEvent(
       new CustomEvent(CHAT_SESSION_RUN_STATE_EVENT, {
@@ -132,8 +129,6 @@ export const STORAGE_KEY_CURRENT_SESSION_ID = 'chat.currentSessionId'
 export const STORAGE_KEY_SELECTED_PROFILE = 'chat.selectedProfileId'
 export const STORAGE_KEY_LOADING_IDS = 'chat.loadingSessionIds'
 export const STORAGE_KEY_EXTERNAL_LOADING_IDS = 'chat.externalLoadingSessionIds'
-export const HUNYUAN_3D_PROFILE_ID = 'hunyuan3d-pro'
-export const TRIPO_3D_PROFILE_ID = 'tripo3d-pro'
 export const MODEL3D_FILE_EXTENSIONS = [
   '.glb',
   '.gltf',
@@ -419,56 +414,6 @@ export const normalizeChatProfileIdForStorage = (
   }
 
   return getBaseProfileId(normalizedProfileId) ?? undefined
-}
-
-export const buildHy3dProfileId = (
-  params: Hy3dParams,
-  provider: 'hunyuan' | 'tripo' = 'hunyuan'
-): string => {
-  const hy3dEnablePBR =
-    params.apiAction === 'SubmitTextureTo3DJob' ? params.textureEnablePBR : params.enablePBR
-
-  const profileSegments = [
-    provider === 'tripo' ? TRIPO_3D_PROFILE_ID : HUNYUAN_3D_PROFILE_ID,
-    params.apiAction,
-    params.modelVersion,
-    params.generateType,
-    String(params.faceCount),
-    params.apiAction === 'Convert3DFormat' ? params.convertTargetFormat : params.targetFormat,
-    params.apiAction === 'SubmitReduceFaceJob' ? params.topoFaceLevel || 'low' : params.polygonType,
-    params.polygonType || 'triangle',
-    hy3dEnablePBR ? '1' : '0',
-    params.profileTemplate || 'DEFAULT'
-  ]
-
-  const appendProfileExtra = (key: string, value: string | undefined): void => {
-    const encodedValue = encodeURIComponent(value || '')
-    if (encodedValue) {
-      profileSegments.push(`${key}=${encodedValue}`)
-    }
-  }
-
-  appendProfileExtra('source', params.modelSourceFileName)
-  appendProfileExtra('task', params.modelTaskId)
-  appendProfileExtra(
-    'imageModel',
-    params.tripoImageModelVersion !== 'flux.1_kontext_pro'
-      ? params.tripoImageModelVersion
-      : undefined
-  )
-  appendProfileExtra('template', params.tripoImageTemplate)
-  appendProfileExtra(
-    'editView',
-    params.tripoEditView !== 'front' ? params.tripoEditView : undefined
-  )
-  appendProfileExtra(
-    'animation',
-    params.tripoAnimationPreset !== 'preset:walk' ? params.tripoAnimationPreset : undefined
-  )
-  appendProfileExtra('rigType', params.tripoRigType !== 'biped' ? params.tripoRigType : undefined)
-  appendProfileExtra('rigSpec', params.tripoRigSpec !== 'tripo' ? params.tripoRigSpec : undefined)
-
-  return profileSegments.join('::')
 }
 
 export const normalizeLocalMediaUrl = (url: string): string => {

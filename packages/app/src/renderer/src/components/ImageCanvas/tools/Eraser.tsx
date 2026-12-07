@@ -1,6 +1,6 @@
 import React, { useId, useImperativeHandle, useState } from 'react'
 import { ToolProps } from '../types/tools'
-import { CleaningServices } from '@mui/icons-material'
+import CleaningServices from '@mui/icons-material/CleaningServices'
 import { MouseDownCtx, MouseMoveCtx } from '../types/tools'
 import { HistoryLine } from '../types/history'
 import { Line } from 'react-konva'

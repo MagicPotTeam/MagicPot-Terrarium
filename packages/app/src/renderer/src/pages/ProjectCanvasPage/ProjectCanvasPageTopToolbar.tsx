@@ -12,35 +12,43 @@ import {
   Menu,
   MenuItem,
   ListItemIcon,
-  ListItemText,
-  Slider
+  ListItemText
 } from '@mui/material'
+import HandIcon from '@mui/icons-material/BackHand'
+import SelectIcon from '@mui/icons-material/NearMe'
+import PlayArrowIcon from '@mui/icons-material/PlayArrow'
+import PauseIcon from '@mui/icons-material/PauseCircleFilled'
+import FitIcon from '@mui/icons-material/CenterFocusStrong'
+import ClearIcon from '@mui/icons-material/DeleteSweep'
+import Model3DIcon from '@mui/icons-material/ViewInAr'
+import ScreenshotIcon from '@mui/icons-material/ContentCut'
+import ExportIcon from '@mui/icons-material/FileDownload'
+import DccExportIcon from '@mui/icons-material/Send'
+import ImportIcon from '@mui/icons-material/FileUpload'
+import EllipseIcon from '@mui/icons-material/RadioButtonUnchecked'
+import RectIcon from '@mui/icons-material/CropSquare'
+import ArrowIcon from '@mui/icons-material/CallMade'
+import LineIcon from '@mui/icons-material/HorizontalRule'
+import BrushIcon from '@mui/icons-material/Brush'
+import TextAnnoIcon from '@mui/icons-material/Title'
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
+import AppsOutlinedIcon from '@mui/icons-material/AppsOutlined'
+import LayersOutlinedIcon from '@mui/icons-material/LayersOutlined'
+import ChevronRightIcon from '@mui/icons-material/ChevronRight'
+import RefreshIcon from '@mui/icons-material/Refresh'
+import OpenInNewIcon from '@mui/icons-material/OpenInNew'
+import ToggleButton from '@mui/material/ToggleButton'
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
+import type { Theme } from '@mui/material/styles'
 import {
-  BackHand as HandIcon,
-  NearMe as SelectIcon,
-  PlayArrow as PlayArrowIcon,
-  PauseCircleFilled as PauseIcon,
-  CenterFocusStrong as FitIcon,
-  DeleteSweep as ClearIcon,
-  ViewInAr as Model3DIcon,
-  ContentCut as ScreenshotIcon,
-  FileDownload as ExportIcon,
-  Send as DccExportIcon,
-  FileUpload as ImportIcon,
-  RadioButtonUnchecked as EllipseIcon,
-  CropSquare as RectIcon,
-  CallMade as ArrowIcon,
-  HorizontalRule as LineIcon,
-  Brush as BrushIcon,
-  Title as TextAnnoIcon,
-  AutoAwesome as AutoAwesomeIcon,
-  AppsOutlined as AppsOutlinedIcon,
-  LayersOutlined as LayersOutlinedIcon,
-  ChevronRight as ChevronRightIcon,
-  FormatBold as FormatBoldIcon,
-  History as HistoryIcon,
-  LocalOfferOutlined as LocalOfferOutlinedIcon
-} from '@mui/icons-material'
+  CANVAS_COMFYUI_OPEN_EXTERNAL_EVENT,
+  CANVAS_COMFYUI_RELOAD_EVENT,
+  normalizeCanvasWorkspaceView,
+  type CanvasWorkspaceView
+} from './canvasComfyViewState'
+import FormatBoldIcon from '@mui/icons-material/FormatBold'
+import HistoryIcon from '@mui/icons-material/History'
+import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined'
 import {
   DatabaseIconSVG,
   DocumentIconSVG,
@@ -50,6 +58,8 @@ import {
   RoundedRectIconSVG
 } from './projectCanvasPageShared'
 import ProjectCanvasGroupTreePopover from './ProjectCanvasGroupTreePopover'
+import ProjectCanvasHistoryPanel from './ProjectCanvasHistoryPanel'
+import ProjectCanvasStrokeWidthSlider from './ProjectCanvasStrokeWidthSlider'
 import ProjectCanvasPageExportMenus from './ProjectCanvasPageExportMenus'
 import { getCanvasItemFocusBounds, type CanvasFocusBounds } from './canvasFitBoundsUtils'
 import { formatProjectCanvasScalePercent } from './projectCanvasViewportScale'
@@ -207,26 +217,57 @@ function ProjectCanvasZoomChipLabel({
   )
 }
 
+const canvasToolbarRootSx = (theme: Theme) => ({
+  display: 'flex',
+  position: 'relative',
+  zIndex: 1,
+  alignItems: 'center',
+  flexWrap: 'nowrap',
+  gap: 0.5,
+  px: 1.5,
+  py: 0.75,
+  minHeight: 48,
+  borderBottom: `1px solid ${theme.palette.divider} `,
+  backgroundColor: theme.palette.mode === 'dark' ? theme.palette.background.paper : '#eaecf5',
+  flexShrink: 0,
+  userSelect: 'none',
+  '& .MuiIconButton-root': {
+    width: 34,
+    height: 34
+  },
+  '& .MuiSvgIcon-root': {
+    fontSize: 20
+  },
+  '& .MuiChip-root': {
+    minHeight: 30,
+    height: 30
+  },
+  '& .MuiChip-label': {
+    fontSize: 12,
+    fontWeight: 700,
+    px: 1.25
+  }
+})
+
+const workspaceViewToggleSx = {
+  height: 30,
+  flexShrink: 0,
+  '& .MuiToggleButton-root': {
+    px: 1.25,
+    py: 0,
+    fontSize: 12,
+    fontWeight: 700,
+    lineHeight: 1,
+    textTransform: 'none'
+  }
+} as const
+
 function ProjectCanvasPageTopToolbar(props: ProjectCanvasPageTopToolbarProps) {
   const {
-    CANVAS_IMPORT_ACCEPT,
-    DccExportIcon,
-    MODEL_IMPORT_EXTENSIONS,
-    Model3DIcon,
-    activeFileDialogItem,
-    activeGroupPlaybackCanvasBounds,
-    activeGroupPlaybackGroup,
-    activeGroupPlaybackItem,
-    activeGroupPlaybackScreenBounds,
-    activeModel3DItem,
-    activeOcrHover,
-    agentSendMenuAnchor,
-    agentSendMenuItemIds,
     alpha,
     annoTool,
     annotationColor,
     annotationFillEnabled,
-    annotationFillOpacity,
     annotationStrokeWidth,
     annotationToolbarBorderColor,
     annotationToolbarHoverSurface,
@@ -236,228 +277,68 @@ function ProjectCanvasPageTopToolbar(props: ProjectCanvasPageTopToolbarProps) {
     annotationToolbarStrongText,
     annotationToolbarSurface,
     bgColor,
-    bgColorPickerAnchor,
-    brushWidthAnchor,
-    buildCanvasDragPayload,
     canPlayGroupSummary,
-    canvasTargetControlProfileId,
-    canvasTargetDialogOpen,
-    canvasTargetError,
-    canvasTargetLoading,
-    canvasTargetProfileSelectOptions,
-    canvasTargetReport,
-    canvasTargetSelectedSchemeId,
-    canvasTargetStageProfiles,
-    canvasTargetTargetItemCount,
-    canvasTargetUserIntent,
-    canvasContainerRef,
     clampStageScale,
-    clearConfirmOpen,
-    closeClearConfirmDialog,
     closeExportMenus,
-    colorPickerAnchor,
-    contextMenuTarget,
     countLabel,
-    cropOverlayRef,
-    croppingImageId,
     currentShortcut,
-    cursorStyle,
-    targetSchemes,
-    dccExportMenuAnchor,
-    dccExportMenuItemId,
-    drawingState,
     exactSelectedGroup,
     exportCtxMenuPos,
     exportMenuAnchor,
     exportSubmenuAnchor,
     exportSubmenuPlacement,
     exportableItems,
-    figmaAccessToken,
-    figmaAutoCheckIntervalMinutes,
-    figmaBindingDialogOpen,
-    figmaBindingError,
-    figmaBusyAction,
-    figmaDialogBinding,
-    figmaFileKeyOrUrlInput,
-    figmaGlobalAutoCheckEnabled,
-    fileDialogDraftContent,
-    fileInputRef,
-    generationTaskDialogOpen,
-    generationTaskPack,
-    generationTraceHistoryDialogOpen,
     generationTraceRecentRecords,
-    historySnapshots,
-    selectedHistoryRevision,
-    restoreHistoryRevision,
-    setSelectedHistoryRevision,
-    gridColor,
+    historySteps,
+    jumpToHistoryStep,
     groupMenuAnchor,
     groupPlayback,
-    groupRenameDraft,
-    groupRenameId,
-    groupRenameInputRef,
     groupSummaries,
     groupBranches,
     handleAutoArrangeGroup,
-    handleBgColorChange,
-    handleBringForward,
-    handleBringToFront,
-    handleCancelCanvasTarget,
-    handleCancelGroupRename,
-    handleCheckFigmaUpdate,
-    handleCloseAgentSendMenu,
-    handleCloseCanvasTargetDialog,
-    handleCloseDccExportMenu,
     handleCloseExportContextMenu,
     handleCloseExportSubmenu,
     handleExportCanvasProjectFile,
-    handleCloseFigmaBindingDialog,
-    handleCloseFileDialog,
-    handleCloseGenerationTaskDialog,
-    handleCloseGenerationTraceHistory,
     handleCloseGroupMenu,
-    handleCloseImageContextMenu,
-    handleCloseModel3DViewer,
-    handleCloseTextureImportDialog,
-    handleCommitGroupRename,
-    handleConfirmClearDialog,
-    handleConfirmGenerationTaskPackWithTraceRefresh,
-    handleConfirmLabelDialog,
-    handleContinueGenerationTraceRecord,
-    handleCopyCanvasImage,
     handleCreateGroupBranch,
-    handleCopyCanvasItemsAsImage,
-    handleCreateGroup,
-    handleCropImage,
-    handleDeleteGenerationTraceHistoryRecord,
     handleDeleteGroup,
     handleDeleteGroupBranch,
-    handleDeleteHtmlItem,
-    handleDownloadBlobItem,
-    handleDownloadCanvasImage,
-    handleDownloadCanvasItemsAsImage,
-    handleDragEnd,
-    handleDragOver,
-    handleDrop,
-    handleExportGroupPlaybackAsGif,
     handleExportScopeWithFormat,
-    handleFigmaDraftAutoCheckUpdatesChange,
-    handleFigmaDraftPageChange,
-    handleFileSelect,
     handleFitAll,
-    handleFlipImage,
     handleFocusGroup,
     handleFocusGroupBranch,
     handleMoveGroupToBranch,
-    handleGenerateCanvasItems,
-    handleGroupPlaybackVideoEnded,
-    handleImageContextMenu,
-    handleModelSelect,
-    handleOpenAgentSendMenu,
-    handleOpenDccExportMenu,
     handleOpenExportContextMenu,
     handleOpenExportMenu,
-    handleOpenFileDialog,
     handleOpenGenerationTraceHistory,
     handleOpenGroupMenu,
-    handleOpenMediaCaptionEditor,
-    handleOpenModel3DViewer,
-    handleOpenTextureImportFromContextMenu,
-    handleOpenTextureImportInput,
-    handleRequestModel3DTextureImport,
-    handleResize,
     handleRenameGroup,
     handleRenameGroupBranch,
-    handleResolveFigmaBinding,
-    handleRunCanvasTarget,
     handleSaveCanvas,
     isSavingCanvasFile,
     handleSaveCanvasAs,
     handleSaveCanvasAsFromContextMenu,
-    handleSaveFigmaBinding,
-    handleSaveFileDialog,
-    handleSelectAgentTargetApp,
-    handleSelectDccExportTarget,
-    handleSendBackward,
-    handleSendCanvasItemsToAgent,
-    handleSendToBack,
-    handleSkipTextureImportDialog,
-    handleStageMouseDown,
-    handleStageMouseMove,
-    handleStageMouseUp,
-    handleStartGroupRename,
-    handleSyncFigmaBinding,
-    handleTextureFilesSelected,
     handleToggleAnnotationFillMode,
-    handleToggleVideoPlayback,
     handleToolbarImportClick,
-    handleTransformEnd,
-    handleUnbindFigmaBinding,
-    handleUpdateGenerationTraceDecision,
-    handleUpdateHtmlItem,
-    handleUpdateModel3DTextures,
-    handleUpdateVideoItem,
-    handleVideoSelect,
     hasSelectedTextItem,
-    htmlItems,
-    imageContextMenu,
-    inlineTextAreaRef,
-    inlineTextEdit,
     isChineseUi,
-    isFillableAnnotationShape,
-    isLegacySelectionToolbarEnabled,
     isLightCanvasTheme,
-    isMiddleMouseRef,
-    itemIdSet,
     items,
-    labelDialogOpen,
-    labelDialogText,
-    lastClickedIdRef,
     linePickerAnchor,
-    mediaCaptionActionLabel,
-    mediaCaptionPlaceholder,
-    modelInputRef,
-    nextZIndex,
-    notifyError,
-    openTargetManager,
     openClearConfirmDialog,
     openExportSubmenu,
     pauseGroupPlayback,
-    recordedShortcut,
-    renderedModel3DItems,
     resumeGroupPlayback,
     scalePercent,
     selectedExportableItems,
     selectedIds,
-    selectionOverlayGroups,
-    selectionRect,
-    setActiveOcrHover,
     setAnnoTool,
-    setAnnotationColor,
     setAnnotationStrokeWidth,
     setBgColorPickerAnchor,
-    setBgCustomColor,
-    setBrushWidthAnchor,
-    setCanvasTargetControlProfileId,
-    setCanvasTargetSelectedSchemeId,
-    setCanvasTargetStageProfiles,
-    setCanvasTargetUserIntent,
-    setCanvasDragPayload,
     setColorPickerAnchor,
-    setCroppingImageId,
-    setCurrentShortcut,
-    setFigmaFileKeyOrUrlInput,
-    setFileDialogDraftContent,
-    setGroupRenameDraft,
-    setInlineTextEdit,
     setItems,
     setItemsWithHistory,
-    setLabelDialogItemId,
-    setLabelDialogOpen,
-    setLabelDialogText,
     setLinePickerAnchor,
-    setRecordedShortcut,
-    setSelectedIds,
     setShapePickerAnchor,
     setShortcutDialogOpen,
     setStagePos,
@@ -467,34 +348,26 @@ function ProjectCanvasPageTopToolbar(props: ProjectCanvasPageTopToolbarProps) {
     setToolShortcutCtxMenu,
     setToolShortcutRecorded,
     shapePickerAnchor,
-    shortcutDialogOpen,
-    shouldForceShapeCreationCrosshair,
     showAnnotationFillToggle,
     showAnnotationStrokeControl,
-    showGrid,
     stagePos,
-    stageRef,
     stageScale,
     stageSize,
     startGroupPlayback,
     stopGroupPlayback,
     t,
-    textureImportDialogOpen,
-    textureInputRef,
     theme,
     tool,
     toolShortcutCtxMenu,
     toolShortcutRecorded,
     toolShortcuts,
-    transparentPattern,
     updateToolShortcut,
-    videoInputRef,
-    videoItems,
-    visibleItems,
     getStageViewport,
     registerViewportCallback,
     registerViewportInteractionCallback
   } = props
+  const canvasView = normalizeCanvasWorkspaceView(props.canvasView)
+  const setCanvasView = props.setCanvasView
   // The shell passes the committed viewport through getStageViewport instead of as props, so a pan
   // or a zoom does not re-render the toolbar. Handlers read it when they run.
   const readStageViewport = React.useCallback(
@@ -509,8 +382,10 @@ function ProjectCanvasPageTopToolbar(props: ProjectCanvasPageTopToolbarProps) {
     [getStageViewport, stagePos, stageScale, stageSize]
   )
   const [historyMenuAnchor, setHistoryMenuAnchor] = React.useState<HTMLElement | null>(null)
-  const historyCount = historySnapshots?.length ?? 0
-  const resolvedHistorySnapshots = historySnapshots || []
+  const resolvedHistorySteps = historySteps || []
+  // Row 0 is the opened board; every later row is one recorded step, done or undone.
+  const historyStepCount = Math.max(0, resolvedHistorySteps.length - 1)
+  const hasUndoneHistorySteps = resolvedHistorySteps.some((step) => step.state === 'future')
   const groupTreePopoverProps = {
     groupBranches,
     handleCreateGroupBranch,
@@ -566,41 +441,56 @@ function ProjectCanvasPageTopToolbar(props: ProjectCanvasPageTopToolbarProps) {
     setStageScale,
     setStageScaleAroundViewportCenter
   ])
-  return (
-    <Box
-      data-workbench-toolbar="canvas"
-      sx={(theme) => ({
-        display: 'flex',
-        position: 'relative',
-        zIndex: 1,
-        alignItems: 'center',
-        flexWrap: 'nowrap',
-        gap: 0.5,
-        px: 1.5,
-        py: 0.75,
-        minHeight: 48,
-        borderBottom: `1px solid ${theme.palette.divider} `,
-        backgroundColor: theme.palette.mode === 'dark' ? theme.palette.background.paper : '#eaecf5',
-        flexShrink: 0,
-        userSelect: 'none',
-        '& .MuiIconButton-root': {
-          width: 34,
-          height: 34
-        },
-        '& .MuiSvgIcon-root': {
-          fontSize: 20
-        },
-        '& .MuiChip-root': {
-          minHeight: 30,
-          height: 30
-        },
-        '& .MuiChip-label': {
-          fontSize: 12,
-          fontWeight: 700,
-          px: 1.25
-        }
-      })}
+  // The canvas and the ComfyUI web page share the work area; this switch picks which one is shown.
+  const workspaceViewToggle = setCanvasView ? (
+    <ToggleButtonGroup
+      size="small"
+      exclusive
+      value={canvasView}
+      aria-label={t('canvas_comfyui.switch_label')}
+      onChange={(_event, value: CanvasWorkspaceView | null) => {
+        if (value) setCanvasView(value)
+      }}
+      sx={workspaceViewToggleSx}
     >
+      <ToggleButton value="canvas">{t('canvas_comfyui.tab_canvas')}</ToggleButton>
+      <ToggleButton value="comfyui">ComfyUI</ToggleButton>
+    </ToggleButtonGroup>
+  ) : null
+
+  if (canvasView === 'comfyui' && workspaceViewToggle) {
+    return (
+      <Box data-workbench-toolbar="canvas" sx={canvasToolbarRootSx}>
+        {workspaceViewToggle}
+        <Box sx={{ flex: 1 }} />
+        <Tooltip title={t('canvas_comfyui.reload')}>
+          <IconButton
+            size="small"
+            onClick={() => window.dispatchEvent(new CustomEvent(CANVAS_COMFYUI_RELOAD_EVENT))}
+          >
+            <RefreshIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+        <Tooltip title={t('canvas_comfyui.open_external')}>
+          <IconButton
+            size="small"
+            onClick={() =>
+              window.dispatchEvent(new CustomEvent(CANVAS_COMFYUI_OPEN_EXTERNAL_EVENT))
+            }
+          >
+            <OpenInNewIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      </Box>
+    )
+  }
+
+  return (
+    <Box data-workbench-toolbar="canvas" sx={canvasToolbarRootSx}>
+      {workspaceViewToggle}
+      {workspaceViewToggle ? (
+        <Divider orientation="vertical" flexItem sx={{ my: 0.5, mx: 0.25 }} />
+      ) : null}
       <Tooltip title={t('canvas.tool_import')}>
         <IconButton size="small" onClick={handleToolbarImportClick}>
           <ImportIcon fontSize="small" />
@@ -1046,28 +936,15 @@ function ProjectCanvasPageTopToolbar(props: ProjectCanvasPageTopToolbarProps) {
                   >
                     {isChineseUi ? '\u5bbd' : 'W'}
                   </Typography>
-                  <Slider
+                  <ProjectCanvasStrokeWidthSlider
                     value={currentValue}
-                    onChange={(_, v) => {
-                      const val = v as number
-                      setAnnotationStrokeWidth(val)
-                      if (selectedIds.size > 0) {
-                        setItemsWithHistory(
-                          (prev) =>
-                            prev.map((item) => {
-                              if (!selectedIds.has(item.id)) return item
-                              if (item.type === 'annotation') {
-                                return { ...item, strokeWidth: val }
-                              }
-                              return item
-                            }) as CanvasItem[]
-                        )
-                      }
-                    }}
                     min={minVal}
                     max={maxVal}
-                    step={1}
-                    size="small"
+                    items={items}
+                    selectedIds={selectedIds}
+                    setAnnotationStrokeWidth={setAnnotationStrokeWidth}
+                    setItems={setItems}
+                    setItemsWithHistory={setItemsWithHistory}
                     sx={{
                       width: 74,
                       color: annotationColor,
@@ -1314,15 +1191,19 @@ function ProjectCanvasPageTopToolbar(props: ProjectCanvasPageTopToolbarProps) {
 
       <Box sx={{ flex: 1 }} />
 
-      {historyCount > 0 && (
+      {historyStepCount > 0 && (
         <Tooltip
           title={t('canvas.history_open', { defaultValue: 'Open canvas history' })}
           placement="bottom"
         >
           <Chip
             icon={<HistoryIcon sx={{ fontSize: '16px !important' }} />}
-            label={isChineseUi ? `历史 ${historyCount}` : `History ${historyCount}`}
-            variant={selectedHistoryRevision === null ? 'outlined' : 'filled'}
+            label={t('canvas.history_chip_label', {
+              count: historyStepCount,
+              defaultValue: 'History {{count}}'
+            })}
+            // Filled while the canvas shows an earlier step: there are undone steps to redo.
+            variant={hasUndoneHistorySteps ? 'filled' : 'outlined'}
             onClick={(event) => setHistoryMenuAnchor(event.currentTarget)}
             sx={{ mr: 1, cursor: 'pointer', flexShrink: 0 }}
           />
@@ -1330,34 +1211,14 @@ function ProjectCanvasPageTopToolbar(props: ProjectCanvasPageTopToolbarProps) {
       )}
 
       {historyMenuAnchor && (
-        <Menu
+        <ProjectCanvasHistoryPanel
           anchorEl={historyMenuAnchor}
           open={Boolean(historyMenuAnchor)}
           onClose={() => setHistoryMenuAnchor(null)}
-        >
-          {resolvedHistorySnapshots.map((entry) => (
-            <MenuItem
-              key={entry.index}
-              selected={selectedHistoryRevision === entry.index}
-              onClick={() => {
-                restoreHistoryRevision?.(entry.index)
-                setSelectedHistoryRevision?.(entry.index)
-                setHistoryMenuAnchor(null)
-              }}
-            >
-              <ListItemText
-                primary={
-                  isChineseUi ? `历史节点 ${entry.index + 1}` : `History node ${entry.index + 1}`
-                }
-                secondary={
-                  isChineseUi
-                    ? `${entry.items.length} 个画布元素`
-                    : `${entry.items.length} canvas items`
-                }
-              />
-            </MenuItem>
-          ))}
-        </Menu>
+          steps={resolvedHistorySteps}
+          onJump={(index) => jumpToHistoryStep?.(index)}
+          t={t}
+        />
       )}
 
       <Tooltip title={countLabel} placement="bottom">

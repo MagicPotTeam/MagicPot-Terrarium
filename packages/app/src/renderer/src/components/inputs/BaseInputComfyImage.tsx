@@ -1,13 +1,14 @@
 import React from 'react'
 import { Box, IconButton, Tooltip, Typography } from '@mui/material'
-import { DeleteOutline, UploadOutlined } from '@mui/icons-material'
+import DeleteOutline from '@mui/icons-material/DeleteOutline'
+import UploadOutlined from '@mui/icons-material/UploadOutlined'
 import { useTranslation } from 'react-i18next'
 import { useMessage } from '@renderer/hooks/useMessage'
 import {
   getDroppedImageDropError,
   getDroppedImageFile,
-  parseInternalImageDragPayload,
-  UNSUPPORTED_INTERNAL_FILE_DROP_MESSAGE
+  getUnsupportedInternalFileDropMessage,
+  parseInternalImageDragPayload
 } from '@renderer/utils/droppedImageUtils'
 import {
   activateQuickAppImagePasteTarget,
@@ -139,7 +140,7 @@ const BaseInputComfyImage: React.FC<BaseInputComfyImageProps> = ({
           internalPayload?.itemTypes?.includes('file') ||
           internalPayload?.attachments?.some((attachment) => attachment.type === 'file')
         )
-        notifyError(hasInternalFilePayload ? UNSUPPORTED_INTERNAL_FILE_DROP_MESSAGE : dropError)
+        notifyError(hasInternalFilePayload ? getUnsupportedInternalFileDropMessage() : dropError)
         return
       }
 

@@ -5,6 +5,7 @@ import {
   applyUserMessageToSession,
   collectAssistantImageUrls,
   createChatSession,
+  ordinarySessionPreset,
   filterVisibleSessions,
   mergeLoadedSessionsWithLocal,
   normalizeRestoredSkillSelection,
@@ -19,6 +20,31 @@ import type { ChatSession } from './chatStorage'
 import { NO_SKILL_VALUE } from './chatSkillUtils'
 
 describe('createChatSession', () => {
+  it('applies the default general preset only when minting an ordinary session', () => {
+    const local = { localOrdinary: true }
+    const fresh = createChatSession('New', 'user-selected', null, local)
+    expect(fresh).toMatchObject({ assistantPreset: 'general', profileId: 'user-selected' })
+    expect(createChatSession('Remote', 'remote-model')).not.toHaveProperty('assistantPreset')
+    expect(createChatSession('Explicit', 'user-selected', 'user-skill', local)).not.toHaveProperty(
+      'assistantPreset'
+    )
+    const recovered = createChatSession('Recovered draft', 'user-selected', null, {
+      ...local,
+      recoveredId: 'saved-id'
+    })
+    expect(ordinarySessionPreset(fresh, null, [fresh])).toBe('general')
+    expect(ordinarySessionPreset(fresh, 'explicit', [fresh])).toBeUndefined()
+    expect(ordinarySessionPreset({ ...fresh, teamGeneration: 0 }, null, [])).toBeUndefined()
+    expect(
+      ordinarySessionPreset(fresh, null, [
+        fresh,
+        { id: 'member', title: 'M', messages: [], teamLeadId: fresh.id }
+      ])
+    ).toBeUndefined()
+    expect(recovered.id).toBe('saved-id')
+    expect(recovered).not.toHaveProperty('assistantPreset')
+  })
+
   it('builds a new empty session with safe defaults', () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(123)
     const session = createChatSession('New conversation', 'foo', 'art-skill')
@@ -35,12 +61,9 @@ describe('createChatSession', () => {
   })
 
   it('normalizes legacy composite profile ids to their base id', () => {
-    const session = createChatSession(
-      'New conversation',
-      'hunyuan3d-pro::SubmitHunyuanTo3DProJob::3.1::LowPoly'
-    )
+    const session = createChatSession('New conversation', 'legacy-profile::SubmitJob::3.1::LowPoly')
 
-    expect(session.profileId).toBe('hunyuan3d-pro')
+    expect(session.profileId).toBe('legacy-profile')
   })
 })
 

@@ -66,7 +66,7 @@ vi.mock('@renderer/utils/windowUtils', () => ({
       readTextFile: vi.fn(async () => ({ content: '' })),
       writeTextFile: vi.fn(async () => undefined)
     },
-    svcLLMProxy: { signHy3DModel: vi.fn() },
+    svcLLMProxy: {},
     svcHyper: {
       saveImageToDir: vi.fn(async () => {
         throw new Error('No file writes in this fixture')

@@ -32,11 +32,11 @@ jobs:
           - group: node
             command: npm run test:node
           - group: web-heavy-1
-            command: npm run test:web:heavy:qapp-design && npm run test:web:heavy:custom-skill-manager && npm run test:web:heavy:panel-plugin
+            command: npm run test:web:heavy:group-1
           - group: web-heavy-2
-            command: npm run test:web:heavy:panel-llm && npm run test:web:heavy:chat-agent-skill && npm run test:web:heavy:image-edit-panel
+            command: npm run test:web:heavy:group-2
           - group: web-heavy-3
-            command: npm run test:web:heavy:image-viewer && npm run test:web:heavy:side-panel && npm run test:web:heavy:qapp-context
+            command: npm run test:web:heavy:group-3
           - group: web-light-1
             command: npm run test:web:light:1
           - group: web-light-2

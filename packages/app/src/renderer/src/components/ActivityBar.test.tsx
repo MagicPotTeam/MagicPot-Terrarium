@@ -20,7 +20,7 @@ vi.mock('react-i18next', () => ({
           'menu.home': '首页',
           'menu.project': '项目',
           'menu.quick_app': '快应用',
-          'menu.custom_workshop': '自定义工坊',
+          'menu.custom_app': '自定义快应用',
           'menu.models': '模型',
           'menu.terminal': '终端',
           'menu.settings': '设置'
@@ -89,6 +89,19 @@ describe('ActivityBar', () => {
 
     expect(screen.queryByTestId('activity-bar-toolkit')).toBeNull()
     expect(screen.queryByTestId('activity-bar-agent-studio')).not.toBeInTheDocument()
+  })
+
+  it('has no custom app or models entry; both live in the quick-app panel', () => {
+    render(
+      <Provider store={createMockStore()}>
+        <ThemeProvider theme={theme}>
+          <ActivityBar />
+        </ThemeProvider>
+      </Provider>
+    )
+
+    expect(screen.queryByRole('button', { name: '自定义快应用' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '模型' })).toBeNull()
   })
 
   it('labels the home entry as project', () => {

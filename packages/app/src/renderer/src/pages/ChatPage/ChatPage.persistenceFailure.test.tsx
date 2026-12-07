@@ -76,23 +76,23 @@ vi.mock('./hooks/useChatProfiles', () => ({
 vi.mock('./chatStorage', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./chatStorage')>()
   return {
-  ...actual,
-  loadAllSessions: (...args: unknown[]) => hoisted.loadAllSessions(...args),
-  saveSessionToDB: (...args: unknown[]) => hoisted.saveSessionToDB(...args),
-  saveAllSessions: vi.fn(),
-  compareAndUpdateSessionInDB: vi.fn(),
-  deleteSessionFromDB: vi.fn(),
-  cancelDebouncedSessionSave: vi.fn(),
-  deleteSessionDraftBackup: vi.fn(),
-  migrateFromLocalStorage: vi.fn(async () => null),
-  readSessionDraftBackup: vi.fn(),
-  hasSessionDeleteTombstone: vi.fn(() => false),
-  readSessionDeleteTombstones: vi.fn(() => []),
-  debouncedSaveSessions: vi.fn(),
-  setSessionDeleteTombstone: vi.fn(),
-  writeSessionDraftBackup: (...args: Parameters<typeof actual.writeSessionDraftBackup>) => {
-    if (hoisted.useRealDraftBackup.value) actual.writeSessionDraftBackup(...args)
-  }
+    ...actual,
+    loadAllSessions: (...args: unknown[]) => hoisted.loadAllSessions(...args),
+    saveSessionToDB: (...args: unknown[]) => hoisted.saveSessionToDB(...args),
+    saveAllSessions: vi.fn(),
+    compareAndUpdateSessionInDB: vi.fn(),
+    deleteSessionFromDB: vi.fn(),
+    cancelDebouncedSessionSave: vi.fn(),
+    deleteSessionDraftBackup: vi.fn(),
+    migrateFromLocalStorage: vi.fn(async () => null),
+    readSessionDraftBackup: vi.fn(),
+    hasSessionDeleteTombstone: vi.fn(() => false),
+    readSessionDeleteTombstones: vi.fn(() => []),
+    debouncedSaveSessions: vi.fn(),
+    setSessionDeleteTombstone: vi.fn(),
+    writeSessionDraftBackup: (...args: Parameters<typeof actual.writeSessionDraftBackup>) => {
+      if (hoisted.useRealDraftBackup.value) actual.writeSessionDraftBackup(...args)
+    }
   }
 })
 
@@ -124,7 +124,7 @@ vi.mock('@renderer/utils/windowUtils', () => ({
   api: () => ({
     svcAgentLocalFiles: {},
     svcFs: {},
-    svcLLMProxy: { signHy3DModel: vi.fn() },
+    svcLLMProxy: {},
     svcHyper: { saveImageToDir: vi.fn(async () => ({ savedPath: null })) },
     svcManagedMedia: {}
   })
@@ -143,7 +143,9 @@ vi.mock('./components/ChatComposer', () => ({
         value={props.inputValue}
         onChange={(event) => props.onInputChange(event.target.value)}
       />
-      <output data-testid="composer-attachments">{JSON.stringify(props.pendingAttachments ?? [])}</output>
+      <output data-testid="composer-attachments">
+        {JSON.stringify(props.pendingAttachments ?? [])}
+      </output>
       <button type="button" data-testid="composer-send" onClick={props.onSend}>
         send
       </button>
@@ -198,19 +200,45 @@ describe('ChatPage persistence and run identity regressions', () => {
 
   it('serializes transient draft attachments one at a time without changing order or metadata', async () => {
     const attachments = [
-      { type: 'image' as const, url: 'blob:serial-first', fileName: 'first.png', mimeType: 'image/png', sizeBytes: 4 },
-      { type: 'image' as const, url: 'blob:serial-second', fileName: 'second.png', mimeType: 'image/png', sizeBytes: 5 }
+      {
+        type: 'image' as const,
+        url: 'blob:serial-first',
+        fileName: 'first.png',
+        mimeType: 'image/png',
+        sizeBytes: 4
+      },
+      {
+        type: 'image' as const,
+        url: 'blob:serial-second',
+        fileName: 'second.png',
+        mimeType: 'image/png',
+        sizeBytes: 5
+      }
     ]
-    hoisted.sessions.value = [{ id: 'serial-draft', title: 'Draft', messages: [], draft: {
-      inputValue: 'before edit', pendingAttachments: attachments, pendingHiddenContext: '', updatedAt: 1
-    } }]
+    hoisted.sessions.value = [
+      {
+        id: 'serial-draft',
+        title: 'Draft',
+        messages: [],
+        draft: {
+          inputValue: 'before edit',
+          pendingAttachments: attachments,
+          pendingHiddenContext: '',
+          updatedAt: 1
+        }
+      }
+    ]
     let releaseFirst!: () => void
     const firstBlob = new Promise<Blob>((resolve) => {
       releaseFirst = () => resolve(new Blob(['first'], { type: 'image/png' }))
     })
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       if (input === 'blob:serial-first') return { ok: true, blob: () => firstBlob } as Response
-      if (input === 'blob:serial-second') return { ok: true, blob: async () => new Blob(['second'], { type: 'image/png' }) } as Response
+      if (input === 'blob:serial-second')
+        return {
+          ok: true,
+          blob: async () => new Blob(['second'], { type: 'image/png' })
+        } as Response
       throw new Error('Unexpected non-fixture fetch')
     })
     const view = renderPage()
@@ -223,20 +251,40 @@ describe('ChatPage persistence and run identity regressions', () => {
       const observedBeforeRelease = fetchMock.mock.calls.map((call) => [...call])
       releaseFirst()
       await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('blob:serial-second'))
-      await waitFor(() => expect(hoisted.sessions.value.find((session) => session.id === 'serial-draft')?.draft?.inputValue).toBe('serial edit'))
-      const persisted = hoisted.sessions.value.find((session) => session.id === 'serial-draft')?.draft
-      expect(persisted?.pendingAttachments).toEqual(attachments.map((attachment) => ({
-        ...attachment, url: 'data:text/plain;base64,QQ=='
-      })))
+      await waitFor(() =>
+        expect(
+          hoisted.sessions.value.find((session) => session.id === 'serial-draft')?.draft?.inputValue
+        ).toBe('serial edit')
+      )
+      const persisted = hoisted.sessions.value.find(
+        (session) => session.id === 'serial-draft'
+      )?.draft
+      expect(persisted?.pendingAttachments).toEqual(
+        attachments.map((attachment) => ({
+          ...attachment,
+          url: 'data:text/plain;base64,QQ=='
+        }))
+      )
       expect(observedBeforeRelease).toEqual([['blob:serial-first']])
     } finally {
       releaseFirst()
-      const firstBeforeUnmount = fetchMock.mock.calls.filter(([url]) => url === 'blob:serial-first').length
-      const secondBeforeUnmount = fetchMock.mock.calls.filter(([url]) => url === 'blob:serial-second').length
+      const firstBeforeUnmount = fetchMock.mock.calls.filter(
+        ([url]) => url === 'blob:serial-first'
+      ).length
+      const secondBeforeUnmount = fetchMock.mock.calls.filter(
+        ([url]) => url === 'blob:serial-second'
+      ).length
       view.unmount()
       try {
-        if (fetchMock.mock.calls.filter(([url]) => url === 'blob:serial-first').length > firstBeforeUnmount) {
-          await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === 'blob:serial-second').length).toBeGreaterThan(secondBeforeUnmount))
+        if (
+          fetchMock.mock.calls.filter(([url]) => url === 'blob:serial-first').length >
+          firstBeforeUnmount
+        ) {
+          await waitFor(() =>
+            expect(
+              fetchMock.mock.calls.filter(([url]) => url === 'blob:serial-second').length
+            ).toBeGreaterThan(secondBeforeUnmount)
+          )
         }
       } finally {
         fetchMock.mockRestore()
@@ -249,11 +297,25 @@ describe('ChatPage persistence and run identity regressions', () => {
       { type: 'image' as const, url: 'blob:fixture-good', fileName: 'good.png' },
       { type: 'image' as const, url: 'blob:fixture-fail', fileName: 'fail.png' }
     ]
-    hoisted.sessions.value = [{ id: 'draft-fixture', title: 'Draft', messages: [], draft: {
-      inputValue: 'before edit', pendingAttachments: attachments, pendingHiddenContext: '', updatedAt: 1
-    } }]
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
-      if (input === 'blob:fixture-good') return { ok: true, blob: async () => new Blob(['fixture'], { type: 'image/png' }) } as Response
+    hoisted.sessions.value = [
+      {
+        id: 'draft-fixture',
+        title: 'Draft',
+        messages: [],
+        draft: {
+          inputValue: 'before edit',
+          pendingAttachments: attachments,
+          pendingHiddenContext: '',
+          updatedAt: 1
+        }
+      }
+    ]
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (input === 'blob:fixture-good')
+        return {
+          ok: true,
+          blob: async () => new Blob(['fixture'], { type: 'image/png' })
+        } as Response
       if (input === 'blob:fixture-fail') throw new Error('synthetic blob failure')
       throw new Error('Unexpected non-fixture fetch')
     })
@@ -261,27 +323,55 @@ describe('ChatPage persistence and run identity regressions', () => {
     const view = renderPage()
     try {
       await waitFor(() => expect(screen.getByTestId('composer-input')).toHaveValue('before edit'))
-      await waitFor(() => expect(JSON.parse(screen.getByTestId('composer-attachments').textContent || '[]')).toHaveLength(2))
+      await waitFor(() =>
+        expect(
+          JSON.parse(screen.getByTestId('composer-attachments').textContent || '[]')
+        ).toHaveLength(2)
+      )
       const storage = await vi.importActual<typeof import('./chatStorage')>('./chatStorage')
-      const previousDraft = { inputValue: 'recoverable', pendingAttachments: attachments.map((item, index) => ({ ...item, url: `data:image/png;base64,${index ? 'Qg==' : 'QQ=='}` })), pendingHiddenContext: '', updatedAt: 1 }
+      const previousDraft = {
+        inputValue: 'recoverable',
+        pendingAttachments: attachments.map((item, index) => ({
+          ...item,
+          url: `data:image/png;base64,${index ? 'Qg==' : 'QQ=='}`
+        })),
+        pendingHiddenContext: '',
+        updatedAt: 1
+      }
       storage.writeSessionDraftBackup('draft-fixture', 1, previousDraft, 'ui-regressions')
       const previousBackup = storage.readSessionDraftBackup('draft-fixture', 'ui-regressions')
       expect(previousBackup?.draft?.pendingAttachments).toHaveLength(2)
       hoisted.useRealDraftBackup.value = true
       fireEvent.change(screen.getByTestId('composer-input'), { target: { value: 'current edit' } })
-      await waitFor(() => expect(warning).toHaveBeenCalledWith('[ChatPage] Failed to serialize draft attachment:', expect.any(Error)), { timeout: 4000 })
+      await waitFor(
+        () =>
+          expect(warning).toHaveBeenCalledWith(
+            '[ChatPage] Failed to serialize draft attachment:',
+            expect.any(Error)
+          ),
+        { timeout: 4000 }
+      )
       await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('blob:fixture-good'))
       expect(screen.getByTestId('composer-input')).toHaveValue('current edit')
-      expect(JSON.parse(screen.getByTestId('composer-attachments').textContent || '[]')).toEqual(attachments)
+      expect(JSON.parse(screen.getByTestId('composer-attachments').textContent || '[]')).toEqual(
+        attachments
+      )
       const actualBackup = storage.readSessionDraftBackup('draft-fixture', 'ui-regressions')
       expect(JSON.stringify(actualBackup)).toBe(JSON.stringify(previousBackup))
     } finally {
-      const firstBeforeUnmount = fetchMock.mock.calls.filter(([url]) => url === 'blob:fixture-good').length
+      const firstBeforeUnmount = fetchMock.mock.calls.filter(
+        ([url]) => url === 'blob:fixture-good'
+      ).length
       const warningsBeforeUnmount = warning.mock.calls.length
       view.unmount()
       try {
-        if (fetchMock.mock.calls.filter(([url]) => url === 'blob:fixture-good').length > firstBeforeUnmount) {
-          await waitFor(() => expect(warning.mock.calls.length).toBeGreaterThan(warningsBeforeUnmount))
+        if (
+          fetchMock.mock.calls.filter(([url]) => url === 'blob:fixture-good').length >
+          firstBeforeUnmount
+        ) {
+          await waitFor(() =>
+            expect(warning.mock.calls.length).toBeGreaterThan(warningsBeforeUnmount)
+          )
         }
       } finally {
         fetchMock.mockRestore()
@@ -295,12 +385,24 @@ describe('ChatPage persistence and run identity regressions', () => {
       { type: 'image' as const, url: 'blob:flush-good', fileName: 'good.png' },
       { type: 'image' as const, url: 'blob:flush-fail', fileName: 'fail.png' }
     ]
-    const original: ChatSession = { id: 'flush-fixture', title: 'Draft', messages: [], draft: {
-      inputValue: 'before edit', pendingAttachments: attachments, pendingHiddenContext: '', updatedAt: 1
-    } }
+    const original: ChatSession = {
+      id: 'flush-fixture',
+      title: 'Draft',
+      messages: [],
+      draft: {
+        inputValue: 'before edit',
+        pendingAttachments: attachments,
+        pendingHiddenContext: '',
+        updatedAt: 1
+      }
+    }
     hoisted.sessions.value = [clone(original)]
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
-      if (input === 'blob:flush-good') return { ok: true, blob: async () => new Blob(['fixture'], { type: 'image/png' }) } as Response
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (input === 'blob:flush-good')
+        return {
+          ok: true,
+          blob: async () => new Blob(['fixture'], { type: 'image/png' })
+        } as Response
       if (input === 'blob:flush-fail') throw new Error('synthetic blob failure')
       throw new Error('Unexpected non-fixture fetch')
     })
@@ -308,9 +410,21 @@ describe('ChatPage persistence and run identity regressions', () => {
     const view = renderPage()
     try {
       await waitFor(() => expect(screen.getByTestId('composer-input')).toHaveValue('before edit'))
-      await waitFor(() => expect(JSON.parse(screen.getByTestId('composer-attachments').textContent || '[]')).toEqual(attachments))
+      await waitFor(() =>
+        expect(JSON.parse(screen.getByTestId('composer-attachments').textContent || '[]')).toEqual(
+          attachments
+        )
+      )
       const storage = await vi.importActual<typeof import('./chatStorage')>('./chatStorage')
-      const previousDraft = { inputValue: 'recoverable', pendingAttachments: attachments.map((item, index) => ({ ...item, url: `data:image/png;base64,${index ? 'Qg==' : 'QQ=='}` })), pendingHiddenContext: '', updatedAt: 1 }
+      const previousDraft = {
+        inputValue: 'recoverable',
+        pendingAttachments: attachments.map((item, index) => ({
+          ...item,
+          url: `data:image/png;base64,${index ? 'Qg==' : 'QQ=='}`
+        })),
+        pendingHiddenContext: '',
+        updatedAt: 1
+      }
       storage.writeSessionDraftBackup('flush-fixture', 1, previousDraft, 'ui-regressions')
       const previousBackup = storage.readSessionDraftBackup('flush-fixture', 'ui-regressions')
       expect(previousBackup?.draft?.pendingAttachments).toHaveLength(2)
@@ -318,20 +432,41 @@ describe('ChatPage persistence and run identity regressions', () => {
       hoisted.saveSessionToDB.mockClear()
       fireEvent.change(screen.getByTestId('composer-input'), { target: { value: 'flush edit' } })
       fireEvent(window, new Event('blur'))
-      await waitFor(() => expect(warning).toHaveBeenCalledWith('[ChatPage] Failed to serialize draft attachment:', expect.any(Error)))
-      await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+      await waitFor(() =>
+        expect(warning).toHaveBeenCalledWith(
+          '[ChatPage] Failed to serialize draft attachment:',
+          expect.any(Error)
+        )
+      )
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      })
       expect.soft(screen.getByTestId('composer-input')).toHaveValue('flush edit')
-      expect.soft(JSON.parse(screen.getByTestId('composer-attachments').textContent || '[]')).toEqual(attachments)
+      expect
+        .soft(JSON.parse(screen.getByTestId('composer-attachments').textContent || '[]'))
+        .toEqual(attachments)
       const backup = storage.readSessionDraftBackup('flush-fixture', 'ui-regressions')
       expect.soft(JSON.stringify(backup)).toBe(JSON.stringify(previousBackup))
-      expect.soft(hoisted.sessions.value.find(session => session.id === 'flush-fixture')?.draft?.pendingAttachments).toHaveLength(2)
+      expect
+        .soft(
+          hoisted.sessions.value.find((session) => session.id === 'flush-fixture')?.draft
+            ?.pendingAttachments
+        )
+        .toHaveLength(2)
     } finally {
-      const firstBeforeUnmount = fetchMock.mock.calls.filter(([url]) => url === 'blob:flush-good').length
+      const firstBeforeUnmount = fetchMock.mock.calls.filter(
+        ([url]) => url === 'blob:flush-good'
+      ).length
       const warningsBeforeUnmount = warning.mock.calls.length
       view.unmount()
       try {
-        if (fetchMock.mock.calls.filter(([url]) => url === 'blob:flush-good').length > firstBeforeUnmount) {
-          await waitFor(() => expect(warning.mock.calls.length).toBeGreaterThan(warningsBeforeUnmount))
+        if (
+          fetchMock.mock.calls.filter(([url]) => url === 'blob:flush-good').length >
+          firstBeforeUnmount
+        ) {
+          await waitFor(() =>
+            expect(warning.mock.calls.length).toBeGreaterThan(warningsBeforeUnmount)
+          )
         }
       } finally {
         fetchMock.mockRestore()

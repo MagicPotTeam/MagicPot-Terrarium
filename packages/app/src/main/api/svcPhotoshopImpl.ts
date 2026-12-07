@@ -1234,9 +1234,13 @@ export class PhotoshopSvcImpl implements PhotoshopSvc {
 
       // 5. Wait for generation to complete.
       console.log('[Realtime Generation] Waiting for generation to complete...')
+      // getQueue lets the wait retry a failed history poll (a busy or restarting ComfyUI)
+      // and end with ComfyPromptVanishedError when a restarted ComfyUI no longer has the
+      // prompt, instead of failing the pass on the first network error.
       const cliWrapper: ComfyCliWrapper = {
-        history: (promptId) => cli.history(promptId),
-        view: (meta) => cli.view(meta)
+        history: (promptId, signal) => cli.history(promptId, signal),
+        view: (meta) => cli.view(meta),
+        getQueue: (signal) => cli.getQueue(signal)
       }
 
       const result = await waitPromptId(cliWrapper, prompt_id)

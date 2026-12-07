@@ -22,6 +22,17 @@ describe('completed image tool provider receipt', () => {
       'Image generation completed. image_count=1; edited_images=5; output_format=gif.'
     )
   })
+  it('reports the measured pixel size only when every image has a well-formed size', () => {
+    const sized = (image_sizes: unknown) =>
+      summarizeCompletedImageToolReceipt(JSON.stringify({ ...receipt, image_sizes }))
+    expect(sized(['3840x2160'])).toBe(
+      'Image generation completed. image_count=1; edited_images=5; output_format=gif; image_size=3840x2160.'
+    )
+    for (const invalid of [['1x1', '2x2'], ['3840 x 2160'], ['/hidden'], '3840x2160', [7]])
+      expect(sized(invalid)).toBe(
+        'Image generation completed. image_count=1; edited_images=5; output_format=gif.'
+      )
+  })
   it.each([
     undefined,
     'legacy completion text',

@@ -9,6 +9,7 @@ import {
 } from '@renderer/utils/llmProfileUtils'
 import { isVisionCapableApiProfile } from '@shared/config/apiProfileSelectors'
 import { Alert, Button } from '@mui/material'
+import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { findQAppApiProfile, getQAppApiProfiles } from './qAppApiProfiles'
 import {
@@ -81,6 +82,7 @@ const buildExeAutoLLMAPI: ExeAutoBuilder<'AutoLLMAPI'> = (cfg, workflow) => {
 
   const id = `QAppAutoLLMAPI-${label}`
   const QAppAutoLLMAPI: React.FC<ExeAutoProps> = ({ ref, config, ...props }) => {
+    const { t } = useTranslation()
     const navigate = useNavigate()
     useImperativeHandle(
       ref,
@@ -99,12 +101,12 @@ const buildExeAutoLLMAPI: ExeAutoBuilder<'AutoLLMAPI'> = (cfg, workflow) => {
         },
         validate: (workflow) => {
           if (!llmConfigValid(config, needVisionModel)) {
-            return '快应用 API 未配置完成'
+            return t('qapp.execute.api_not_configured')
           }
           return ''
         }
       }),
-      [config]
+      [config, t]
     )
 
     if (!llmConfigValid(config, needVisionModel)) {
@@ -119,13 +121,11 @@ const buildExeAutoLLMAPI: ExeAutoBuilder<'AutoLLMAPI'> = (cfg, workflow) => {
                 navigate('/settings', { state: { tab: 'plugin' } })
               }}
             >
-              前往设置
+              {t('qapp.execute.open_settings')}
             </Button>
           }
         >
-          {needVisionModel
-            ? '这个快应用需要支持视觉的快应用 API，请先在“快应用 API”里完成配置。'
-            : '这个快应用需要可用的快应用 API，请先在“快应用 API”里完成配置。'}
+          {needVisionModel ? t('qapp.execute.api_vision_required') : t('qapp.execute.api_required')}
         </Alert>
       )
     }

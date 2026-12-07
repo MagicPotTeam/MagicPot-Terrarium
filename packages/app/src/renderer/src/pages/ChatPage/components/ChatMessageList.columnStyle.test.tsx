@@ -50,6 +50,7 @@ const renderList = (
     isLoading?: boolean
     loadingStatus?: ChatLoadingStatus
     editingMessageIndex?: number
+    onRegenerateLatestReply?: () => void
   } = {}
 ) =>
   render(
@@ -68,6 +69,7 @@ const renderList = (
         onImageContextMenu={vi.fn()}
         onDownloadAttachment={vi.fn()}
         onSendModelToDcc={vi.fn()}
+        onRegenerateLatestReply={options.onRegenerateLatestReply}
         chatContainerRef={React.createRef<HTMLDivElement>()}
         messagesEndRef={React.createRef<HTMLDivElement>()}
       />
@@ -223,6 +225,15 @@ describe('ChatMessageList in the Agent column', () => {
     for (const button of within(actions).getAllByRole('button')) {
       expect(button).toHaveStyle({ width: '22px', height: '22px', borderRadius: '4px' })
     }
+  })
+
+  it('shows a 22px regenerate action button on the latest assistant message when idle', () => {
+    const onRegenerateLatestReply = vi.fn()
+    renderList(conversation, { onRegenerateLatestReply, isLoading: false })
+    const btn = screen.getByTestId('assistant-regenerate-btn')
+    expect(btn).toHaveStyle({ width: '22px', height: '22px', borderRadius: '4px' })
+    fireEvent.click(btn)
+    expect(onRegenerateLatestReply).toHaveBeenCalledTimes(1)
   })
 
   it('gives a fenced block a header with the lower-case language and a text Copy button', async () => {

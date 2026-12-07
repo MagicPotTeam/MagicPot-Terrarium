@@ -1,3 +1,4 @@
+import React from 'react'
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -1424,5 +1425,322 @@ describe('useCanvasStageInteraction', () => {
     expect(options.handleOpenCanvasTargetDialog).not.toHaveBeenCalled()
     expect(options.notifyWarning).toHaveBeenCalledWith('当前框选区域内没有可用于自动化的画布元素。')
     expect(options.setTool).toHaveBeenCalledWith('select')
+  })
+})
+
+describe('useCanvasStageInteraction annotation drawing', () => {
+  type ClientPoint = [number, number]
+
+  // A page stand-in: drawingState is real React state, so the closures see what the page passes.
+  function renderDrawingHook(overrides: Record<string, unknown> = {}) {
+    const options = createOptions({ tool: 'annotate', ...overrides })
+    const setDrawingStateCalls: unknown[] = []
+    let renders = 0
+    const hook = renderHook(() => {
+      renders += 1
+      const [drawingState, setDrawingStateValue] = React.useState<unknown>(null)
+      const setDrawingState = React.useCallback((next: unknown) => {
+        setDrawingStateCalls.push(next)
+        setDrawingStateValue(next)
+      }, [])
+      return {
+        drawingState,
+        interaction: useCanvasStageInteraction({ ...options, drawingState, setDrawingState })
+      }
+    })
+
+    const draw = (points: ClientPoint[]) => {
+      const [start, ...moves] = points
+      const end = points[points.length - 1]
+      act(() => {
+        hook.result.current.interaction.handleStageMouseDown({
+          evt: new MouseEvent('mousedown', { button: 0, clientX: start[0], clientY: start[1] }),
+          type: 'mousedown'
+        })
+      })
+      const rendersBeforeMoves = renders
+      for (const [clientX, clientY] of moves) {
+        act(() => {
+          hook.result.current.interaction.handleStageMouseMove({
+            evt: new MouseEvent('mousemove', { clientX, clientY }),
+            type: 'mousemove'
+          })
+        })
+      }
+      const rendersDuringMoves = renders - rendersBeforeMoves
+      act(() => {
+        hook.result.current.interaction.handleStageMouseUp({
+          evt: new MouseEvent('mouseup', { button: 0, clientX: end[0], clientY: end[1] }),
+          type: 'mouseup'
+        })
+      })
+      return { rendersDuringMoves }
+    }
+
+    const committedItems = () =>
+      options.setItemsWithHistory.mock.calls.flatMap(([update]) =>
+        (update as (prev: Record<string, unknown>[]) => Record<string, unknown>[])([])
+      )
+
+    return { hook, options, draw, committedItems, setDrawingStateCalls }
+  }
+
+  const baseItem = {
+    type: 'annotation',
+    rotation: 0,
+    scaleX: 1,
+    scaleY: 1,
+    zIndex: 1,
+    locked: false,
+    stroke: '#ef4444',
+    fillOpacity: 0,
+    strokeWidth: 2,
+    label: ''
+  }
+
+  it.each([
+    ['rect', 1],
+    ['rect', 2],
+    ['ellipse', 1],
+    ['rounded-rect', 2]
+  ])('commits a %s drawn at stage scale %s', (shape, scale) => {
+    const { draw, committedItems, options } = renderDrawingHook({
+      annoTool: shape,
+      stageScale: scale,
+      stageScaleRef: { current: scale },
+      stagePosRef: { current: { x: 30, y: -20 } }
+    })
+
+    draw([
+      [230, 180],
+      [200, 150],
+      [130, 90],
+      [70, 40]
+    ])
+
+    const items = committedItems()
+    expect(items).toHaveLength(1)
+    expect({ ...items[0], id: 'id' }).toEqual({
+      ...baseItem,
+      id: 'id',
+      shape,
+      x: 40 / scale,
+      y: 60 / scale,
+      width: 160 / scale,
+      height: 140 / scale
+    })
+    expect(items[0].id).toMatch(/^anno-/)
+    expect(options.setSelectedIds).toHaveBeenLastCalledWith(new Set([items[0].id]))
+  })
+
+  it('fills a fillable shape with the annotation fill opacity', () => {
+    const { draw, committedItems } = renderDrawingHook({
+      annoTool: 'ellipse',
+      annotationFillOpacity: 0.35,
+      isFillableAnnotationShape: vi.fn((shape: string) => shape === 'ellipse')
+    })
+
+    draw([
+      [10, 10],
+      [80, 60]
+    ])
+
+    expect(committedItems()[0]).toMatchObject({ shape: 'ellipse', fillOpacity: 0.35 })
+  })
+
+  it.each(['arrow', 'line'])('commits an %s from its start to the last pointer', (shape) => {
+    const { draw, committedItems } = renderDrawingHook({
+      annoTool: shape,
+      stageScale: 2,
+      stageScaleRef: { current: 2 }
+    })
+
+    draw([
+      [20, 40],
+      [60, 60],
+      [120, 100],
+      [220, 140]
+    ])
+
+    expect(committedItems().map((item) => ({ ...item, id: 'id' }))).toEqual([
+      {
+        ...baseItem,
+        id: 'id',
+        shape,
+        x: 10,
+        y: 20,
+        width: 0,
+        height: 0,
+        endX: 110,
+        endY: 70
+      }
+    ])
+  })
+
+  it('drops a rect or a line too small to be meant', () => {
+    const rect = renderDrawingHook({ annoTool: 'rect' })
+    rect.draw([
+      [10, 10],
+      [18, 40]
+    ])
+    expect(rect.committedItems()).toEqual([])
+
+    const line = renderDrawingHook({ annoTool: 'line' })
+    line.draw([
+      [10, 10],
+      [16, 17]
+    ])
+    expect(line.committedItems()).toEqual([])
+    expect(line.options.setSelectedIds).not.toHaveBeenCalled()
+  })
+
+  it('commits a long freehand stroke with every sampled point', () => {
+    const { draw, committedItems } = renderDrawingHook({
+      annoTool: 'freedraw',
+      stagePosRef: { current: { x: 10, y: 10 } }
+    })
+    const points: ClientPoint[] = [[10, 10]]
+    for (let index = 1; index <= 200; index += 1) {
+      points.push([10 + index * 3, 10 + ((index * 7) % 50)])
+    }
+
+    draw(points)
+
+    const expectedPoints = points.flatMap(([x, y]) => [x - 10, y - 10])
+    const items = committedItems()
+    expect(items).toHaveLength(1)
+    expect({ ...items[0], id: 'id' }).toEqual({
+      ...baseItem,
+      id: 'id',
+      shape: 'freedraw',
+      x: 0,
+      y: 0,
+      width: 600,
+      height: 49,
+      points: expectedPoints
+    })
+  })
+
+  it('drops a freehand stroke of a single move', () => {
+    const { draw, committedItems } = renderDrawingHook({ annoTool: 'freedraw' })
+    draw([
+      [10, 10],
+      [40, 40]
+    ])
+    expect(committedItems()).toEqual([])
+  })
+
+  it.each([1, 2])('opens a default-size inline text box for a text click at scale %s', (scale) => {
+    const { draw, committedItems, options } = renderDrawingHook({
+      annoTool: 'text-anno',
+      stageScale: scale,
+      stageScaleRef: { current: scale }
+    })
+
+    draw([[80, 60]])
+
+    expect(committedItems()).toEqual([])
+    expect(options.setInlineTextEdit).toHaveBeenCalledTimes(1)
+    expect(options.setInlineTextEdit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        x: 80 / scale,
+        y: 60 / scale,
+        w: 200 / scale,
+        h: 60 / scale,
+        text: '',
+        isNew: true,
+        fontSize: 60 / scale
+      })
+    )
+  })
+
+  it('opens an inline text box the size of a dragged text area', () => {
+    const { draw, options } = renderDrawingHook({ annoTool: 'text-anno' })
+
+    draw([
+      [80, 60],
+      [200, 90],
+      [280, 160]
+    ])
+
+    expect(options.setInlineTextEdit).toHaveBeenCalledWith(
+      expect.objectContaining({ x: 80, y: 60, w: 200, h: 100, fontSize: 100 })
+    )
+  })
+
+  it.each(['rect', 'arrow', 'freedraw'])(
+    'sets page state only when a %s drawing starts and ends, not on each move',
+    (shape) => {
+      const { draw, committedItems, setDrawingStateCalls, hook } = renderDrawingHook({
+        annoTool: shape
+      })
+      const points: ClientPoint[] = [[10, 10]]
+      for (let index = 1; index <= 40; index += 1) {
+        points.push([10 + index * 4, 10 + index * 3])
+      }
+
+      const { rendersDuringMoves } = draw(points)
+
+      expect(rendersDuringMoves).toBe(0)
+      expect(setDrawingStateCalls).toHaveLength(2)
+      expect(setDrawingStateCalls[0]).toMatchObject({ shape, startX: 10, startY: 10, w: 0, h: 0 })
+      expect(setDrawingStateCalls[1]).toBeNull()
+      expect(hook.result.current.interaction.drawingDraftStore.get()).toBeNull()
+      expect(committedItems()).toHaveLength(1)
+    }
+  )
+
+  it('publishes each move to the drawing draft store', () => {
+    const { hook } = renderDrawingHook({ annoTool: 'rect' })
+    const store = hook.result.current.interaction.drawingDraftStore
+    const listener = vi.fn()
+    const unsubscribe = store.subscribe(listener)
+
+    act(() => {
+      hook.result.current.interaction.handleStageMouseDown({
+        evt: new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 100 }),
+        type: 'mousedown'
+      })
+      hook.result.current.interaction.handleStageMouseMove({
+        evt: new MouseEvent('mousemove', { clientX: 60, clientY: 150 }),
+        type: 'mousemove'
+      })
+    })
+
+    expect(store.get()).toMatchObject({ shape: 'rect', x: 60, y: 100, w: 40, h: 50 })
+    expect(listener).toHaveBeenCalledTimes(2)
+    unsubscribe()
+  })
+
+  it('keeps a committed freehand stroke and the start state apart from the next stroke', () => {
+    const { draw, committedItems, setDrawingStateCalls, hook } = renderDrawingHook({
+      annoTool: 'freedraw'
+    })
+
+    draw([
+      [0, 0],
+      [10, 5],
+      [20, 15],
+      [30, 10]
+    ])
+    const [committed] = committedItems()
+    expect(committed.points).toEqual([0, 0, 10, 5, 20, 15, 30, 10])
+    expect(setDrawingStateCalls[0]).toMatchObject({ points: [0, 0] })
+
+    // Stray moves after the pointer is up, then a second stroke.
+    act(() => {
+      hook.result.current.interaction.handleStageMouseMove({
+        evt: new MouseEvent('mousemove', { clientX: 90, clientY: 90 }),
+        type: 'mousemove'
+      })
+    })
+    draw([
+      [50, 50],
+      [60, 70],
+      [80, 90]
+    ])
+
+    expect(committed.points).toEqual([0, 0, 10, 5, 20, 15, 30, 10])
+    expect(committedItems()[1].points).toEqual([50, 50, 60, 70, 80, 90])
   })
 })

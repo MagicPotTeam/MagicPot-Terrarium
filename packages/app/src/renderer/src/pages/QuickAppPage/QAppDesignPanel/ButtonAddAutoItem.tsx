@@ -1,8 +1,9 @@
-import { Add } from '@mui/icons-material'
+import Add from '@mui/icons-material/Add'
 import { Divider, MenuItem } from '@mui/material'
+import { useTranslation } from 'react-i18next'
 import { QAppCfgAutoType, QAppCfgInputType } from '@shared/qApp/cfgTypes'
 import { qAppDesignAutoMap, qAppDesignInputMap, qAppDesignMetaMap } from './qAppDesignInputs'
-import { QAppCfgComponentNameMap } from '@shared/qApp/consts'
+import { getQAppComponentName } from './qAppDesignInputs/componentNames'
 import { DropdownButton } from '@renderer/components/DropdownButton'
 
 type ButtonAddAutoItemProps = {
@@ -10,6 +11,7 @@ type ButtonAddAutoItemProps = {
 }
 
 export const ButtonAddAutoItem = ({ addAutoItem }: ButtonAddAutoItemProps) => {
+  const { t } = useTranslation()
   return (
     <DropdownButton
       variant="text"
@@ -27,7 +29,7 @@ export const ButtonAddAutoItem = ({ addAutoItem }: ButtonAddAutoItemProps) => {
               handleClose()
             }}
           >
-            {QAppCfgComponentNameMap[key as QAppCfgAutoType]}
+            {getQAppComponentName(t, key as QAppCfgAutoType)}
           </MenuItem>
         ))
       ]}

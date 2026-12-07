@@ -32,6 +32,10 @@ const pngResponse = (marker: string): Response =>
 const pngMarker = (data: Uint8Array): string =>
   new TextDecoder().decode(data.subarray(PNG_SIGNATURE.length))
 const fixture = vi.hoisted(() => ({
+  actualComposer: false,
+  generateThreadImage: vi.fn(),
+  cancelConversation: vi.fn(),
+  setPane: vi.fn(),
   config: null as Config | null,
   profiles: [] as LLMAPIProfile[],
   sessions: [] as ChatSession[],
@@ -114,7 +118,13 @@ vi.mock('@renderer/utils/windowUtils', () => ({
       readTextFile: fixture.readTextFile,
       writeTextFile: fixture.writeTextFile
     },
-    svcLLMProxy: { signHy3DModel: vi.fn(), ...fixture.requestApi?.svcLLMProxy },
+    svcLLMProxy: {
+      generateThreadImage: fixture.generateThreadImage,
+      cancelConversation: fixture.cancelConversation,
+      managedFirstRunPaneRevision: async () => ({ revision: 0 }),
+      setManagedFirstRunPaneScope: fixture.setPane,
+      ...fixture.requestApi?.svcLLMProxy
+    },
     svcHyper: { saveImageToDir: fixture.saveImageToDir },
     svcManagedMedia: fixture.requestApi?.svcManagedMedia ?? {
       importDataUrl: fixture.importDataUrl
@@ -253,48 +263,52 @@ vi.mock('./components/ChatMessageList', () => ({
   )
 }))
 
-vi.mock('./components/ChatComposer', () => ({
-  default: ({
-    inputValue,
-    onInputChange,
-    onSend,
-    onRemoveAttachment,
-    onUploadFile,
-    pendingAttachments
-  }: {
-    inputValue: string
-    onInputChange: (value: string) => void
-    onSend: () => void
-    onRemoveAttachment: (index: number) => void
-    onUploadFile?: () => void
-    pendingAttachments: ChatAttachment[]
-  }) => (
-    <div>
-      <input
-        data-testid="composer-input"
-        value={inputValue}
-        onChange={(event) => onInputChange(event.target.value)}
-      />
-      <pre data-testid="pending-attachments">{JSON.stringify(pendingAttachments)}</pre>
-      {pendingAttachments.map((_attachment, index) => (
-        <button
-          key={index}
-          type="button"
-          data-testid={`mock-remove-${index}`}
-          onClick={() => onRemoveAttachment(index)}
-        >
-          Remove
-        </button>
-      ))}
-      <button type="button" data-testid="composer-send" onClick={onSend}>
-        Send
-      </button>
-      <button type="button" data-testid="composer-upload" onClick={onUploadFile}>
-        Upload
-      </button>
-    </div>
-  )
-}))
+vi.mock('./components/ChatComposer', async (importOriginal) => {
+  const { default: Composer } = await importOriginal<typeof import('./components/ChatComposer')>()
+  return {
+    default: (props: React.ComponentProps<typeof Composer>) => {
+      if (fixture.actualComposer) return <Composer {...props} />
+      const {
+        inputValue,
+        onInputChange,
+        onSend,
+        onRemoveAttachment,
+        onUploadFile,
+        onUploadImage,
+        pendingAttachments
+      } = props
+      return (
+        <div>
+          <input
+            data-testid="composer-input"
+            value={inputValue}
+            onChange={(event) => onInputChange(event.target.value)}
+          />
+          <pre data-testid="pending-attachments">{JSON.stringify(pendingAttachments)}</pre>
+          {pendingAttachments.map((_attachment, index) => (
+            <button
+              key={index}
+              type="button"
+              data-testid={`mock-remove-${index}`}
+              onClick={() => onRemoveAttachment(index)}
+            >
+              Remove
+            </button>
+          ))}
+          <button type="button" data-testid="composer-send" onClick={onSend}>
+            Send
+          </button>
+          <button type="button" data-testid="composer-upload-image" onClick={onUploadImage}>
+            Upload image
+          </button>
+          <button type="button" data-testid="composer-upload" onClick={onUploadFile}>
+            Upload
+          </button>
+        </div>
+      )
+    }
+  }
+})
 
 const theme = createTheme()
 const scope = 'early-preflight'
@@ -361,19 +375,25 @@ const renderPage = async (session: ChatSession, route?: AgentRouteLike): Promise
         }
       : undefined
   }
-  fixture.sessions = [fixtureSession]
+  fixture.sessions = fixture.actualComposer
+    ? [fixtureSession, { ...fixtureSession, id: 'other-session', messages: [] }]
+    : [fixtureSession]
   window.localStorage.setItem(scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, scope), session.id)
   render(
     <ThemeProvider theme={theme}>
       <MemoryRouter>
         <div id={buildChatWorkspaceControlsPortalId(scope)} />
         <div id="agent-workspace-skill-portal" />
-        <ChatPage storageScope={scope} route={route} />
+        <ChatPage compact={fixture.actualComposer} storageScope={scope} route={route} />
       </MemoryRouter>
     </ThemeProvider>
   )
   await waitFor(() => expect(screen.getByTestId('session-state')).toBeInTheDocument())
   await waitFor(() => expect(currentSession().id).toBe(session.id))
+  if (fixture.actualComposer) {
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(session.draft?.inputValue))
+    return
+  }
   await waitFor(() =>
     expect(screen.getByTestId('composer-input')).toHaveValue(session.draft?.inputValue)
   )
@@ -423,6 +443,9 @@ const settleInitialDraftPersistence = async (): Promise<void> => {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  fixture.actualComposer = false
+  fixture.cancelConversation.mockResolvedValue({ cancelled: true })
+  fixture.setPane.mockResolvedValue({ documentToken: 'fixture-pane' })
   configure()
   fixture.sessions = []
   fixture.backups = {}
@@ -461,6 +484,24 @@ afterEach(async () => {
   await act(async () => {})
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
+})
+
+describe('composer image button', () => {
+  it('asks the file chooser for image types only, and the attachment button for all types', async () => {
+    configure()
+    await renderPage(makeSession([]))
+    await settleInitialDraftPersistence()
+    fixture.selectFile.mockResolvedValue(null)
+    fireEvent.click(screen.getByTestId('composer-upload-image'))
+    await waitFor(() => expect(fixture.selectFile).toHaveBeenCalledOnce())
+    expect(fixture.selectFile).toHaveBeenLastCalledWith(['.png', '.jpg', '.jpeg', '.gif', '.webp'])
+    fireEvent.click(screen.getByTestId('composer-upload'))
+    await waitFor(() => expect(fixture.selectFile).toHaveBeenCalledTimes(2))
+    expect(fixture.selectFile.mock.lastCall?.[0]).toEqual(
+      expect.arrayContaining(['.png', '.mp4', '.glb'])
+    )
+    expect(pendingAttachments()).toEqual([])
+  })
 })
 
 describe('ChatPage image preflight at the send boundary', () => {
@@ -1584,15 +1625,18 @@ describe('ChatPage image review dispatch projection', () => {
     }
   }
 
+  const noChatModelNotice = 'chat.no_model_status'
   const sendFromCanvas = async (text = prompt, profileId = 'fixture-profile') => {
     const session = makeSession([], 'image review flow')
+    session.draft!.inputValue = text
     session.profileId = profileId
     session.messages = [
       { role: 'user', content: '画一张海报。' },
       { role: 'assistant', content: '这是海报。', attachments: [generated] }
     ]
     await renderPage(session, route)
-    fireEvent.change(screen.getByTestId('composer-input'), { target: { value: text } })
+    expect(fixture.request).not.toHaveBeenCalled()
+    expect(fixture.stream).not.toHaveBeenCalled()
     fireEvent.click(screen.getByTestId('composer-send'))
   }
 
@@ -1634,30 +1678,65 @@ describe('ChatPage image review dispatch projection', () => {
   })
 
   it.each(['生成一张新的海报', '把上一张海报的背景改成蓝色'])(
-    'keeps explicit creation and edits on the Images profile: %s',
+    'keeps the draft instead of sending to an image-only profile: %s',
     async (text) => {
       configure()
       Object.assign(fixture.profiles[0], { api_mode: 'images', model_use: 'image' })
       await sendFromCanvas(text)
+      expect(fixture.notifyWarning).toHaveBeenCalledWith(noChatModelNotice)
+      expect(screen.getByTestId('composer-input')).toHaveValue(text)
+      expect(currentSession().messages).toHaveLength(2)
+      expect(fixture.request).not.toHaveBeenCalled()
+      expect(fixture.stream).not.toHaveBeenCalled()
+      expect(fixture.fetch).not.toHaveBeenCalled()
+      expect(fixture.saveImageToDir).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['生成一张新的海报', '把上一张海报的背景改成蓝色'])(
+    'sends through the chat fallback with its image service still bound: %s',
+    async (text) => {
+      configure()
+      Object.assign(fixture.profiles[0], { api_mode: 'images', model_use: 'image' })
+      const chat: LLMAPIProfile = {
+        id: 'fixture-vision-chat',
+        model_name: 'Fixture vision chat',
+        provider: 'openai',
+        api_mode: 'chat-completions',
+        model_use: 'vision',
+        base_url: 'https://chat.fixture/v1',
+        api_key: 'fixture-chat-key',
+        codex_image_profile_id: 'fixture-image-service'
+      }
+      fixture.profiles.push(chat, {
+        id: 'fixture-image-service',
+        model_name: 'Fixture proxy',
+        call_type: 'cliproxyapi',
+        base_url: 'https://images.fixture/v1',
+        api_key: 'fixture-image-key'
+      })
+      expect(hasThreadImageTool(fixture.config!, chat.id)).toBe(true)
+      await sendFromCanvas(text)
       await waitFor(() => expect(fixture.request).toHaveBeenCalledOnce())
       const [[request]] = fixture.request.mock.calls
-      expect(request.profileId).toBe('fixture-profile')
+      expect(request.profileId).toBe(chat.id)
       expect(request.messages.at(-1)).toMatchObject({ role: 'user', content: text })
+      expect(request.threadImageHistory).toEqual([reference])
       expect(request.threadImageReview).toBeUndefined()
+      expect(request.imageGenerationOptions).toBeUndefined()
       expect(fixture.notifyWarning).not.toHaveBeenCalled()
+      expect(fixture.stream).not.toHaveBeenCalled()
     }
   )
 
   it.each([
     { label: 'Images endpoint', api_mode: 'images', model_use: 'chat' },
-    { label: 'image generation', api_mode: 'responses', model_use: 'image' },
-    { label: 'video generation', api_mode: 'responses', model_use: 'video' },
-    { label: 'Hunyuan 3D', api_mode: 'responses', model_use: 'chat' }
+    { label: 'image generation', api_mode: 'responses', model_use: 'image' }
   ] as const)(
     'declines review on a $label profile without reading or dispatching',
-    async ({ label, api_mode, model_use }) => {
+    async ({ api_mode, model_use }) => {
       configure()
-      const id = label === 'Hunyuan 3D' ? 'hunyuan3d-pro' : 'fixture-profile'
+      const id = 'fixture-profile'
       Object.assign(fixture.profiles[0], { id, api_mode, model_use })
       fixture.useRealCompletion = true
       const chat = vi.fn(),
@@ -1671,7 +1750,9 @@ describe('ChatPage image review dispatch projection', () => {
       await sendFromCanvas(prompt, id)
       await waitFor(() =>
         expect(fixture.notifyWarning).toHaveBeenCalledWith(
-          'Choose a chat model that accepts images to review the previous image. No generation request was sent.'
+          api_mode === 'images' || model_use === 'image'
+            ? noChatModelNotice
+            : 'Choose a chat model that accepts images to review the previous image. No generation request was sent.'
         )
       )
       expect(chat).not.toHaveBeenCalled()
@@ -1682,6 +1763,7 @@ describe('ChatPage image review dispatch projection', () => {
       expect(fixture.readTextFile).not.toHaveBeenCalled()
       expect(fixture.saveImageToDir).not.toHaveBeenCalled()
       expect(currentSession().messages).toHaveLength(2)
+      expect(screen.getByTestId('composer-input')).toHaveValue(prompt)
     }
   )
 })

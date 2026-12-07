@@ -328,6 +328,103 @@ describe('FsSvcImpl', () => {
     })
   })
 
+  describe('atomic whole-file writes', () => {
+    const listTempFiles = (): string[] =>
+      fs.readdirSync(testRoot).filter((name) => name.includes('.tmp-'))
+
+    const errnoError = (code: string): NodeJS.ErrnoException =>
+      Object.assign(new Error(`${code}: synthetic failure`), { code })
+
+    const writes = [
+      {
+        name: 'saveImageToPath',
+        write: (target: FsSvcImpl, root: string, text: string) =>
+          target.saveImageToPath({
+            image: new Uint8Array(Buffer.from(text)),
+            outputPath: root,
+            filename: 'board.mpcanvas'
+          })
+      },
+      {
+        name: 'writeTextFile',
+        write: (target: FsSvcImpl, root: string, text: string) =>
+          target.writeTextFile({ outputPath: root, filename: 'board.mpcanvas', content: text })
+      }
+    ]
+
+    it.each(writes)(
+      '$name keeps the previous file when the second write fails mid-way',
+      async ({ write }) => {
+        const fullPath = path.join(testRoot, 'board.mpcanvas')
+        await write(service, testRoot, 'original board')
+        expect(fs.readFileSync(fullPath, 'utf8')).toBe('original board')
+
+        const realOpen = fsPromises.open
+        const openedPaths: string[] = []
+        vi.spyOn(fsPromises, 'open').mockImplementation(async (...args) => {
+          const handle = await realOpen(...args)
+          openedPaths.push(String(args[0]))
+          vi.spyOn(handle, 'writeFile').mockImplementationOnce(async () => {
+            await handle.write(Buffer.from('half a bo'))
+            throw errnoError('ENOSPC')
+          })
+          return handle
+        })
+
+        await expect(write(service, testRoot, 'replacement board')).rejects.toThrow('ENOSPC')
+        expect(openedPaths).toHaveLength(1)
+        expect(path.basename(openedPaths[0])).toMatch(/^board\.mpcanvas\.tmp-\d+-\d+-\d+$/)
+        expect(fs.readFileSync(fullPath, 'utf8')).toBe('original board')
+        expect(listTempFiles()).toEqual([])
+      }
+    )
+
+    it('retries a rename that a briefly locked target refuses', async () => {
+      const fullPath = path.join(testRoot, 'board.mpcanvas')
+      fs.writeFileSync(fullPath, 'original board')
+      const realRename = fsPromises.rename
+      const rename = vi
+        .spyOn(fsPromises, 'rename')
+        .mockRejectedValueOnce(errnoError('EPERM'))
+        .mockRejectedValueOnce(errnoError('EBUSY'))
+        .mockImplementation((from, to) => realRename(from, to))
+
+      await expect(writes[0].write(service, testRoot, 'replacement board')).resolves.toEqual({
+        success: true,
+        fullPath
+      })
+      expect(rename).toHaveBeenCalledTimes(3)
+      expect(fs.readFileSync(fullPath, 'utf8')).toBe('replacement board')
+      expect(listTempFiles()).toEqual([])
+    })
+
+    it('gives up after a bounded number of renames and throws the original error', async () => {
+      const fullPath = path.join(testRoot, 'board.mpcanvas')
+      fs.writeFileSync(fullPath, 'original board')
+      const original = errnoError('EACCES')
+      const rename = vi
+        .spyOn(fsPromises, 'rename')
+        .mockRejectedValueOnce(original)
+        .mockRejectedValue(errnoError('EBUSY'))
+      const startedAt = Date.now()
+
+      await expect(writes[1].write(service, testRoot, 'replacement board')).rejects.toBe(original)
+      expect(rename).toHaveBeenCalledTimes(5)
+      expect(Date.now() - startedAt).toBeLessThan(1500)
+      expect(fs.readFileSync(fullPath, 'utf8')).toBe('original board')
+      expect(listTempFiles()).toEqual([])
+    })
+
+    it('does not retry a rename error that waiting cannot fix', async () => {
+      fs.writeFileSync(path.join(testRoot, 'board.mpcanvas'), 'original board')
+      const rename = vi.spyOn(fsPromises, 'rename').mockRejectedValue(errnoError('EXDEV'))
+
+      await expect(writes[0].write(service, testRoot, 'replacement board')).rejects.toThrow('EXDEV')
+      expect(rename).toHaveBeenCalledOnce()
+      expect(listTempFiles()).toEqual([])
+    })
+  })
+
   describe('shared validators', () => {
     it('rejects traversal and oversized payloads before dispatch', () => {
       expect(() =>

@@ -4,16 +4,10 @@ import { rendererHostExtensionApiV1 } from './generatedRegistry'
 import {
   applyRendererAgentApiProfileCallType,
   buildRendererAgentApiProfileCallTypeOptions,
-  buildRendererClearedQuickAppLegacyHunyuanConfig,
-  buildRendererQuickAppLegacyHunyuanProfile,
-  getRendererQuickAppApiProfilesSectionAction,
-  isRendererQuickAppLegacyHunyuanProfile,
-  prepareRendererClonedQuickAppProfile,
   renderRendererAgentApiProfileCardExtra,
   resolveRendererAgentApiProfileUi,
   resolveRendererAssistantImageAutoSaveDir,
-  resolveRendererChatReasoningPreferenceKey,
-  resolveRendererQuickAppApiProfileLists
+  resolveRendererChatReasoningPreferenceKey
 } from './rendererHostExtensionHelpers'
 
 const createProfile = (id: string, modelName = id): LLMAPIProfile =>
@@ -105,8 +99,7 @@ describe('renderer HostExtensionApi helper fallbacks', () => {
     const baseUi = {
       showApiKeyInput: true,
       showBackupKeys: true,
-      showBaseUrlInput: true,
-      showKlingSecretInput: false
+      showBaseUrlInput: true
     }
     const extensionUi = { ...baseUi, showApiKeyInput: false }
     const fallbackProfile = vi.fn(() => profile)
@@ -188,103 +181,5 @@ describe('renderer HostExtensionApi helper fallbacks', () => {
     expect(optionsFallback).not.toHaveBeenCalled()
     expect(uiFallback).not.toHaveBeenCalled()
     expect(extraFallback).not.toHaveBeenCalled()
-  })
-
-  it('uses settings fallback semantics for profile creation and clearing hooks', () => {
-    const fallbackProfile = vi.fn(() => createProfile('fallback-profile'))
-    expect(buildRendererQuickAppLegacyHunyuanProfile(config, fallbackProfile)?.id).toBe(
-      'fallback-profile'
-    )
-    expect(fallbackProfile).toHaveBeenCalledTimes(1)
-
-    fallbackProfile.mockClear()
-    rendererHostExtensionApiV1.settings = {
-      buildQuickAppLegacyHunyuanProfile: () => null,
-      buildClearedQuickAppLegacyHunyuanConfig: () => ({
-        tencent_secret_id: 'extension-cleared',
-        tencent_secret_key: '',
-        api_region: '',
-        cos_bucket: '',
-        cos_region: '',
-        cos_key_prefix: ''
-      })
-    }
-    expect(buildRendererQuickAppLegacyHunyuanProfile(config, fallbackProfile)).toBeNull()
-    expect(fallbackProfile).not.toHaveBeenCalled()
-
-    const fallbackClearedConfig = vi.fn(() => ({
-      tencent_secret_id: 'fallback-cleared',
-      tencent_secret_key: '',
-      api_region: '',
-      cos_bucket: '',
-      cos_region: '',
-      cos_key_prefix: ''
-    }))
-    expect(buildRendererClearedQuickAppLegacyHunyuanConfig(fallbackClearedConfig)).toMatchObject({
-      tencent_secret_id: 'extension-cleared'
-    })
-    expect(fallbackClearedConfig).not.toHaveBeenCalled()
-  })
-
-  it('uses settings fallback semantics for profile lists, clone preparation, actions, and legacy checks', () => {
-    const pluginProfile = createProfile('plugin-profile')
-    const qappProfile = createProfile('qapp-profile')
-    const sourceProfile = createProfile('source-profile')
-    const clonedProfile = createProfile('cloned-profile')
-    const extensionClone = createProfile('extension-clone')
-
-    const profileListFallback = vi.fn(() => ({
-      pluginProfileCards: [pluginProfile],
-      qAppProfiles: [qappProfile]
-    }))
-    expect(
-      resolveRendererQuickAppApiProfileLists(
-        { effectivePluginProfiles: [pluginProfile], settingsValue: config },
-        profileListFallback
-      )
-    ).toEqual({ pluginProfileCards: [pluginProfile], qAppProfiles: [qappProfile] })
-    expect(profileListFallback).toHaveBeenCalledTimes(1)
-
-    rendererHostExtensionApiV1.settings = {
-      resolveQuickAppApiProfileLists: () => ({
-        pluginProfileCards: [qappProfile],
-        qAppProfiles: [pluginProfile]
-      }),
-      prepareClonedQuickAppProfile: () => extensionClone,
-      getQuickAppApiProfilesSectionAction: () => 'extension-action',
-      isQuickAppLegacyHunyuanProfile: () => false
-    }
-
-    profileListFallback.mockClear()
-    expect(
-      resolveRendererQuickAppApiProfileLists(
-        { effectivePluginProfiles: [pluginProfile], settingsValue: config },
-        profileListFallback
-      )
-    ).toEqual({ pluginProfileCards: [qappProfile], qAppProfiles: [pluginProfile] })
-    expect(profileListFallback).not.toHaveBeenCalled()
-
-    const cloneFallback = vi.fn(() => clonedProfile)
-    expect(prepareRendererClonedQuickAppProfile(sourceProfile, clonedProfile, cloneFallback)).toBe(
-      extensionClone
-    )
-    expect(cloneFallback).not.toHaveBeenCalled()
-
-    const actionFallback = vi.fn(() => 'fallback-action')
-    expect(
-      getRendererQuickAppApiProfilesSectionAction(
-        {
-          effectivePluginProfiles: [pluginProfile],
-          isChineseUi: false,
-          savePluginProfiles: vi.fn()
-        },
-        actionFallback
-      )
-    ).toBe('extension-action')
-    expect(actionFallback).not.toHaveBeenCalled()
-
-    const legacyFallback = vi.fn(() => true)
-    expect(isRendererQuickAppLegacyHunyuanProfile(pluginProfile, legacyFallback)).toBe(false)
-    expect(legacyFallback).not.toHaveBeenCalled()
   })
 })

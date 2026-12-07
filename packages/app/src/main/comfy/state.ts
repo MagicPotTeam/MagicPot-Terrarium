@@ -96,8 +96,11 @@ class ComfyStateManager {
       ) {
         return
       }
+      // Binary frames (preview images) arrive as a Buffer, ArrayBuffer or Buffer[]. They are not
+      // JSON and no consumer reads them, so they are dropped without logging anything.
+      if (typeof evt.data !== 'string') return
       try {
-        const data = JSON.parse(evt.data as string) as JsonDict
+        const data = JSON.parse(evt.data) as JsonDict
         if (data.type === 'crystools.monitor') return
 
         // ComfyUI can emit the same status frame more than once. Keep forwarding

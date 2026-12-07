@@ -9,7 +9,8 @@ import {
   ListItemText,
   Typography
 } from '@mui/material'
-import { Code as CodeIcon, Info as InfoIcon } from '@mui/icons-material'
+import CodeIcon from '@mui/icons-material/Code'
+import InfoIcon from '@mui/icons-material/Info'
 import { useTranslation } from 'react-i18next'
 import { PACKAGE_VERSION } from '@shared/config/viteEnv'
 import ExternalLink from '@renderer/components/ExternalLInk'

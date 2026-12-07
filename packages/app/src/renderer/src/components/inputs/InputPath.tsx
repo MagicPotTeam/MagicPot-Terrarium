@@ -1,7 +1,7 @@
 import React from 'react'
 import { InputProps } from './InputProps'
 import { IconButton, InputAdornment, TextField } from '@mui/material'
-import { FolderOutlined } from '@mui/icons-material'
+import FolderOutlined from '@mui/icons-material/FolderOutlined'
 import { api } from '@renderer/utils/windowUtils'
 import BaseInputTextField from './BaseInputTextField'
 

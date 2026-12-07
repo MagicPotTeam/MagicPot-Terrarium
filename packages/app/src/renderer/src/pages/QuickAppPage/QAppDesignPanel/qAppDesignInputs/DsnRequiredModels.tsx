@@ -1,6 +1,8 @@
 import React, { useCallback } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Box, Button, IconButton, Typography, TextField, Select, MenuItem } from '@mui/material'
-import { Add, Delete } from '@mui/icons-material'
+import Add from '@mui/icons-material/Add'
+import Delete from '@mui/icons-material/Delete'
 import DsnComponentLayout from './components/DsnComponentLayout'
 import InputSwitch from '@renderer/components/inputs/InputSwitch'
 import { Alert } from '@mui/material'
@@ -23,6 +25,7 @@ const ModelItem: React.FC<{
   onRemove: (index: number) => void
   onUpdate: (index: number, model: QAppRequiredModel) => void
 }> = ({ index, model, onRemove, onUpdate }) => {
+  const { t } = useTranslation()
   const handleChange = (field: RequiredModelTextField, value: string) => {
     onUpdate(index, { ...model, [field]: value })
   }
@@ -46,7 +49,7 @@ const ModelItem: React.FC<{
       <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
         <TextField
           size="small"
-          label="模型文件名"
+          label={t('qapp.design.editor.model_file_name')}
           value={model.name}
           onChange={(e) => handleChange('name', e.target.value)}
           sx={{ flex: 3 }}
@@ -54,7 +57,7 @@ const ModelItem: React.FC<{
         />
         <TextField
           size="small"
-          label="大小"
+          label={t('qapp.design.editor.model_size')}
           value={model.size}
           onChange={(e) => handleChange('size', e.target.value)}
           sx={{ flex: 1 }}
@@ -76,7 +79,7 @@ const ModelItem: React.FC<{
         </Select>
         <TextField
           size="small"
-          label="放置目录"
+          label={t('qapp.design.editor.model_dir')}
           value={model.dir}
           onChange={(e) => handleChange('dir', e.target.value)}
           sx={{ flex: 1 }}
@@ -84,7 +87,7 @@ const ModelItem: React.FC<{
         />
         <TextField
           size="small"
-          label="下载链接"
+          label={t('qapp.design.editor.model_url')}
           value={model.url}
           onChange={(e) => handleChange('url', e.target.value)}
           sx={{ flex: 2 }}
@@ -101,6 +104,7 @@ const DsnRequiredModels: React.FC<DsnRequiredModelsProps> = ({
   enabled,
   setEnabled
 }) => {
+  const { t } = useTranslation()
   const addModel = useCallback(() => {
     setValue([...value, { ...emptyModel }])
   }, [value, setValue])
@@ -122,17 +126,15 @@ const DsnRequiredModels: React.FC<DsnRequiredModelsProps> = ({
   return (
     <>
       <InputSwitch
-        label="是否设置所需模型"
+        label={t('qapp.design.editor.required_models_enabled')}
         value={enabled}
         onChange={(value) => setEnabled(value)}
       />
       {enabled && (
         <DsnComponentLayout>
-          <Alert severity="info">
-            如果设置了所需模型，当检测到模型文件不存在时，会在快应用界面提示用户下载。
-          </Alert>
+          <Alert severity="info">{t('qapp.design.editor.required_models_info')}</Alert>
           <Typography variant="caption" color="text.secondary">
-            所需模型
+            {t('qapp.design.required_models')}
           </Typography>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
             {value.map((model, index) => (
@@ -146,7 +148,7 @@ const DsnRequiredModels: React.FC<DsnRequiredModelsProps> = ({
             ))}
             <Button variant="text" color="inherit" onClick={addModel}>
               <Add />
-              添加模型
+              {t('qapp.design.editor.add_model')}
             </Button>
           </Box>
         </DsnComponentLayout>

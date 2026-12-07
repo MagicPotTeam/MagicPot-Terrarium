@@ -1,10 +1,12 @@
+import '@renderer/testUtils/globalLocale'
+import i18next from 'i18next'
 import React from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import BaseInputComfyImage from './BaseInputComfyImage'
 import {
-  QAPP_IMAGE_DRAG_MIME,
-  UNSUPPORTED_INTERNAL_FILE_DROP_MESSAGE
+  getUnsupportedInternalFileDropMessage,
+  QAPP_IMAGE_DRAG_MIME
 } from '@renderer/utils/droppedImageUtils'
 import { resetQuickAppImagePasteTargetsForTest } from '@renderer/utils/quickAppPasteTarget'
 
@@ -106,6 +108,57 @@ describe('BaseInputComfyImage', () => {
     expect(notifyErrorMock.mock.calls[0][0]).toContain('.txt')
   })
 
+  it('rejects unsupported drops in English when the UI is en-US', async () => {
+    await i18next.changeLanguage('en-US')
+    try {
+      const doUpload = vi.fn().mockResolvedValue(undefined)
+
+      render(
+        <BaseInputComfyImage
+          label="Image"
+          internalValue=""
+          isLoading={false}
+          previewUrl={null}
+          doUpload={doUpload}
+          placeholder="Drop an image"
+        />
+      )
+
+      const dropZone = screen.getByText('Drop an image').closest('[tabindex="0"]')
+      expect(dropZone).toBeTruthy()
+
+      fireEvent.drop(dropZone as Element, {
+        dataTransfer: createDataTransfer({}, [
+          new File(['notes'], 'note.txt', { type: 'text/plain' })
+        ])
+      })
+      await waitFor(() => {
+        expect(notifyErrorMock).toHaveBeenCalledTimes(1)
+      })
+      expect(notifyErrorMock.mock.calls[0][0]).toBe(
+        'This image input only accepts image files. It cannot take .txt.'
+      )
+
+      fireEvent.drop(dropZone as Element, {
+        dataTransfer: createDataTransfer({
+          [QAPP_IMAGE_DRAG_MIME]: JSON.stringify({
+            objectUrl: 'blob:canvas-selection',
+            itemTypes: ['image', 'file']
+          })
+        })
+      })
+      await waitFor(() => {
+        expect(notifyErrorMock).toHaveBeenCalledTimes(2)
+      })
+      expect(notifyErrorMock.mock.calls[1][0]).toBe(
+        'The dropped items include a format this feature does not support. Please choose again.'
+      )
+      expect(doUpload).not.toHaveBeenCalled()
+    } finally {
+      await i18next.changeLanguage('zh-CN')
+    }
+  })
+
   it('rejects unsupported internal canvas nodes with a clear error', async () => {
     const doUpload = vi.fn().mockResolvedValue(undefined)
 
@@ -180,7 +233,8 @@ describe('BaseInputComfyImage', () => {
     })
 
     expect(doUpload).not.toHaveBeenCalled()
-    expect(notifyErrorMock.mock.calls[0][0]).toBe(UNSUPPORTED_INTERNAL_FILE_DROP_MESSAGE)
+    expect(notifyErrorMock.mock.calls[0][0]).toBe(getUnsupportedInternalFileDropMessage())
+    expect(notifyErrorMock.mock.calls[0][0]).toBe('提交的元素含有该功能不知道格式，请重新选择。')
   })
 
   it('accepts internal canvas drags that advertise image semantics', async () => {

@@ -23,6 +23,29 @@ const encodeSafetensorsHeader = (headerObject: unknown) => {
   return { prefix, header }
 }
 
+type TestApi = {
+  svcFs?: Record<string, unknown>
+  svcShell?: Record<string, unknown>
+  viewLoraMetadata?: ReturnType<typeof vi.fn>
+}
+
+/**
+ * Install window.api with the ComfyUI metadata lookup on svcComfy (main reads ComfyUI),
+ * and a global fetch spy that must stay unused: the renderer never fetches ComfyUI itself.
+ */
+const installApi = ({ svcFs = {}, svcShell, viewLoraMetadata = vi.fn() }: TestApi) => {
+  const fetchMock = vi.fn()
+  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('path', path.win32)
+  window.path = path.win32 as typeof window.path
+  window.api = {
+    svcFs,
+    ...(svcShell ? { svcShell } : {}),
+    svcComfy: { viewLoraMetadata }
+  } as unknown as typeof window.api
+  return { fetchMock, viewLoraMetadata }
+}
+
 describe('loraTriggerWordFiles', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -142,7 +165,6 @@ describe('loraTriggerWordFiles', () => {
   })
 
   it('uses the native Rust reader before ComfyUI and JS file fallbacks', async () => {
-    const fetchMock = vi.fn()
     const readTextFileMock = vi.fn()
     const readFileSliceMock = vi.fn()
     const readLoraTriggerWordsNativeMock = vi.fn().mockResolvedValue({
@@ -150,16 +172,13 @@ describe('loraTriggerWordFiles', () => {
       source: 'safetensors:C:\\ComfyUI\\models\\loras\\anime\\style.safetensors',
       nativeAvailable: true
     })
-    vi.stubGlobal('fetch', fetchMock)
-    vi.stubGlobal('path', path.win32)
-    window.path = path.win32 as typeof window.path
-    window.api = {
+    const { fetchMock, viewLoraMetadata } = installApi({
       svcFs: {
         readLoraTriggerWordsNative: readLoraTriggerWordsNativeMock,
         readTextFile: readTextFileMock,
         readFileSlice: readFileSliceMock
       }
-    } as unknown as typeof window.api
+    })
 
     await expect(
       readLoraTriggerWordsAuto('anime/style.safetensors', {
@@ -173,18 +192,19 @@ describe('loraTriggerWordFiles', () => {
       loraName: 'anime/style.safetensors'
     })
     expect(fetchMock).not.toHaveBeenCalled()
+    expect(viewLoraMetadata).not.toHaveBeenCalled()
     expect(readTextFileMock).not.toHaveBeenCalled()
     expect(readFileSliceMock).not.toHaveBeenCalled()
   })
 
   it('reads trigger words from ComfyUI /view_metadata/loras before local txt sidecars', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ trigger_words: 'remote style, remote token' })
-    })
     const readTextFileMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
-    vi.stubGlobal('api', () => ({ svcFs: { readTextFile: readTextFileMock } }))
+    const { fetchMock, viewLoraMetadata } = installApi({
+      svcFs: { readTextFile: readTextFileMock },
+      viewLoraMetadata: vi.fn().mockResolvedValue({
+        metadata: { trigger_words: 'remote style, remote token' }
+      })
+    })
 
     const configUtils = {
       getComfyUIOrigin: () => 'http://remote-comfyui:8188',
@@ -199,18 +219,18 @@ describe('loraTriggerWordFiles', () => {
     ).resolves.toBe('remote style, remote token')
 
     expect(readTextFileMock).not.toHaveBeenCalled()
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://remote-comfyui:8188/view_metadata/loras?filename=anime%2Fstyle.safetensors'
-    )
+    expect(viewLoraMetadata).toHaveBeenCalledTimes(2)
+    // Main fixes the folder to 'loras'; the renderer only names the file.
+    expect(viewLoraMetadata).toHaveBeenCalledWith({ filename: 'anime/style.safetensors' })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('normalizes Windows-style extensionless LoRA names before querying ComfyUI metadata', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ trainedWords: ['hhct_style', 'restaurant_token'] })
+    const { fetchMock, viewLoraMetadata } = installApi({
+      viewLoraMetadata: vi.fn().mockResolvedValue({
+        metadata: { trainedWords: ['hhct_style', 'restaurant_token'] }
+      })
     })
-    vi.stubGlobal('fetch', fetchMock)
 
     const selectedLoraName = '马上用\\20260615\\Qwen\\HHCT_qwen_image_lora_complete-000022'
     expect(resolveLoraComfyUIMetadataFilenames(selectedLoraName)).toEqual([
@@ -223,28 +243,27 @@ describe('loraTriggerWordFiles', () => {
       } as never)
     ).resolves.toBe('hhct_style, restaurant_token')
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://remote-comfyui:8188/view_metadata/loras?filename=%E9%A9%AC%E4%B8%8A%E7%94%A8%2F20260615%2FQwen%2FHHCT_qwen_image_lora_complete-000022.safetensors'
-    )
+    expect(viewLoraMetadata).toHaveBeenCalledWith({
+      filename: '马上用/20260615/Qwen/HHCT_qwen_image_lora_complete-000022.safetensors'
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('uses ComfyUI tag-frequency metadata when no explicit trigger words exist', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        ss_output_name: 'qwen_image_lora_task01_kv',
-        'modelspec.title': 'qwen_image_lora_task01_kv',
-        ss_tag_frequency: JSON.stringify({
-          dataset_a: { qwen_image_lora_task01_kv: 1, real_trigger: 30 },
-          dataset_b: { secondary_token: 7 }
-        })
+    const readTextFileMock = vi.fn().mockRejectedValue(new Error('no sidecar'))
+    const { fetchMock, viewLoraMetadata } = installApi({
+      svcFs: { readTextFile: readTextFileMock },
+      viewLoraMetadata: vi.fn().mockResolvedValue({
+        metadata: {
+          ss_output_name: 'qwen_image_lora_task01_kv',
+          'modelspec.title': 'qwen_image_lora_task01_kv',
+          ss_tag_frequency: JSON.stringify({
+            dataset_a: { qwen_image_lora_task01_kv: 1, real_trigger: 30 },
+            dataset_b: { secondary_token: 7 }
+          })
+        }
       })
     })
-    const readTextFileMock = vi.fn().mockRejectedValue(new Error('no sidecar'))
-    vi.stubGlobal('fetch', fetchMock)
-    vi.stubGlobal('path', path.win32)
-    window.path = path.win32 as typeof window.path
-    window.api = { svcFs: { readTextFile: readTextFileMock } } as unknown as typeof window.api
 
     await expect(
       readLoraTriggerWordsAuto('20260402\\qwen_image_lora_task01_kv.safetensors', {
@@ -253,11 +272,32 @@ describe('loraTriggerWordFiles', () => {
       } as never)
     ).resolves.toBe('real_trigger')
 
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(viewLoraMetadata).toHaveBeenCalledTimes(1)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('treats a missing ComfyUI metadata answer like an unavailable one', async () => {
+    const readTextFileMock = vi.fn().mockResolvedValue({ content: 'sidecar token' })
+    const { viewLoraMetadata } = installApi({
+      svcFs: { readTextFile: readTextFileMock },
+      viewLoraMetadata: vi.fn().mockResolvedValue({ metadata: null })
+    })
+
+    await expect(
+      readLoraTriggerWordsComfyUIMetadata('anime/style.safetensors', {
+        getComfyUIOrigin: () => 'http://remote-comfyui:8188'
+      } as never)
+    ).resolves.toBe('')
+    await expect(
+      readLoraTriggerWordsAuto('anime/style.safetensors', {
+        getComfyUIOrigin: () => 'http://remote-comfyui:8188',
+        getLoraDir: () => 'C:\\ComfyUI\\models\\loras'
+      } as never)
+    ).resolves.toBe('sidecar token')
+    expect(viewLoraMetadata).toHaveBeenCalledTimes(2)
   })
 
   it('reads local safetensors tag-frequency metadata when ComfyUI metadata and sidecars are unavailable', async () => {
-    const fetchMock = vi.fn().mockRejectedValue(new Error('ComfyUI is not ready'))
     const readTextFileMock = vi.fn().mockRejectedValue(new Error('no sidecar'))
     const { prefix, header } = encodeSafetensorsHeader({
       __metadata__: {
@@ -274,12 +314,10 @@ describe('loraTriggerWordFiles', () => {
       filename: 'qwen_image_lora_task01_kv.safetensors',
       fileSizeBytes: prefix.length + header.length
     }))
-    vi.stubGlobal('fetch', fetchMock)
-    vi.stubGlobal('path', path.win32)
-    window.path = path.win32 as typeof window.path
-    window.api = {
-      svcFs: { readTextFile: readTextFileMock, readFileSlice: readFileSliceMock }
-    } as unknown as typeof window.api
+    const { fetchMock, viewLoraMetadata } = installApi({
+      svcFs: { readTextFile: readTextFileMock, readFileSlice: readFileSliceMock },
+      viewLoraMetadata: vi.fn().mockRejectedValue(new Error('ComfyUI is not ready'))
+    })
 
     await expect(
       readLoraTriggerWordsAuto('20260402\\qwen_image_lora_task01_kv.safetensors', {
@@ -288,7 +326,8 @@ describe('loraTriggerWordFiles', () => {
       } as never)
     ).resolves.toBe('real_trigger')
 
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(viewLoraMetadata).toHaveBeenCalledTimes(1)
+    expect(fetchMock).not.toHaveBeenCalled()
     expect(readTextFileMock).toHaveBeenCalled()
     expect(readFileSliceMock).toHaveBeenCalledWith({
       fullPath: 'C:\\ComfyUI\\models\\loras\\20260402\\qwen_image_lora_task01_kv.safetensors',
@@ -303,15 +342,12 @@ describe('loraTriggerWordFiles', () => {
   })
 
   it('does not use the selected LoRA filename stem when metadata and sidecars are unavailable', async () => {
-    const fetchMock = vi.fn().mockRejectedValue(new Error('ComfyUI is not ready'))
     const readTextFileMock = vi.fn().mockRejectedValue(new Error('no sidecar'))
     const readFileSliceMock = vi.fn().mockRejectedValue(new Error('cannot read safetensors'))
-    vi.stubGlobal('fetch', fetchMock)
-    vi.stubGlobal('path', path.win32)
-    window.path = path.win32 as typeof window.path
-    window.api = {
-      svcFs: { readTextFile: readTextFileMock, readFileSlice: readFileSliceMock }
-    } as unknown as typeof window.api
+    const { fetchMock, viewLoraMetadata } = installApi({
+      svcFs: { readTextFile: readTextFileMock, readFileSlice: readFileSliceMock },
+      viewLoraMetadata: vi.fn().mockRejectedValue(new Error('ComfyUI is not ready'))
+    })
 
     await expect(
       readLoraTriggerWordsAuto('20260402\\qwen_image_lora_task01_kv.safetensors', {
@@ -320,21 +356,20 @@ describe('loraTriggerWordFiles', () => {
       } as never)
     ).resolves.toBe('')
 
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(viewLoraMetadata).toHaveBeenCalledTimes(1)
+    expect(fetchMock).not.toHaveBeenCalled()
     expect(readTextFileMock).toHaveBeenCalled()
     expect(readFileSliceMock).toHaveBeenCalled()
   })
 
   it('prefers local sidecar trigger words over local safetensors tag-frequency metadata', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ ss_output_name: 'fallback_model_name' })
-    })
     const readTextFileMock = vi.fn().mockResolvedValue({ content: 'sidecar real token' })
-    vi.stubGlobal('fetch', fetchMock)
-    vi.stubGlobal('path', path.win32)
-    window.path = path.win32 as typeof window.path
-    window.api = { svcFs: { readTextFile: readTextFileMock } } as unknown as typeof window.api
+    const { fetchMock, viewLoraMetadata } = installApi({
+      svcFs: { readTextFile: readTextFileMock },
+      viewLoraMetadata: vi.fn().mockResolvedValue({
+        metadata: { ss_output_name: 'fallback_model_name' }
+      })
+    })
 
     await expect(
       readLoraTriggerWordsAuto('anime/style.safetensors', {
@@ -343,22 +378,21 @@ describe('loraTriggerWordFiles', () => {
       } as never)
     ).resolves.toBe('sidecar real token')
 
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(viewLoraMetadata).toHaveBeenCalledTimes(1)
+    expect(fetchMock).not.toHaveBeenCalled()
     expect(readTextFileMock).toHaveBeenCalledWith({
       fullPath: 'C:\\ComfyUI\\models\\loras\\anime\\style.txt'
     })
   })
 
   it('falls back to a same-name local txt sidecar when ComfyUI metadata has no triggers', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ ss_dataset_dirs: '{"12_style": {"n_repeats": 12}}' })
-    })
     const readTextFileMock = vi.fn().mockResolvedValue({ content: 'sidecar style\nsidecar token' })
-    vi.stubGlobal('fetch', fetchMock)
-    vi.stubGlobal('path', path.win32)
-    window.path = path.win32 as typeof window.path
-    window.api = { svcFs: { readTextFile: readTextFileMock } } as unknown as typeof window.api
+    installApi({
+      svcFs: { readTextFile: readTextFileMock },
+      viewLoraMetadata: vi.fn().mockResolvedValue({
+        metadata: { ss_dataset_dirs: '{"12_style": {"n_repeats": 12}}' }
+      })
+    })
 
     await expect(
       readLoraTriggerWordsAuto('anime/style.safetensors', {
@@ -373,7 +407,6 @@ describe('loraTriggerWordFiles', () => {
   })
 
   it('reads local civitai metadata sidecars for Windows-style extensionless LoRA names', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: false })
     // Main stats every path given to this on its event loop: the lookup must not use it.
     const fileExistsBatchMock = vi.fn(async (paths: string[]) => paths.map(() => true))
     // Main reports a missing sidecar as missing; the lookup tries the next naming convention.
@@ -387,13 +420,11 @@ describe('loraTriggerWordFiles', () => {
         })
       }
     })
-    vi.stubGlobal('fetch', fetchMock)
-    vi.stubGlobal('path', path.win32)
-    window.path = path.win32 as typeof window.path
-    window.api = {
+    installApi({
       svcFs: { readTextFile: readTextFileMock },
-      svcShell: { fileExistsBatch: fileExistsBatchMock }
-    } as unknown as typeof window.api
+      svcShell: { fileExistsBatch: fileExistsBatchMock },
+      viewLoraMetadata: vi.fn().mockResolvedValue({ metadata: null })
+    })
 
     await expect(
       readLoraTriggerWordsAuto('马上用\\20260615\\Qwen\\HHCT_qwen_image_lora_complete-000022', {
@@ -410,12 +441,10 @@ describe('loraTriggerWordFiles', () => {
   })
 
   it('skips ComfyUI metadata for non-safetensors files but can still read txt sidecars', async () => {
-    const fetchMock = vi.fn()
     const readTextFileMock = vi.fn().mockResolvedValue({ content: 'ckpt sidecar token' })
-    vi.stubGlobal('fetch', fetchMock)
-    vi.stubGlobal('path', path.win32)
-    window.path = path.win32 as typeof window.path
-    window.api = { svcFs: { readTextFile: readTextFileMock } } as unknown as typeof window.api
+    const { fetchMock, viewLoraMetadata } = installApi({
+      svcFs: { readTextFile: readTextFileMock }
+    })
 
     await expect(
       readLoraTriggerWordsComfyUIMetadata('anime/style.ckpt', {
@@ -429,6 +458,7 @@ describe('loraTriggerWordFiles', () => {
       } as never)
     ).resolves.toBe('ckpt sidecar token')
 
+    expect(viewLoraMetadata).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
     expect(readTextFileMock).toHaveBeenCalledWith({
       fullPath: 'C:\\ComfyUI\\models\\loras\\anime\\style.txt'

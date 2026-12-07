@@ -5,11 +5,7 @@ import type { Config, LLMAPIProfile } from '@shared/config/config'
 import type { ApiExtensionServices } from '@shared/api/extensionServices'
 import type { LLMCli } from '@shared/llm'
 import type { FetchImpl } from '@shared/llm/clients'
-import {
-  codexMainLlmProxyExtension,
-  createCodexApiExtensionServices
-} from './codexMainExtension'
-import { tripoMainLlmProxyExtension } from './tripoMainExtension'
+import { codexMainLlmProxyExtension, createCodexApiExtensionServices } from './codexMainExtension'
 
 export type MainApiExtensionContextV1 = {
   baseApi: BaseApi
@@ -31,7 +27,13 @@ export type MainLlmProxyExtensionContextV1 = {
 
 export type MainLlmProxyExtensionV1 = Readonly<{
   id: string
+  /** MAIN-only selected image backend capability; never accepted from renderer credentials. */
   createThreadImageGenerator?: (
+    request: LLMChatReq,
+    options: MainLlmProxyExtensionContextV1
+  ) => AgentThreadImageGenerator | undefined
+  /** Separate from chat tools: the user explicitly selected a local Images service. */
+  createExplicitThreadImageGenerator?: (
     request: LLMChatReq,
     options: MainLlmProxyExtensionContextV1
   ) => AgentThreadImageGenerator | undefined
@@ -63,7 +65,7 @@ export const mainHostExtensionApiV1: MainHostExtensionApiV1 = {
   apiServices: [
     (context) => createCodexApiExtensionServices(context) as Partial<ApiExtensionServices>
   ],
-  llmProxy: [codexMainLlmProxyExtension, tripoMainLlmProxyExtension]
+  llmProxy: [codexMainLlmProxyExtension]
 }
 
 export const createApiExtensionServices = (

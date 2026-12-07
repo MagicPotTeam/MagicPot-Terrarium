@@ -74,6 +74,8 @@ export type LLMToolStatus = {
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
   content: string
+  reasoningContent?: string
+  reasoningDurationMs?: number
   attachments?: ChatAttachment[]
   ocrResult?: OCRResult
   hiddenContext?: string
@@ -118,6 +120,7 @@ export interface LLMChatResult {
   toolCalls?: LLMFunctionCall[]
   toolResponseItems?: Record<string, unknown>[]
   content: string
+  reasoningContent?: string
   imageUrl?: string
   sessionUrl?: string
   attachments?: ChatAttachment[]
@@ -131,6 +134,7 @@ export interface LLMDeltaEvent {
   type: 'text-delta' | 'attachment' | 'session' | 'tool-status' | 'retry' | 'done' | 'error'
   retry?: LLMRetryStatus
   delta?: string
+  reasoningDelta?: string
   attachment?: ChatAttachment
   sessionUrl?: string
   content?: string
@@ -157,72 +161,6 @@ export interface OpenAIImageGenerationOptions {
   size?: string
 }
 
-export type VideoGenerationJsonPrimitive = string | number | boolean | null
-export type VideoGenerationJsonValue =
-  | VideoGenerationJsonPrimitive
-  | VideoGenerationJsonValue[]
-  | { [key: string]: VideoGenerationJsonValue }
-export type VideoGenerationJsonObject = { [key: string]: VideoGenerationJsonValue }
-
-export type VideoGenerationMode = 'std' | 'pro' | '4k'
-export type VideoGenerationSound = 'on' | 'off'
-export type VideoGenerationDurationMode = 'fixed' | 'adaptive'
-export type VideoGenerationCameraPreset =
-  'none' | 'down_back' | 'forward_up' | 'right_turn_forward' | 'left_turn_forward'
-export type VideoGenerationCameraControlType = 'simple' | VideoGenerationCameraPreset
-export interface VideoGenerationCameraSimpleControls {
-  horizontal?: number
-  vertical?: number
-  pan?: number
-  tilt?: number
-  roll?: number
-  zoom?: number
-}
-export interface VideoGenerationCameraControl {
-  type: VideoGenerationCameraControlType
-  config?: VideoGenerationCameraSimpleControls
-}
-export type VideoGenerationImageReferenceRole = 'first_frame' | 'last_frame' | 'reference_image'
-export type VideoGenerationVideoReferenceRole =
-  'video' | 'source_video' | 'reference_video' | 'video_reference'
-export type VideoGenerationAudioReferenceRole =
-  'audio' | 'source_audio' | 'reference_audio' | 'audio_reference' | 'voiceover' | 'music'
-export type VideoGenerationReferenceRole =
-  | VideoGenerationImageReferenceRole
-  | VideoGenerationVideoReferenceRole
-  | VideoGenerationAudioReferenceRole
-export interface VideoGenerationReferenceRoles {
-  image?: VideoGenerationImageReferenceRole | VideoGenerationImageReferenceRole[]
-  video?: VideoGenerationVideoReferenceRole | VideoGenerationVideoReferenceRole[]
-  audio?: VideoGenerationAudioReferenceRole | VideoGenerationAudioReferenceRole[]
-}
-
-export interface VideoGenerationOptions {
-  aspectRatio?: string
-  duration?: number
-  durationMode?: VideoGenerationDurationMode
-  negativePrompt?: string
-  cfgScale?: number
-  mode?: VideoGenerationMode
-  sound?: VideoGenerationSound
-  watermark?: boolean
-  callbackUrl?: string
-  externalTaskId?: string
-  advancedJson?: string | VideoGenerationJsonObject
-  requestOverride?: VideoGenerationJsonObject
-  cameraPreset?: VideoGenerationCameraPreset
-  cameraControl?: VideoGenerationCameraControl
-  cameraSimpleControls?: VideoGenerationCameraSimpleControls
-  resolution?: string
-  frames?: number
-  generateAudio?: boolean
-  returnLastFrame?: boolean
-  referenceRole?: VideoGenerationReferenceRole
-  referenceRoles?: VideoGenerationReferenceRoles
-  videoReferenceRole?: VideoGenerationVideoReferenceRole
-  audioReferenceRole?: VideoGenerationAudioReferenceRole
-}
-
 export interface LLMChatParams {
   /** Main-issued identifier propagated to provider requests for end-to-end diagnostics. */
   correlationId?: string
@@ -245,7 +183,6 @@ export interface LLMChatParams {
   imageGenerationOptions?: OpenAIImageGenerationOptions
   imageRequest?: ImageRequestContract
   imageHistoryPolicy?: LLMImageHistoryPolicy
-  videoGenerationOptions?: VideoGenerationOptions
   signal?: AbortSignal
   sessionUrl?: string
   conversationId?: string
@@ -337,6 +274,9 @@ export const normalizeLLMChatResult = (value: string | LLMChatResult): LLMChatRe
   if (typeof value !== 'string') {
     return {
       content: typeof value.content === 'string' ? value.content : '',
+      ...(typeof value.reasoningContent === 'string'
+        ? { reasoningContent: value.reasoningContent }
+        : {}),
       ...(Array.isArray(value.toolCalls) ? { toolCalls: value.toolCalls } : {}),
       ...(Array.isArray(value.toolResponseItems)
         ? { toolResponseItems: value.toolResponseItems }

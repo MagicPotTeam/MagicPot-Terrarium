@@ -1,7 +1,9 @@
-const QUICK_APP_FILE_EXTENSION = '.mpqapp'
-const QUICK_APP_DROP_BASE_MESSAGE =
-  '当前快应用根区域只支持拖入带工作流的图片、从结果卡拖入的内部视频，或 .mpqapp 文件，不支持直接导入 '
+import i18next from 'i18next'
 
+const QUICK_APP_FILE_EXTENSION = '.mpqapp'
+
+// Still Chinese: QAppMenu passes this constant straight to notifyError. It moves to a getter that
+// follows the UI language once QAppMenu can be changed (follow-up of I18N-02).
 export const QUICK_APP_IMPORT_PROMPT = '请拖放带工作流的图片、从结果卡拖入的视频或 .mpqapp 文件'
 export const QUICK_APP_WORKFLOW_EXTRACT_ERROR = '无法从拖入内容中提取快应用工作流信息'
 
@@ -40,17 +42,16 @@ export const getUnsupportedQuickAppDropMessage = (
     const droppedVideos = files.filter((file) => isQuickAppImportVideoFile(file))
     if (droppedVideos.length === 0) return null
 
-    return '外部视频文件本身不包含可恢复的快应用工作流，请从快应用结果卡拖入视频，或改用带工作流的图片 / .mpqapp 文件。'
+    return i18next.t('qapp.execute.drop_root_external_video')
   }
 
-  const unsupportedLabels = Array.from(
-    new Set(unsupportedFiles.map((file) => getFileLabel(file.name)))
-  )
+  const labels = Array.from(new Set(unsupportedFiles.map((file) => getFileLabel(file.name))))
+  const types = labels.join(', ')
 
   const droppedVideos = files.filter((file) => isQuickAppImportVideoFile(file))
   if (droppedVideos.length > 0) {
-    return `${QUICK_APP_DROP_BASE_MESSAGE}${unsupportedLabels.join(', ')}。外部视频文件请从快应用结果卡拖入。`
+    return i18next.t('qapp.execute.drop_root_unsupported_external_video', { types })
   }
 
-  return `${QUICK_APP_DROP_BASE_MESSAGE}${unsupportedLabels.join(', ')}。`
+  return i18next.t('qapp.execute.drop_root_unsupported', { types })
 }

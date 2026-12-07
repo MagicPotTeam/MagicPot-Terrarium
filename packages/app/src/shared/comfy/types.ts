@@ -151,6 +151,20 @@ export type ComfyHistoryExecutionMessage =
       }
     ]
   | [
+      /**
+       * ComfyUI's own interruption message. MagicPot also synthesizes it when a task
+       * is cancelled from its internal queue while svcComfy.waitPromptId is waiting.
+       */
+      'execution_interrupted',
+      {
+        prompt_id: string
+        timestamp: number
+        node_id: string
+        node_type: string
+        executed: string[]
+      }
+    ]
+  | [
       'execution_start' | 'execution_cached' | 'execution_success',
       {
         prompt_id: string

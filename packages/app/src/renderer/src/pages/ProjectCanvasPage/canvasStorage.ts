@@ -20,6 +20,7 @@ import { buildProjectStorageDirName, getProjectById } from '../MainPage/projectS
 import { normalizeGeneratedRootDirName, unprefixGeneratedRootDirName } from '@shared/projectStorage'
 import { getDownloadFileNameFromUrl, normalizeLocalMediaUrl } from '../ChatPage/chatPageShared'
 import { normalizeFileMimeType } from '@renderer/utils/fileDisplay'
+import { toLocalMediaUrl } from '@shared/localMediaUrl'
 import { getElectronCanvasFilePath } from './canvasLocalFileSource'
 import { assertCanvasImportFileSize, parseCanvasImportText } from './canvasImportPreflight'
 import { sha256Hex } from './canvasSha256'
@@ -41,7 +42,6 @@ const PROJECT_CANVAS_FILENAME = 'project.mpcanvas'
 const AUTOSAVE_CANVAS_FILENAME = PROJECT_CANVAS_FILENAME
 const AUTOSAVE_PROJECT_LIMIT = 8
 const PROJECT_ASSET_DIRNAME = 'assets'
-
 
 interface CanvasPersistedData {
   items: SerializableCanvasItem[]
@@ -200,9 +200,15 @@ const rejectCanvasStorageError = (
   reject(normalizeCanvasStorageError(error, `[Canvas Storage] ${operation} failed.`))
 }
 
-function openDB(): Promise<IDBDatabase> {
+/**
+ * failWhenBlocked: an open blocked by another connection (an upgrade waiting for an
+ * older connection to close) rejects at once instead of waiting; the connection, if it
+ * opens later, is closed again.
+ */
+function openDB(options: { failWhenBlocked?: boolean } = {}): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION)
+    let gaveUp = false
     request.onupgradeneeded = () => {
       const db = request.result
       if (!db.objectStoreNames.contains(STORE_NAME)) {
@@ -213,8 +219,21 @@ function openDB(): Promise<IDBDatabase> {
         db.createObjectStore(BLOB_STORE_NAME)
       }
     }
-    request.onsuccess = () => resolve(request.result)
+    request.onsuccess = () => {
+      if (gaveUp) {
+        request.result.close()
+        return
+      }
+      resolve(request.result)
+    }
     request.onerror = () => rejectCanvasStorageError(reject, 'IndexedDB open', request.error)
+    if (options.failWhenBlocked) {
+      request.onblocked = () => {
+        gaveUp = true
+        // request.error cannot be read while the request is still pending.
+        rejectCanvasStorageError(reject, 'IndexedDB open (blocked by another connection)', null)
+      }
+    }
   })
 }
 
@@ -283,10 +302,7 @@ type CanvasFileRestoreOptions = {
 }
 
 type BlobPersistableCanvasItem =
-  | CanvasImageItem
-  | CanvasModel3DItem
-  | CanvasVideoItem
-  | CanvasFileItem
+  CanvasImageItem | CanvasModel3DItem | CanvasVideoItem | CanvasFileItem
 
 type SerializableBlobPersistableCanvasItem = SerializableCanvasItem & {
   type: 'image' | 'model3d' | 'video' | 'file'
@@ -409,7 +425,11 @@ function getCanvasLegacyBlobId(storeKey: string, logicalKey: string): string {
   return `${id}\n${canvasLegacyBlobGeneration.get(id) ?? 0}`
 }
 
-function rememberCanvasLegacyBlobObjectUrl(url: string, storeKey: string, logicalKey: string): void {
+function rememberCanvasLegacyBlobObjectUrl(
+  url: string,
+  storeKey: string,
+  logicalKey: string
+): void {
   rememberBoundedCanvasAssetKey(
     canvasLegacyBlobByObjectUrl,
     url,
@@ -551,7 +571,11 @@ function getMatchingLocalFileIdentity(
   ) {
     return null
   }
-  const matched = { canonicalPath: identity.canonicalPath, sizeBytes: identity.sizeBytes, lastModifiedMs: identity.lastModifiedMs }
+  const matched = {
+    canonicalPath: identity.canonicalPath,
+    sizeBytes: identity.sizeBytes,
+    lastModifiedMs: identity.lastModifiedMs
+  }
   const cached = canvasLocalFileIdentityMatches.get(identity)
   if (cached && cached.src === src && cached.canonicalPath === identity.canonicalPath) {
     return cached.matches ? matched : null
@@ -559,7 +583,11 @@ function getMatchingLocalFileIdentity(
   const localPath = resolveLocalFilePathFromSource(src)
   const comparable = (value: string): string => normalizeComparablePath(value).replace(/^\/+/, '')
   const matches = !!localPath && comparable(localPath) === comparable(identity.canonicalPath)
-  canvasLocalFileIdentityMatches.set(identity, { canonicalPath: identity.canonicalPath, src, matches })
+  canvasLocalFileIdentityMatches.set(identity, {
+    canonicalPath: identity.canonicalPath,
+    src,
+    matches
+  })
   return matches ? matched : null
 }
 
@@ -573,7 +601,10 @@ const CANVAS_MANAGED_MEDIA_SHA256_PATTERN = /^[0-9a-f]{64}$/
  */
 function getManagedMediaCanvasAssetKey(owner: object, slotId: string, src: string): string | null {
   if (slotId !== CANVAS_ASSET_SOURCE_SLOT) return null
-  const candidate = owner as { type?: unknown; media?: { kind?: unknown; sha256?: unknown; relativePath?: unknown } }
+  const candidate = owner as {
+    type?: unknown
+    media?: { kind?: unknown; sha256?: unknown; relativePath?: unknown }
+  }
   const media = candidate.media
   if (
     candidate.type !== 'image' ||
@@ -652,7 +683,8 @@ async function readCanvasLocalSourceFileIdentity(
   }
 }
 
-const CANVAS_MIRROR_ASSET_PATH_PATTERN = /[\\/]assets[\\/]([bfu]-[0-9a-f]{40})(?:\.[a-z0-9]{1,16})?$/
+const CANVAS_MIRROR_ASSET_PATH_PATTERN =
+  /[\\/]assets[\\/]([bfu]-[0-9a-f]{40})(?:\.[a-z0-9]{1,16})?$/
 
 /**
  * The content key of a file written by the mirror save, i.e. a path of the
@@ -665,7 +697,10 @@ async function readCanvasMirrorAssetKeyFromPath(localPath: string): Promise<stri
   const autoSaveRoot = await resolveAutoSaveRootPath()
   if (!autoSaveRoot) return null
   const comparable = (value: string): string =>
-    value.replace(/[\\/]+/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase()
+    value
+      .replace(/[\\/]+/g, '/')
+      .replace(/^\/+|\/+$/g, '')
+      .toLowerCase()
   const root = comparable(autoSaveRoot)
   const file = comparable(localPath)
   if (!root || !file.startsWith(`${root}/`)) return null
@@ -1187,14 +1222,6 @@ function normalizeComparablePath(value: string): string {
   return value.replace(/[\\/]+/g, '/').toLowerCase()
 }
 
-function toLocalMediaUrl(fullPath: string): string {
-  // A UNC path keeps its host in the authority part; everything else is a path.
-  if (/^[\\/]{2}[^\\/]/.test(fullPath)) {
-    return `local-media://${fullPath.replace(/[\\/]+/g, '/').replace(/^\/+/, '')}`
-  }
-  return `local-media:///${fullPath.replace(/[\\/]+/g, '/').replace(/^\/+/, '')}`
-}
-
 function normalizeProjectAssetRef(assetRef: string): string {
   return assetRef
     .replace(/[\\/]+/g, '/')
@@ -1338,7 +1365,11 @@ function queueCanvasBlobSnapshotReads(
       else onMissing?.()
     })
   }
-  const queueKeyed = (assetKey: string, logicalKeys: readonly string[], fallBack: boolean): void => {
+  const queueKeyed = (
+    assetKey: string,
+    logicalKeys: readonly string[],
+    fallBack: boolean
+  ): void => {
     const request = store.get(getScopedCanvasAssetBlobKey(storeKey, assetKey))
     request.onsuccess = () => {
       const result = request.result as CanvasStoredBinary | undefined
@@ -1394,8 +1425,10 @@ async function readIndexedDbCanvasSnapshot(
     const resolvedByLegacyBlob = new Set<string>()
     let persisted: CanvasPersistedData | SerializableCanvasItem[] | undefined
     tx.oncomplete = () => resolve({ persisted, binaries, resolvedByAssetKey, resolvedByLegacyBlob })
-    tx.onabort = () => rejectCanvasStorageError(reject, 'canvas snapshot read transaction', tx.error)
-    tx.onerror = () => rejectCanvasStorageError(reject, 'canvas snapshot read transaction', tx.error)
+    tx.onabort = () =>
+      rejectCanvasStorageError(reject, 'canvas snapshot read transaction', tx.error)
+    tx.onerror = () =>
+      rejectCanvasStorageError(reject, 'canvas snapshot read transaction', tx.error)
     try {
       const request = tx.objectStore(STORE_NAME).get(storeKey)
       request.onsuccess = () => {
@@ -1406,7 +1439,9 @@ async function readIndexedDbCanvasSnapshot(
           const blobBackedItems = items.filter(
             (item): item is SerializableBlobPersistableCanvasItem =>
               isBlobPersistableCanvasItem(item) &&
-              (!item.src || hasLocallyPersistableCanvasSrc(item) || isRelativeCanvasAssetReference(item.src))
+              (!item.src ||
+                hasLocallyPersistableCanvasSrc(item) ||
+                isRelativeCanvasAssetReference(item.src))
           )
           const reads = blobBackedItems.flatMap((item): CanvasBlobSnapshotRead[] => {
             const persistedKeys = readPersistedCanvasAssetKeys(item)
@@ -1430,12 +1465,20 @@ async function readIndexedDbCanvasSnapshot(
             !isCurrentFormatCanvasRecord(persisted)
           )
         } catch (error) {
-          try { tx.abort() } catch { /* Already inactive. */ }
+          try {
+            tx.abort()
+          } catch {
+            /* Already inactive. */
+          }
           rejectCanvasStorageError(reject, 'canvas snapshot read transaction', error)
         }
       }
     } catch (error) {
-      try { tx.abort() } catch { /* Already inactive. */ }
+      try {
+        tx.abort()
+      } catch {
+        /* Already inactive. */
+      }
       rejectCanvasStorageError(reject, 'canvas snapshot read transaction', error)
     }
   })
@@ -1536,6 +1579,8 @@ async function deleteBlobData(db: IDBDatabase, itemId: string): Promise<void> {
     store.delete(itemId)
     tx.oncomplete = () => resolve()
     tx.onerror = () =>
+      rejectCanvasStorageError(reject, `blob delete transaction for ${itemId}`, tx.error)
+    tx.onabort = () =>
       rejectCanvasStorageError(reject, `blob delete transaction for ${itemId}`, tx.error)
   })
 }
@@ -1836,13 +1881,21 @@ async function readCanvasSaveBaseline(
               recordItemIds = summary.itemIds
             }
           } catch (error) {
-            try { tx.abort() } catch { /* Already inactive. */ }
+            try {
+              tx.abort()
+            } catch {
+              /* Already inactive. */
+            }
             rejectCanvasStorageError(reject, 'blob key index transaction', error)
           }
         }
       }
     } catch (error) {
-      try { tx.abort() } catch { /* Already inactive. */ }
+      try {
+        tx.abort()
+      } catch {
+        /* Already inactive. */
+      }
       rejectCanvasStorageError(reject, 'blob key index transaction', error)
     }
   })
@@ -1871,7 +1924,11 @@ function putCanvasBlobEntries(
       const store = tx.objectStore(BLOB_STORE_NAME)
       for (const put of puts) store.put({ data: put.data, mimeType: put.mimeType }, put.key)
     } catch (error) {
-      try { tx.abort() } catch { /* Already inactive. */ }
+      try {
+        tx.abort()
+      } catch {
+        /* Already inactive. */
+      }
       rejectCanvasStorageError(reject, 'canvas asset save transaction', error)
     }
   })
@@ -1988,7 +2045,10 @@ async function storeCanvasAssetBlobs(
     batch.push(entry)
     // Keyed blobs and their per-item copies are written in separate transactions.
     batchBytes += entry.data.byteLength * Math.max(1, entry.legacyLogicalKeys?.length ?? 0)
-    if (batch.length >= CANVAS_BLOB_BATCH_MAX_ENTRIES || batchBytes >= CANVAS_BLOB_BATCH_MAX_BYTES) {
+    if (
+      batch.length >= CANVAS_BLOB_BATCH_MAX_ENTRIES ||
+      batchBytes >= CANVAS_BLOB_BATCH_MAX_BYTES
+    ) {
       await flush()
     }
   }
@@ -2106,10 +2166,7 @@ async function storeCanvasAssetBlobs(
   // and the bytes are read once, however many copies of the item the board holds.
   const firstBySharedSource = new Map<string, Promise<void>>()
   const storeSlotOnce = async (slot: CanvasBlobStoreSlot): Promise<void> => {
-    if (
-      slot.src.startsWith('blob:') &&
-      !getCanvasAssetSlotSourceFile(slot.owner, slot.slotId)
-    ) {
+    if (slot.src.startsWith('blob:') && !getCanvasAssetSlotSourceFile(slot.owner, slot.slotId)) {
       const first = firstBySharedSource.get(slot.src)
       if (!first) {
         const started = storeSlot(slot)
@@ -2153,8 +2210,7 @@ async function storeCanvasAssetBlobs(
 }
 
 type CanvasCommitOutcome =
-  | { committed: false }
-  | { committed: true; replaced: CanvasRecordSummary | undefined }
+  { committed: false } | { committed: true; replaced: CanvasRecordSummary | undefined }
 
 /**
  * Commits the metadata record. Inside the same transaction it re-checks that
@@ -2187,7 +2243,10 @@ async function commitCanvasMetadata(
       }
       for (const write of legacyWrites) noteCanvasLegacyBlobRewritten(storeKey, write.logicalKey)
       if (revisionWritten) {
-        canvasCommittedRecordSummaries.set(storeKey, { ...summarizeCanvasRecord(payload), revision })
+        canvasCommittedRecordSummaries.set(storeKey, {
+          ...summarizeCanvasRecord(payload),
+          revision
+        })
       } else {
         canvasCommittedRecordSummaries.delete(storeKey)
       }
@@ -2202,13 +2261,21 @@ async function commitCanvasMetadata(
       else rejectCanvasStorageError(reject, 'canvas snapshot save transaction', tx.error)
     }
     const fail = (error: unknown): void => {
-      try { tx.abort() } catch { /* Already inactive. */ }
+      try {
+        tx.abort()
+      } catch {
+        /* Already inactive. */
+      }
       rejectCanvasStorageError(reject, 'canvas snapshot save transaction', error)
     }
     const vanish = (): void => {
       if (assetKeyVanished) return
       assetKeyVanished = true
-      try { tx.abort() } catch { /* Completes without the metadata write. */ }
+      try {
+        tx.abort()
+      } catch {
+        /* Completes without the metadata write. */
+      }
     }
     try {
       const blobStore = tx.objectStore(BLOB_STORE_NAME)
@@ -2281,7 +2348,8 @@ async function commitCanvasMetadata(
             const previous = itemStore.get(storeKey)
             previous.onsuccess = () => {
               try {
-                const record = previous.result as CanvasPersistedData | SerializableCanvasItem[] | undefined
+                const record = previous.result as
+                  CanvasPersistedData | SerializableCanvasItem[] | undefined
                 replaced = record === undefined ? undefined : summarizeCanvasRecord(record)
                 putRecord()
               } catch (error) {
@@ -2470,7 +2538,10 @@ const canvasMirrorEntryNamesByItem = new WeakMap<
 const canvasMirrorEntryNameBySource = new Map<string, string | null>()
 
 /** Test hook: how many sources the entry-name cache holds and its longest key. */
-export function getCanvasMirrorEntryNameCacheStats(): { entries: number; longestKeyLength: number } {
+export function getCanvasMirrorEntryNameCacheStats(): {
+  entries: number
+  longestKeyLength: number
+} {
   let longestKeyLength = 0
   for (const key of canvasMirrorEntryNameBySource.keys()) {
     longestKeyLength = Math.max(longestKeyLength, key.length)
@@ -2478,7 +2549,8 @@ export function getCanvasMirrorEntryNameCacheStats(): { entries: number; longest
   return { entries: canvasMirrorEntryNameBySource.size, longestKeyLength }
 }
 
-const CANVAS_LOCAL_FILE_SOURCE_PREFIX_PATTERN = /^\s*(?:local-media:\/\/|file:\/\/|\/|\\\\|[a-zA-Z]:[\\/])/
+const CANVAS_LOCAL_FILE_SOURCE_PREFIX_PATTERN =
+  /^\s*(?:local-media:\/\/|file:\/\/|\/|\\\\|[a-zA-Z]:[\\/])/
 
 /**
  * Whether a source can name a local file at all (local-media://, file:// or an
@@ -2507,10 +2579,18 @@ function getCachedCanvasMirrorEntryName(assetDir: string, source: string): strin
   return entryName
 }
 
-function getCanvasItemMirrorEntryNames(item: BlobPersistableCanvasItem, assetDir: string): readonly string[] {
+function getCanvasItemMirrorEntryNames(
+  item: BlobPersistableCanvasItem,
+  assetDir: string
+): readonly string[] {
   const textures = item.type === 'model3d' ? item.textures : undefined
   const cached = canvasMirrorEntryNamesByItem.get(item)
-  if (cached && cached.assetDir === assetDir && cached.src === item.src && cached.textures === textures) {
+  if (
+    cached &&
+    cached.assetDir === assetDir &&
+    cached.src === item.src &&
+    cached.textures === textures
+  ) {
     return cached.entryNames
   }
   const entryNames: string[] = []
@@ -2685,23 +2765,33 @@ async function pruneCanvasAssetBlobs(
           request.onsuccess = () => {
             try {
               const persisted = request.result as
-                | CanvasPersistedData
-                | SerializableCanvasItem[]
-                | undefined
+                CanvasPersistedData | SerializableCanvasItem[] | undefined
               if (persisted === undefined) return
               sweep(summarizeCanvasRecord(persisted))
             } catch (error) {
-              try { tx.abort() } catch { /* Already inactive. */ }
+              try {
+                tx.abort()
+              } catch {
+                /* Already inactive. */
+              }
               rejectCanvasStorageError(reject, 'canvas asset prune transaction', error)
             }
           }
         } catch (error) {
-          try { tx.abort() } catch { /* Already inactive. */ }
+          try {
+            tx.abort()
+          } catch {
+            /* Already inactive. */
+          }
           rejectCanvasStorageError(reject, 'canvas asset prune transaction', error)
         }
       }
     } catch (error) {
-      try { tx.abort() } catch { /* Already inactive. */ }
+      try {
+        tx.abort()
+      } catch {
+        /* Already inactive. */
+      }
       rejectCanvasStorageError(reject, 'canvas asset prune transaction', error)
     }
   })
@@ -2759,7 +2849,10 @@ const canvasMirrorDetachedCopiesInFlight = new Set<Promise<void>>()
 let canvasMirrorPlanSerial = 0
 
 /** Detached copies of one canvas: running, and remembered in all. For tests. */
-export function getCanvasMirrorDetachedCopyStats(storeKey: string): { running: number; remembered: number } {
+export function getCanvasMirrorDetachedCopyStats(storeKey: string): {
+  running: number
+  remembered: number
+} {
   let running = 0
   let remembered = 0
   const projectDirName = resolveProjectStorageDirName(storeKey)
@@ -2955,7 +3048,14 @@ function getCanvasMirrorEntryForSource(
   src: string
 ): { entryName: string; isTopLevelFile: boolean; relativePath: string } | null {
   const localPath = resolveLocalFilePathFromSource(src)
-  if (!localPath) return null
+  return localPath ? getCanvasMirrorEntryForPath(assetDir, localPath) : null
+}
+
+/** {@link getCanvasMirrorEntryForSource} for a file-system path. */
+function getCanvasMirrorEntryForPath(
+  assetDir: string,
+  localPath: string
+): { entryName: string; isTopLevelFile: boolean; relativePath: string } | null {
   // Compared without the leading separators: URLs written by earlier versions lost them.
   const trim = (value: string): string => value.replace(/[\\/]+/g, '/').replace(/^\/+|\/+$/g, '')
   // Compared segment by segment: a lower-case form can have another length than the original.
@@ -2964,15 +3064,24 @@ function getCanvasMirrorEntryForSource(
   if (
     !dirSegments[0] ||
     fileSegments.length <= dirSegments.length ||
-    dirSegments.some((segment, index) => segment.toLowerCase() !== fileSegments[index].toLowerCase())
+    dirSegments.some(
+      (segment, index) => segment.toLowerCase() !== fileSegments[index].toLowerCase()
+    )
   ) {
     return null
   }
   const segments = fileSegments.slice(dirSegments.length)
-  if (segments.length === 0 || segments.some((segment) => !segment || segment === '.' || segment === '..')) {
+  if (
+    segments.length === 0 ||
+    segments.some((segment) => !segment || segment === '.' || segment === '..')
+  ) {
     return null
   }
-  return { entryName: segments[0], isTopLevelFile: segments.length === 1, relativePath: segments.join('/') }
+  return {
+    entryName: segments[0],
+    isTopLevelFile: segments.length === 1,
+    relativePath: segments.join('/')
+  }
 }
 
 function createCanvasMirrorTransport(
@@ -3039,11 +3148,8 @@ function createCanvasMirrorTransport(
       const { files } = await svcFs.listFilesInFolder({ folderPath: assetDir })
       const names = new Set<string>()
       for (const file of files) {
-        const entry = getCanvasMirrorEntryForSource(assetDir, toLocalMediaUrl(file.fullPath))
-        if (
-          entry?.isTopLevelFile &&
-          CANVAS_MIRROR_ASSET_FILE_NAME_PATTERN.test(entry.entryName)
-        ) {
+        const entry = getCanvasMirrorEntryForPath(assetDir, file.fullPath)
+        if (entry?.isTopLevelFile && CANVAS_MIRROR_ASSET_FILE_NAME_PATTERN.test(entry.entryName)) {
           names.add(entry.entryName)
         }
       }
@@ -3213,7 +3319,8 @@ function noteCanvasMirrorSeeds(
   canvasMirrorSeedStats.readEntries = readEntries.length
   canvasMirrorSeedStats.keptEntries = seeds?.size ?? 0
   canvasMirrorSeedStats.keptBytes = 0
-  for (const entry of seeds?.values() ?? []) canvasMirrorSeedStats.keptBytes += entry.data.byteLength
+  for (const entry of seeds?.values() ?? [])
+    canvasMirrorSeedStats.keptBytes += entry.data.byteLength
 }
 
 /**
@@ -3298,7 +3405,8 @@ function forgetSeenDetachedCanvasMirrorCopies(plan: CanvasMirrorPlan): void {
   if (!jobs) return
   for (const [assetFileName, job] of jobs) {
     // A failed job of a slot this save still has was consumed by its staging above.
-    if (job.status !== 'running' && job.settledAtPlanSerial < plan.serial) jobs.delete(assetFileName)
+    if (job.status !== 'running' && job.settledAtPlanSerial < plan.serial)
+      jobs.delete(assetFileName)
   }
   if (jobs.size === 0) canvasMirrorDetachedCopies.delete(plan.assetDir)
 }
@@ -3316,11 +3424,15 @@ async function stageCanvasMirrorAsset(
     const { slot } = slotPlan
     const localPath = resolveLocalFilePathFromSource(slot.src)
     const assetKey = assetFileName.split('.')[0]
-    const seeded =
-      seedEntries.get(slot.logicalKey) ?? plan.bytesByLogicalKey.get(slot.logicalKey)
+    const seeded = seedEntries.get(slot.logicalKey) ?? plan.bytesByLogicalKey.get(slot.logicalKey)
     const writesSeededContent = writesCanvasMirrorSeedAsIs(assetKey, seeded)
     // A file the main process may read is copied there; its bytes never enter the renderer.
-    if (localPath && plan.transport.copy && !writesSeededContent && copiesCanvasMirrorSlotByPath(slot)) {
+    if (
+      localPath &&
+      plan.transport.copy &&
+      !writesSeededContent &&
+      copiesCanvasMirrorSlotByPath(slot)
+    ) {
       // A large file is copied without holding up this save (and the IndexedDB saves after it).
       const detachable = canvasMirrorDetachedCopies.get(plan.assetDir)?.has(assetFileName)
         ? undefined
@@ -3332,11 +3444,17 @@ async function stageCanvasMirrorAsset(
       const copiedBytes = await plan.transport.copy(assetFileName, localPath)
       // No room on the mirror's volume: final for this save, the bytes are not sent again.
       if (copiedBytes === CANVAS_MIRROR_NO_SPACE) {
-        console.warn('[Canvas Storage] Not enough free disk space to mirror asset:', slot.logicalKey)
+        console.warn(
+          '[Canvas Storage] Not enough free disk space to mirror asset:',
+          slot.logicalKey
+        )
         return false
       }
       // An empty copy of an image, video or model is listed as missing and redone later.
-      if (copiedBytes !== null && (copiedBytes > 0 || !refusesEmptyCanvasRead(slot.owner, slot.src))) {
+      if (
+        copiedBytes !== null &&
+        (copiedBytes > 0 || !refusesEmptyCanvasRead(slot.owner, slot.src))
+      ) {
         return true
       }
     }
@@ -3347,7 +3465,10 @@ async function stageCanvasMirrorAsset(
         getMatchingLocalFileIdentity(slot.owner, slot.slotId, slot.src)?.sizeBytes ??
         (await readCanvasLocalSourceFileIdentity(localPath))?.sizeBytes
       if (sizeBytes !== undefined && sizeBytes > MAX_FULL_FILE_BYTES) {
-        console.warn('[Canvas Storage] Project asset is too large to send through the renderer:', slot.logicalKey)
+        console.warn(
+          '[Canvas Storage] Project asset is too large to send through the renderer:',
+          slot.logicalKey
+        )
         return false
       }
     }
@@ -3407,7 +3528,9 @@ async function readPreviousCanvasMirrorRefs(
       const sourceRef = toRef(item.src)
       if (sourceRef) refs.set(item.id, sourceRef)
       if (item.textures && typeof item.textures === 'object') {
-        for (const [textureName, textureUrl] of Object.entries(item.textures as Record<string, unknown>)) {
+        for (const [textureName, textureUrl] of Object.entries(
+          item.textures as Record<string, unknown>
+        )) {
           const textureRef = toRef(textureUrl)
           if (textureRef) refs.set(getModelTextureKey(item.id, textureName), textureRef)
         }
@@ -3534,7 +3657,10 @@ async function executeCanvasMirrorSave(
         protectedState =
           getProtectedState?.() ?? collectProtectedCanvasState([items], plan.assetDir, slotEntries)
       } catch (error) {
-        console.warn('[Canvas Storage] Failed to read the canvas history; the mirror is not pruned:', error)
+        console.warn(
+          '[Canvas Storage] Failed to read the canvas history; the mirror is not pruned:',
+          error
+        )
         pruneIsSafe = false
       }
     }
@@ -3604,7 +3730,8 @@ async function executeCanvasMirrorSave(
         const keepAssetKeys = new Set<string>()
         const keepEntryNames = new Set<string>(carriedEntryNames)
         // A detached copy may publish its file before any project file names it.
-        for (const entryName of collectDetachedCanvasMirrorEntryNames(plan)) keepEntryNames.add(entryName)
+        for (const entryName of collectDetachedCanvasMirrorEntryNames(plan))
+          keepEntryNames.add(entryName)
         for (const fileName of refBySlot.values()) {
           keepAssetKeys.add(fileName.slice(PROJECT_ASSET_DIRNAME.length + 1).split('.')[0])
         }
@@ -3724,7 +3851,10 @@ async function saveCanvasItemsExclusive(
             if (assetKey) textureAssetKeys[textureName] = assetKey
           }
           if (Object.keys(textureAssetKeys).length > 0) {
-            persistedItem = { ...persistedItem, textureAssetKeys } as unknown as SerializableCanvasItem
+            persistedItem = {
+              ...persistedItem,
+              textureAssetKeys
+            } as unknown as SerializableCanvasItem
           }
         }
         const assetKey = assetKeyByLogicalKey.get(item.id)
@@ -3852,8 +3982,10 @@ export function loadCanvasItemsMetadata(storeKey: string = KEY): Promise<{ items
         const request = tx.objectStore(STORE_NAME).get(storeKey)
         tx.oncomplete = () =>
           resolve(request.result as CanvasPersistedData | SerializableCanvasItem[] | undefined)
-        tx.onabort = () => rejectCanvasStorageError(reject, 'canvas metadata read transaction', tx.error)
-        tx.onerror = () => rejectCanvasStorageError(reject, 'canvas metadata read transaction', tx.error)
+        tx.onabort = () =>
+          rejectCanvasStorageError(reject, 'canvas metadata read transaction', tx.error)
+        tx.onerror = () =>
+          rejectCanvasStorageError(reject, 'canvas metadata read transaction', tx.error)
       })
     } finally {
       db?.close()
@@ -3990,13 +4122,17 @@ async function loadCanvasItemsExclusive(storeKey: string): Promise<{
     // an unresolved relative path must not acquire a stale same-ID blob.
     const eligibleKeys = new Set<string>()
     for (const item of resolvedIndexedDbItems) {
-      if (!isBlobPersistableCanvasItem(item) || (item.src && !hasLocallyPersistableCanvasSrc(item))) continue
+      if (!isBlobPersistableCanvasItem(item) || (item.src && !hasLocallyPersistableCanvasSrc(item)))
+        continue
       eligibleKeys.add(item.id)
       if (item.type === 'model3d' && item.textures) {
-        for (const name of Object.keys(item.textures)) eligibleKeys.add(getModelTextureKey(item.id, name))
+        for (const name of Object.keys(item.textures))
+          eligibleKeys.add(getModelTextureKey(item.id, name))
       }
     }
-    createdUrls = createCanvasBlobUrlMap(new Map([...binaries].filter(([key]) => eligibleKeys.has(key))))
+    createdUrls = createCanvasBlobUrlMap(
+      new Map([...binaries].filter(([key]) => eligibleKeys.has(key)))
+    )
     // Every stored image is restored from its IndexedDB bytes, as a blob: URL this window
     // holds. Its file in the autosave mirror is not used as its source: that file lives in
     // a cache the mirror (and the autosave project limit) prunes, so a source pointing into
@@ -4043,10 +4179,32 @@ export function clearCanvasItems(storeKey: string = KEY): Promise<void> {
   return runExclusiveCanvasStoreOperation(storeKey, () => clearCanvasItemsExclusive(storeKey))
 }
 
-async function clearCanvasItemsExclusive(storeKey: string): Promise<void> {
-  try {
-    const db = await openDB()
+/**
+ * Removes a canvas that never became a project (a dropped .mpcanvas whose import failed
+ * part way): its IndexedDB record, save revision and blobs. Unlike clearCanvasItems it never
+ * writes the autosave mirror. Best effort: a failure is logged, never thrown.
+ */
+export function purgeCanvasStorage(storeKey: string): Promise<void> {
+  return runExclusiveCanvasStoreOperation(storeKey, async () => {
+    try {
+      await deleteCanvasIndexedDbRecords(storeKey)
+    } catch (err) {
+      console.warn(
+        '[Canvas Storage] Purge failed:',
+        normalizeCanvasStorageError(err, '[Canvas Storage] Purge failed.')
+      )
+    }
+  })
+}
 
+/**
+ * Deletes the IndexedDB metadata record, save revision and scoped blobs of one canvas.
+ * Always settles: an aborted transaction rejects, and so does an open blocked by another
+ * connection, instead of waiting for it.
+ */
+async function deleteCanvasIndexedDbRecords(storeKey: string): Promise<void> {
+  const db = await openDB({ failWhenBlocked: true })
+  try {
     // Clear canvas metadata.
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
@@ -4057,6 +4215,9 @@ async function clearCanvasItemsExclusive(storeKey: string): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve()
       tx.onerror = () =>
+        rejectCanvasStorageError(reject, 'canvas metadata clear transaction', tx.error)
+      // An aborted transaction never completes, and fires error only when a request failed.
+      tx.onabort = () =>
         rejectCanvasStorageError(reject, 'canvas metadata clear transaction', tx.error)
     })
 
@@ -4073,6 +4234,8 @@ async function clearCanvasItemsExclusive(storeKey: string): Promise<void> {
           )
         req.onerror = () =>
           rejectCanvasStorageError(reject, 'blob key enumeration request', req.error)
+        blobTx.onabort = () =>
+          rejectCanvasStorageError(reject, 'blob key enumeration transaction', blobTx.error)
       })
 
       for (const key of scopedBlobKeys) {
@@ -4081,7 +4244,14 @@ async function clearCanvasItemsExclusive(storeKey: string): Promise<void> {
     } catch {
       // getAllKeys may not be available in very old environments; keep metadata clearing intact.
     }
+  } finally {
     db.close()
+  }
+}
+
+async function clearCanvasItemsExclusive(storeKey: string): Promise<void> {
+  try {
+    await deleteCanvasIndexedDbRecords(storeKey)
 
     const mirrorPlan = await planCanvasMirrorSave(storeKey, [], new Map(), true)
     if (mirrorPlan) {
@@ -4182,12 +4352,22 @@ function resolveCanvasAssetFileName(
   return `${item.type}-${item.id}${fallbackExtension}`
 }
 
+type CollectedCanvasEmbeddedAssets = {
+  assets: ResolvedCanvasBinaryAsset[]
+  /** Keys of assets with a source that could not be read; the file is saved without them. */
+  unreadableKeys: string[]
+}
+
 async function collectCanvasEmbeddedAssets(
   items: CanvasItem[],
   excludeKeys: ReadonlySet<string> = new Set(),
   storeKey?: string
-): Promise<ResolvedCanvasBinaryAsset[]> {
-  const tasks: Array<Promise<ResolvedCanvasBinaryAsset | null>> = []
+): Promise<CollectedCanvasEmbeddedAssets> {
+  const tasks: Array<{
+    key: string
+    hasSource: boolean
+    asset: Promise<ResolvedCanvasBinaryAsset | null>
+  }> = []
 
   for (const item of items) {
     if (!isBlobPersistableCanvasItem(item) || !item.src) {
@@ -4196,8 +4376,10 @@ async function collectCanvasEmbeddedAssets(
 
     const resolvedFileName = resolveCanvasAssetFileName(item)
     if (!excludeKeys.has(item.id)) {
-      tasks.push(
-        resolveCanvasBinaryAssetForItem(
+      tasks.push({
+        key: item.id,
+        hasSource: !!item.src.trim(),
+        asset: resolveCanvasBinaryAssetForItem(
           item,
           item.id,
           item.src,
@@ -4210,7 +4392,7 @@ async function collectCanvasEmbeddedAssets(
               peekCanvasAssetKey(item, CANVAS_ASSET_SOURCE_SLOT, item.src) ?? undefined
           }
         )
-      )
+      })
     }
 
     if (item.type === 'model3d' && item.textures) {
@@ -4220,8 +4402,10 @@ async function collectCanvasEmbeddedAssets(
           continue
         }
 
-        tasks.push(
-          resolveCanvasBinaryAsset(
+        tasks.push({
+          key: textureKey,
+          hasSource: typeof textureUrl === 'string' && !!textureUrl.trim(),
+          asset: resolveCanvasBinaryAsset(
             textureKey,
             textureUrl,
             textureName,
@@ -4234,12 +4418,19 @@ async function collectCanvasEmbeddedAssets(
                 undefined
             }
           )
-        )
+        })
       }
     }
   }
 
-  return (await Promise.all(tasks)).filter((entry): entry is ResolvedCanvasBinaryAsset => !!entry)
+  const resolved = await Promise.all(tasks.map((task) => task.asset))
+  const assets: ResolvedCanvasBinaryAsset[] = []
+  const unreadableKeys: string[] = []
+  resolved.forEach((asset, index) => {
+    if (asset) assets.push(asset)
+    else if (tasks[index].hasSource) unreadableKeys.push(tasks[index].key)
+  })
+  return { assets, unreadableKeys }
 }
 
 function buildCanvasAssetFileNameMap(items: CanvasItem[]): Map<string, string> {
@@ -4309,17 +4500,16 @@ export function clearCanvasSaveTargetPath(canvasId?: string): void {
   }
 }
 
-async function writeCanvasExportToPath(targetPath: string, json: string): Promise<void> {
+async function writeCanvasExportToPath(targetPath: string, bytes: Uint8Array): Promise<void> {
   if (!window.api?.svcFs || !window.path) {
     throw new Error('Native canvas save is unavailable.')
   }
 
-  const buffer = new TextEncoder().encode(json)
   const dirPath = window.path.dirname(targetPath)
   const outFilename = window.path.basename(targetPath)
 
   const receipt = await window.api.svcFs.saveImageToPath({
-    image: buffer,
+    image: bytes,
     outputPath: dirPath,
     filename: outFilename
   })
@@ -4338,6 +4528,7 @@ async function buildCanvasFileData(
 ): Promise<{
   canvasFileData: CanvasFileData
   assetEntries: ResolvedCanvasBinaryAsset[]
+  unreadableAssetKeys: string[]
 }> {
   const serialized = serializeItems(items)
   const assetFileNames = buildCanvasAssetFileNameMap(items)
@@ -4352,12 +4543,12 @@ async function buildCanvasFileData(
       ])
     ).values()
   )
-  const collectedAssets = await collectCanvasEmbeddedAssets(
+  const collected = await collectCanvasEmbeddedAssets(
     items,
     new Set(seededAssets.map((entry) => entry.key)),
     storeKey
   )
-  const assetEntries = [...seededAssets, ...collectedAssets]
+  const assetEntries = [...seededAssets, ...collected.assets]
   const blobs =
     assetEntries.length > 0
       ? Object.fromEntries(
@@ -4383,7 +4574,8 @@ async function buildCanvasFileData(
       figmaBinding,
       blobs
     },
-    assetEntries
+    assetEntries,
+    unreadableAssetKeys: collected.unreadableKeys
   }
 }
 
@@ -4408,8 +4600,10 @@ function resolveProjectCanvasAssetUrls(
     let nextItem: SerializableBlobPersistableCanvasItem = item
     if (item.src && isRelativeCanvasAssetReference(item.src)) {
       const fullPath = resolveProjectAssetFullPath(canvasBaseDir, item.src)
-      if (fullPath) {
-        nextItem = { ...nextItem, src: toLocalMediaUrl(fullPath) }
+      // Encoded: a '#', space or '%' in the folder name must not change the requested path.
+      const localMediaUrl = fullPath ? toLocalMediaUrl(fullPath) : null
+      if (localMediaUrl) {
+        nextItem = { ...nextItem, src: localMediaUrl }
       }
     }
 
@@ -4421,7 +4615,7 @@ function resolveProjectCanvasAssetUrls(
           }
 
           const fullPath = resolveProjectAssetFullPath(canvasBaseDir, textureSource)
-          return [textureName, fullPath ? toLocalMediaUrl(fullPath) : textureSource]
+          return [textureName, (fullPath && toLocalMediaUrl(fullPath)) || textureSource]
         })
       )
       nextItem = { ...nextItem, textures: nextTextures }
@@ -4660,7 +4854,10 @@ async function persistCanvasFileEmbeddedAssets(
 }
 
 const emptyCanvasFileSnapshot = (): RestoredCanvasFileSnapshot => ({
-  items: [], groups: [], groupBranches: [], figmaBinding: null
+  items: [],
+  groups: [],
+  groupBranches: [],
+  figmaBinding: null
 })
 
 async function restoreCanvasFileData(
@@ -4710,7 +4907,8 @@ async function restoreCanvasFileData(
       return emptyCanvasFileSnapshot()
     }
     if (persistEmbeddedAssetsToIndexedDb) {
-      if (requireNewEmbeddedAssets) await persistNewCanvasFileEmbeddedAssets(data.blobs, storeKey, isCurrent)
+      if (requireNewEmbeddedAssets)
+        await persistNewCanvasFileEmbeddedAssets(data.blobs, storeKey, isCurrent)
       else await persistCanvasFileEmbeddedAssets(data.blobs, storeKey)
     }
     if (isCurrent?.() === false) {
@@ -4755,14 +4953,74 @@ async function restoreCanvasFileData(
 }
 
 // Native acknowledgement is not a durability/readback certificate; a browser click is only a request.
+// omittedAssetCount (only present when above 0) counts assets that could not be read and are
+// missing from the written file. A 'too-large' download is a board over the native save limit:
+// Electron asks where to save it.
 export type CanvasFileSaveOutcome =
-  | Readonly<{ status: 'native-written' }>
+  | Readonly<{ status: 'native-written'; omittedAssetCount?: number }>
   | Readonly<{ status: 'cancelled' }>
-  | Readonly<{ status: 'download-requested' }>
+  | Readonly<{
+      status: 'download-requested'
+      reason?: 'too-large'
+      omittedAssetCount?: number
+    }>
+
+/**
+ * Why an .mpcanvas save failed: 'too-large' when the board cannot even be encoded as one
+ * file, 'write-failed' when the file chosen in the Save dialog could not be written.
+ */
+export type CanvasFileSaveErrorReason = 'too-large' | 'write-failed'
+
+export class CanvasFileSaveError extends Error {
+  readonly reason: CanvasFileSaveErrorReason
+
+  constructor(reason: CanvasFileSaveErrorReason, options?: { cause?: unknown }) {
+    super(
+      reason === 'too-large'
+        ? '[Canvas Export] The canvas is too large to save as one file.'
+        : '[Canvas Export] The canvas file could not be written.',
+      options
+    )
+    this.name = 'CanvasFileSaveError'
+    this.reason = reason
+  }
+}
+
+function stringifyCanvasFileData(canvasFileData: CanvasFileData): string {
+  try {
+    return JSON.stringify(canvasFileData)
+  } catch (error) {
+    // The engine's string length limit: no single file can hold this board.
+    if (error instanceof RangeError) throw new CanvasFileSaveError('too-large', { cause: error })
+    throw error
+  }
+}
+
+/**
+ * The UTF-8 bytes of json, or null when they would exceed the native save limit or
+ * cannot be allocated: such a board is downloaded instead ('too-large').
+ */
+function encodeCanvasFileForNativeSave(json: string): Uint8Array | null {
+  // UTF-8 never takes fewer bytes than UTF-16 code units: a longer string is over the limit.
+  if (json.length > MAX_FULL_FILE_BYTES) return null
+  let bytes: Uint8Array
+  try {
+    bytes = new TextEncoder().encode(json)
+  } catch (error) {
+    // The buffer could not be allocated: no native save can take this board.
+    if (error instanceof RangeError) return null
+    throw error
+  }
+  return bytes.byteLength > MAX_FULL_FILE_BYTES ? null : bytes
+}
 
 /**
  * Export canvas items to an .mpcanvas file.
  * v6 embeds all canvas binary assets so exports stay restorable on a fresh device.
+ * onRememberedPathFailed runs when the remembered file could not be written, before the
+ * Save dialog reopens (never when there is no Save dialog and the board is downloaded).
+ * A failed write to the file chosen in that dialog rejects with a CanvasFileSaveError;
+ * only a missing native file API falls back to a download.
  */
 export async function exportCanvasFile(
   items: CanvasItem[],
@@ -4773,13 +5031,14 @@ export async function exportCanvasFile(
   figmaBinding: CanvasFigmaBinding | null = null,
   groupBranches: CanvasGroupBranch[] = [],
   updateCurrentDocumentPath: boolean = true,
-  onSaveDialogOpened?: () => void
+  onSaveDialogOpened?: () => void,
+  onRememberedPathFailed?: (targetPath: string, error: unknown) => void
 ): Promise<CanvasFileSaveOutcome> {
   const name =
     fileName ||
     `canvas_${new Date().toLocaleDateString('zh-CN').replace(/\//g, '-')}${CANVAS_FILE_EXT}`
 
-  const { canvasFileData } = await buildCanvasFileData(
+  const { canvasFileData, unreadableAssetKeys } = await buildCanvasFileData(
     items,
     groups,
     groupBranches,
@@ -4787,26 +5046,42 @@ export async function exportCanvasFile(
     [],
     canvasId
   )
-  const json = JSON.stringify(canvasFileData)
+  if (unreadableAssetKeys.length > 0) {
+    console.warn(
+      `[Canvas Export] Saving without ${unreadableAssetKeys.length} unreadable asset(s)`,
+      unreadableAssetKeys
+    )
+  }
+  const omitted =
+    unreadableAssetKeys.length > 0 ? { omittedAssetCount: unreadableAssetKeys.length } : {}
+  const json = stringifyCanvasFileData(canvasFileData)
   const blobCount = Object.keys(canvasFileData.blobs || {}).length
-  const cachedTargetPath = getCanvasSaveTargetPath(canvasId)
+  const hasNativeFileApi = !!(window.api?.svcFs && window.path)
+  // Over the native IPC limit the write is bound to fail: only a download can save this board.
+  const nativeBytes = hasNativeFileApi ? encodeCanvasFileForNativeSave(json) : null
+  const tooLargeForNativeSave = hasNativeFileApi && !nativeBytes
+  const cachedTargetPath = tooLargeForNativeSave ? null : getCanvasSaveTargetPath(canvasId)
+  // The same test as the native save flow below: without a Save dialog the board is downloaded.
+  const canOpenSaveDialog = !!(nativeBytes && window.api?.svcDialog && window.path)
 
-  if (!forceSaveAs && cachedTargetPath && window.api?.svcFs && window.path) {
+  if (!forceSaveAs && cachedTargetPath && nativeBytes) {
     try {
-      await writeCanvasExportToPath(cachedTargetPath, json)
+      await writeCanvasExportToPath(cachedTargetPath, nativeBytes)
       console.log(
         `[Canvas Export] Saved ${items.length} items to ${cachedTargetPath}` +
           (blobCount > 0 ? ` (${blobCount} embedded assets)` : '')
       )
-      return { status: 'native-written' }
+      return { status: 'native-written', ...omitted }
     } catch (err) {
       clearCanvasSaveTargetPath(canvasId)
       console.error('[Canvas Export] Cached save target failed, reopening Save As flow', err)
+      // Its message promises the Save dialog: only when that dialog opens next.
+      if (canOpenSaveDialog) onRememberedPathFailed?.(cachedTargetPath, err)
     }
   }
 
   // Try the native Electron save flow first.
-  if (window.api && window.api.svcDialog && window.api.svcFs && window.path) {
+  if (nativeBytes && window.api?.svcDialog && window.path) {
     let targetPath: string | null = null
 
     if (!targetPath) {
@@ -4829,19 +5104,21 @@ export async function exportCanvasFile(
     }
 
     try {
-      await writeCanvasExportToPath(targetPath, json)
-      console.log(
-        `[Canvas Export] Saved ${items.length} items to ${targetPath}` +
-          (blobCount > 0 ? ` (${blobCount} embedded assets)` : '')
-      )
-      // saveImageToPath handles arbitrary binary payloads, so no extra extension fixup is needed.
-      return { status: 'native-written' }
+      await writeCanvasExportToPath(targetPath, nativeBytes)
     } catch (err) {
-      console.error('[Canvas Export] Native save failed, falling back to browser download', err)
+      // A download would only open a second Save dialog for the same failure.
+      console.error('[Canvas Export] Native save failed', err)
+      throw new CanvasFileSaveError('write-failed', { cause: err })
     }
+    console.log(
+      `[Canvas Export] Saved ${items.length} items to ${targetPath}` +
+        (blobCount > 0 ? ` (${blobCount} embedded assets)` : '')
+    )
+    // saveImageToPath handles arbitrary binary payloads, so no extra extension fixup is needed.
+    return { status: 'native-written', ...omitted }
   }
 
-  // Fall back to a browser download when native save is unavailable.
+  // A browser download when native save is unavailable, or when the board is too large for it.
   const blob = new Blob([json], { type: 'application/json' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -4856,7 +5133,9 @@ export async function exportCanvasFile(
     `[Canvas Export] Exported ${items.length} items to ${name}` +
       (blobCount > 0 ? ` (${blobCount} embedded assets)` : '')
   )
-  return { status: 'download-requested' }
+  return tooLargeForNativeSave
+    ? { status: 'download-requested', reason: 'too-large', ...omitted }
+    : { status: 'download-requested', ...omitted }
 }
 
 /**

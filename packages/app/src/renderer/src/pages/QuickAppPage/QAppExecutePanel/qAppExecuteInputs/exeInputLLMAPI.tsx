@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useImperativeHandle, useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 import { getJsonPath, setJsonPath } from '@shared/utils/jsonPath'
 import { ExeInputBuilder, ExeInputProps } from './types'
 import { valueIsJsonDict } from '@shared/utils/utilTypes'
@@ -70,6 +71,7 @@ const buildExeInputLLMAPI: ExeInputBuilder<'InputLLMAPI'> = (cfg, workflow) => {
 
   const id = `QAppInputLLMAPI-${label}`
   const QAppInputLLMAPI: React.FC<ExeInputProps> = ({ objectInfos, config, ref }) => {
+    const { t } = useTranslation()
     const validProfiles = useMemo(() => llmProfiles(config, needVisionModel), [config])
     const defaultProfile = validProfiles[0] || null
     const defaultValue = defaultProfile?.model_name || ''
@@ -113,15 +115,15 @@ const buildExeInputLLMAPI: ExeInputBuilder<'InputLLMAPI'> = (cfg, workflow) => {
         validate: (workflow) => {
           const profile = findProfile(value)
           if (!profile) {
-            return '快应用 API 未选择'
+            return t('qapp.execute.api_not_selected')
           }
           if (!llmConfigValid(config, profile, needVisionModel)) {
-            return '快应用 API 未配置完成'
+            return t('qapp.execute.api_not_configured')
           }
           return ''
         }
       }),
-      [config, value, findProfile]
+      [config, value, findProfile, t]
     )
 
     return (
@@ -133,7 +135,7 @@ const buildExeInputLLMAPI: ExeInputBuilder<'InputLLMAPI'> = (cfg, workflow) => {
           label: profile.model_name,
           value: profile.model_name
         }))}
-        tooltip={needVisionModel ? '必须为视觉模型' : undefined}
+        tooltip={needVisionModel ? t('qapp.execute.vision_model_required') : undefined}
       />
     )
   }

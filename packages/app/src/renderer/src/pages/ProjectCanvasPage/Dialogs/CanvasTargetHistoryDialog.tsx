@@ -1,4 +1,4 @@
-import { DeleteOutline as DeleteOutlineIcon } from '@mui/icons-material'
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import {
   Button,
   Dialog,
@@ -13,6 +13,7 @@ import {
 } from '@mui/material'
 import { useEffect, useMemo, useState } from 'react'
 import type { TargetHistoryEntry } from '@shared/targetHistory'
+import { isImeComposing } from '@renderer/utils/imeKeyEvent'
 
 type CanvasTargetHistoryDialogProps = {
   open: boolean
@@ -134,6 +135,7 @@ export default function CanvasTargetHistoryDialog({
                         }))
                       }
                       onKeyDown={(event) => {
+                        if (isImeComposing(event)) return
                         if (event.key === 'Enter' && hasPendingRename) {
                           onRenameTarget(target.id, trimmedDraftName)
                         }

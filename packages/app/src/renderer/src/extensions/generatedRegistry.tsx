@@ -3,17 +3,6 @@ import type { Config, LLMAPIProfile } from '@shared/config/config'
 import type { ChatCapabilityProfile } from '@shared/llm'
 import { codexRendererExtension } from './codexRendererExtension'
 
-export type QuickAppApiProfileLists = {
-  pluginProfileCards: LLMAPIProfile[]
-  qAppProfiles: LLMAPIProfile[]
-}
-
-export type QuickAppApiProfilesSectionActionOptions = {
-  effectivePluginProfiles: LLMAPIProfile[]
-  isChineseUi: boolean
-  savePluginProfiles: (nextProfiles: LLMAPIProfile[]) => void
-}
-
 export type AgentApiProfileCallTypeOption = {
   label: string
   value: string
@@ -40,7 +29,6 @@ export type AgentApiProfileUi = {
   showApiKeyInput?: boolean
   showBackupKeys?: boolean
   showBaseUrlInput?: boolean
-  showKlingSecretInput?: boolean
 }
 
 export type AgentApiProfileUiOptions = {
@@ -51,6 +39,12 @@ export type AgentApiProfileUiOptions = {
 
 export type AgentApiProfileCardRenderOptions = {
   callTypeOptions: AgentApiProfileCallTypeOption[]
+  /**
+   * Whether the profile's row is open. A collapsed row keeps its card mounted (so work such as a
+   * sign-in survives), so a card that shows live state reads it again when this turns true.
+   * Undefined when the host has no collapsible rows.
+   */
+  expanded?: boolean
   isChineseUi: boolean
   onChangeCallType: (callType: string) => void
   onClone: (profile: LLMAPIProfile) => void
@@ -85,20 +79,6 @@ export type RendererHostExtensionApiV1 = {
     ) => AgentApiProfileCallTypeOption[] | undefined
     resolveAgentApiProfileUi?: (options: AgentApiProfileUiOptions) => AgentApiProfileUi | undefined
     renderAgentApiProfileCardExtra?: (options: AgentApiProfileCardRenderOptions) => React.ReactNode
-    buildQuickAppLegacyHunyuanProfile?: (settingsValue: Config) => LLMAPIProfile | null
-    buildClearedQuickAppLegacyHunyuanConfig?: () => NonNullable<Config['aigc3d_config']>
-    getQuickAppApiProfilesSectionAction?: (
-      options: QuickAppApiProfilesSectionActionOptions
-    ) => React.ReactNode
-    isQuickAppLegacyHunyuanProfile?: (profile: LLMAPIProfile) => boolean
-    prepareClonedQuickAppProfile?: (
-      sourceProfile: LLMAPIProfile,
-      clonedProfile: LLMAPIProfile
-    ) => LLMAPIProfile
-    resolveQuickAppApiProfileLists?: (options: {
-      effectivePluginProfiles: LLMAPIProfile[]
-      settingsValue: Config
-    }) => QuickAppApiProfileLists
   }
 }
 

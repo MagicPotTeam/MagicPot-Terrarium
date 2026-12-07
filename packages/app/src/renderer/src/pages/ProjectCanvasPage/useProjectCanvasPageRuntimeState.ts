@@ -14,37 +14,54 @@ import {
   createCanvasHistorySnapshot,
   restoreCanvasHistorySnapshot
 } from './canvasHistory'
+import {
+  buildCanvasHistorySteps,
+  deriveCanvasHistoryEditKind,
+  type CanvasHistoryStepInput,
+  type CanvasHistoryStepMeta,
+  type CanvasSetItemsWithHistory
+} from './canvasHistorySteps'
 import type { AnnotationShape, CanvasGroup, CanvasGroupBranch, CanvasItem } from './types'
 import type { InlineTextEditState } from './ProjectCanvasPageInlineTextEditor'
 import type { CanvasTool } from './projectCanvasPageShared'
 
 type CanvasItemsUpdate = SetStateAction<CanvasItem[]>
 
+/**
+ * history holds the undo snapshots, oldest first; future holds the redo
+ * snapshots, nearest first. historyMeta and futureMeta run parallel to them:
+ * historyMeta[i] names the edit that led from history[i] to the next state,
+ * futureMeta[j] the edit that leads to future[j]. They move with their
+ * snapshots on undo, redo and jump.
+ */
 type RuntimeItemsState = {
   items: CanvasItem[]
   history: CanvasItem[][]
+  historyMeta: CanvasHistoryStepMeta[]
   future: CanvasItem[][]
+  futureMeta: CanvasHistoryStepMeta[]
   historyRevision: number
-  selectedHistoryRevision: number | null
+  /** The step limit has dropped the oldest state: history[0] is no longer the board as opened. */
+  historyTruncated: boolean
 }
 
 /**
  * Maps one item to itself or to an attested copy. Used for facts about an
  * item's bytes (a crop source record, a legacy-crop marker): they are not
  * edits, so they apply to the present items and to every undo/redo snapshot
- * alike, and leave the history and its selected revision alone. The mapper
- * must return the same object for every item it does not change.
+ * alike, and leave the history and its step names alone. The mapper must
+ * return the same object for every item it does not change.
  */
 export type CanvasItemAttestation = (item: CanvasItem) => CanvasItem
 
 type RuntimeItemsAction =
   | { type: 'set'; updater: CanvasItemsUpdate }
+  | { type: 'load'; updater: CanvasItemsUpdate }
   | { type: 'attest'; mapItem: CanvasItemAttestation }
-  | { type: 'edit'; updater: CanvasItemsUpdate }
+  | { type: 'edit'; updater: CanvasItemsUpdate; meta?: CanvasHistoryStepInput; at: number }
   | { type: 'undo' }
   | { type: 'redo' }
-  | { type: 'restore'; index: number }
-  | { type: 'select-history'; updater: SetStateAction<number | null> }
+  | { type: 'jump'; target: number }
 
 function resolveCanvasItemsUpdate(
   updater: CanvasItemsUpdate,
@@ -86,10 +103,7 @@ export function dropCarriedCropSources(previous: CanvasItem[], next: CanvasItem[
   return result ?? next
 }
 
-function attestCanvasItemList(
-  list: CanvasItem[],
-  mapItem: CanvasItemAttestation
-): CanvasItem[] {
+function attestCanvasItemList(list: CanvasItem[], mapItem: CanvasItemAttestation): CanvasItem[] {
   let changed = false
   const next = list.map((item) => {
     const mapped = mapItem(item)
@@ -112,6 +126,57 @@ function attestCanvasItemLists(
   return changed ? next : lists
 }
 
+/**
+ * Moves the canvas to the state of History panel row target: row 0 is
+ * history[0], row history.length is the present, later rows are the redo
+ * states. Same result as repeated undo or redo, in one step. An out-of-range
+ * target, or the current row, leaves the state alone.
+ */
+function jumpRuntimeItemsState(state: RuntimeItemsState, target: number): RuntimeItemsState {
+  const current = state.history.length
+  if (
+    !Number.isInteger(target) ||
+    target < 0 ||
+    target > current + state.future.length ||
+    target === current
+  ) {
+    return state
+  }
+
+  if (target < current) {
+    // The present and the undo states after target go to the front of the redo stack.
+    const undone = [...state.history.slice(target + 1), createCanvasHistorySnapshot(state.items)]
+    return {
+      ...state,
+      items: restoreCanvasHistorySnapshot(state.history[target], state.items),
+      history: state.history.slice(0, target),
+      historyMeta: state.historyMeta.slice(0, target),
+      future: [...undone, ...state.future].slice(0, CANVAS_HISTORY_LIMIT),
+      futureMeta: [...state.historyMeta.slice(target), ...state.futureMeta].slice(
+        0,
+        CANVAS_HISTORY_LIMIT
+      ),
+      historyRevision: state.historyRevision + 1
+    }
+  }
+
+  // The present and the redo states before target go to the end of the undo stack.
+  const steps = target - current
+  const redone = [createCanvasHistorySnapshot(state.items), ...state.future.slice(0, steps - 1)]
+  const history = [...state.history, ...redone]
+  const overflow = Math.max(0, history.length - CANVAS_HISTORY_LIMIT)
+  return {
+    ...state,
+    items: restoreCanvasHistorySnapshot(state.future[steps - 1], state.items),
+    history: history.slice(overflow),
+    historyMeta: [...state.historyMeta, ...state.futureMeta.slice(0, steps)].slice(overflow),
+    future: state.future.slice(steps),
+    futureMeta: state.futureMeta.slice(steps),
+    historyRevision: state.historyRevision + 1,
+    historyTruncated: state.historyTruncated || overflow > 0
+  }
+}
+
 function reduceRuntimeItemsState(
   state: RuntimeItemsState,
   action: RuntimeItemsAction
@@ -128,25 +193,38 @@ function reduceRuntimeItemsState(
     return { ...state, items, history, future }
   }
 
-  if (action.type === 'select-history') {
-    const selectedHistoryRevision =
-      typeof action.updater === 'function'
-        ? action.updater(state.selectedHistoryRevision)
-        : action.updater
-    return Object.is(selectedHistoryRevision, state.selectedHistoryRevision)
-      ? state
-      : { ...state, selectedHistoryRevision }
-  }
-
   if (action.type === 'set') {
     const items = dropCarriedCropSources(
       state.items,
       resolveCanvasItemsUpdate(action.updater, state.items)
     )
-    // Non-history sets retain their existing selection-clear policy, even on item identity.
-    return items === state.items && state.selectedHistoryRevision === null
-      ? state
-      : { ...state, items, selectedHistoryRevision: null }
+    return items === state.items ? state : { ...state, items }
+  }
+
+  if (action.type === 'load') {
+    // The board as opened is the first History row ('Opened'): steps recorded
+    // while it loaded (their snapshots lack the stored items) are dropped.
+    const items = dropCarriedCropSources(
+      state.items,
+      resolveCanvasItemsUpdate(action.updater, state.items)
+    )
+    if (
+      items === state.items &&
+      state.history.length === 0 &&
+      state.future.length === 0 &&
+      !state.historyTruncated
+    ) {
+      return state
+    }
+    return {
+      items,
+      history: [],
+      historyMeta: [],
+      future: [],
+      futureMeta: [],
+      historyRevision: state.historyRevision + 1,
+      historyTruncated: false
+    }
   }
 
   if (action.type === 'edit') {
@@ -154,66 +232,37 @@ function reduceRuntimeItemsState(
       state.items,
       resolveCanvasItemsUpdate(action.updater, state.items)
     )
-    // Pure identity updaters reject the whole edit: no snapshot, redo loss or selection change.
+    // Pure identity updaters reject the whole edit: no snapshot, no step and no redo loss.
     if (items === state.items) return state
+    const meta: CanvasHistoryStepMeta = {
+      kind: action.meta?.kind ?? deriveCanvasHistoryEditKind(state.items, items),
+      ...(action.meta?.label ? { label: action.meta.label } : {}),
+      at: action.at
+    }
+    // A new step drops the undone ones, as in any undo history.
     return {
       items,
       history: [
         ...state.history.slice(-CANVAS_HISTORY_LIMIT + 1),
         createCanvasHistorySnapshot(state.items)
       ],
+      historyMeta: [...state.historyMeta.slice(-CANVAS_HISTORY_LIMIT + 1), meta],
       future: [],
+      futureMeta: [],
       historyRevision: state.historyRevision + 1,
-      selectedHistoryRevision: null
+      historyTruncated: state.historyTruncated || state.history.length >= CANVAS_HISTORY_LIMIT
     }
   }
 
   if (action.type === 'undo') {
-    const previous = state.history.at(-1)
-    if (!previous) {
-      return state.selectedHistoryRevision === null ? state : { ...state, selectedHistoryRevision: null }
-    }
-    return {
-      items: restoreCanvasHistorySnapshot(previous, state.items),
-      history: state.history.slice(0, -1),
-      future: [
-        createCanvasHistorySnapshot(state.items),
-        ...state.future.slice(0, CANVAS_HISTORY_LIMIT - 1)
-      ],
-      historyRevision: state.historyRevision + 1,
-      selectedHistoryRevision: null
-    }
+    return jumpRuntimeItemsState(state, state.history.length - 1)
   }
 
   if (action.type === 'redo') {
-    const next = state.future[0]
-    if (!next) {
-      return state.selectedHistoryRevision === null ? state : { ...state, selectedHistoryRevision: null }
-    }
-    return {
-      items: restoreCanvasHistorySnapshot(next, state.items),
-      history: [
-        ...state.history.slice(-CANVAS_HISTORY_LIMIT + 1),
-        createCanvasHistorySnapshot(state.items)
-      ],
-      future: state.future.slice(1),
-      historyRevision: state.historyRevision + 1,
-      selectedHistoryRevision: null
-    }
+    return jumpRuntimeItemsState(state, state.history.length + 1)
   }
 
-  const snapshot = state.history[action.index]
-  if (!snapshot) return state
-  return {
-    items: restoreCanvasHistorySnapshot(snapshot, state.items),
-    history: state.history,
-    future: [
-      createCanvasHistorySnapshot(state.items),
-      ...state.future.slice(0, CANVAS_HISTORY_LIMIT - 1)
-    ],
-    historyRevision: state.historyRevision + 1,
-    selectedHistoryRevision: state.selectedHistoryRevision
-  }
+  return jumpRuntimeItemsState(state, action.target)
 }
 
 type CanvasDrawingState = {
@@ -251,24 +300,24 @@ export function useProjectCanvasPageRuntimeState() {
   const [itemsState, dispatchItems] = useReducer(reduceRuntimeItemsState, {
     items: [],
     history: [],
+    historyMeta: [],
     future: [],
+    futureMeta: [],
     historyRevision: 0,
-    selectedHistoryRevision: null
+    historyTruncated: false
   })
-  const { items, history, future, historyRevision, selectedHistoryRevision } = itemsState
-  // One array per history change, not per render: the top toolbar is memoised on it.
-  const historySnapshots = useMemo(
-    () => history.map((snapshot, index) => ({ index, items: snapshot })).reverse(),
-    [history]
+  const { items, history, historyMeta, future, futureMeta, historyRevision, historyTruncated } =
+    itemsState
+  // One array per step change, not per render or attestation: the top toolbar is memoised on it.
+  const historySteps = useMemo(
+    () => buildCanvasHistorySteps(historyMeta, futureMeta, historyTruncated),
+    [historyMeta, futureMeta, historyTruncated]
   )
   const historyCount = history.length
   const [groups, setGroups] = useState<CanvasGroup[]>([])
   const [groupBranches, setGroupBranches] = useState<CanvasGroupBranch[]>([])
   const [selectedIds, setSelectedIdsState] = useState<Set<string>>(new Set())
   const selectedIdsRef = useRef(selectedIds)
-  const setSelectedHistoryRevision = useCallback((updater: SetStateAction<number | null>) => {
-    dispatchItems({ type: 'select-history', updater })
-  }, [])
   const setSelectedIds = useCallback(
     (updater: Set<string> | ((prev: Set<string>) => Set<string>)) => {
       const next =
@@ -281,17 +330,6 @@ export function useProjectCanvasPageRuntimeState() {
       setSelectedIdsState(next)
     },
     []
-  )
-
-  const restoreHistoryRevision = useCallback(
-    (index: number) => {
-      if (!history[index]) return
-      dispatchItems({ type: 'restore', index })
-      setSelectedIds(new Set())
-      // Selection belongs to wrapper admission even if a prior queued undo removes the snapshot.
-      setSelectedHistoryRevision(index)
-    },
-    [history, setSelectedIds, setSelectedHistoryRevision]
   )
 
   const lastClickedIdRef = useRef<string | null>(null)
@@ -347,8 +385,14 @@ export function useProjectCanvasPageRuntimeState() {
     dispatchItems({ type: 'set', updater })
   }, [])
 
-  const setItemsWithHistory = useCallback((updater: CanvasItemsUpdate) => {
-    dispatchItems({ type: 'edit', updater })
+  // Sets the board as loaded and starts its undo history there, in one dispatch.
+  const loadItems = useCallback((updater: CanvasItemsUpdate) => {
+    dispatchItems({ type: 'load', updater })
+  }, [])
+
+  // meta names the step in the History panel; without it the step is named from the change.
+  const setItemsWithHistory = useCallback<CanvasSetItemsWithHistory>((updater, meta) => {
+    dispatchItems({ type: 'edit', updater, meta, at: Date.now() })
   }, [])
 
   const attestItems = useCallback((mapItem: CanvasItemAttestation) => {
@@ -364,6 +408,15 @@ export function useProjectCanvasPageRuntimeState() {
     dispatchItems({ type: 'redo' })
     setSelectedIds(new Set())
   }, [setSelectedIds])
+
+  // Index is a row of historySteps. Like repeated undo or redo: a later edit drops the rows after it.
+  const jumpToHistoryStep = useCallback(
+    (index: number) => {
+      dispatchItems({ type: 'jump', target: index })
+      setSelectedIds(new Set())
+    },
+    [setSelectedIds]
+  )
 
   // Read-only view of the undo history and the redo stack for the save path:
   // assets those snapshots can still bring back must not be pruned.
@@ -389,17 +442,17 @@ export function useProjectCanvasPageRuntimeState() {
       handleRedo,
       handleUndo,
       historyRevision,
-      historySnapshots,
+      historySteps,
       historyCount,
       inlineTextEdit,
       isPanning,
       items,
+      jumpToHistoryStep,
       lastClickedIdRef,
       lastPanPosRef,
+      loadItems,
       selectedIds,
       selectedIdsRef,
-      selectedHistoryRevision,
-      restoreHistoryRevision,
       setActiveOcrHover,
       setAnnoTool,
       setDrawingState,
@@ -410,7 +463,6 @@ export function useProjectCanvasPageRuntimeState() {
       setItems,
       setItemsWithHistory,
       setSelectedIds,
-      setSelectedHistoryRevision,
       setStagePos,
       setStageScale,
       setStageSize,
@@ -433,18 +485,17 @@ export function useProjectCanvasPageRuntimeState() {
       handleRedo,
       handleUndo,
       historyRevision,
-      historySnapshots,
+      historySteps,
       historyCount,
       inlineTextEdit,
       isPanning,
       items,
+      jumpToHistoryStep,
+      loadItems,
       setItems,
       setSelectedIds,
       setItemsWithHistory,
-      setSelectedHistoryRevision,
       selectedIds,
-      selectedHistoryRevision,
-      restoreHistoryRevision,
       stagePos,
       stageScale,
       stageSize,

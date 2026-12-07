@@ -7,17 +7,15 @@ import {
   validateAgentTeamRoster,
   type AgentTeamImportResp,
   type AgentTeamRoster,
-  type AgentTeamRosterView,
-  type AgentTeamScope
+  type AgentTeamRosterView
 } from '@shared/api/agentTeam'
-import type { ServiceInvocationContext } from '@shared/api/apiUtils/serviceInvocation'
 import type { LLMTeamIdentity } from '@shared/api/svcLLMProxy'
 import { getBuildEnv } from '../config/buildEnv'
-import { authorizeAgentThreadScope } from './agentThreadScope'
 import {
   MagicAgentEventStore,
   ResourceRevisionConflictError
 } from '../magicAgentPlatform2/persistence/eventStore'
+import { activeInstanceLeasePids } from '../magicAgentPlatform2/persistence/writeLock'
 
 const KIND = 'llm-team-roster-v1'
 const key = (team: LLMTeamIdentity): string =>
@@ -129,7 +127,12 @@ export class AgentTeamStore {
    * 'restart' (a dormant row the user resumes). A member the user held stays held by the user.
    * Running it again changes nothing.
    */
-  settleRestart(now = Date.now()): number {
+  settleRestart(now = Date.now(), requireComplete = false): number {
+    // Our SQLite handle already advertises its lease. A second process opening the same profile
+    // is not a restart of the first: never sweep its live members (also covers racing opens).
+    const file = this.store.getStorageInfo().path
+    if (file !== ':memory:' && activeInstanceLeasePids(file).some((pid) => pid !== process.pid))
+      throw new Error('Another running instance holds the team roster.')
     // Every team first, then the updates: rows are listed in updated_at order, so updating while
     // paging would move rows behind the offset and skip others.
     const teams: LLMTeamIdentity[] = []
@@ -138,8 +141,10 @@ export class AgentTeamStore {
       for (const row of rows) {
         try {
           validateAgentTeamRoster(row.state)
+          if (key(row.state.team) !== row.id) throw new Error('Invalid team roster key.')
           teams.push(row.state.team)
         } catch {
+          if (requireComplete) throw new Error('Team roster restart validation failed.')
           console.warn('[TeamRoster] A roster that does not validate is left as it is.')
         }
       }
@@ -164,7 +169,8 @@ export class AgentTeamStore {
         })
         if (updated) changed += 1
       } catch {
-        // One team's failure does not stop the others (or the app start); nothing of it runs anyway.
+        // In best-effort mode a bad team is skipped. Startup instead keeps the whole runtime closed.
+        if (requireComplete) throw new Error('Team roster restart update failed.')
         console.warn('[TeamRoster] A team could not be settled after the restart.')
       }
     }
@@ -220,46 +226,39 @@ export class AgentTeamStore {
   }
 }
 
-/**
- * The sender's own canvas thread pane (authorizeAgentThreadScope), and a team of that same thread.
- * Returns a copy of the team identity with exactly its three fields.
- */
-export function authorizeAgentTeamScope(
-  req: AgentTeamScope,
-  invocation: ServiceInvocationContext | undefined,
-  method: string
-): LLMTeamIdentity {
-  authorizeAgentThreadScope(req, invocation, method)
-  const team: unknown = req.team
-  validateAgentTeamIdentity(team)
-  // A team of this pane's own thread, asked for by its lead's conversation.
-  if (team.thread !== req.route.threadId || team.lead !== req.conversationId)
-    throw new Error('Agent interaction access denied.')
-  return { scope: team.scope, thread: team.thread, lead: team.lead }
-}
-
 let singleton: AgentTeamStore | undefined
-/** Closes the file; the next use opens it again (app shutdown, and tests that delete the data dir). */
+let initializing = false
+/** Unpublish before closing. Only a fresh initialization can re-enable admission. */
 export function closeAgentTeamStore(): void {
   const store = singleton
   singleton = undefined
   store?.close()
 }
-/** Opened on first use in this process; that first open is the app start, so it settles the restart once. */
-export function getAgentTeamStore(): AgentTeamStore {
-  if (!singleton) {
-    const dir = join(getBuildEnv().pathMap.data, 'team-roster')
-    mkdirSync(dir, { recursive: true })
-    const db = new MagicAgentEventStore(join(dir, 'roster.sqlite'))
-    const store = new AgentTeamStore(db)
-    try {
-      store.settleRestart()
-    } catch (error) {
-      // No half-open store is kept: the next use opens the file again.
-      db.close()
-      throw error
-    }
+/** Only app startup may publish the runtime store. Reentrant admission during recovery fails closed. */
+export function initializeAgentTeamStore(open = openProductionStore): void {
+  if (singleton) return
+  if (initializing) throw new Error('Team runtime is starting.')
+  initializing = true
+  let store: AgentTeamStore | undefined
+  try {
+    store = open()
+    store.settleRestart(Date.now(), true)
     singleton = store
+  } catch (error) {
+    store?.close()
+    throw error
+  } finally {
+    initializing = false
   }
+}
+
+function openProductionStore(): AgentTeamStore {
+  const dir = join(getBuildEnv().pathMap.data, 'team-roster')
+  mkdirSync(dir, { recursive: true })
+  return new AgentTeamStore(new MagicAgentEventStore(join(dir, 'roster.sqlite')))
+}
+
+export function getAgentTeamStore(): AgentTeamStore {
+  if (!singleton) throw new Error('Team runtime is not ready.')
   return singleton
 }

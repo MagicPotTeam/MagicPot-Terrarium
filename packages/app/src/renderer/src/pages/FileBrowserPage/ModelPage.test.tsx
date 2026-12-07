@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { FileTreeRoot } from './ModelPage'
 
@@ -44,5 +44,36 @@ describe('FileTreeRoot', () => {
     await act(async () => oldRequest.resolve({ entries: [entry('old-file', '/old/old-file')] }))
     expect(screen.getByText('new-file')).toBeInTheDocument()
     expect(screen.queryByText('old-file')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [
+      'file',
+      false,
+      [
+        'model.tree.reveal_in_explorer',
+        'model.tree.open_containing_folder',
+        'model.copy_path',
+        'model.tree.copy_name'
+      ]
+    ],
+    [
+      'folder',
+      true,
+      [
+        'model.tree.reveal_in_explorer',
+        'model.copy_path',
+        'model.tree.copy_name',
+        'model.tree.refresh'
+      ]
+    ]
+  ])('labels the %s context menu through translations', async (_kind, isDirectory, labels) => {
+    listDirShallow.mockResolvedValue({
+      entries: [{ name: 'item', path: '/root/item', isDirectory }]
+    })
+    render(<FileTreeRoot rootDir="/root" rootLabel="root" />)
+    fireEvent.contextMenu(await screen.findByText('item'))
+    const items = await screen.findAllByRole('menuitem')
+    expect(items.map((item) => item.textContent)).toEqual(labels)
   })
 })
