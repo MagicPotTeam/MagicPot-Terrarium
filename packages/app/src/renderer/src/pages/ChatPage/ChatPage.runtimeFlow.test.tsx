@@ -22,6 +22,7 @@ import { createBinaryChunkTransport } from '@shared/binaryChunkProtocol'
 import { DEFAULT_BUILD_ENV } from '@shared/config/buildEnv'
 import { AGENT_LOCAL_FILE_ERRORS } from '@shared/api/svcAgentLocalFiles'
 import type { LLMChatStreamResp } from '@shared/api/svcLLMProxy'
+import type { ServerStreaming } from '@shared/api/apiUtils/streaming'
 import type {
   ChatAttachment,
   ChatMessage
@@ -168,6 +169,9 @@ const hoisted = vi.hoisted(() => ({
   resolveSkillRuntimeResourceEntriesMock: vi.fn(),
   resolveAttachmentBatchCapabilityMock: vi.fn(),
   supportsStreamingChatCompletionMock: vi.fn(),
+  // P6 real-bridge fixture: when true, the requestChatCompletionStream mock wrapper routes the
+  // send through the REAL chatRequestUtils adapter, so only the IPC endpoint is faked.
+  useRealStreamTransport: { value: false },
   preflightFailure: { value: false },
   selectFileMock: vi.fn(),
   agentLocalFilesService: {
@@ -741,6 +745,13 @@ vi.mock('./chatRequestUtils', async (importOriginal) => {
       onLocalDispatch?: () => void
       signal?: AbortSignal
     }) => {
+      // Real adapter path: keep the composer, ChatPage gates and adapter contract real, and
+      // fake only the IPC endpoint (window.api.svcLLMProxy.chatStream) set up by the test.
+      // Routed first so this wrapper's own gates do not run twice around the real adapter.
+      if (hoisted.useRealStreamTransport.value)
+        return actual.requestChatCompletionStream(
+          input as Parameters<typeof actual.requestChatCompletionStream>[0]
+        )
       if (hoisted.teamPreprocessingFails.value && input.onLocalDispatch)
         throw new Error('fixture preprocessing failed')
       const dispatchGate = hoisted.teamBeforeDispatchGate.value
@@ -1679,6 +1690,7 @@ describe('ChatPage runtime workflow integration', () => {
     hoisted.mutateAgentNoteMock.mockReset()
     hoisted.supportsStreamingChatCompletionMock.mockReset()
     hoisted.supportsStreamingChatCompletionMock.mockReturnValue(false)
+    hoisted.useRealStreamTransport.value = false
     hoisted.selectFileMock.mockReset()
     hoisted.selectFileMock.mockResolvedValue(null)
     hoisted.fileToBlobUrlMock.mockClear()
@@ -2471,85 +2483,196 @@ describe('ChatPage runtime workflow integration', () => {
     }
   })
 
-  it.fails(
-    'P6 pending: abort-ignoring stream mock blocks a second send before old promise settles',
-    async () => {
-      const session: ChatSession = {
-        id: 'strict-helper-session',
-        title: 'Helper',
-        messages: [],
-        profileId: 'base-model'
-      }
-      hoisted.storedSessions.value = [session]
-      localStorage.setItem(
-        scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'runtime-flow'),
-        session.id
-      )
-      hoisted.supportsStreamingChatCompletionMock.mockReturnValue(true)
-      const requests: Array<{ onEvent: (event: unknown) => void; signal: AbortSignal }> = []
-      const finishes: Array<(value: unknown) => void> = []
-      hoisted.requestChatCompletionStreamMock.mockImplementation(
-        (input: (typeof requests)[number]) => {
-          requests.push(input)
-          return new Promise((resolve) => {
-            finishes.push(resolve)
-          })
-        }
-      )
-      const ui = () => (
-        <React.StrictMode>
-          <MemoryRouter>
-            <ThemeProvider theme={theme}>
-              <ChatPage compact storageScope="runtime-flow" />
-            </ThemeProvider>
-          </MemoryRouter>
-        </React.StrictMode>
-      )
-      const page = render(ui())
-      const originalNotify = hoisted.notifyErrorMock
-      const event = (status: string) => ({
-        type: 'tool-status',
-        toolStatus: { runId: 'same-run', toolCallId: 'same-call', toolName: 'explore', status }
-      })
-      const send = (text: string) => {
-        fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
-          target: { value: text }
-        })
-        fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
-      }
-      try {
-        await waitFor(() => expect(readCurrentSessionState()?.id).toBe(session.id))
-        send('first fixture')
-        await waitFor(() => expect(requests).toHaveLength(1))
-        await act(async () => requests[0].onEvent(event('running')))
-        let reloaded = false
-        hoisted.loadAllSessionsMock.mockImplementationOnce(async () => {
-          reloaded = true
-          return cloneValue(hoisted.storedSessions.value)
-        })
-        hoisted.notifyErrorMock = vi.fn()
-        page.rerender(ui())
-        await waitFor(() => expect(reloaded).toBe(true))
-        expect(requests[0].signal.aborted).toBe(false)
-        fireEvent.click(screen.getByTestId('chat-composer-stop-mock'))
-        await waitFor(() => expect(requests[0].signal.aborted).toBe(true))
-        send('second fixture')
-        await waitFor(() => expect(requests).toHaveLength(2))
-        await act(async () => requests[1].onEvent(event('running')))
-        await act(async () => {
-          requests[0].onEvent(event('completed'))
-          finishes[0]({ result: { content: 'old' }, response: 'old' })
-        })
-        await act(async () => requests[1].onEvent(event('completed')))
-        await act(async () => finishes[1]({ result: { content: 'new' }, response: 'new' }))
-      } finally {
-        for (const finish of finishes)
-          finish({ result: { content: 'cleanup' }, response: 'cleanup' })
-        hoisted.notifyErrorMock = originalNotify
-        page.unmount()
-      }
+  it('a stop frees the session for a new send before the stopped IPC stream settles (real adapter)', async () => {
+    const session: ChatSession = {
+      id: 'strict-helper-session',
+      title: 'Helper',
+      messages: [],
+      profileId: 'base-model'
     }
-  )
+    hoisted.storedSessions.value = [session]
+    localStorage.setItem(
+      scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'runtime-flow'),
+      session.id
+    )
+    // A runnable chat profile so the REAL adapter resolves a local transport.
+    hoisted.currentConfig.value = createConfig()
+    hoisted.currentConfig.value.llm_config.api_profiles = [
+      {
+        id: 'base-model',
+        model_name: 'Fixture chat',
+        base_url: 'https://chat.fixture/v1',
+        api_key: 'fixture-chat-key',
+        model_use: 'chat',
+        is_vision_model: true
+      }
+    ]
+    // Real adapter: the mock wrapper routes requestChatCompletionStream through the actual
+    // chatRequestUtils implementation, so the cancellation contract (abortReceiver,
+    // control race, late-frame guards) under test is the production code. Only the IPC
+    // endpoint is faked below.
+    hoisted.useRealStreamTransport.value = true
+    hoisted.supportsStreamingChatCompletionMock.mockReturnValue(true)
+    // Each IPC chatStream call records its response handle and settles only when the test
+    // resolves it: like a stuck provider stream, it ignores the abort signal MAIN sends and
+    // may complete late (or never).
+    const ipcStreams: Array<{
+      onData: (chunk: LLMChatStreamResp) => void
+      abortCount: number
+      cancellationId: string | undefined
+      settled: boolean
+      finish: () => void
+    }> = []
+    const cancelRequests: Array<{ conversationId: string; cancellationId?: string }> = []
+    const chatStream = (
+      request: { cancellationId?: string },
+      response: ServerStreaming<LLMChatStreamResp>
+    ) => {
+      let resolveIpc: () => void = () => {}
+      const ipc = new Promise<void>((resolve) => {
+        resolveIpc = resolve
+      })
+      const stream = {
+        onData: response.onData,
+        abortCount: 0,
+        cancellationId: request.cancellationId,
+        settled: false,
+        finish: () => {
+          stream.settled = true
+          resolveIpc()
+        }
+      }
+      ipcStreams.push(stream)
+      response.abortReceiver?.onAbort(() => {
+        stream.abortCount += 1
+      })
+      return ipc
+    }
+    vi.stubGlobal('api', {
+      svcLLMProxy: {
+        chatStream,
+        cancelConversation: (payload: { conversationId: string; cancellationId?: string }) => {
+          cancelRequests.push(payload)
+          return Promise.resolve(undefined)
+        }
+      }
+    })
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+      hoisted.useRealStreamTransport.value = false
+    })
+    const ui = () => (
+      <React.StrictMode>
+        <MemoryRouter>
+          <ThemeProvider theme={theme}>
+            <ChatPage compact storageScope="runtime-flow" />
+          </ThemeProvider>
+        </MemoryRouter>
+      </React.StrictMode>
+    )
+    const page = render(ui())
+    const originalNotify = hoisted.notifyErrorMock
+    const send = (text: string) => {
+      fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
+        target: { value: text }
+      })
+      fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
+    }
+    const toolStatusFrame = (
+      status: NonNullable<LLMChatStreamResp['toolStatus']>['status']
+    ): LLMChatStreamResp => ({
+      type: 'tool-status',
+      delta: '',
+      done: false,
+      toolStatus: {
+        runId: 'same-run',
+        toolCallId: 'same-call',
+        toolName: 'explore',
+        status
+      }
+    })
+    try {
+      await waitFor(() => expect(readCurrentSessionState()?.id).toBe(session.id))
+      send('first fixture')
+      await waitFor(() => expect(ipcStreams).toHaveLength(1))
+      await act(async () => ipcStreams[0].onData(toolStatusFrame('running')))
+      let reloaded = false
+      hoisted.loadAllSessionsMock.mockImplementationOnce(async () => {
+        reloaded = true
+        return cloneValue(hoisted.storedSessions.value)
+      })
+      hoisted.notifyErrorMock = vi.fn()
+      page.rerender(ui())
+      await waitFor(() => expect(reloaded).toBe(true))
+      // Stop must reach MAIN (cancelConversation) and mark the IPC stream aborted while the
+      // IPC promise itself never settles.
+      fireEvent.click(screen.getByTestId('chat-composer-stop-mock'))
+      await waitFor(() => expect(cancelRequests).toHaveLength(1))
+      expect(ipcStreams[0].abortCount).toBe(1)
+      // The freed session starts the second send immediately: a fresh IPC stream exists
+      // while stream #1 is still pending.
+      send('second fixture')
+      await waitFor(() => expect(ipcStreams).toHaveLength(2))
+      expect(ipcStreams[0].settled).toBe(false)
+      expect(ipcStreams[0].cancellationId).not.toBe(ipcStreams[1].cancellationId)
+      // The new request is in flight: its Stop control is live before its own completion.
+      expect(screen.getByTestId('chat-composer-stop-mock')).toBeInTheDocument()
+      // Late frames from the stopped stream #1 must be ignored by the real adapter, and a
+      // late IPC resolution of the stopped stream must not close the new request either.
+      await act(async () => {
+        ipcStreams[0].onData(toolStatusFrame('completed'))
+        ipcStreams[0].onData({
+          type: 'text-delta',
+          delta: 'old',
+          done: false
+        })
+      })
+      await act(async () => ipcStreams[0].finish())
+      expect(ipcStreams[0].settled).toBe(true)
+      // A late DONE frame from the stopped stream must be ignored too.
+      await act(async () =>
+        ipcStreams[0].onData({
+          type: 'done',
+          delta: '',
+          done: true,
+          fullContent: 'old'
+        })
+      )
+      // The new request is untouched by any of the old stream's late settle: its Stop
+      // control is still live and its own IPC stream was never aborted.
+      expect(screen.getByTestId('chat-composer-stop-mock')).toBeInTheDocument()
+      expect(ipcStreams[1].abortCount).toBe(0)
+      await act(async () => ipcStreams[1].onData(toolStatusFrame('running')))
+      await act(async () => ipcStreams[1].onData({ type: 'text-delta', delta: 'new', done: false }))
+      // Stream #1's late DONE was ignored; only the new request's DONE may finish the run.
+      expect(readCurrentSessionState()?.messages.some((message) => message.content === 'old')).toBe(
+        false
+      )
+      expect(
+        readCurrentSessionState()?.messages.some(
+          (message) => message.role === 'user' && message.content === 'second fixture'
+        )
+      ).toBe(true)
+      await act(async () =>
+        ipcStreams[1].onData({
+          type: 'done',
+          delta: '',
+          done: true,
+          fullContent: 'new'
+        })
+      )
+      await waitFor(() => expect(readCurrentSessionState()?.messages.at(-1)?.content).toBe('new'))
+      expect(hoisted.notifyErrorMock).not.toHaveBeenCalled()
+      await waitFor(() =>
+        expect(screen.queryByTestId('chat-composer-stop-mock')).not.toBeInTheDocument()
+      )
+    } finally {
+      // Settle every pending IPC stream so no fake transport is left dangling.
+      for (const stream of ipcStreams) if (!stream.settled) stream.finish()
+      hoisted.notifyErrorMock = originalNotify
+      page.unmount()
+    }
+  })
 
   it('a helper stream of a stopped and settled request does not disturb the next request', async () => {
     const session: ChatSession = {
@@ -6198,6 +6321,14 @@ describe('ChatPage runtime workflow integration', () => {
         scopeId: 'skill-unavailable',
         threadId: 'pane'
       } as const
+      // Exercise command refusal in an existing conversation. Creating the first session
+      // changes the composer's sync key and can reset its draft during this test's edit.
+      const session: ChatSession = { id: 'skill-unavailable', title: 'Skills', messages: [] }
+      hoisted.storedSessions.value = [session]
+      localStorage.setItem(
+        scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, 'runtime-flow'),
+        session.id
+      )
       if (mode === 'remote') hoisted.currentConfig.value!.use_remote_llm = true
       const view = renderWithProviders(
         <ChatPage
@@ -6208,7 +6339,7 @@ describe('ChatPage runtime workflow integration', () => {
         />
       )
       try {
-        await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+        await waitFor(() => expect(readCurrentSessionState()?.id).toBe(session.id))
         if (mode === 'attachments' || mode === 'hidden-context') {
           await act(async () => {
             window.dispatchEvent(

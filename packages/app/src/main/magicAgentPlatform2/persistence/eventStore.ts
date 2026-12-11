@@ -1053,7 +1053,8 @@ export class MagicAgentEventStore {
     this.setWal()
     if (state === 'v1') this.migrateV1()
     if (state === 'v1' || state === 'v2') this.migrateV2()
-    else validateExistingSchema(this.adapter, 3)
+    // Existing v3 data was fully validated on this connection above. Changing the
+    // journal mode does not require another schema and resource-history scan.
     this.setSynchronousNormal()
   }
 

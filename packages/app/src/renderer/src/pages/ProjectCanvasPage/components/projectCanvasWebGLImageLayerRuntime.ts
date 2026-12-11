@@ -312,7 +312,8 @@ const getProjectCanvasWebGLThumbnailSetSnapshotKey = (
 
 export const buildProjectCanvasWebGLItemReconcileSnapshot = (
   item: ProjectCanvasWebGLItemReconcileSnapshotInput,
-  options: ProjectCanvasWebGLItemReconcileSnapshotOptions = {}
+  options: ProjectCanvasWebGLItemReconcileSnapshotOptions = {},
+  metadataKeys?: { sourceIdentity: string; thumbnailSet: string }
 ): ProjectCanvasWebGLItemReconcileSnapshot => {
   const imageSize = getProjectCanvasWebGLSnapshotImageSize(item.image)
   return {
@@ -337,8 +338,9 @@ export const buildProjectCanvasWebGLItemReconcileSnapshot = (
       item.imageIdentityKey ?? '',
       imageSize.width,
       imageSize.height,
-      getProjectCanvasWebGLSourceIdentitySnapshotKey(item.sourceIdentity),
-      getProjectCanvasWebGLThumbnailSetSnapshotKey(item.thumbnailSet),
+      metadataKeys?.sourceIdentity ??
+        getProjectCanvasWebGLSourceIdentitySnapshotKey(item.sourceIdentity),
+      metadataKeys?.thumbnailSet ?? getProjectCanvasWebGLThumbnailSetSnapshotKey(item.thumbnailSet),
       options.selected === true ? 'selected' : 'unselected',
       options.stageScale ?? '',
       options.deviceScale ?? '',
@@ -347,6 +349,38 @@ export const buildProjectCanvasWebGLItemReconcileSnapshot = (
       options.viewportInteracting === true ? 'interacting' : 'idle',
       ...(item.extraKeys ?? []).map((value) => value ?? '')
     ].join('\u001f')
+  }
+}
+
+/** Reuse immutable metadata only for one synchronous reconcile pass. Never retain across passes. */
+export function createProjectCanvasWebGLReconcileSnapshotBuilder() {
+  const sourceKeys = new WeakMap<
+    NonNullable<ProjectCanvasWebGLItemReconcileSnapshotInput['sourceIdentity']>,
+    string
+  >()
+  const thumbnailKeys = new WeakMap<
+    NonNullable<ProjectCanvasWebGLItemReconcileSnapshotInput['thumbnailSet']>,
+    string
+  >()
+  return (
+    item: ProjectCanvasWebGLItemReconcileSnapshotInput,
+    options: ProjectCanvasWebGLItemReconcileSnapshotOptions = {}
+  ) => {
+    let sourceKey = item.sourceIdentity ? sourceKeys.get(item.sourceIdentity) : undefined
+    if (sourceKey === undefined) {
+      sourceKey = getProjectCanvasWebGLSourceIdentitySnapshotKey(item.sourceIdentity)
+      if (item.sourceIdentity) sourceKeys.set(item.sourceIdentity, sourceKey)
+    }
+    let thumbnailKey = item.thumbnailSet ? thumbnailKeys.get(item.thumbnailSet) : undefined
+    if (thumbnailKey === undefined) {
+      thumbnailKey = getProjectCanvasWebGLThumbnailSetSnapshotKey(item.thumbnailSet)
+      if (item.thumbnailSet) thumbnailKeys.set(item.thumbnailSet, thumbnailKey)
+    }
+    // Decoded image dimensions, transforms, options and dynamic cache keys are always read anew.
+    return buildProjectCanvasWebGLItemReconcileSnapshot(item, options, {
+      sourceIdentity: sourceKey,
+      thumbnailSet: thumbnailKey
+    })
   }
 }
 

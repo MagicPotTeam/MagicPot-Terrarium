@@ -1,9 +1,9 @@
 // canvasSmoothBench.mjs - "as smooth and as memory-light as PureRef" measurement for the MagicPot project canvas.
 //
-// Self-contained: lives OUTSIDE the repository, drives the BUILT app the way scripts/projectCanvas/*Benchmark.mjs do
+// Drives the built app through the same paths as scripts/projectCanvas/*Benchmark.mjs
 // (Playwright _electron, file input `project-canvas-import-input`, real-board benchmark runtime for local-media roots),
 // and adds what those benchmarks do not record:
-//   - presented-frame cadence from requestAnimationFrame timestamps (p50/p95/p99/max, frames over 25/33/50 ms) during
+//   - requestAnimationFrame callback cadence (p50/p95/p99/max, gaps over 25/33/50 ms) during
 //     REAL input (CDP mouse wheel / middle-button drag), plus the app's own WebGL render rate;
 //   - Long Animation Frames (PerformanceObserver 'long-animation-frame', with script attribution) and long tasks;
 //   - WebGL call counters (draw calls, texture uploads + bytes, buffer uploads, live textures + estimated live bytes);
@@ -18,7 +18,9 @@
 // Environment (all optional):
 //   MP_REPO        repository root holding node_modules (playwright, electron). Default: current directory.
 //   MB_APP_DIR     directory with package.json + out/ (the built app). Default: MP_REPO.
-//   MB_OUT         output root. Default: <MP_REPO>/.magicpot-trash/canvas-smooth-bench/<run id>
+//   MB_OUT         output base. Results: <base>/.magicpot-trash/MagicPot/<run id>.
+//                  Default base: <MP_REPO>/.magicpot-trash/canvas-smooth-bench
+//   MB_RUN_ID      optional run identifier (sanitized); default: timestamp + random suffix
 //   MB_COUNTS      comma list of board sizes, e.g. 100,500,2000 (each size = fresh profile + fresh app launch)
 //   MB_SIZES       comma list of synthetic image classes: small (MB_SMALL_PX, default 1024x768) and/or
 //                  large (MB_LARGE_PX, default 4096x3072). Ignored when MB_IMAGE_DIR is set.
@@ -48,10 +50,69 @@ const require = createRequire(path.join(REPO, 'package.json'))
 const { _electron: electron } = require('playwright')
 const ELECTRON_BIN = require('electron')
 const APP_DIR = path.resolve(env.MB_APP_DIR || REPO)
-const RUN_ID = `csb-${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}-${Math.random().toString(36).slice(2, 6)}`
-const OUT = path.resolve(
-  env.MB_OUT || path.join(REPO, '.magicpot-trash', 'canvas-smooth-bench', RUN_ID)
-)
+// Keep the artifact root and the app's automated desktop/run id contract together.
+export function resolveCanvasSmoothRunId(envInput, now = () => new Date()) {
+  const explicit = `${envInput?.MB_RUN_ID || ''}`
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+  if (explicit) return explicit
+  return `csb-${now().toISOString().replace(/[-:T]/g, '').slice(0, 14)}-${Math.random()
+    .toString(36)
+    .slice(2, 6)}`
+}
+export function resolveCanvasSmoothPaths(envInput, runId) {
+  const desktop = path.resolve(
+    `${envInput?.MB_OUT || ''}`.trim() || path.join(REPO, '.magicpot-trash', 'canvas-smooth-bench')
+  )
+  return { desktop, artifactRoot: path.join(desktop, '.magicpot-trash', 'MagicPot', runId) }
+}
+export function resolveCanvasSmoothArtifactRoot(envInput, runId) {
+  return resolveCanvasSmoothPaths(envInput, runId).artifactRoot
+}
+export function buildCanvasSmoothAppEnv(envInput, paths, runId, userData, windowMode) {
+  const result = {
+    ...envInput,
+    MAGICPOT_USER_DATA_DIR: userData,
+    MAGICPOT_PROJECT_CANVAS_REAL_BOARD_BENCHMARK: '1',
+    MAGICPOT_TEST_DESKTOP_PATH: paths.desktop,
+    MAGICPOT_TEST_ARTIFACT_ROOT: paths.artifactRoot,
+    MAGICPOT_TEST_RUN_ID: runId
+  }
+  for (const key of [
+    'NODE_OPTIONS',
+    'ELECTRON_RUN_AS_NODE',
+    'MAGICPOT_STORAGE_ROOT',
+    'MAGICPOT_TEST_UI_MODE',
+    'MAGICPOT_TEST_UI_RUN_ID',
+    'MAGICPOT_TEST_UI_ARTIFACT_ROOT',
+    'MAGICPOT_TEST_WINDOW_MODE',
+    'MAGICPOT_TEST_NO_FOCUS',
+    'MAGICPOT_TEST_AUTOMATED_RUN'
+  ]) {
+    delete result[key]
+  }
+  if (windowMode !== 'visible')
+    Object.assign(result, {
+      MAGICPOT_TEST_WINDOW_MODE: windowMode,
+      MAGICPOT_TEST_NO_FOCUS: '1',
+      MAGICPOT_TEST_AUTOMATED_RUN: '1'
+    })
+  if (/^(1|true|yes)$/i.test(`${envInput.MB_BLOCK_NETWORK || ''}`))
+    Object.assign(result, {
+      HTTP_PROXY: 'http://127.0.0.1:9',
+      HTTPS_PROXY: 'http://127.0.0.1:9',
+      http_proxy: 'http://127.0.0.1:9',
+      https_proxy: 'http://127.0.0.1:9',
+      NO_PROXY: '127.0.0.1,localhost',
+      NODE_USE_ENV_PROXY: '1'
+    })
+  return result
+}
+const RUN_ID = resolveCanvasSmoothRunId(env)
+const BENCH_PATHS = resolveCanvasSmoothPaths(env, RUN_ID)
+const OUT = BENCH_PATHS.artifactRoot
 const CWD = path.resolve(env.MB_CWD || REPO)
 const COUNTS = `${env.MB_COUNTS || '100'}`
   .split(',')
@@ -385,42 +446,13 @@ function slope(points) {
 }
 
 // ------------------------------------------------------------------------------------------------ app control
-function appEnv(runRoot, userData) {
-  const e = {
-    ...env,
-    MAGICPOT_USER_DATA_DIR: userData,
-    MAGICPOT_PROJECT_CANVAS_REAL_BOARD_BENCHMARK: '1',
-    MAGICPOT_TEST_ARTIFACT_ROOT: OUT
-  }
-  delete e.NODE_OPTIONS
-  delete e.ELECTRON_RUN_AS_NODE
-  if (/^(1|true|yes)$/i.test(`${env.MB_BLOCK_NETWORK || ''}`))
-    Object.assign(e, {
-      HTTP_PROXY: 'http://127.0.0.1:9',
-      HTTPS_PROXY: 'http://127.0.0.1:9',
-      http_proxy: 'http://127.0.0.1:9',
-      https_proxy: 'http://127.0.0.1:9',
-      NO_PROXY: '127.0.0.1,localhost',
-      NODE_USE_ENV_PROXY: '1'
-    })
-  for (const k of [
-    'MAGICPOT_TEST_UI_MODE',
-    'MAGICPOT_TEST_WINDOW_MODE',
-    'MAGICPOT_TEST_NO_FOCUS',
-    'MAGICPOT_TEST_AUTOMATED_RUN'
-  ])
-    delete e[k]
-  if (WINDOW_MODE !== 'visible')
-    Object.assign(e, {
-      MAGICPOT_TEST_WINDOW_MODE: WINDOW_MODE,
-      MAGICPOT_TEST_NO_FOCUS: '1',
-      MAGICPOT_TEST_AUTOMATED_RUN: '1',
-      MAGICPOT_TEST_RUN_ID: path.basename(runRoot)
-    })
-  return e
+function appEnv(_runRoot, userData) {
+  return buildCanvasSmoothAppEnv(env, BENCH_PATHS, RUN_ID, userData, WINDOW_MODE)
 }
 async function writeSmokeConfig(userData) {
   await fs.mkdir(userData, { recursive: true })
+  // The accepted per-board override is where the app reads its configuration.
+  // For an isolated benchmark build, set VITE_MAGICPOT_AUTO_START_COMFYUI=false at build time.
   const f = path.join(userData, 'config.json')
   if (fsSync.existsSync(f)) return
   await fs.writeFile(
@@ -505,6 +537,38 @@ async function launch(runRoot, userData) {
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Performance.enable').catch(() => {})
   return { app, page, cdp, errors, firstUiMs, logStream }
+}
+async function closeApp(handle, userData) {
+  if (!handle) return
+  if (WINDOW_MODE !== 'visible') {
+    // Answer the owned window's normal Save / Don't Save / Cancel prompt with Save.
+    // The renderer still performs the real save and MAIN still checks its result.
+    await handle.app.evaluate(({ app, dialog, BrowserWindow }, expectedProfile) => {
+      if (
+        app.getPath('userData') !== expectedProfile ||
+        process.env.MAGICPOT_TEST_AUTOMATED_RUN !== '1'
+      ) {
+        throw Error('Refusing to automate a dialog outside the benchmark profile')
+      }
+      const window = BrowserWindow.getAllWindows()[0]
+      const original = dialog.showMessageBox.bind(dialog)
+      dialog.showMessageBox = async (...args) => {
+        const options = args.at(-1)
+        if (
+          args[0] === window &&
+          options?.type === 'question' &&
+          options.buttons?.length === 3 &&
+          options.defaultId === 0 &&
+          options.cancelId === 2
+        ) {
+          console.log('[CanvasSmooth] Answering owned unsaved-changes prompt with Save')
+          return { response: 0, checkboxChecked: false }
+        }
+        return original(...args)
+      }
+    }, userData)
+  }
+  await handle.app.close()
 }
 async function openCanvas(page, canvasId) {
   await page.evaluate((h) => {
@@ -807,6 +871,27 @@ async function runBoard(sizeClass, count) {
   let h = await launch(runRoot, userData)
   try {
     result.firstUiMs = h.firstUiMs
+    result.runtime = await h.app.evaluate(({ app, BrowserWindow, screen }) => {
+      const window = BrowserWindow.getAllWindows()[0]
+      return {
+        pid: process.pid,
+        userData: app.getPath('userData'),
+        temp: app.getPath('temp'),
+        artifactRoot: process.env.MAGICPOT_TEST_ARTIFACT_ROOT,
+        desktop: process.env.MAGICPOT_TEST_DESKTOP_PATH,
+        runId: process.env.MAGICPOT_TEST_RUN_ID,
+        isFocused: window.isFocused(),
+        isFocusable: window.isFocusable(),
+        bounds: window.getBounds(),
+        displays: screen.getAllDisplays().map((display) => display.workArea)
+      }
+    })
+    if (path.resolve(result.runtime.userData) !== path.resolve(userData)) {
+      throw Error(`Benchmark profile was not honored: ${result.runtime.userData}`)
+    }
+    if (WINDOW_MODE !== 'visible' && (result.runtime.isFocused || result.runtime.isFocusable)) {
+      throw Error('Automated benchmark window must not take focus')
+    }
     result.display = await h.page.evaluate(() => ({
       dpr: window.devicePixelRatio,
       inner: [innerWidth, innerHeight],
@@ -840,7 +925,33 @@ async function runBoard(sizeClass, count) {
     await h.page.keyboard.press('Escape') // imported images arrive selected; selected images get full-size source textures
     await h.page.waitForTimeout(5000)
     result.memory.settled = await memoryPoint(h, runRoot, 'settled-deselected')
-    result.gestures = await runGestures(h.page)
+    await h.app.evaluate(({ app }) => {
+      const probe = { previous: performance.now(), delays: [] }
+      probe.timer = setInterval(() => {
+        const now = performance.now()
+        probe.delays.push(Math.max(0, now - probe.previous - 25))
+        probe.previous = now
+      }, 25)
+      app.__canvasSmoothLoopProbe = probe
+    })
+    try {
+      result.gestures = await runGestures(h.page)
+    } finally {
+      const delays = await h.app.evaluate(({ app }) => {
+        const probe = app.__canvasSmoothLoopProbe
+        clearInterval(probe.timer)
+        delete app.__canvasSmoothLoopProbe
+        return probe.delays
+      })
+      delays.sort((left, right) => left - right)
+      result.mainLoopDelayMs = {
+        samples: delays.length,
+        p50: r1(pct(delays, 50)),
+        p95: r1(pct(delays, 95)),
+        p99: r1(pct(delays, 99)),
+        max: r1(delays.at(-1) || 0)
+      }
+    }
     result.memory.afterGestures = await memoryPoint(h, runRoot, 'after-gestures')
     if (SOAK_MIN > 0) {
       const c = await stageBox(h.page)
@@ -896,7 +1007,7 @@ async function runBoard(sizeClass, count) {
     await h.page.screenshot({ path: path.join(runRoot, 'board.png') }).catch(() => {})
     if (REOPEN) {
       await h.page.waitForTimeout(Number(env.MB_SAVE_WAIT_MS || 10_000)) // let autosave finish
-      await h.app.close()
+      await closeApp(h, userData)
       h.logStream.end()
       h = null
       h = await launch(runRoot, userData)
@@ -915,7 +1026,7 @@ async function runBoard(sizeClass, count) {
     await h?.page.screenshot({ path: path.join(runRoot, 'error.png') }).catch(() => {})
   } finally {
     result.rendererErrors = h?.errors.slice(0, 50)
-    await h?.app.close().catch(() => {})
+    await closeApp(h, userData).catch(() => {})
     h?.logStream.end()
   }
   const m = result.memory || {}
@@ -980,4 +1091,8 @@ async function main() {
   console.log(md.join('\n'))
   if (results.some((r) => r.error)) process.exitCode = 1
 }
-await main()
+// Node 24.18 (.node-version) resolves the real entry point, including junctions and symlinks.
+// Importing the module for tests must not launch Electron.
+if (import.meta.main) {
+  await main()
+}
