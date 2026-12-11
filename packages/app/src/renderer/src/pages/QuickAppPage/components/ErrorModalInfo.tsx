@@ -1,6 +1,6 @@
 import { Box, Button, Collapse, TextField, Typography } from '@mui/material'
 import ModalLayout from '@renderer/components/ModalLayout'
-import { useComfyStatus } from '@renderer/store/hooks/comfyStatus'
+import { useComfyStatusSelector } from '@renderer/store/hooks/comfyStatus'
 import type { ComfyHistory } from '@shared/comfy/types'
 import type { TFunction } from 'i18next'
 import { useState } from 'react'
@@ -26,9 +26,9 @@ const readErrorReasons = (status: ComfyHistory['status'], t: TFunction): string[
 export default function ErrorModalInfo({ promptId, setPromptId }: ErrorModalProps) {
   const { t } = useTranslation()
   const [showDetails, setShowDetails] = useState(false)
-  const {
-    state: { errorPromptStatus }
-  } = useComfyStatus()
+  // Only the error status of the open prompt is read, so progress and result updates do not
+  // re-render the modal.
+  const errorPromptStatus = useComfyStatusSelector((s) => s.errorPromptStatus)
   const status = promptId ? errorPromptStatus[promptId] : null
   const reasons = status ? readErrorReasons(status, t) : []
 

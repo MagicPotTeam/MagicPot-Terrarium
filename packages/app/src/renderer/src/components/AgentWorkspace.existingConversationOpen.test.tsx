@@ -53,10 +53,6 @@ vi.mock('@renderer/pages/ChatPage/chatStorage', () => ({
   loadSessionPreviewSummaries: () => f.load(),
   getChatScopeRevision: () => ++f.scopeRevision
 }))
-vi.mock('@renderer/features/projectTrace/projectTraceCapture', () => ({
-  finalizeActiveProjectTraceCapture: vi.fn()
-}))
-vi.mock('@renderer/features/projectTrace/ProjectTraceManagerPanel', () => ({ default: () => null }))
 const projectId = 'tab-project-p',
   storageKey = `agent.workspace.${projectId}`,
   scope = `${projectId}.agent-2`

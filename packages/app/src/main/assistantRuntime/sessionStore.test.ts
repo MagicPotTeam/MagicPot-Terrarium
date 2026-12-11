@@ -195,6 +195,60 @@ describe('AssistantSessionStore', () => {
     ).toEqual(['committed', 'not committed yet', 'retry'])
   })
 
+  it('retries Windows rename locks without falling back to a non-atomic in-place overwrite', async () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    try {
+      const store = createStore()
+      const route = {
+        channel: 'generic',
+        scopeType: 'dm' as const,
+        scopeId: 'atomic-windows-lock'
+      }
+
+      await store.appendTurn(route, [{ role: 'user', content: 'committed' }], 10)
+      const committedFile = await fs.readFile(filePath, 'utf8')
+      const committedParsed = JSON.parse(committedFile) as unknown
+
+      const renameSpy = vi
+        .spyOn(fs, 'rename')
+        .mockRejectedValue(Object.assign(new Error('locked'), { code: 'EPERM' }))
+      const originalOpen = fs.open.bind(fs)
+      const openSpy = vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+        if (String(args[0]) === filePath && args[1] === 'r+') {
+          return {
+            writeFile: async (data: string | Uint8Array) => {
+              const text = typeof data === 'string' ? data : Buffer.from(data).toString('utf8')
+              await fs.writeFile(filePath, text.slice(0, 8), 'utf8')
+              throw new Error('write failed after partial progress')
+            },
+            close: async () => undefined
+          } as unknown as Awaited<ReturnType<typeof fs.open>>
+        }
+        return originalOpen(...args)
+      })
+
+      try {
+        await expect(
+          store.appendTurn(route, [{ role: 'assistant', content: 'replacement' }], 10)
+        ).rejects.toThrow('locked')
+
+        expect(renameSpy).toHaveBeenCalledTimes(5)
+        const after = await fs.readFile(filePath, 'utf8')
+        expect(JSON.parse(after)).toEqual(committedParsed)
+        expect(after).toBe(committedFile)
+        expect((await fs.readdir(tempDir)).filter((name) => name.endsWith('.tmp'))).toEqual([])
+      } finally {
+        openSpy.mockRestore()
+        renameSpy.mockRestore()
+      }
+    } finally {
+      if (platformDescriptor) {
+        Object.defineProperty(process, 'platform', platformDescriptor)
+      }
+    }
+  })
+
   it('persists runs, events, artifacts, and summaries in the v2 store', async () => {
     const store = createStore()
     const route = {

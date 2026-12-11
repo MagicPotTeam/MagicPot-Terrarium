@@ -121,7 +121,8 @@ export class MagicPotMcpPlatform {
     this.transports[index] = snapshot
   }
 
-  async startStdio(): Promise<void> {
+  async startStdio(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
     if (this.stdioHandle) {
       this.updateTransportSnapshot({
         kind: 'stdio',
@@ -136,7 +137,13 @@ export class MagicPotMcpPlatform {
       status: 'starting'
     })
     const bundle = await this.ensureBundle()
-    this.stdioHandle = await bundle.connectStdio()
+    signal?.throwIfAborted()
+    const handle = await bundle.connectStdio()
+    if (signal?.aborted) {
+      await handle.close()
+      signal.throwIfAborted()
+    }
+    this.stdioHandle = handle
     this.updateTransportSnapshot(this.stdioHandle.snapshot)
     this.lifecycle.transition('ready', 'stdio transport connected')
   }

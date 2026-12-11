@@ -280,6 +280,48 @@ const checkLocales = () => {
   }
 }
 
+// Resolve only literal arrays and const references/spreads; never execute renderer startup.
+export const readSupportedLanguages = (text) => {
+  const source = ts.createSourceFile('i18n.ts', text, ts.ScriptTarget.Latest, true)
+  const declarations = new Map()
+  for (const statement of source.statements) {
+    if (
+      !ts.isVariableStatement(statement) ||
+      !(statement.declarationList.flags & ts.NodeFlags.Const)
+    )
+      continue
+    for (const declaration of statement.declarationList.declarations)
+      if (ts.isIdentifier(declaration.name))
+        declarations.set(declaration.name.text, declaration.initializer)
+  }
+  const read = (node, seen = new Set()) => {
+    if (!node) return []
+    if (ts.isAsExpression(node) || ts.isParenthesizedExpression(node))
+      return read(node.expression, seen)
+    if (ts.isIdentifier(node)) {
+      if (seen.has(node.text)) return []
+      return read(declarations.get(node.text), new Set([...seen, node.text]))
+    }
+    if (ts.isArrayLiteralExpression(node))
+      return node.elements.flatMap((item) =>
+        ts.isStringLiteral(item)
+          ? [item.text]
+          : ts.isSpreadElement(item)
+            ? read(item.expression, seen)
+            : []
+      )
+    return []
+  }
+  const languages = []
+  const visit = (node) => {
+    if (ts.isPropertyAssignment(node) && node.name.getText(source) === 'supportedLngs')
+      languages.push(...read(node.initializer))
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return languages
+}
+
 const checkI18nConfig = () => {
   const i18nConfigFile = path.join(root, 'packages/app/src/renderer/src/i18n.ts')
   const i18nConfigText = fs.existsSync(i18nConfigFile)
@@ -292,7 +334,8 @@ const checkI18nConfig = () => {
       message: 'i18n fallbackLng must be en-US so English UI never falls back to Chinese copy'
     })
   }
-  if (!/supportedLngs:\s*\[[^\]]*['"]en-US['"][^\]]*['"]zh-CN['"][^\]]*\]/s.test(i18nConfigText)) {
+  const supportedLanguages = readSupportedLanguages(i18nConfigText)
+  if (!['en-US', 'zh-CN'].every((language) => supportedLanguages.includes(language))) {
     addIssue({
       file: i18nConfigFile,
       rule: 'supported-languages',

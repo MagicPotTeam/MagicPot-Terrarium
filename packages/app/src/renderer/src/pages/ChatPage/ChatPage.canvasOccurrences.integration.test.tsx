@@ -110,7 +110,6 @@ vi.mock('./components/SessionHistoryDialog', () => ({ default: () => null }))
 vi.mock('./components/ChatPrimarySelection', () => ({ default: () => null }))
 vi.mock('./components/ImagePreviewOverlay', () => ({ default: () => null }))
 vi.mock('./components/ImageContextMenu', () => ({ default: () => null }))
-vi.mock('./components/AgentLocalFilesPanel', () => ({ default: () => null }))
 vi.mock('./components/ChatMessageList', () => ({ default: () => null }))
 // Lightweight composer displays actual props and invokes the genuine ChatPage callback.
 vi.mock('./components/ChatComposer', () => ({

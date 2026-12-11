@@ -7,8 +7,7 @@ type StartupPolicyLike = {
   windowMode: string | undefined
 }
 
-const recoverTeamRoster = vi.hoisted(() => vi.fn<() => void>())
-vi.mock('./api/agentTeamStore', () => ({ initializeAgentTeamStore: recoverTeamRoster }))
+const afterShowMock = vi.hoisted(() => vi.fn(async () => {}))
 const ownerShutdown = vi.hoisted(() => vi.fn<() => Promise<void>>(async () => undefined))
 const confirmQuit = vi.hoisted(() => vi.fn(async () => true))
 vi.mock('./winControls', () => ({ winController: { confirmAppQuit: confirmQuit } }))
@@ -108,6 +107,8 @@ vi.mock('./localMediaFileIntakeIpc', () => ({
 
 vi.mock('./lifeCycle', () => ({
   beforeShow: beforeShowMock,
+  afterShow: afterShowMock,
+  cancelStartupTasks: vi.fn(),
   beforeQuit: beforeQuitMock
 }))
 
@@ -152,7 +153,11 @@ function createWindow(id: string) {
   return {
     id,
     once: vi.fn((event: string, handler: (...args: unknown[]) => void) => {
-      windowListeners.set(event, handler)
+      const previous = windowListeners.get(event)
+      windowListeners.set(event, (...args) => {
+        previous?.(...args)
+        handler(...args)
+      })
     }),
     removeListener: vi.fn(),
     isDestroyed: vi.fn(() => false),
@@ -186,9 +191,9 @@ describe('main process startup window opening', () => {
     confirmQuit.mockReset().mockResolvedValue(true)
     createMainWindowMock.mockReset()
     createMainWindowMock
-      .mockReturnValueOnce({ id: 'fallback-window' })
-      .mockReturnValueOnce({ id: 'initial-window' })
-      .mockReturnValueOnce({ id: 'activate-window' })
+      .mockReturnValueOnce(createWindow('fallback-window'))
+      .mockReturnValueOnce(createWindow('initial-window'))
+      .mockReturnValueOnce(createWindow('activate-window'))
     setupReadyAppRuntimeMock.mockClear()
     initializeMainProcessRuntimeMock.mockClear()
     beforeShowMock.mockReset()
@@ -228,24 +233,24 @@ describe('main process startup window opening', () => {
     vi.clearAllMocks()
   })
 
-  it.each([false, true])(
-    'attempts team recovery before opening the window, even if recovery fails (%s)',
-    async (fail) => {
-      if (fail)
-        recoverTeamRoster.mockImplementationOnce(() => {
-          throw new Error('synthetic recovery failure')
-        })
-      await loadModule()
-      expect(recoverTeamRoster).toHaveBeenCalledOnce()
-      const [recovery] = recoverTeamRoster.mock.invocationCallOrder
-      expect(setupReadyAppRuntimeMock.mock.invocationCallOrder[0]).toBeLessThan(recovery)
-      expect(beforeShowMock.mock.invocationCallOrder[0]).toBeGreaterThan(recovery)
-      expect(createMainWindowMock.mock.invocationCallOrder[0]).toBeGreaterThan(recovery)
-    }
-  )
+  it('defers runtime recovery until the window is ready to show', async () => {
+    const window = createWindow('shown')
+    createMainWindowMock.mockReset().mockReturnValue(window)
+    await loadModule()
+    expect(afterShowMock).not.toHaveBeenCalled()
+    window.emitWindow('ready-to-show')
+    await settle()
+    expect(afterShowMock).toHaveBeenCalledOnce()
+    expect(beforeShowMock.mock.invocationCallOrder[0]).toBeLessThan(
+      createMainWindowMock.mock.invocationCallOrder[0]
+    )
+    expect(createMainWindowMock.mock.invocationCallOrder[0]).toBeLessThan(
+      afterShowMock.mock.invocationCallOrder[0]
+    )
+  })
 
   it('uses the same open path when beforeShow falls back to window creation in interactive mode', async () => {
-    const fallbackWindow = { id: 'fallback-window' }
+    const fallbackWindow = createWindow('fallback-window')
     getAppStartupTestWindowPolicyMock.mockReturnValue({
       automatedRun: false,
       windowMode: undefined
@@ -273,8 +278,8 @@ describe('main process startup window opening', () => {
       automatedRun: false,
       windowMode: undefined
     })
-    const initialWindow = { id: 'initial-window' }
-    const activateWindow = { id: 'activate-window' }
+    const initialWindow = createWindow('initial-window')
+    const activateWindow = createWindow('activate-window')
     createMainWindowMock.mockReset()
     createMainWindowMock.mockReturnValueOnce(initialWindow).mockReturnValueOnce(activateWindow)
 
@@ -300,7 +305,7 @@ describe('main process startup window opening', () => {
       automatedRun: false,
       windowMode: undefined
     })
-    const initialWindow = { id: 'initial-window' }
+    const initialWindow = createWindow('initial-window')
     createMainWindowMock.mockReset()
     createMainWindowMock.mockReturnValue(initialWindow)
 
@@ -326,7 +331,7 @@ describe('main process startup window opening', () => {
     appMock.whenReady.mockImplementationOnce(
       () => new Promise<void>((resolve) => (ready = resolve))
     )
-    const initialWindow = { id: 'diagnosed-window' }
+    const initialWindow = createWindow('diagnosed-window')
     createMainWindowMock.mockReset()
     createMainWindowMock.mockReturnValue(initialWindow)
 
@@ -355,7 +360,7 @@ describe('main process startup window opening', () => {
       automatedRun: true,
       windowMode: 'offscreen'
     })
-    const automatedWindow = { id: 'automated-window' }
+    const automatedWindow = createWindow('automated-window')
     createMainWindowMock.mockReset()
     createMainWindowMock.mockReturnValue(automatedWindow)
 
@@ -380,6 +385,7 @@ describe('main process startup window opening', () => {
     expect(confirmLauncherHealthMock).not.toHaveBeenCalled()
 
     window.emitWeb('did-finish-load')
+    window.emitWindow('ready-to-show')
     await Promise.resolve()
     expect(confirmLauncherHealthMock).not.toHaveBeenCalled()
 
@@ -399,6 +405,7 @@ describe('main process startup window opening', () => {
       .mockImplementation((onCreated?: (created: unknown) => void) => {
         onCreated?.(window)
         window.emitWeb('did-finish-load')
+        window.emitWindow('ready-to-show')
         return window
       })
 
@@ -417,6 +424,7 @@ describe('main process startup window opening', () => {
         onCreated?.(window)
         window.emitWeb('did-fail-load', {}, -1, 'failed', 'file:///index.html', true)
         window.emitWeb('did-finish-load')
+        window.emitWindow('ready-to-show')
         return window
       })
 
@@ -526,6 +534,7 @@ describe('main process startup window opening', () => {
       ([event]) => event === 'before-quit'
     )?.[1] as (event: { preventDefault(): void }) => Promise<void>
     const pending = handler({ preventDefault: vi.fn() })
+    await settle()
     expect(ownerShutdown).toHaveBeenCalledOnce()
     expect(cleanupSubProcessesMock).not.toHaveBeenCalled()
     retire()
@@ -559,7 +568,7 @@ describe('one app instance per data folder', () => {
   beforeEach(async () => {
     await settle()
     vi.clearAllMocks()
-    createMainWindowMock.mockReset().mockReturnValue({ id: 'initial-window' })
+    createMainWindowMock.mockReset().mockReturnValue(createWindow('initial-window'))
     beforeShowMock.mockReset().mockResolvedValue(undefined)
     isAppUpdateInstallInProgressMock.mockReset().mockReturnValue(false)
     startLauncherSmokeTestMock.mockReset().mockReturnValue(false)
@@ -584,6 +593,7 @@ describe('one app instance per data folder', () => {
     return {
       id: 'running-window',
       calls,
+      once: vi.fn(),
       isDestroyed: vi.fn(() => false),
       isVisible: vi.fn(() => state.visible ?? true),
       isMinimized: vi.fn(() => state.minimized ?? false),

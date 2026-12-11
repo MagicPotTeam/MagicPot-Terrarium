@@ -5,13 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import JSZip from 'jszip'
 
 import { theme } from '@renderer/theme'
-import type {
-  DesignInspectionApproval,
-  DesignInspectionContextPack,
-  DesignInspectionExecutionResult,
-  DesignInspectionProposal
-} from '@shared/designInspection'
-import { createDesignInspectionTraceRecord } from './designInspectionTraceStorage'
 import { beginGenerationTraceSession } from './generationTraceRuntime'
 import { listGenerationTraceRecords } from './generationTraceStorage'
 
@@ -402,8 +395,6 @@ vi.mock('./components/canvasSync', () => ({
   scheduleCanvasSync: vi.fn(),
   cancelCanvasSync: vi.fn()
 }))
-
-vi.mock('./components/Model3DOverlay', () => ({ default: () => null }))
 vi.mock('./components/VideoOverlay', () => ({ default: () => null }))
 vi.mock('./components/Canvas3DStage', () => ({
   Canvas3DViewerSurface: () => null,
@@ -674,41 +665,6 @@ vi.mock('./ProjectCanvasPageSelectionOverlays', () => ({
     )
   }
 }))
-vi.mock('./components/CanvasTextNode', () => ({
-  default: ({
-    item,
-    onSelect
-  }: {
-    item: {
-      id: string
-      x: number
-      y: number
-      fontSize: number
-      fontFamily: string
-      fontWeight: 'normal' | 'bold'
-    }
-    onSelect: (additiveSelection?: boolean) => void
-  }) => (
-    <div role="button" onClick={(event) => onSelect(event.shiftKey)}>
-      {`Select ${item.id} x=${item.x} y=${item.y} font=${item.fontSize} family=${item.fontFamily} weight=${item.fontWeight}`}
-    </div>
-  )
-}))
-vi.mock('./components/CanvasFileNode', () => ({
-  default: ({
-    item,
-    onSelect,
-    onDoubleClick
-  }: {
-    item: { id: string }
-    onSelect: (additiveSelection?: boolean) => void
-    onDoubleClick?: () => void
-  }) => (
-    <div role="button" onClick={(event) => onSelect(event.shiftKey)} onDoubleClick={onDoubleClick}>
-      Select {item.id}
-    </div>
-  )
-}))
 vi.mock('./components/GroupPlaybackOverlay', () => ({ default: () => null }))
 vi.mock('./Dialogs/LabelEditorDialog', () => ({ LabelEditorDialog: () => null }))
 vi.mock('./Dialogs/ClearConfirmDialog', () => ({
@@ -716,7 +672,6 @@ vi.mock('./Dialogs/ClearConfirmDialog', () => ({
     open ? <div role="dialog">Clear canvas dialog</div> : null
 }))
 vi.mock('./Dialogs/TextureImportDialog', () => ({ TextureImportDialog: () => null }))
-vi.mock('./components/CanvasAnnotationNode', () => ({ default: () => null }))
 vi.mock('./components/ColorWheelSquarePicker', () => ({
   default: () => null,
   ColorWheelSquarePicker: () => null,
@@ -1031,91 +986,6 @@ function shiftClick(element: HTMLElement) {
   fireEvent.click(element, { shiftKey: true })
 }
 
-function createContextPack(): DesignInspectionContextPack {
-  return {
-    id: 'context-1',
-    createdAt: '2026-03-27T15:40:00.000Z',
-    task: 'Inspect the selected cards and keep only the approved spacing fix.',
-    projectId: 'canvas-1',
-    projectName: 'MagicPot Demo',
-    structureFirst: true,
-    selection: {
-      itemIds: ['file-1', 'file-2'],
-      groupIds: [],
-      bounds: { x: 40, y: 40, width: 460, height: 140 }
-    },
-    selectionItems: [],
-    canvasSnapshot: null,
-    documents: [],
-    references: [],
-    rules: [],
-    fallbackSignals: []
-  }
-}
-
-function createProposal(): DesignInspectionProposal {
-  return {
-    id: 'proposal-1',
-    contextPackId: 'context-1',
-    generatedAt: '2026-03-27T15:41:00.000Z',
-    summary: '\u5df2\u5e94\u7528 1 \u9879\u6279\u51c6\u7684\u4fee\u6b63\u3002',
-    issues: [],
-    actions: [
-      {
-        id: 'action-1',
-        type: 'align-left',
-        title: 'Align the second card',
-        description: 'Move the second card onto the shared left edge.',
-        executor: 'magicpot-internal',
-        targetItemIds: ['file-2'],
-        payload: { x: 40 },
-        expectedImpact: 'The cards read as one aligned stack.'
-      }
-    ],
-    rationale: 'Use geometry-first validation.',
-    expectedResult: 'The second card aligns with the first.',
-    executionPlan: [
-      {
-        step: 1,
-        executor: 'magicpot-internal',
-        actionIds: ['action-1'],
-        description: 'Align the second card.'
-      }
-    ]
-  }
-}
-
-function createApproval(): DesignInspectionApproval {
-  return {
-    id: 'approval-1',
-    contextPackId: 'context-1',
-    proposalId: 'proposal-1',
-    status: 'approved',
-    approvedActions: ['action-1'],
-    userNotes: 'Keep the approved alignment fix.',
-    createdAt: '2026-03-27T15:42:00.000Z',
-    updatedAt: '2026-03-27T15:43:00.000Z'
-  }
-}
-
-function createExecutionResult(): DesignInspectionExecutionResult {
-  return {
-    id: 'execution-1',
-    contextPackId: 'context-1',
-    proposalId: 'proposal-1',
-    approvalId: 'approval-1',
-    status: 'success',
-    executor: 'magicpot-internal',
-    appliedChanges: [],
-    artifacts: [],
-    trace: []
-  }
-}
-
-function readTraceRecords(): Array<Record<string, unknown>> {
-  return JSON.parse(localStorage.getItem('canvas.designInspectionTrace.canvas-1') ?? '[]')
-}
-
 describe('ProjectCanvasPage generation-first entry', () => {
   beforeEach(() => {
     localStorage.clear()
@@ -1200,21 +1070,10 @@ describe('ProjectCanvasPage generation-first entry', () => {
       qApps: []
     })
 
-    const contextPack = createContextPack()
-    const proposal = createProposal()
-    const approval = createApproval()
-    const executionResult = createExecutionResult()
-
-    const record = createDesignInspectionTraceRecord({
-      sessionId: 'session-1',
-      contextPack,
-      proposal,
-      approval,
-      executionResult,
-      selectedActionIds: ['action-1'],
-      notes: approval.userNotes
-    })
-    localStorage.setItem('canvas.designInspectionTrace.canvas-1', JSON.stringify([record]))
+    localStorage.setItem(
+      'canvas.designInspectionTrace.canvas-1',
+      JSON.stringify([{ sessionId: 'session-1', selectedActionIds: ['action-1'] }])
+    )
   })
 
   it('does not expose a standalone inspection history button in the page chrome', async () => {

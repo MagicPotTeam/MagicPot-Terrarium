@@ -68,7 +68,11 @@ import * as runtimeModule from '../assistantRuntime/runtime'
 import { AssistantRuntime } from '../assistantRuntime/runtime'
 import { AssistantSessionStore } from '../assistantRuntime/sessionStore'
 import { CODEX_IMAGE_MODEL, ImageGenerationNotStarted } from './codexImageClient'
-import { CodexImageModelCooldownStore, imageCooldownScope } from './codexImageModelCooldownStore'
+import {
+  CodexImageModelCooldownStore,
+  imageCooldownScope,
+  closeImageModelCooldownStores
+} from './codexImageModelCooldownStore'
 import { LLMProxySvcImpl } from './svcLLMProxyImpl'
 import { resetChatMediaDirCacheForTests } from '../llmProxy/chatMediaDir'
 import {
@@ -239,6 +243,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   h.runtime = undefined
+  closeImageModelCooldownStores()
   await fs.rm(h.data, { recursive: true, force: true })
   vi.clearAllMocks()
 })
@@ -1036,7 +1041,7 @@ it.each([
     config.llm_config.api_profiles[0].codex_image_profile_id = imageBackend.id
     config.llm_config.api_profiles.push(imageBackend)
     const database = () => path.join(h.data, 'codex-image-cooldown-v1.sqlite')
-    const cooldownKey = imageCooldownScope(endpoint, 'images-key', key, 'generations:still')
+    const cooldownKey = await imageCooldownScope(endpoint, 'images-key', key, 'generations:still')
     const imageModel = CODEX_IMAGE_MODEL
     new CodexImageModelCooldownStore(database, () => Date.now() - 61_000).rejected(
       cooldownKey,

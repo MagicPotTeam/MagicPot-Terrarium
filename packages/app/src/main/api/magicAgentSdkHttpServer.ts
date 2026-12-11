@@ -51,6 +51,17 @@ const REQUEST_TIMEOUT_MS = 30_000
 const KEEP_ALIVE_TIMEOUT_MS = 5_000
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1'])
+// WHATWG Fetch blocks these ports (undici rejects with TypeError: fetch failed / Error: bad port).
+// Windows' dynamic TCP port range (e.g. 1024-15000) overlaps 19 of them, so ephemeral port=0 binds
+// must skip blocked ports to stay reachable from Fetch-based SDK clients.
+const FETCH_BAD_PORTS = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102,
+  103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465,
+  512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993,
+  995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668,
+  6669, 6679, 6697, 10080
+])
+const MAX_EPHEMERAL_PORT_ATTEMPTS = 32
 
 const secureTokenEqual = (left: string, right: string): boolean => {
   const leftDigest = createHash('sha256').update(left).digest()
@@ -136,6 +147,22 @@ const replyJson = (response: ServerResponse, status: number, body: unknown): voi
 const closeServer = (server: Server): Promise<void> =>
   new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
 
+const listenOnServer = async (server: Server, port: number, host: string): Promise<number> => {
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, host, () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+  const address = server.address()
+  if (!address || typeof address === 'string') {
+    await closeServer(server)
+    throw new Error('SDK HTTP server did not expose a TCP address.')
+  }
+  return address.port
+}
+
 export const startMagicAgentSdkHttpServer = async (
   options: MagicAgentSdkHttpServerOptions
 ): Promise<MagicAgentSdkHttpServer> => {
@@ -166,114 +193,132 @@ export const startMagicAgentSdkHttpServer = async (
       options.token,
       options.authenticatedActor
     ) as unknown as MagicAgentSdkDispatcher)
-  const server = createServer(async (request, response) => {
-    try {
-      // This endpoint is not a browser API. Reject every Origin rather than accidentally
-      // turning a local bearer-token endpoint into a CSRF/CORS surface.
-      if (request.headers.origin !== undefined) {
-        request.resume()
-        replyJson(response, 403, {
-          code: 'origin_not_allowed',
-          message: 'MagicAgent SDK HTTP server does not accept browser origins.'
-        })
-        return
-      }
-      if (request.method !== 'POST') {
-        replyJson(response, 405, { code: 'method_not_allowed', message: 'POST is required.' })
-        return
-      }
-      // Enforce authentication at the transport boundary even for custom gateways. A custom
-      // dispatcher may add policy, but it cannot accidentally become an unauthenticated server.
-      if (!isAuthorized(request.headers.authorization, options.token)) {
-        request.resume()
-        replyJson(response, 401, { code: 'unauthorized', message: 'Invalid SDK bearer token.' })
-        return
-      }
-      const url = new URL(request.url ?? '/', 'http://localhost')
-      const prefix = '/v2/sdk/'
-      if (!url.pathname.startsWith(prefix)) {
-        replyJson(response, 404, { code: 'not_found', message: url.pathname })
-        return
-      }
-      const method = decodeURIComponent(url.pathname.slice(prefix.length))
-      const authFailure = await gateway.preflightAuth?.(request.headers.authorization)
-      if (authFailure) {
-        request.resume()
-        replyJson(response, authFailure.status, authFailure.body)
-        return
-      }
-      const payload = await readJsonBody(request, options.bodyTimeoutMs ?? DEFAULT_BODY_TIMEOUT_MS)
-      const controller = new AbortController()
-      if (method === 'graphRun.attach' && gateway.dispatchStream) {
-        const result = await gateway.dispatchStream({
+  const createHttpServer = (): Server => {
+    const server = createServer(async (request, response) => {
+      try {
+        // This endpoint is not a browser API. Reject every Origin rather than accidentally
+        // turning a local bearer-token endpoint into a CSRF/CORS surface.
+        if (request.headers.origin !== undefined) {
+          request.resume()
+          replyJson(response, 403, {
+            code: 'origin_not_allowed',
+            message: 'MagicAgent SDK HTTP server does not accept browser origins.'
+          })
+          return
+        }
+        if (request.method !== 'POST') {
+          replyJson(response, 405, { code: 'method_not_allowed', message: 'POST is required.' })
+          return
+        }
+        // Enforce authentication at the transport boundary even for custom gateways. A custom
+        // dispatcher may add policy, but it cannot accidentally become an unauthenticated server.
+        if (!isAuthorized(request.headers.authorization, options.token)) {
+          request.resume()
+          replyJson(response, 401, { code: 'unauthorized', message: 'Invalid SDK bearer token.' })
+          return
+        }
+        const url = new URL(request.url ?? '/', 'http://localhost')
+        const prefix = '/v2/sdk/'
+        if (!url.pathname.startsWith(prefix)) {
+          replyJson(response, 404, { code: 'not_found', message: url.pathname })
+          return
+        }
+        const method = decodeURIComponent(url.pathname.slice(prefix.length))
+        const authFailure = await gateway.preflightAuth?.(request.headers.authorization)
+        if (authFailure) {
+          request.resume()
+          replyJson(response, authFailure.status, authFailure.body)
+          return
+        }
+        const payload = await readJsonBody(
+          request,
+          options.bodyTimeoutMs ?? DEFAULT_BODY_TIMEOUT_MS
+        )
+        const controller = new AbortController()
+        if (method === 'graphRun.attach' && gateway.dispatchStream) {
+          const result = await gateway.dispatchStream({
+            method,
+            payload,
+            authorization: request.headers.authorization
+          })
+          if ('body' in result) {
+            replyJson(response, result.status, result.body)
+            return
+          }
+          request.once('aborted', () => controller.abort())
+          response.once('close', () => controller.abort())
+          response.writeHead(200, {
+            'content-type': 'application/x-ndjson; charset=utf-8',
+            'cache-control': 'no-store'
+          })
+          response.flushHeaders()
+          try {
+            await result.stream((event) => {
+              if (!response.destroyed)
+                response.write(`${JSON.stringify(event)}
+`)
+            }, controller.signal)
+          } finally {
+            if (!response.destroyed) response.end()
+          }
+          return
+        }
+        const result = await gateway.dispatch({
           method,
           payload,
           authorization: request.headers.authorization
         })
-        if ('body' in result) {
-          replyJson(response, result.status, result.body)
+        replyJson(response, result.status, result.body)
+      } catch (error) {
+        if (response.headersSent || response.destroyed) {
+          response.destroy(error instanceof Error ? error : undefined)
           return
         }
-        request.once('aborted', () => controller.abort())
-        response.once('close', () => controller.abort())
-        response.writeHead(200, {
-          'content-type': 'application/x-ndjson; charset=utf-8',
-          'cache-control': 'no-store'
+        const pathname = new URL(request.url ?? '/', 'http://localhost').pathname
+        replyJson(response, error instanceof RequestBodyTimeoutError ? 408 : 400, {
+          code: 'invalid_request',
+          message: pathname.endsWith('/channel.ack')
+            ? 'Runtime Channel acknowledgement failed.'
+            : error instanceof RequestBodyTimeoutError
+              ? 'SDK request body timed out.'
+              : error instanceof RequestBodyTooLargeError
+                ? 'SDK request body exceeds 1 MiB.'
+                : 'Invalid SDK request.'
         })
-        response.flushHeaders()
-        try {
-          await result.stream((event) => {
-            if (!response.destroyed)
-              response.write(`${JSON.stringify(event)}
-`)
-          }, controller.signal)
-        } finally {
-          if (!response.destroyed) response.end()
-        }
-        return
       }
-      const result = await gateway.dispatch({
-        method,
-        payload,
-        authorization: request.headers.authorization
-      })
-      replyJson(response, result.status, result.body)
-    } catch (error) {
-      if (response.headersSent || response.destroyed) {
-        response.destroy(error instanceof Error ? error : undefined)
-        return
-      }
-      const pathname = new URL(request.url ?? '/', 'http://localhost').pathname
-      replyJson(response, error instanceof RequestBodyTimeoutError ? 408 : 400, {
-        code: 'invalid_request',
-        message: pathname.endsWith('/channel.ack')
-          ? 'Runtime Channel acknowledgement failed.'
-          : error instanceof RequestBodyTimeoutError
-            ? 'SDK request body timed out.'
-            : error instanceof RequestBodyTooLargeError
-              ? 'SDK request body exceeds 1 MiB.'
-              : 'Invalid SDK request.'
-      })
-    }
-  })
-  server.headersTimeout = HEADERS_TIMEOUT_MS
-  server.requestTimeout = REQUEST_TIMEOUT_MS
-  server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(port, host, () => {
-      server.off('error', reject)
-      resolve()
     })
-  })
-  const address = server.address()
-  if (!address || typeof address === 'string') {
-    await closeServer(server)
-    throw new Error('SDK HTTP server did not expose a TCP address.')
+    server.headersTimeout = HEADERS_TIMEOUT_MS
+    server.requestTimeout = REQUEST_TIMEOUT_MS
+    server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS
+    return server
+  }
+  const rejected: Server[] = []
+  let boundServer: Server | undefined
+  let boundPort: number | undefined
+  try {
+    const maxAttempts = port === 0 ? MAX_EPHEMERAL_PORT_ATTEMPTS : 1
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const candidate = createHttpServer()
+      const candidatePort = await listenOnServer(candidate, port, host)
+      if (port === 0 && FETCH_BAD_PORTS.has(candidatePort)) {
+        // Hold blocked ports while retrying so the OS advances past contiguous ranges (e.g. 6665-6669).
+        rejected.push(candidate)
+        continue
+      }
+      boundServer = candidate
+      boundPort = candidatePort
+      break
+    }
+    if (!boundServer || boundPort === undefined) {
+      throw new Error('SDK HTTP server could not bind a Fetch-compatible ephemeral port.')
+    }
+  } finally {
+    await Promise.allSettled(rejected.map((candidate) => closeServer(candidate)))
   }
   const urlHost = host === '::1' ? '[::1]' : host
+  const activeServer = boundServer
   return {
-    baseUrl: `http://${urlHost}:${address.port}`,
-    close: () => closeServer(server)
+    baseUrl: `http://${urlHost}:${boundPort}`,
+    close: () => closeServer(activeServer)
   }
 }

@@ -39,8 +39,12 @@ function getSmokeWorkspaceRoot(): string {
   return process.env['MAGICPOT_SMOKE_WORKSPACE_ROOT']?.trim() || findSmokeWorkspaceRoot()
 }
 
+/** The desktop of the startup smoke: its artifacts stay in the repository's ignored trash, and
+ * the standardized override still wins when it names another folder. */
 function getSmokeDesktopPath(): string {
-  return resolveConfiguredDesktopPath(path.join(os.homedir(), 'Desktop'))
+  return resolveConfiguredDesktopPath(
+    path.join(getSmokeWorkspaceRoot(), '.magicpot-trash', 'startup-smoke-desktop')
+  )
 }
 
 function getSmokeArtifactRootOverride(): string | undefined {
@@ -67,6 +71,8 @@ function buildSmokeWindowEnv(runId: string) {
     MAGICPOT_TEST_NO_FOCUS: '1',
     MAGICPOT_TEST_AUTOMATED_RUN: '1',
     MAGICPOT_TEST_RUN_ID: runId,
+    // The launched app routes its automated artifacts to the same folder, not to the real desktop.
+    MAGICPOT_TEST_DESKTOP_PATH: getSmokeDesktopPath(),
     ...(artifactRootOverride ? { MAGICPOT_TEST_ARTIFACT_ROOT: artifactRootOverride } : {})
   } as const
 }

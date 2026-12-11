@@ -318,13 +318,14 @@ export async function executeAgentThreadScript(
         'Configure an explicit absolute trusted Python executable in environment settings. Shell commands and PATH fallback are not allowed.'
       )
     const manager = getThreadProcessHost(runtime, root, dependencies.confinement)
-    const python = new PythonToolHost({
+    const python = await PythonToolHost.create({
       workspaceRoot: root,
       interpreter,
       manager,
       authorization: runtime.authorization,
       ...(dependencies.probe ? { probe: dependencies.probe } : {})
     })
+    check()
     const limits = {
       timeoutMs: Number(input.timeoutMs ?? 30000),
       maxOutputBytes: Number(input.maxOutputBytes ?? 65536)
@@ -435,12 +436,13 @@ export async function executeAgentThreadScript(
       : await runtime.requestTerminalApproval(request, signal)
     check()
     // Re-probe interpreter identity after the user approves and before the coordinator writes payload/spawns.
-    const current = new PythonToolHost({
+    const current = await PythonToolHost.create({
       workspaceRoot: root,
       interpreter,
       manager,
       ...(dependencies.probe ? { probe: dependencies.probe } : {})
     })
+    check()
     if (current.provenance.sha256 !== python.provenance.sha256)
       throw new Error('Trusted Python interpreter changed while awaiting approval.')
     return await coordinator.executeAndWait({

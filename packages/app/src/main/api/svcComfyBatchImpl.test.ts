@@ -700,6 +700,11 @@ describe('ComfyBatchSvcImpl live status', () => {
     )
 
     const svc = new ComfyBatchSvcImpl()
+    const controller = new AbortController()
+    const recovering = svc.resumeRecoveredJobs(controller.signal)
+    controller.abort()
+    await recovering
+    expect(ComfyBatchRunner).not.toHaveBeenCalled()
     const jobs = await svc.listJobs({})
     expect(jobs.jobs.map((job) => job.jobId)).toEqual(['restored-queued', 'restored-running'])
     expect(jobs.jobs.find((job) => job.jobId === 'restored-running')).toMatchObject({
@@ -713,6 +718,168 @@ describe('ComfyBatchSvcImpl live status', () => {
         expect.objectContaining({ status: expect.objectContaining({ state: 'queued' }) })
       ])
     )
+  })
+
+  it('does not start a second recovered job when shutdown aborts while the first job is running', async () => {
+    const storePath = path.join(dataDir, 'comfy-batch-jobs.json')
+    await fs.writeFile(
+      storePath,
+      JSON.stringify({
+        version: 2,
+        latestJobId: 'restored-second',
+        nextSequence: 3,
+        jobs: [
+          {
+            request,
+            status: { ...status('restored-first', 'queued'), submittedAt: 10 },
+            submittedAt: 10,
+            sequence: 1
+          },
+          {
+            request: { ...request, sourceDir: '/tmp/queued-second' },
+            status: { ...status('restored-second', 'queued'), submittedAt: 11 },
+            submittedAt: 11,
+            sequence: 2
+          }
+        ]
+      }),
+      'utf8'
+    )
+
+    const constructedJobIds: string[] = []
+    const runJobIds: string[] = []
+    let resolveFirstRun!: (value: ComfyBatchStatus) => void
+    vi.mocked(ComfyBatchRunner).mockImplementation(function MockRunner(
+      _req,
+      _profiles,
+      options?: ComfyBatchRunnerOptions
+    ) {
+      const jobId = options?.jobId || 'unknown'
+      constructedJobIds.push(jobId)
+      let current = status(jobId, 'queued')
+      return {
+        jobId,
+        get status() {
+          return current
+        },
+        startingStatus: vi.fn(() => {
+          current = status(jobId, 'running')
+          return current
+        }),
+        run: vi.fn(() => {
+          runJobIds.push(jobId)
+          if (jobId === 'restored-first') {
+            return new Promise<ComfyBatchStatus>((resolve) => {
+              resolveFirstRun = resolve
+            })
+          }
+          return Promise.resolve({
+            ...status(jobId, 'completed'),
+            success: 1,
+            finishedAt: Date.now()
+          })
+        }),
+        cancel: vi.fn()
+      } as never
+    })
+
+    const svc = new ComfyBatchSvcImpl()
+    const controller = new AbortController()
+    const recovering = svc.resumeRecoveredJobs(controller.signal)
+    await vi.waitFor(() => expect(runJobIds).toEqual(['restored-first']))
+
+    controller.abort()
+    resolveFirstRun({
+      ...status('restored-first', 'completed'),
+      success: 1,
+      running: 0,
+      finishedAt: Date.now()
+    })
+    await recovering
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    await svc.resumeRecoveredJobs()
+    await new Promise((resolve) => setTimeout(resolve, 25))
+
+    expect(constructedJobIds).toEqual(['restored-first'])
+    expect(runJobIds).toEqual(['restored-first'])
+    const jobs = await svc.listJobs({})
+    expect(jobs.jobs.find((job) => job.jobId === 'restored-second')?.state).toBe('queued')
+  })
+
+  it('does not reschedule the queue or drop the head job when shutdown aborts before runner.run()', async () => {
+    const storePath = path.join(dataDir, 'comfy-batch-jobs.json')
+    await fs.writeFile(
+      storePath,
+      JSON.stringify({
+        version: 2,
+        latestJobId: 'restored-second',
+        nextSequence: 3,
+        jobs: [
+          {
+            request,
+            status: { ...status('restored-first', 'queued'), submittedAt: 10 },
+            submittedAt: 10,
+            sequence: 1
+          },
+          {
+            request: { ...request, sourceDir: '/tmp/queued-second' },
+            status: { ...status('restored-second', 'queued'), submittedAt: 11 },
+            submittedAt: 11,
+            sequence: 2
+          }
+        ]
+      }),
+      'utf8'
+    )
+
+    const controller = new AbortController()
+    const constructedJobIds: string[] = []
+    const runJobIds: string[] = []
+    vi.mocked(ComfyBatchRunner).mockImplementation(function MockRunner(
+      _req,
+      _profiles,
+      options?: ComfyBatchRunnerOptions
+    ) {
+      const jobId = options?.jobId || 'unknown'
+      constructedJobIds.push(jobId)
+      let current = status(jobId, 'queued')
+      return {
+        jobId,
+        get status() {
+          return current
+        },
+        startingStatus: vi.fn(() => {
+          current = status(jobId, 'running')
+          if (jobId === 'restored-first') {
+            controller.abort()
+          }
+          return current
+        }),
+        run: vi.fn(async () => {
+          runJobIds.push(jobId)
+          return { ...status(jobId, 'completed'), success: 1, finishedAt: Date.now() }
+        }),
+        cancel: vi.fn()
+      } as never
+    })
+
+    const svc = new ComfyBatchSvcImpl()
+    await svc.resumeRecoveredJobs(controller.signal)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+
+    expect(constructedJobIds).toEqual(['restored-first'])
+    expect(runJobIds).toEqual([])
+    const persisted = await readPersistedStore(dataDir)
+    expect(persisted.queue).toEqual(['restored-first', 'restored-second'])
+  })
+
+  it('blocks scheduling once stop() has been called', async () => {
+    const svc = new ComfyBatchSvcImpl()
+    svc.stop()
+    const started = await svc.start(request)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(ComfyBatchRunner).not.toHaveBeenCalled()
+    expect((await svc.status({ jobId: started.status.jobId! })).status.state).toBe('queued')
   })
 
   it('migrates the legacy JSON store into a compressed binary job index', async () => {

@@ -1,6 +1,5 @@
 // packages/app/src/main/index.ts
 import './utils/loggingOverride'
-import { shutdownProviderDispatchOwner } from './llmProxy/providerDispatchOwner'
 import fs from 'fs'
 import path from 'path'
 import { app, BrowserWindow } from 'electron'
@@ -11,9 +10,13 @@ import {
 } from './appRuntime'
 import { resolveStartupUserDataDirectory } from './config/userDataDirectory'
 import { startupStorageSnapshot } from './config/startupStorageSnapshot'
-import { initializeAgentTeamStore } from './api/agentTeamStore'
-import { beforeQuit, beforeShow } from './lifeCycle'
-import { runMagicAgentApprovalSmoke } from './magicAgentPlatform2/productionRuntime'
+import {
+  afterShow,
+  beforeQuit,
+  beforeShow,
+  cancelStartupTasks,
+  ensureRuntimeServices
+} from './lifeCycle'
 import { createMainWindow } from './mainWindow'
 import { startQAppWatcher, stopQAppWatcher } from './qApp/watcher'
 import { cleanupScreenshotManager, initScreenshotManager } from './screenshot/screenshotManager'
@@ -114,11 +117,20 @@ function createWindow(onCreated: (window: BrowserWindow) => void): BrowserWindow
 }
 
 async function initializeWindowServices(window: BrowserWindow): Promise<void> {
+  // Install before the first await/loadURL; update initialization may outlive ready-to-show.
+  const shown = new Promise<void>((resolve) => {
+    window.once('ready-to-show', () => setImmediate(resolve))
+    window.once('closed', resolve)
+  })
   initScreenshotManager(window)
   console.log('[App] 截图管理器已启动')
   startQAppWatcher(window)
   console.log('[App] 快应用目录监视已启动')
-  await initializeAppUpdateManager()
+  // The next turn runs after MainWindow's show listener (also for hidden test windows).
+  const runtimeServicesReady = shown.then(async () => {
+    if (!window.isDestroyed()) await afterShow()
+  })
+  await Promise.all([initializeAppUpdateManager(), runtimeServicesReady])
 }
 
 function nextEventTurn(): Promise<void> {
@@ -180,13 +192,6 @@ function openMainWindow(): void {
 if (ownsInstance && !launcherSmokeTest)
   app.whenReady().then(async () => {
     await setupReadyAppRuntime()
-    // Publish the recovered roster before opening a window. A broken file disables team runs,
-    // not the user's other conversations; no IPC handler can open an unswept store.
-    try {
-      initializeAgentTeamStore()
-    } catch (error) {
-      console.warn('[TeamRoster] Team execution disabled: startup recovery failed.', error)
-    }
     try {
       startProcessDiagnostics({ getMainWindow: () => mainWindow })
     } catch (error) {
@@ -201,11 +206,14 @@ if (ownsInstance && !launcherSmokeTest)
       openMainWindow()
       const approvalSmokeMarker = process.env['MAGICPOT_APPROVAL_SMOKE_MARKER']?.trim()
       if (approvalSmokeMarker && process.env['MAGICPOT_APPROVAL_SMOKE'] === '1') {
-        void runMagicAgentApprovalSmoke(approvalSmokeMarker).catch((error) => {
-          console.error('MagicAgent approval smoke failed:', error)
-          // Keep the smoke-only app alive so the harness can read the durable failure marker.
-          // The harness owns shutdown for this explicitly environment-gated path.
-        })
+        void ensureRuntimeServices()
+          .then(() => import('./magicAgentPlatform2/productionRuntime'))
+          .then(({ runMagicAgentApprovalSmoke }) => runMagicAgentApprovalSmoke(approvalSmokeMarker))
+          .catch((error) => {
+            console.error('MagicAgent approval smoke failed:', error)
+            // Keep the smoke-only app alive so the harness can read the durable failure marker.
+            // The harness owns shutdown for this explicitly environment-gated path.
+          })
       }
       console.log('[App] createWindow 已调用')
     } catch (error) {
@@ -242,6 +250,10 @@ function quitWhenAllWindowsClosed(): void {
 let allowFinalQuit = false
 let updateQuitCleanupPromise: Promise<void> | null = null
 
+async function shutdownProviderDispatchOwner(): Promise<void> {
+  await (await import('./llmProxy/providerDispatchOwner')).shutdownProviderDispatchOwner()
+}
+
 async function handleBeforeQuit(event: Electron.Event): Promise<void> {
   // Terminal even when confirmation cancels: no old startup lease can become current again.
   startupStorageSnapshot.invalidate()
@@ -253,6 +265,7 @@ async function handleBeforeQuit(event: Electron.Event): Promise<void> {
     event.preventDefault()
     // The update install closes the app without asking: from here a renderer exit is expected.
     markAppQuitting()
+    cancelStartupTasks()
     if (!updateQuitCleanupPromise) {
       cleanupScreenshotManager()
       stopQAppWatcher()
@@ -277,6 +290,7 @@ async function handleBeforeQuit(event: Electron.Event): Promise<void> {
   if (!(await winController.confirmAppQuit())) return
   // Confirmed: renderer recovery must not reload the window or raise a dialog during shutdown.
   markAppQuitting()
+  cancelStartupTasks()
   cleanupScreenshotManager()
   stopQAppWatcher()
   await shutdownProviderDispatchOwner().catch((error) =>

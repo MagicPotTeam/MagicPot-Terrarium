@@ -151,7 +151,6 @@ vi.mock('./components/SessionHistoryDialog', () => ({
   )
 }))
 vi.mock('./components/ChatPrimarySelection', () => ({ default: () => null }))
-vi.mock('./components/ChatImageGenerationSettings', () => ({ default: () => null }))
 
 const route = {
   channel: 'canvas',

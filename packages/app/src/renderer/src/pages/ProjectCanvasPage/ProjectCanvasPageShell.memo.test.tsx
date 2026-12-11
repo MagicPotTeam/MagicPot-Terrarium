@@ -53,7 +53,6 @@ vi.mock('./ProjectCanvasPageInlineTextEditor', () => mockChild('inlineTextEditor
 vi.mock('./ProjectCanvasPageHiddenInputs', () => mockChild('hiddenInputs'))
 vi.mock('./ProjectCanvasPageShortcutDialog', () => mockChild('shortcutDialog'))
 vi.mock('./Dialogs/CanvasTargetDialog', () => mockChild('canvasTargetDialog'))
-vi.mock('./Dialogs/FigmaBindingDialog', () => mockChild('figmaBindingDialog'))
 vi.mock('./ProjectCanvasPageDialogs', () => mockChild('dialogs'))
 vi.mock('./ProjectCanvasPageColorPopovers', () => mockChild('colorPopovers'))
 
@@ -62,7 +61,6 @@ const CHROME = [
   'hiddenInputs',
   'shortcutDialog',
   'canvasTargetDialog',
-  'figmaBindingDialog',
   'dialogs',
   'colorPopovers'
 ]
@@ -299,7 +297,6 @@ describe('ProjectCanvasPageShell memoised chrome', () => {
       { labelDialogText: 'L' },
       { canvasTargetUserIntent: 'make it' },
       { fileDialogDraftContent: '# draft' },
-      { figmaFileKeyOrUrlInput: 'abc' },
       { groupRenameDraft: 'Group A' },
       { activeOcrHover: { itemId: 'image-1', index: 2 } },
       { cursorStyle: 'grabbing' }

@@ -9,12 +9,12 @@ type RootErrorTextKey =
   | 'app_shell.root_error.reload'
 
 /**
- * Reads from the i18n singleton (already initialised by main.tsx, and following the language
- * chosen in Settings) without needing a React provider. Falls back to the English text when i18n
- * is unavailable.
+ * Reads from the i18n singleton without a React provider. Locale initialization itself can
+ * fail before main.tsx renders the app; keep this failure path independent of readiness.
  */
 function rootErrorText(key: RootErrorTextKey, defaultValue: string): string {
   try {
+    if (!i18n.isInitialized) return defaultValue
     return i18n.t(key, { defaultValue }) || defaultValue
   } catch {
     return defaultValue

@@ -1,4 +1,3 @@
-export const CANVAS_DUPLICATE_CHECK_RUNTIME_EVENT = 'canvas:duplicate-check-runtime'
 export const CANVAS_DUPLICATE_CHECK_FOCUS_EVENT = 'canvas:duplicate-check-focus-items'
 
 export type CanvasDuplicateCheckRuntimeSnapshot = {
@@ -15,18 +14,12 @@ export type CanvasDuplicateCheckFocusDetail = {
   itemIds: string[]
 }
 
-let lastCanvasDuplicateCheckRuntimeSnapshot: CanvasDuplicateCheckRuntimeSnapshot | null = null
-
 export const publishCanvasDuplicateCheckRuntimeSnapshot = (
   snapshot: CanvasDuplicateCheckRuntimeSnapshot
 ): void => {
-  lastCanvasDuplicateCheckRuntimeSnapshot = snapshot
   window.dispatchEvent(
-    new CustomEvent<CanvasDuplicateCheckRuntimeSnapshot>(CANVAS_DUPLICATE_CHECK_RUNTIME_EVENT, {
+    new CustomEvent<CanvasDuplicateCheckRuntimeSnapshot>('canvas:duplicate-check-runtime', {
       detail: snapshot
     })
   )
 }
-
-export const readCanvasDuplicateCheckRuntimeSnapshot =
-  (): CanvasDuplicateCheckRuntimeSnapshot | null => lastCanvasDuplicateCheckRuntimeSnapshot

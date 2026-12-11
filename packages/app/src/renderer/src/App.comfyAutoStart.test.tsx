@@ -39,7 +39,19 @@ vi.mock('./store/hooks/comfyProcess', async () => {
       },
       setIsManaged: (isManaged: boolean) => comfy.set({ isManaged }),
       addOutput: vi.fn()
-    })
+    }),
+    useComfyProcessActions: () => ({
+      setPid: (pid: number) => comfy.set({ pid }),
+      setIsRunning: (isRunning: boolean) => {
+        comfy.runningHistory.push(isRunning)
+        comfy.set({ isRunning })
+      },
+      setIsManaged: (isManaged: boolean) => comfy.set({ isManaged }),
+      addOutput: vi.fn()
+    }),
+    useComfyProcessSelector: <T,>(
+      selector: (state: { pid: number; isRunning: boolean; isManaged: boolean }) => T
+    ): T => selector(useSyncExternalStore(comfy.subscribe, comfy.get))
   }
 })
 

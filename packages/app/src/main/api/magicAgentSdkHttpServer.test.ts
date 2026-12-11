@@ -1,4 +1,4 @@
-import { request as httpRequest } from 'node:http'
+import { request as httpRequest, Server } from 'node:http'
 import { Socket } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -436,5 +436,40 @@ describe('MagicAgent SDK loopback HTTP server', () => {
     const wrongMethod = await fetch(`${server.baseUrl}/v2/sdk/agent.run`)
     expect(wrongMethod.status).toBe(405)
     expect(runAgent).not.toHaveBeenCalled()
+  })
+
+  it('skips WHATWG Fetch blocked ports when binding ephemeral port 0', async () => {
+    const originalAddress = Server.prototype.address
+    let intercepted = false
+    const addressSpy = vi.spyOn(Server.prototype, 'address').mockImplementation(function (
+      this: Server
+    ) {
+      if (!intercepted) {
+        intercepted = true
+        return { address: '127.0.0.1', family: 'IPv4', port: 6000 }
+      }
+      return originalAddress.call(this)
+    })
+    const closeSpy = vi.spyOn(Server.prototype, 'close')
+    try {
+      const runAgent = vi.fn(async () => ({ run: { runId: 'ok', status: 'completed' } }))
+      server = await startMagicAgentSdkHttpServer({
+        token: 'secret',
+        service: { runAgent } as never
+      })
+      expect(intercepted).toBe(true)
+      expect(serverAddress(server.baseUrl).port).not.toBe(6000)
+      expect(closeSpy).toHaveBeenCalledTimes(1)
+      const response = await fetch(`${server.baseUrl}/v2/sdk/agent.run`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer secret', 'content-type': 'application/json' },
+        body: JSON.stringify({ agentId: 'agent-1', input: { prompt: 'hello' } })
+      })
+      expect(response.status).toBe(200)
+      expect(runAgent).toHaveBeenCalledOnce()
+    } finally {
+      addressSpy.mockRestore()
+      closeSpy.mockRestore()
+    }
   })
 })

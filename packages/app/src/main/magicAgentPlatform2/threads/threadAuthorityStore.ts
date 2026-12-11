@@ -29,8 +29,8 @@ import type {
  * only, plus the storageScope key of the target (at most 512 characters, no control characters);
  * never prompt, goal or message text.
  *
- * It supersedes the TEST-ONLY sketch ThreadAdmissionDraft (triggers/threadAdmissionDraft.ts),
- * which keys an owner by a free string and takes its approval from an injected fake verifier.
+ * Unlike earlier free-string owner sketches with an injected fake approval verifier, every thread
+ * identity here is bound to its validated target and monotonic generation.
  *
  * Every check that leads to a write is closed by expectedRevision (two processes can open one
  * profile). A ResourceRevisionConflictError from the store is rethrown unchanged; calling again
@@ -275,8 +275,8 @@ function freezeDeep<T>(value: T): T {
 }
 
 /**
- * Copies a target field by field (each value read once) and validates the copy with the rules of
- * targetKey in api/agentThreadTriggerDeliveryStore.ts, with exact keys.
+ * Copies a target field by field (each value read once) and validates exact keys and field bounds
+ * (`canvas` / `thread` route, valid ids, and bounded storage scope).
  */
 function readTarget(value: unknown): ThreadAuthorityTarget {
   if (!isRecord(value) || !hasExactKeys(value, TARGET_KEYS))

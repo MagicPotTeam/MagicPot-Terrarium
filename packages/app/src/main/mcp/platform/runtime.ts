@@ -505,15 +505,17 @@ class MagicPotMcpPlatformRuntime {
   }
 
   async syncDesktopTransports(
-    env: MagicPotMcpPlatformEnv = readMagicPotMcpPlatformEnv()
+    env: MagicPotMcpPlatformEnv = readMagicPotMcpPlatformEnv(),
+    signal?: AbortSignal
   ): Promise<void> {
+    signal?.throwIfAborted()
     if (!env.enableStdioServer || this.stdioServerEnabled) {
       return
     }
 
     if (!this.stdioStartPromise) {
       this.stdioStartPromise = this.platform
-        .startStdio()
+        .startStdio(signal)
         .then(() => {
           this.stdioServerEnabled = true
         })
@@ -777,9 +779,10 @@ export const getMagicPotMcpRouteForSession = (sessionId: string) =>
   getMagicPotMcpPlatformRuntime().getRouteForSession(sessionId)
 
 export const syncMagicPotMcpPlatformDesktopTransports = async (
-  env: MagicPotMcpPlatformEnv = readMagicPotMcpPlatformEnv()
+  env: MagicPotMcpPlatformEnv = readMagicPotMcpPlatformEnv(),
+  signal?: AbortSignal
 ): Promise<void> => {
-  await getMagicPotMcpPlatformRuntime().syncDesktopTransports(env)
+  await getMagicPotMcpPlatformRuntime().syncDesktopTransports(env, signal)
 }
 
 export const stopMagicPotMcpPlatformRuntime = async (): Promise<void> => {

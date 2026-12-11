@@ -1,5 +1,33 @@
 import { describe, expect, it } from 'vitest'
-import { compareSourceHitsToBaseline, groupSourceHits } from './check-i18n.mjs'
+import {
+  compareSourceHitsToBaseline,
+  groupSourceHits,
+  readSupportedLanguages
+} from './check-i18n.mjs'
+
+describe('check-i18n supported languages', () => {
+  it('resolves an exported const tuple used through a spread', () => {
+    expect(
+      readSupportedLanguages(`
+      export const supportedLanguages = ['en-US', 'zh-CN'] as const
+      init({ supportedLngs: [...supportedLanguages] })
+    `)
+    ).toEqual(['en-US', 'zh-CN'])
+    expect(readSupportedLanguages(`init({ supportedLngs: ['en-US', 'zh-CN'] })`)).toEqual([
+      'en-US',
+      'zh-CN'
+    ])
+  })
+  it('does not accept unrelated literals, unknown references or circular const references', () => {
+    expect(
+      readSupportedLanguages(`const other = ['en-US', 'zh-CN']; init({ supportedLngs: missing })`)
+    ).toEqual([])
+    expect(readSupportedLanguages(`const a = b; const b = a; init({ supportedLngs: a })`)).toEqual(
+      []
+    )
+    expect(readSupportedLanguages(`init({ supportedLngs: ['en-US'] })`)).toEqual(['en-US'])
+  })
+})
 
 describe('check-i18n source CJK baseline', () => {
   it('groups repeated literals by file, kind, and value', () => {

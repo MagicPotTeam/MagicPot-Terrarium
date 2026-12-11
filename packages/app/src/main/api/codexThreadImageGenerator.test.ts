@@ -13,7 +13,10 @@ vi.unmock('node:fs')
 import { createCodexThreadImageGenerator } from './codexThreadImageGenerator'
 import { CODEX_IMAGE_MODEL } from './codexImageClient'
 import { __resetCodexRequestGovernorForTests } from './codexRequestGovernor'
-import { CodexImageModelCooldownStore } from './codexImageModelCooldownStore'
+import {
+  CodexImageModelCooldownStore,
+  closeImageModelCooldownStores
+} from './codexImageModelCooldownStore'
 const profile: LLMAPIProfile = {
   id: 'chosen',
   model_name: 'text-fixture',
@@ -506,6 +509,7 @@ describe('MAIN-only selected Codex image backend capability, no provider work in
       })
       expect(h.ensure).not.toHaveBeenCalled()
     } finally {
+      closeImageModelCooldownStores()
       rmSync(root, { recursive: true, force: true })
     }
   })

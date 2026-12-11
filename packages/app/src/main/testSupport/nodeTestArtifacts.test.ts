@@ -1,5 +1,10 @@
 import { join } from 'path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Both cases below resolve the suite's fallback, not the redirect the node config installs.
+beforeEach(() => {
+  delete process.env['MAGICPOT_TEST_DESKTOP_PATH']
+})
 
 afterEach(() => {
   delete process.env['MAGICPOT_TEST_DESKTOP_PATH']
@@ -7,13 +12,15 @@ afterEach(() => {
 })
 
 describe('nodeTestArtifacts', () => {
-  it('keeps disposable node test artifacts under desktop .magicpot-trash/MagicPot/<run-id>', async () => {
+  it('keeps disposable node test artifacts in the repository .magicpot-trash/MagicPot/<run-id>', async () => {
     const { resolveNodeTestArtifactPath, resolveNodeTestArtifactRoot } =
       await import('./nodeTestArtifacts')
 
     expect(resolveNodeTestArtifactRoot()).toMatch(
       /[\\/]\.magicpot-trash[\\/]MagicPot[\\/]run-[^\\/]+$/
     )
+    // Never the real Desktop: without the override the root stays inside the repository.
+    expect(resolveNodeTestArtifactRoot().startsWith(process.cwd())).toBe(true)
     expect(resolveNodeTestArtifactPath('logs', 'run.json')).toBe(
       join(resolveNodeTestArtifactRoot(), 'node-tests', 'logs', 'run.json')
     )

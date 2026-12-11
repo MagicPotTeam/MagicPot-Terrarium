@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from 'react'
-import { readExistingSessionSummaries } from '../pages/ChatPage/chatStorage'
 import { readManagementPaneSnapshot } from '../pages/AgentManagementPage/managementPaneMetadata'
 import { createExistingConversationOpenCoordinator, type ExistingConversationTarget } from './existingConversationOpen'
 
@@ -21,6 +20,10 @@ export async function validateExistingConversationTarget(input: ExistingConversa
     const deleted = () => localStorage.getItem(`magicpot-chat-delete-tombstone:${encodeURIComponent(target.storageScope)}:${encodeURIComponent(target.sessionId)}`) !== null
     if (deleted() || signal.aborted) return false
     // The reader opens only an existing compatible store and publishes only on transaction complete.
+    // chatStorage statically pulls the chat storage stack into whoever imports it; this module is on
+    // the startup path (Layout), while the summaries are only read when an Open request is verified.
+    const { readExistingSessionSummaries } = await import('../pages/ChatPage/chatStorage')
+    if (signal.aborted || !before.isCurrent() || deleted()) return false
     const result = await readExistingSessionSummaries([target.storageScope], signal)
     if (signal.aborted || result.status !== 'ready' || !before.isCurrent()) return false
     const after = readManagementPaneSnapshot()

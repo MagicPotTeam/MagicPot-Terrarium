@@ -47,7 +47,11 @@ vi.mock('react-router-dom', async () => {
 })
 
 vi.mock('@renderer/store/hooks/comfyStatus', () => ({
-  useComfyStatus: () => ({ state: { objectInfos: {} } })
+  useComfyStatus: () => ({ state: { objectInfos: {} } }),
+  useComfyStatusActions: () => ({}),
+  useComfyStatusSelector: <T,>(
+    selector: (state: { objectInfos: Record<string, unknown> }) => T
+  ): T => selector({ objectInfos: {} })
 }))
 
 vi.mock('@renderer/hooks/useConfig', () => ({

@@ -1,6 +1,5 @@
 import React from 'react'
 import CanvasTargetDialog from './Dialogs/CanvasTargetDialog'
-import FigmaBindingDialog from './Dialogs/FigmaBindingDialog'
 import ProjectCanvasPageColorPopovers from './ProjectCanvasPageColorPopovers'
 import ProjectCanvasPageDialogs from './ProjectCanvasPageDialogs'
 import ProjectCanvasPageHiddenInputs from './ProjectCanvasPageHiddenInputs'
@@ -19,7 +18,6 @@ const MemoizedInlineTextEditor = React.memo(ProjectCanvasPageInlineTextEditor)
 const MemoizedHiddenInputs = React.memo(ProjectCanvasPageHiddenInputs)
 const MemoizedShortcutDialog = React.memo(ProjectCanvasPageShortcutDialog)
 const MemoizedCanvasTargetDialog = React.memo(CanvasTargetDialog)
-const MemoizedFigmaBindingDialog = React.memo(FigmaBindingDialog)
 const MemoizedDialogs = React.memo(ProjectCanvasPageDialogs)
 const MemoizedColorPopovers = React.memo(ProjectCanvasPageColorPopovers)
 
@@ -31,7 +29,6 @@ type ProjectCanvasPageOverlayDialogAssemblyProps = {
   hiddenInputsProps: React.ComponentProps<typeof ProjectCanvasPageHiddenInputs>
   shortcutDialogProps: React.ComponentProps<typeof ProjectCanvasPageShortcutDialog>
   canvasTargetDialogProps: React.ComponentProps<typeof CanvasTargetDialog>
-  figmaBindingDialogProps: React.ComponentProps<typeof FigmaBindingDialog>
   dialogsProps: React.ComponentProps<typeof ProjectCanvasPageDialogs>
   colorPopoversProps: React.ComponentProps<typeof ProjectCanvasPageColorPopovers>
 }
@@ -44,7 +41,6 @@ export default function ProjectCanvasPageOverlayDialogAssembly({
   hiddenInputsProps,
   shortcutDialogProps,
   canvasTargetDialogProps,
-  figmaBindingDialogProps,
   dialogsProps,
   colorPopoversProps
 }: ProjectCanvasPageOverlayDialogAssemblyProps) {
@@ -56,7 +52,6 @@ export default function ProjectCanvasPageOverlayDialogAssembly({
       <MemoizedHiddenInputs {...hiddenInputsProps} />
       <MemoizedShortcutDialog {...shortcutDialogProps} />
       <MemoizedCanvasTargetDialog {...canvasTargetDialogProps} />
-      <MemoizedFigmaBindingDialog {...figmaBindingDialogProps} />
       <MemoizedDialogs {...dialogsProps} />
       <MemoizedColorPopovers {...colorPopoversProps} />
     </>

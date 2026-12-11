@@ -27,7 +27,6 @@ vi.mock('./ProjectCanvasPageInlineTextEditor', () => stub())
 vi.mock('./ProjectCanvasPageHiddenInputs', () => stub())
 vi.mock('./ProjectCanvasPageShortcutDialog', () => stub())
 vi.mock('./Dialogs/CanvasTargetDialog', () => stub())
-vi.mock('./Dialogs/FigmaBindingDialog', () => stub())
 vi.mock('./ProjectCanvasPageDialogs', () => stub())
 vi.mock('./ProjectCanvasPageColorPopovers', () => stub())
 

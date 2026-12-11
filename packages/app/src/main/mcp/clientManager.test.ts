@@ -256,13 +256,13 @@ describe('McpClientManager', () => {
     const manager = new SerializedManager()
     managers.push(manager)
     const config = createConfig([{ ...buildStdioServerConfig(), command: 'approved-command' }])
-    const first = manager.sync(config),
-      second = manager.sync(config),
-      stopped = manager.stop()
+    const first = manager.sync(config)
     config.mcp_config.client.servers[0].command = 'changed-by-caller'
     await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
+    const stopped = manager.stop()
+    // stop interrupts startup; it must not need the unfinished connect to resolve first.
+    await Promise.all([first, stopped])
     release()
-    await Promise.all([first, second, stopped])
     expect(commands).toEqual(['approved-command'])
     expect(close).toHaveBeenCalledOnce()
     expect(manager.listConnections()).toEqual([])

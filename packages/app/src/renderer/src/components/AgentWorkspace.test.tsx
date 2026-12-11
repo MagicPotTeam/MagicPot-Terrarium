@@ -132,31 +132,6 @@ vi.mock('@renderer/hooks/useMessage', () => ({
   })
 }))
 
-vi.mock('@renderer/features/projectTrace/projectTraceCapture', () => ({
-  finalizeActiveProjectTraceCapture: vi.fn()
-}))
-
-vi.mock('@renderer/features/projectTrace/ProjectTraceManagerPanel', async () => {
-  const { AgentColumnToastContext: ToastContext } = await vi.importActual<
-    typeof import('@renderer/hooks/agentColumnToastContext')
-  >('@renderer/hooks/agentColumnToastContext')
-  return {
-    default: function MockTracePanel(props: { projectId?: string; projectName?: string }) {
-      const sink = React.useContext(ToastContext)
-      return (
-        <div
-          data-testid="mock-trace-panel"
-          data-project-id={props.projectId}
-          data-project-name={props.projectName}
-          data-toast-sink={sink ? 'column' : 'none'}
-        >
-          mock trace panel
-        </div>
-      )
-    }
-  }
-})
-
 // The thread list reads a pane's stored conversations as summaries (this mock, named for the
 // reader it replaced) and reads again only when the scope revision of the chat store moves.
 const loadAllSessionsMock = vi.fn()
@@ -1822,6 +1797,42 @@ describe('AgentWorkspace', () => {
       } finally {
         nowSpy.mockRestore()
         consoleError.mockRestore()
+      }
+    })
+
+    it('does not re-render the workspace when a poll finds the previews unchanged', async () => {
+      const intervalSpy = vi.spyOn(window, 'setInterval')
+      localStorage.setItem(THREAD_LIST_STATE_KEY, '0')
+      try {
+        render(
+          <ThemeProvider theme={testTheme}>
+            <AgentWorkspace projectId="project-1" />
+          </ThemeProvider>
+        )
+        await waitFor(() => expect(shownTitles()).toEqual(['First thread', 'Second thread']))
+        const readsAfterMount = loadAllSessionsMock.mock.calls.length
+        // Every chat page of the panes re-renders whenever the workspace re-renders, so this
+        // counts the workspace's own renders through its heaviest children.
+        const chatPageRendersAfterMount = chatPageMock.mock.calls.length
+
+        // The storage revision moved, so the poll re-reads both panes... and finds the same
+        // previews: no state update may re-render the workspace or its chat pages.
+        revisions[FIRST] = 1
+        revisions[SECOND] = 1
+        const pollTicks = intervalSpy.mock.calls
+          .filter(([, delay]) => delay === 4000)
+          .map(([tick]) => tick as () => void)
+        expect(pollTicks.length).toBeGreaterThan(0)
+        await act(async () => {
+          pollTicks.at(-1)!()
+          await settle()
+          await settle()
+        })
+        expect(loadAllSessionsMock.mock.calls.length).toBe(readsAfterMount + 2)
+        expect(chatPageMock.mock.calls.length).toBe(chatPageRendersAfterMount)
+        expect(shownTitles()).toEqual(['First thread', 'Second thread'])
+      } finally {
+        intervalSpy.mockRestore()
       }
     })
   })

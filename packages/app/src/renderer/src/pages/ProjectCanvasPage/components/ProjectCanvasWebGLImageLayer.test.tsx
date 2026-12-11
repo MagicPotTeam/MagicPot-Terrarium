@@ -5368,6 +5368,9 @@ describe('ProjectCanvasWebGLImageLayer', () => {
       ]
       const { ref, app } = await renderSettledLayer(items)
       const frames = installManualAnimationFrames()
+      // Timers are faked from here on: the reconcile passes of the gesture end can only run when
+      // this test advances them, so the render counts below do not depend on machine load.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       const rendersBefore = app.render.mock.calls.length
       const canonical = { x: 20, y: 36, width: 200, height: 120, scaleX: 1, scaleY: 1, rotation: 0 }
 
@@ -5395,12 +5398,21 @@ describe('ProjectCanvasWebGLImageLayer', () => {
       expect(getLiveSpriteByLabel('first')?.position.x).toBe(20)
       act(() => ref.current?.syncItemPreview('first', null))
       expect(app.render.mock.calls.length).toBe(rendersBefore + 1)
+
+      // The gesture end drops the throttle wait of the cleared preview: one frame, one render.
       act(() => ref.current?.setViewportInteracting(false))
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 60))
-      })
+      expect(frames.pending()).toBe(1)
       act(() => frames.flush())
       expect(app.render.mock.calls.length).toBe(rendersBefore + 2)
+
+      // The reconcile pass that follows draws the settled state in one frame of its own. Nothing
+      // above cost a render of its own, so the whole gesture costs those two frames and no more.
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
+      expect(frames.pending()).toBe(1)
+      act(() => frames.flush())
+      expect(app.render.mock.calls.length).toBe(rendersBefore + 3)
       expect(frames.pending()).toBe(0)
     })
 

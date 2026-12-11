@@ -64,14 +64,14 @@ Representative high-risk service validation is applied to shell/download/install
 
 ## High-risk service guidance
 
-| Service                                                      | Risk                                                                                     | Required care                                                                                          |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `svcFs`                                                      | Reads/writes user files and app artifacts.                                               | Resolve paths, avoid path traversal in generated filenames, do not expose arbitrary recursive deletes. |
-| `svcShell`                                                   | Opens external targets, downloads files, installs Git repositories, creates directories. | Validate URLs, sanitize path segments, resolve output directories, and reject empty request fields.    |
-| `svcComfy`                                                   | Talks to ComfyUI, uploads images/masks, retrieves outputs.                               | Validate workflow payloads and file references; do not expose internal runtime paths unnecessarily.    |
-| `svcLLMProxy`                                                | Uses provider credentials and may stream model output.                                   | Keep secrets in main/config; validate profile IDs and provider routing; support aborts.                |
-| `svcDccBridge`, `svcPhotoshop`, `svcAdobeBridge`, `svcFigma` | Sends local assets to external applications.                                             | Validate source paths, target formats, bridge context, and user intent.                                |
-| MCP runtime/services                                         | May execute external tool capabilities.                                                  | Register allowed tools explicitly and enforce tool access policy before execution.                     |
+| Service                                          | Risk                                                                                     | Required care                                                                                          |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `svcFs`                                          | Reads/writes user files and app artifacts.                                               | Resolve paths, avoid path traversal in generated filenames, do not expose arbitrary recursive deletes. |
+| `svcShell`                                       | Opens external targets, downloads files, installs Git repositories, creates directories. | Validate URLs, sanitize path segments, resolve output directories, and reject empty request fields.    |
+| `svcComfy`                                       | Talks to ComfyUI, uploads images/masks, retrieves outputs.                               | Validate workflow payloads and file references; do not expose internal runtime paths unnecessarily.    |
+| `svcLLMProxy`                                    | Uses provider credentials and may stream model output.                                   | Keep secrets in main/config; validate profile IDs and provider routing; support aborts.                |
+| `svcDccBridge`, `svcPhotoshop`, `svcAdobeBridge` | Sends local assets to external applications.                                             | Validate source paths, target formats, bridge context, and user intent.                                |
+| MCP runtime/services                             | May execute external tool capabilities.                                                  | Register allowed tools explicitly and enforce tool access policy before execution.                     |
 
 ## Extension security
 

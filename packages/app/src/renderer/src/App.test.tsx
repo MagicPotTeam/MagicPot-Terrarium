@@ -92,7 +92,16 @@ vi.mock('./store/hooks/comfyProcess', () => ({
     setIsRunning: bridgeMounts.setIsRunning,
     setIsManaged: bridgeMounts.setIsManaged,
     addOutput: vi.fn()
-  })
+  }),
+  useComfyProcessActions: () => ({
+    setPid: bridgeMounts.setPid,
+    setIsRunning: bridgeMounts.setIsRunning,
+    setIsManaged: bridgeMounts.setIsManaged,
+    addOutput: vi.fn()
+  }),
+  useComfyProcessSelector: (
+    selector: (state: { pid: number; isRunning: boolean; isManaged: boolean }) => unknown
+  ) => selector({ pid: 0, isRunning: false, isManaged: false })
 }))
 
 vi.mock('./utils/windowUtils', () => ({

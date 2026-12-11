@@ -63,14 +63,6 @@ vi.mock('@renderer/hooks/useMessage', () => ({
   })
 }))
 
-vi.mock('@renderer/features/projectTrace/projectTraceCapture', () => ({
-  finalizeActiveProjectTraceCapture: vi.fn()
-}))
-
-vi.mock('@renderer/features/projectTrace/ProjectTraceManagerPanel', () => ({
-  default: () => <div data-testid="lifecycle-trace-panel" />
-}))
-
 const lifecycleTheme = createTheme()
 
 const renderWorkspace = () =>

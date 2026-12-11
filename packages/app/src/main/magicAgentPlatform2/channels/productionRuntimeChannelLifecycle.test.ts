@@ -103,7 +103,7 @@ describe('ProductionRuntimeChannelLifecycle', () => {
     events.close()
   })
 
-  it('polls due forwarding retries and stops polling on close', () => {
+  it('sleeps while empty, arms on a write, and stops when drained or closed', () => {
     vi.useFakeTimers()
     const events = new MagicAgentEventStore(':memory:')
     const lifecycle = createLifecycle(events, () => 100, 50)
@@ -111,13 +111,80 @@ describe('ProductionRuntimeChannelLifecycle', () => {
     lifecycle.start()
     expect(retry).toHaveBeenCalledWith(100)
     retry.mockClear()
+    vi.advanceTimersByTime(500)
+    expect(retry).not.toHaveBeenCalled()
+    const attempt = lifecycle.forwarding.ensure({
+      state: {
+        id: 'pending',
+        wireId: 'missing',
+        sourceMessageId: 'missing',
+        targetMessageId: 'target',
+        status: 'pending',
+        attemptCount: 0,
+        nextAttemptAt: 200
+      },
+      createdAt: 1,
+      idempotencyKey: 'pending'
+    })
     vi.advanceTimersByTime(50)
     expect(retry).toHaveBeenCalledWith(100)
+    lifecycle.forwarding.succeed({
+      id: attempt.id,
+      expectedRevision: attempt.revision,
+      completedAt: 100,
+      idempotencyKey: 'done'
+    })
+    retry.mockClear()
+    vi.advanceTimersByTime(500)
+    expect(retry).not.toHaveBeenCalled()
     lifecycle.close()
     retry.mockClear()
     vi.advanceTimersByTime(100)
     expect(retry).not.toHaveBeenCalled()
     vi.useRealTimers()
+    events.close()
+  })
+
+  it('queries pending rows beyond a thousand completed attempts', () => {
+    const events = new MagicAgentEventStore(':memory:')
+    const lifecycle = createLifecycle(events)
+    for (let i = 0; i < 1001; i++) {
+      const attempt = lifecycle.forwarding.ensure({
+        state: {
+          id: `done-${i}`,
+          wireId: 'w',
+          sourceMessageId: 's',
+          targetMessageId: 't',
+          status: 'pending',
+          attemptCount: 0,
+          nextAttemptAt: 1
+        },
+        createdAt: 1,
+        idempotencyKey: `done-${i}`
+      })
+      lifecycle.forwarding.succeed({
+        id: attempt.id,
+        expectedRevision: attempt.revision,
+        completedAt: 2,
+        idempotencyKey: `done-${i}`
+      })
+    }
+    lifecycle.forwarding.ensure({
+      state: {
+        id: 'due',
+        wireId: 'w',
+        sourceMessageId: 's',
+        targetMessageId: 't',
+        status: 'pending',
+        attemptCount: 0,
+        nextAttemptAt: 3
+      },
+      createdAt: 3,
+      idempotencyKey: 'due'
+    })
+    expect(lifecycle.forwarding.listPending(3).map((row) => row.id)).toEqual(['due'])
+    expect(lifecycle.forwarding.listPending(2)).toEqual([])
+    lifecycle.close()
     events.close()
   })
 

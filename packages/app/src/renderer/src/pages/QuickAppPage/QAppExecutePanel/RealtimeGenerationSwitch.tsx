@@ -2,7 +2,7 @@ import PhotoLibraryOutlined from '@mui/icons-material/PhotoLibraryOutlined'
 import { Switch, FormControlLabel, Tooltip, Box } from '@mui/material'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useQAppContext } from '../components/QAppContext'
-import { useComfyStatus } from '@renderer/store/hooks/comfyStatus'
+import { useComfyStatusActions } from '@renderer/store/hooks/comfyStatus'
 import React, { useEffect, useState } from 'react'
 import { api } from '@renderer/utils/windowUtils'
 import { useTranslation } from 'react-i18next'
@@ -33,7 +33,9 @@ const RealtimeGenerationSwitch: React.FC<RealtimeGenerationSwitchProps> = ({
   const { t } = useTranslation()
   const { notifySuccess, notifyError } = useMessage()
   const { qAppCfg, workflow, setFormStateValue, currentQAppKey } = useQAppContext()
-  const { appendResults } = useComfyStatus()
+  // Only the action is used, so no state subscription: progress and result updates must not
+  // re-render the switch.
+  const { appendResults } = useComfyStatusActions()
   const [isRunning, setIsRunning] = useState(false)
 
   // 获取实时绘画状态并处理更新

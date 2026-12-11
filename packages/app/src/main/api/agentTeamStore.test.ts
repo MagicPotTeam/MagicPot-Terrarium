@@ -16,13 +16,21 @@ import type {
   AgentTeamRoster
 } from '@shared/api/agentTeam'
 import { agentTeamRosterFromLegacy, validateAgentTeamRoster } from '@shared/api/agentTeam'
-import { MagicAgentEventStore } from '../magicAgentPlatform2/persistence/eventStore'
+import {
+  MagicAgentEventStore,
+  MAX_RESOURCE_MUTATION_BATCH_SIZE
+} from '../magicAgentPlatform2/persistence/eventStore'
 import { activeInstanceLeasePids } from '../magicAgentPlatform2/persistence/writeLock'
 vi.mock(import('../magicAgentPlatform2/persistence/writeLock'), async (original) => {
   const actual = await original()
   return { ...actual, activeInstanceLeasePids: vi.fn(actual.activeInstanceLeasePids) }
 })
-import { AgentTeamStore, getAgentTeamStore, initializeAgentTeamStore } from './agentTeamStore'
+import {
+  AgentTeamStore,
+  closeAgentTeamStore,
+  getAgentTeamStore,
+  initializeAgentTeamStore
+} from './agentTeamStore'
 
 // Synthetic data only.
 const team = { scope: 'canvas:synthetic', thread: 'thread-1', lead: 'lead-1' }
@@ -80,6 +88,8 @@ function open(file?: string) {
   return { db, path, store: new AgentTeamStore(db) }
 }
 afterEach(() => {
+  vi.restoreAllMocks()
+  closeAgentTeamStore()
   for (const db of dbs.splice(0)) {
     try {
       db.close()
@@ -292,7 +302,10 @@ describe('restart and end (S6-1)', () => {
         event: event(`live-${index}`, 1, id)
       })
     }
+    const batch = vi.spyOn(db, 'mutateResourcesBatch')
     expect(store.settleRestart(9)).toBe(5)
+    expect(batch).toHaveBeenCalledTimes(1)
+    expect(batch.mock.calls[0][0]).toHaveLength(5)
     for (const each of teams)
       expect(store.get(each)!.roster.members.map((m) => [m.state, m.heldBy])).toEqual([
         ['stopped', 'restart']
@@ -348,5 +361,135 @@ describe('restart and end (S6-1)', () => {
     // Best-effort inspection may skip an invalid row; startup must not publish that store.
     expect(() => initializeAgentTeamStore(() => store)).toThrow('restart validation failed')
     expect(() => getAgentTeamStore()).toThrow('not ready')
+  })
+
+  it('fails closed when the second batch of a >1000-member restart sweep fails', () => {
+    const { store, db, path } = open()
+    const total = MAX_RESOURCE_MUTATION_BATCH_SIZE + 2
+    const teams = Array.from({ length: total }, (_, index) => ({
+      ...team,
+      lead: `lead-batch-${index}`
+    }))
+    for (let offset = 0; offset < teams.length; offset += MAX_RESOURCE_MUTATION_BATCH_SIZE) {
+      const slice = teams.slice(offset, offset + MAX_RESOURCE_MUTATION_BATCH_SIZE)
+      db.mutateResourcesBatch(
+        slice.map((each, localIndex) => {
+          const index = offset + localIndex
+          const id = createHash('sha256')
+            .update(JSON.stringify([each.scope, each.thread, each.lead]))
+            .digest('hex')
+          const base = agentTeamRosterFromLegacy(each, { lead: { id: each.lead }, members: [] }, 1)
+          const roster: AgentTeamRoster = {
+            ...base,
+            origin: 'main',
+            members: [member(`m-${index}`, 'live')]
+          }
+          return {
+            operation: 'create' as const,
+            kind: KIND,
+            id,
+            state: roster,
+            createdAt: 1,
+            idempotencyKey: `seed-batch-${index}`,
+            event: event(`seed-batch-${index}`, 0, id)
+          }
+        })
+      )
+    }
+    const originalBatch = db.mutateResourcesBatch.bind(db)
+    const batchSpy = vi.spyOn(db, 'mutateResourcesBatch').mockImplementation((inputs, fence) => {
+      if (batchSpy.mock.calls.length === 2) throw new Error('synthetic second-batch write failure')
+      return originalBatch(inputs, fence)
+    })
+    const closed = vi.spyOn(store, 'close')
+    expect(() => initializeAgentTeamStore(() => store)).toThrow('restart update failed')
+    expect(batchSpy).toHaveBeenCalledTimes(2)
+    expect(batchSpy.mock.calls[0][0]).toHaveLength(MAX_RESOURCE_MUTATION_BATCH_SIZE)
+    expect(batchSpy.mock.calls[1][0]).toHaveLength(2)
+    expect(closed).toHaveBeenCalledOnce()
+    expect(() => getAgentTeamStore()).toThrow('not ready')
+
+    const reopened = open(path)
+    let settled = 0
+    let stillLive = 0
+    for (const each of teams) {
+      const state = reopened.store.get(each)!.roster.members[0]
+      if (state.state === 'stopped' && state.heldBy === 'restart') settled += 1
+      else if (state.state === 'live' && state.heldBy === undefined) stillLive += 1
+    }
+    expect(settled).toBe(MAX_RESOURCE_MUTATION_BATCH_SIZE)
+    expect(stillLive).toBe(2)
+
+    const retryBatch = vi.spyOn(reopened.db, 'mutateResourcesBatch')
+    initializeAgentTeamStore(() => reopened.store)
+    expect(retryBatch).toHaveBeenCalledTimes(1)
+    expect(retryBatch.mock.calls[0][0]).toHaveLength(2)
+    expect(getAgentTeamStore()).toBe(reopened.store)
+    for (const each of teams)
+      expect(reopened.store.get(each)!.roster.members[0]).toMatchObject({
+        state: 'stopped',
+        heldBy: 'restart'
+      })
+  })
+
+  it('forbids best-effort fallback during startup but preserves it in best-effort mode', () => {
+    const { store, db, path } = open()
+    const teams = [1, 2, 3].map((n) => ({ ...team, lead: `lead-fallback-${n}` }))
+    db.mutateResourcesBatch(
+      teams.map((each, index) => {
+        const id = createHash('sha256')
+          .update(JSON.stringify([each.scope, each.thread, each.lead]))
+          .digest('hex')
+        const base = agentTeamRosterFromLegacy(each, { lead: { id: each.lead }, members: [] }, 1)
+        const roster: AgentTeamRoster = {
+          ...base,
+          origin: 'main',
+          members: [member(`m-${index}`, 'live')]
+        }
+        return {
+          operation: 'create' as const,
+          kind: KIND,
+          id,
+          state: roster,
+          createdAt: 1,
+          idempotencyKey: `seed-fb-${index}`,
+          event: event(`seed-fb-${index}`, 0, id)
+        }
+      })
+    )
+    const mutateSingle = vi.spyOn(db, 'mutateResource')
+    vi.spyOn(db, 'mutateResourcesBatch').mockImplementationOnce(() => {
+      throw new Error('synthetic batch write failure')
+    })
+    expect(() => initializeAgentTeamStore(() => store)).toThrow('restart update failed')
+    expect(mutateSingle).not.toHaveBeenCalled()
+    expect(() => getAgentTeamStore()).toThrow('not ready')
+
+    const reopened = open(path)
+    for (const each of teams) expect(reopened.store.get(each)!.roster.members[0].state).toBe('live')
+
+    const badId = createHash('sha256')
+      .update(JSON.stringify([teams[1].scope, teams[1].thread, teams[1].lead]))
+      .digest('hex')
+    const originalSingle = reopened.db.mutateResource.bind(reopened.db)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(reopened.db, 'mutateResourcesBatch').mockImplementationOnce(() => {
+      throw new Error('synthetic batch failure in best-effort mode')
+    })
+    vi.spyOn(reopened.db, 'mutateResource').mockImplementation((input, fence) => {
+      if (input.id === badId) throw new Error('synthetic single-team failure')
+      return originalSingle(input, fence)
+    })
+    expect(reopened.store.settleRestart(10)).toBe(2)
+    expect(warn).toHaveBeenCalledOnce()
+    expect(reopened.store.get(teams[0])!.roster.members[0]).toMatchObject({
+      state: 'stopped',
+      heldBy: 'restart'
+    })
+    expect(reopened.store.get(teams[1])!.roster.members[0].state).toBe('live')
+    expect(reopened.store.get(teams[2])!.roster.members[0]).toMatchObject({
+      state: 'stopped',
+      heldBy: 'restart'
+    })
   })
 })

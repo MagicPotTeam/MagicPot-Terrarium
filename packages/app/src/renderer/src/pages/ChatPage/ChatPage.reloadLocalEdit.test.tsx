@@ -55,8 +55,6 @@ vi.mock('./components/SessionHistoryDialog', () => ({ default: () => null }))
 vi.mock('./components/ChatPrimarySelection', () => ({ default: () => null }))
 vi.mock('./components/ImagePreviewOverlay', () => ({ default: () => null }))
 vi.mock('./components/ImageContextMenu', () => ({ default: () => null }))
-vi.mock('./components/AgentLocalFilesPanel', () => ({ default: () => null }))
-vi.mock('./components/ChatImageGenerationSettings', () => ({ default: () => null }))
 vi.mock('@renderer/utils/fileUtils', () => ({ selectFile: vi.fn(), fileToBlobUrl: vi.fn(), fileToDataUrl: vi.fn(), checkFileSize: vi.fn(() => true), formatFileSize: vi.fn(() => '1 B') }))
 vi.mock('@renderer/utils/windowUtils', () => ({ api: () => ({ svcAgentLocalFiles: {}, svcFs: {}, svcLLMProxy: {}, svcHyper: {}, svcManagedMedia: {} }) }))
 vi.mock('./chatRequestUtils', async (importOriginal) => {

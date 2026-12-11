@@ -69,7 +69,15 @@ vi.mock('@renderer/store/hooks/comfyProcess', () => ({
     setIsManaged: setIsManagedMock,
     addOutput: addOutputMock,
     clearOutput: clearOutputMock
-  })
+  }),
+  useComfyProcessActions: () => ({
+    setPid: setPidMock,
+    setIsRunning: setIsRunningMock,
+    setIsManaged: setIsManagedMock,
+    addOutput: addOutputMock,
+    clearOutput: clearOutputMock
+  }),
+  useComfyProcessSelector: (selector: (state: typeof comfyState) => unknown) => selector(comfyState)
 }))
 
 function expectRowValue(label: string, value: string): void {

@@ -9,12 +9,10 @@ import type {
   SemanticEmbeddingProvider,
   SemanticMemoryChunk
 } from '@shared/magicAgentPlatform2/memory'
-import {
-  AssistantSessionMemorySource,
-  EmbeddingProviderRegistry,
-  SemanticMemoryService,
-  SqliteSemanticMemoryStore
-} from '.'
+import { AssistantSessionMemorySource } from './assistantSessionMemorySource'
+import { EmbeddingProviderRegistry } from './embeddingProviderRegistry'
+import { SemanticMemoryService } from './semanticMemoryService'
+import { SqliteSemanticMemoryStore } from './sqliteSemanticMemoryStore'
 
 const dirs: string[] = []
 // One real temp folder per store, outside the repository.

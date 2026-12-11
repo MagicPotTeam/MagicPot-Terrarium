@@ -236,8 +236,6 @@ vi.mock('./components/canvasSync', () => ({
   scheduleCanvasSync: vi.fn(),
   cancelCanvasSync: vi.fn()
 }))
-
-vi.mock('./components/Model3DOverlay', () => ({ default: () => null }))
 vi.mock('./components/VideoOverlay', () => ({ default: () => null }))
 vi.mock('./components/CanvasItemPlaceholder', () => ({
   default: ({
@@ -272,7 +270,6 @@ vi.mock('./components/Model3DViewerDialog', () => ({ default: () => null }))
 vi.mock('./components/ProjectCanvasImageCropOverlay', () => ({
   default: () => null
 }))
-vi.mock('./components/CanvasTextNode', () => ({ default: () => null }))
 vi.mock('./components/ProjectCanvasImageInteractionOverlay', () => ({
   default: ({ item }: { item: { id: string; fileName?: string } }) => (
     <div data-testid={`canvas-image-${item.id}`}>{item.fileName || item.id}</div>

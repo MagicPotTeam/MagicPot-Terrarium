@@ -10,13 +10,16 @@ import {
   EventStoreClosedError,
   EventStoreConflictError,
   MagicAgentEventStore,
-  UnsupportedEventStoreError
+  UnsupportedEventStoreError,
+  validateEventStoreDatabaseV3
 } from './eventStore'
 import {
   EVENT_STORE_APPLICATION_ID,
   EVENT_STORE_SCHEMA_VERSION,
   EventStoreOpenError,
-  getNodeSQLiteCapability
+  getNodeSQLiteCapability,
+  NodeSQLiteAdapter,
+  openReadOnlyDatabase
 } from './sqliteAdapter'
 import { EVENTS_DDL, EVENT_STORE_V3_SCHEMA_SQL } from './schema'
 
@@ -27,6 +30,31 @@ const os = await vi.importActual<typeof import('node:os')>('node:os')
 const stores: MagicAgentEventStore[] = []
 let directory: string
 let databasePath: string
+
+it('runs exactly one full foreign-key scan on creation and each reopen', () => {
+  const scan = vi.spyOn(NodeSQLiteAdapter.prototype, 'all')
+  const checks = () => scan.mock.calls.filter(([sql]) => sql === 'PRAGMA foreign_key_check').length
+  try {
+    open().close()
+    expect(checks()).toBe(1)
+    scan.mockClear()
+    open().close()
+    expect(checks()).toBe(1)
+    scan.mockClear()
+    open().close()
+    expect(checks()).toBe(1)
+    scan.mockClear()
+    const probe = openReadOnlyDatabase(databasePath)
+    try {
+      validateEventStoreDatabaseV3(probe)
+      expect(checks()).toBe(1)
+    } finally {
+      probe.close()
+    }
+  } finally {
+    scan.mockRestore()
+  }
+})
 
 function event(
   sequence: number,

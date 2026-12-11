@@ -1,5 +1,5 @@
 import { win32 as pathWin32 } from 'path'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   assessTestWindowPlacement,
   createTestUiRunId,
@@ -306,6 +306,12 @@ describe('resolveTestWindowOverride', () => {
 })
 
 describe('resolveTestArtifactPath', () => {
+  // These cases pin the desktop explicitly; the suite-wide MAGICPOT_TEST_DESKTOP_PATH redirect
+  // (config/vitest/vitest.node.config.mjs) would replace it otherwise.
+  beforeEach(() => {
+    delete process.env['MAGICPOT_TEST_DESKTOP_PATH']
+  })
+
   it('routes disposable artifacts into desktop .magicpot-trash/MagicPot/<run-id>', () => {
     expect(
       resolveTestArtifactRoot({

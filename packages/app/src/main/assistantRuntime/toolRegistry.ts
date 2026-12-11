@@ -2046,9 +2046,9 @@ const getCommandJobHost = (context: AssistantToolCallContext): CommandJobsToolHo
   return host
 }
 
-const pythonHosts = new Map<string, PythonToolHost>()
+const pythonHosts = new Map<string, Promise<PythonToolHost>>()
 
-const getPythonHost = (context: AssistantToolCallContext): PythonToolHost => {
+const getPythonHost = (context: AssistantToolCallContext): Promise<PythonToolHost> => {
   if (!context.workspaceRootDir) throw new Error('Python tools require a route workspace root.')
   const interpreter = context.config.local_comfyui_config.python_cmd?.trim()
   if (!interpreter)
@@ -2060,22 +2060,23 @@ const getPythonHost = (context: AssistantToolCallContext): PythonToolHost => {
   const key = `${context.workspaceRootDir}\u0000${interpreter}\u0000${commandConfinementAdapterKey(context.commandConfinementAdapter ?? defaultCommandConfinementAdapter)}\u0000${commandPolicyRuntimeKey(runtime)}`
   let host = pythonHosts.get(key)
   if (!host) {
-    host = new PythonToolHost({
+    host = PythonToolHost.create({
       workspaceRoot: context.workspaceRootDir,
       interpreter,
       authorization: runtime.authorization,
       manager
     })
     pythonHosts.set(key, host)
+    void host.catch(() => pythonHosts.delete(key))
   }
   return host
 }
 
-const notebookExecutionHosts = new Map<string, NotebookExecutionCoordinator>()
+const notebookExecutionHosts = new Map<string, Promise<NotebookExecutionCoordinator>>()
 
 const getNotebookExecutionHost = (
   context: AssistantToolCallContext
-): NotebookExecutionCoordinator => {
+): Promise<NotebookExecutionCoordinator> => {
   if (!context.workspaceRootDir)
     throw new Error('Notebook execution requires a route workspace root.')
   const interpreter = context.config.local_comfyui_config.python_cmd?.trim()
@@ -2085,13 +2086,17 @@ const getNotebookExecutionHost = (
   const key = `${context.workspaceRootDir}\u0000${interpreter}\u0000${commandConfinementAdapterKey(context.commandConfinementAdapter ?? defaultCommandConfinementAdapter)}\u0000${commandPolicyRuntimeKey(runtime)}`
   let host = notebookExecutionHosts.get(key)
   if (!host) {
-    const provenance = probePythonInterpreter(interpreter)
-    host = new NotebookExecutionCoordinator(
-      runtime.authorization,
-      new PythonNotebookExecutionBoundary(manager, provenance.executable),
-      { workspaceRoot: context.workspaceRootDir, provenance, auditSink: runtime.eventStore }
+    const workspaceRoot = context.workspaceRootDir
+    host = probePythonInterpreter(interpreter).then(
+      (provenance) =>
+        new NotebookExecutionCoordinator(
+          runtime.authorization,
+          new PythonNotebookExecutionBoundary(manager, provenance.executable),
+          { workspaceRoot, provenance, auditSink: runtime.eventStore }
+        )
     )
     notebookExecutionHosts.set(key, host)
+    void host.catch(() => notebookExecutionHosts.delete(key))
   }
   return host
 }
@@ -2101,7 +2106,7 @@ const runPythonTool = async (
   args: Record<string, unknown>,
   context: AssistantToolCallContext
 ): Promise<AssistantToolCallResult> => {
-  const host = getPythonHost(context)
+  const host = await getPythonHost(context)
   const sessionId = getAssistantSessionKey(context.route)
   const common = {
     routeKey: JSON.stringify(context.route),
@@ -3353,7 +3358,7 @@ export class AssistantToolRegistry {
     ) {
       if (!context.workspaceRootDir)
         throw new Error('Notebook execution requires a route workspace root.')
-      const host = getNotebookExecutionHost(context)
+      const host = await getNotebookExecutionHost(context)
       const runtime = context.terminalPolicyRuntime ?? getAssistantTerminalPolicyRuntime()
       const pathValue = typeof args.path === 'string' ? args.path.replace(/\\/g, '/') : ''
       const routeKey = JSON.stringify(context.route)

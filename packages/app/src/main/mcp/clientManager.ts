@@ -361,17 +361,19 @@ export class McpClientManager {
     private readonly liveConfig?: () => Config
   ) {}
 
-  async sync(config: Config): Promise<void> {
+  async sync(config: Config, startupSignal?: AbortSignal): Promise<void> {
     const snapshot = structuredClone(
       (this.liveConfig?.() ?? config).mcp_config?.client?.servers || []
     )
     const signature = JSON.stringify(snapshot)
-    if (signature !== this.syncSignature) {
+    if (signature !== this.syncSignature || this.syncController.signal.aborted) {
       this.syncController.abort(new Error('MCP automatic sync configuration superseded.'))
       this.syncController = new AbortController()
       this.syncSignature = signature
     }
-    const signal = this.syncController.signal
+    const signal = startupSignal
+      ? AbortSignal.any([this.syncController.signal, startupSignal])
+      : this.syncController.signal
     if (snapshot.length > 128) throw new Error('MCP configured service limit exceeded.')
     if (new Set(snapshot.map((server) => server.id)).size !== snapshot.length)
       throw new Error('Duplicate MCP server IDs are not allowed.')
@@ -662,6 +664,8 @@ export class McpClientManager {
   }
 
   async stop(): Promise<void> {
+    // Stop admission/connect/discovery before waiting behind the serialized startup sync.
+    this.syncController.abort(new Error('MCP client manager stopped.'))
     return this.serializeLifecycle(async () => {
       const results = await Promise.allSettled(
         [...this.clients.keys()].map((id) => this.disconnectServer(id))

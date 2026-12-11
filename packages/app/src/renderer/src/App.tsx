@@ -1,11 +1,11 @@
 // packages/app/src/renderer/src/App.tsx
-import React, { useEffect, useState } from 'react'
+import React, { Suspense, useEffect, useState } from 'react'
 import { HashRouter } from 'react-router-dom'
 import Layout from './components/Layout'
 import CanvasProjectDropBridge from './components/CanvasProjectDropBridge'
 import CustomSkillFolderSyncBridge from './components/CustomSkillFolderSyncBridge'
 import { useConfig } from './hooks/useConfig'
-import { useComfyProcess } from './store/hooks/comfyProcess'
+import { useComfyProcessActions, useComfyProcessSelector } from './store/hooks/comfyProcess'
 import { api } from './utils/windowUtils'
 import { isServerStreamingError } from '@shared/api/apiUtils/streaming'
 import { DndProvider } from 'react-dnd'
@@ -14,12 +14,35 @@ import ComfyLogBridge from './components/ComfyLogBridge'
 import ManagedComfyProcessBridge from './components/ManagedComfyProcessBridge'
 import { detectManagedComfyProcess } from './components/managedComfyDetectionCoordinator'
 import MagicAgentApprovalCenter from './components/MagicAgentApprovalCenter'
-import ComfyBatchJobCenter from './components/ComfyBatchJobCenter'
 import RendererRecoveryNotice from './components/RendererRecoveryNotice'
 import ConfigRecoveryNotice from './components/ConfigRecoveryNotice'
 import { ensureComfyBatchJobStore } from './pages/QuickAppPage/QAppExecutePanel/comfyBatchJobState'
 import { useComfyEventCallback } from './hooks/useComfyEvent'
 import { handleComfyExecutionActivityEvent } from './utils/comfyExecutionActivity'
+import { lazyWithRetry } from './utils/lazyWithRetry'
+
+// Keep @hello-pangea/dnd off the shell chunk. Mount immediately: even with its dialog closed,
+// the center listens to Comfy progress events.
+const ComfyBatchJobCenter = lazyWithRetry(() => import('./components/ComfyBatchJobCenter'))
+
+class ComfyBatchJobCenterBoundary extends React.Component<
+  React.PropsWithChildren,
+  { failed: boolean }
+> {
+  state = { failed: false }
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true }
+  }
+
+  componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    console.error('[ComfyBatchJobCenter] Failed to load or render:', error, info)
+  }
+
+  render(): React.ReactNode {
+    return this.state.failed ? null : this.props.children
+  }
+}
 let hasHandledInitialComfyAutoStart = false
 let hasStartedInitialComfyAutoStart = false
 const appDndManager = getAppDndManager()
@@ -159,7 +182,10 @@ function shouldAutoStartLocalComfyUIInThisRuntime(): boolean {
 
 function AutoStartLocalComfyUI(): null {
   const { isReady, configUtils } = useConfig()
-  const { state, setPid, setIsRunning, setIsManaged, addOutput } = useComfyProcess()
+  // Only the flag the guard reads: a log line replaces the slice's `output` and must not re-render
+  // this always-mounted component.
+  const isRunning = useComfyProcessSelector((s) => s.isRunning)
+  const { setPid, setIsRunning, setIsManaged, addOutput } = useComfyProcessActions()
   const comfyCommandAvailable = configUtils.isManagedComfyUICommandAvailable()
 
   useEffect(() => {
@@ -167,7 +193,7 @@ function AutoStartLocalComfyUI(): null {
       return
     }
 
-    if (!comfyCommandAvailable || state.isRunning || !shouldAutoStartLocalComfyUIInThisRuntime()) {
+    if (!comfyCommandAvailable || isRunning || !shouldAutoStartLocalComfyUIInThisRuntime()) {
       hasHandledInitialComfyAutoStart = true
       return
     }
@@ -228,15 +254,7 @@ function AutoStartLocalComfyUI(): null {
     }
 
     void startLocalComfyUI()
-  }, [
-    isReady,
-    comfyCommandAvailable,
-    state.isRunning,
-    setPid,
-    setIsRunning,
-    setIsManaged,
-    addOutput
-  ])
+  }, [isReady, comfyCommandAvailable, isRunning, setPid, setIsRunning, setIsManaged, addOutput])
 
   return null
 }
@@ -262,7 +280,11 @@ function App(): React.JSX.Element {
         <ComfyBatchJobStoreBridge />
         <CustomSkillFolderSyncBridge />
         <MagicAgentApprovalCenter />
-        <ComfyBatchJobCenter />
+        <ComfyBatchJobCenterBoundary>
+          <Suspense fallback={null}>
+            <ComfyBatchJobCenter />
+          </Suspense>
+        </ComfyBatchJobCenterBoundary>
         <RendererRecoveryNotice />
         <ConfigRecoveryNotice />
         <Layout />

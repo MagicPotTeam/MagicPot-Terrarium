@@ -35,7 +35,15 @@ vi.mock('@renderer/store/hooks/comfyProcess', () => ({
     setIsRunning: setIsRunningMock,
     setIsManaged: setIsManagedMock,
     addOutput: addOutputMock
-  })
+  }),
+  useComfyProcessActions: () => ({
+    setPid: setPidMock,
+    setIsRunning: setIsRunningMock,
+    setIsManaged: setIsManagedMock,
+    addOutput: addOutputMock
+  }),
+  useComfyProcessSelector: (selector: (state: { pid: number }) => number) =>
+    selector({ pid: bridgeState.pid })
 }))
 
 vi.mock('@renderer/utils/windowUtils', () => ({

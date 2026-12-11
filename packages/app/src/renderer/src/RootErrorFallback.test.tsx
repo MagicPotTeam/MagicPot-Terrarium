@@ -63,10 +63,11 @@ describe('RootErrorFallback', () => {
   })
 
   it('falls back to English before i18n has initialised', () => {
-    // i18next returns an empty string from t() before init().
-    vi.spyOn(i18n, 't').mockReturnValue('' as never)
+    vi.spyOn(i18n, 'isInitialized', 'get').mockReturnValue(false)
+    const translate = vi.spyOn(i18n, 't')
     render(<RootErrorFallback error={new Error('fixture')} onReload={vi.fn()} />)
     expect(screen.getByText('Reloading may cause unsaved changes to be lost.')).toBeInTheDocument()
     expect(screen.getByText('Error details')).toBeInTheDocument()
+    expect(translate).not.toHaveBeenCalled()
   })
 })

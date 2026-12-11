@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { detectManagedComfyProcess } from '@renderer/components/managedComfyDetectionCoordinator'
-import { useComfyProcess } from '@renderer/store/hooks/comfyProcess'
+import { useComfyProcessActions, useComfyProcessSelector } from '@renderer/store/hooks/comfyProcess'
 import { api } from '@renderer/utils/windowUtils'
 import { isServerStreamingError } from '@shared/api/apiUtils/streaming'
 
@@ -14,19 +14,25 @@ export const COMFYUI_READY_EVENT = 'comfyui:ready'
  */
 export function useStartComfyUI() {
   const { t } = useTranslation()
-  const { state, setPid, setIsRunning, setIsManaged, addOutput } = useComfyProcess()
+  // The guard compares pid and running status when the start is requested; only those fields are
+  // subscribed to, so log lines do not re-render components that use this hook.
+  const isRunning = useComfyProcessSelector((s) => s.isRunning)
+  const pid = useComfyProcessSelector((s) => s.pid)
+  const { setPid, setIsRunning, setIsManaged, addOutput } = useComfyProcessActions()
 
   const startComfyUI = useCallback(async () => {
-    if (state.isRunning) {
+    if (isRunning) {
       return
     }
 
     let startedProcessStream = false
     try {
-      const { pid } = await detectManagedComfyProcess(() => api().svcHyper.comfyPortDetect({}))
-      if (pid !== 0) {
-        if (pid !== state.pid) {
-          setPid(pid)
+      const { pid: detected } = await detectManagedComfyProcess(() =>
+        api().svcHyper.comfyPortDetect({})
+      )
+      if (detected !== 0) {
+        if (detected !== pid) {
+          setPid(detected)
         }
         setIsManaged(false)
         setIsRunning(true)
@@ -42,7 +48,7 @@ export function useStartComfyUI() {
         {},
         {
           onData: (data) => {
-            if (data.pid !== 0 && data.pid !== state.pid) {
+            if (data.pid !== 0 && data.pid !== pid) {
               setPid(data.pid)
             }
             if (data.logLine?.includes('To see the GUI go to')) {
@@ -62,7 +68,7 @@ export function useStartComfyUI() {
         setIsRunning(false)
       }
     }
-  }, [setIsRunning, setIsManaged, addOutput, setPid, state.isRunning, state.pid, t])
+  }, [setIsRunning, setIsManaged, addOutput, setPid, isRunning, pid, t])
 
-  return { startComfyUI, isRunning: state.isRunning }
+  return { startComfyUI, isRunning }
 }

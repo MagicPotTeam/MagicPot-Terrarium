@@ -29,8 +29,11 @@ export const getMcpClientManager = (): McpClientManager => {
   return mcpClientManagerSingleton
 }
 
-export const syncMcpClientManager = async (config: Config = getConfig()): Promise<void> => {
-  await getMcpClientManager().sync(config)
+export const syncMcpClientManager = async (
+  config: Config = getConfig(),
+  startupSignal?: AbortSignal
+): Promise<void> => {
+  await getMcpClientManager().sync(config, startupSignal)
 }
 
 export const stopMcpClientManager = async (): Promise<void> => {

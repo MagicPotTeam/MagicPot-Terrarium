@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { MagicPotMcpServerBundle } from './transports'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { type McpCapabilitySource } from '@shared/agent/mcpPlatform'
@@ -72,6 +73,48 @@ describe('McpCapabilityRegistry', () => {
 })
 
 describe('MagicPotMcpPlatform', () => {
+  it('does not connect stdio after quit wins the bundle-loading race', async () => {
+    const platform = new MagicPotMcpPlatform({ name: 'test', version: '1.0.0' })
+    const controller = new AbortController()
+    const connectStdio = vi.fn()
+    let finish!: (bundle: MagicPotMcpServerBundle) => void
+    vi.spyOn(
+      platform as unknown as { ensureBundle(): Promise<MagicPotMcpServerBundle> },
+      'ensureBundle'
+    ).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    )
+    const starting = platform.startStdio(controller.signal)
+    controller.abort()
+    finish({ connectStdio } as unknown as MagicPotMcpServerBundle)
+    await expect(starting).rejects.toMatchObject({ name: 'AbortError' })
+    expect(connectStdio).not.toHaveBeenCalled()
+  })
+
+  it('closes rather than publishes a stdio handle that connects after quit', async () => {
+    const platform = new MagicPotMcpPlatform({ name: 'test', version: '1.0.0' })
+    const controller = new AbortController(),
+      close = vi.fn(async () => {})
+    const bundle = {
+      connectStdio: vi.fn(async () => {
+        controller.abort()
+        return { close, snapshot: { kind: 'stdio', status: 'ready' } }
+      })
+    } as unknown as MagicPotMcpServerBundle
+    vi.spyOn(
+      platform as unknown as { ensureBundle(): Promise<MagicPotMcpServerBundle> },
+      'ensureBundle'
+    ).mockResolvedValue(bundle)
+    await expect(platform.startStdio(controller.signal)).rejects.toMatchObject({
+      name: 'AbortError'
+    })
+    expect(close).toHaveBeenCalledOnce()
+    await platform.stop()
+    expect(close).toHaveBeenCalledOnce()
+  })
+
   it('exposes inspection surfaces and lifecycle snapshots', () => {
     const platform = new MagicPotMcpPlatform({
       name: 'magicpot-mcp-platform',

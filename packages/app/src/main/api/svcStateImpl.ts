@@ -29,9 +29,7 @@ import {
   beginUserDataDirectoryChange,
   getCurrentUserDataDirectoryState
 } from '../config/userDataDirectory'
-import { getMcpRuntimeStatus } from '../mcp/status'
 import { getLlmProxyAccessUsageSnapshot } from '../llmProxy/accessUsage'
-import { getLLMProxyServerStatus } from '../llmProxy/server'
 import { app } from 'electron'
 import { startupStorageSnapshot } from '../config/startupStorageSnapshot'
 import fs from 'node:fs'
@@ -180,6 +178,7 @@ export class StateSvcImpl implements StateSvc {
   async getLlmProxyAccessUsage(
     _req: GetLlmProxyAccessUsageReq
   ): Promise<GetLlmProxyAccessUsageResp> {
+    const { getLLMProxyServerStatus } = await import('../llmProxy/server')
     const serverStatus = getLLMProxyServerStatus()
     return {
       running: serverStatus.running,
@@ -189,6 +188,7 @@ export class StateSvcImpl implements StateSvc {
   }
 
   async getMcpStatus(req: GetMcpStatusReq): Promise<GetMcpStatusResp> {
+    const { getMcpRuntimeStatus } = await import('../mcp/status')
     return getMcpRuntimeStatus(getConfig(), undefined, req.passive === true)
   }
 }

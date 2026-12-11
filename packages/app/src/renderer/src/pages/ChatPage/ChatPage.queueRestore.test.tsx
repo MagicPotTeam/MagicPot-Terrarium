@@ -165,7 +165,6 @@ vi.mock('./components/SessionHistoryDialog', () => ({ default: () => null }))
 vi.mock('./components/ChatPrimarySelection', () => ({ default: () => null }))
 vi.mock('./components/ImagePreviewOverlay', () => ({ default: () => null }))
 vi.mock('./components/ImageContextMenu', () => ({ default: () => null }))
-vi.mock('./components/AgentLocalFilesPanel', () => ({ default: () => null }))
 vi.mock('./components/ChatMessageList', () => ({
   default: ({ currentSession }: { currentSession?: ChatSession }) => (
     <pre data-testid="session-state">{JSON.stringify(currentSession ?? null)}</pre>

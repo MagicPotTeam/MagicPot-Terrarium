@@ -2,6 +2,11 @@ import { afterEach } from 'vitest'
 import { cleanup } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 
+// Setup runs before test-module mocks/evaluation. Like main.tsx, wait for the active locale
+// before consumers can call t/changeLanguage; do not preload the fallback or other languages.
+const { i18nReady } = await import('../i18n')
+await i18nReady
+
 const mockCanvasContext2D = {
   fillStyle: '#000000',
   strokeStyle: '#000000',

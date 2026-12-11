@@ -3,7 +3,7 @@ import layoutSlice, { closeTab, completeStartupRestore, openTab, resolveTabRoute
 import {
   LEGACY_PROJECT_WEBGL_ROUTE_PATH,
   PROJECT_CANVAS_ROUTE_PATH
-} from '../../pages/ProjectWebglPage/projectWebglRouting'
+} from '../../pages/ProjectCanvasPage/projectCanvasRouting'
 
 describe('layoutSlice project route persistence', () => {
   it('normalizes legacy WebGL project routes to ProjectCanvas', () => {

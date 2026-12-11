@@ -3,13 +3,16 @@ import { newAbortHandler } from '@shared/api/apiUtils/abortHandler'
 import type { AbortSender } from '@shared/api/apiUtils/abortHandler'
 import { isServerStreamingError } from '@shared/api/apiUtils/streaming'
 import { useConfig } from '@renderer/hooks/useConfig'
-import { useComfyProcess } from '@renderer/store/hooks/comfyProcess'
+import { useComfyProcessActions, useComfyProcessSelector } from '@renderer/store/hooks/comfyProcess'
 import { api, hasManagedComfyStartupApi } from '@renderer/utils/windowUtils'
 import { detectManagedComfyProcess } from './managedComfyDetectionCoordinator'
 
 export default function ManagedComfyProcessBridge(): null {
   const { isReady, configUtils } = useConfig()
-  const { state, setPid, setIsRunning, setIsManaged, addOutput } = useComfyProcess()
+  // Only the pid the attach guard reads: log lines replace the slice's `output` and must not
+  // re-render this always-mounted bridge.
+  const pid = useComfyProcessSelector((s) => s.pid)
+  const { setPid, setIsRunning, setIsManaged, addOutput } = useComfyProcessActions()
   const managedComfyStartupApiAvailable = hasManagedComfyStartupApi()
   const hasAttemptedInitialAttachRef = useRef(false)
   const isUnmountedRef = useRef(false)
@@ -30,7 +33,7 @@ export default function ManagedComfyProcessBridge(): null {
     if (
       !configUtils.isManagedComfyUICommandAvailable() ||
       !managedComfyStartupApiAvailable ||
-      state.pid !== 0
+      pid !== 0
     ) {
       return
     }
@@ -92,7 +95,7 @@ export default function ManagedComfyProcessBridge(): null {
     isReady,
     configUtils,
     managedComfyStartupApiAvailable,
-    state.pid,
+    pid,
     setPid,
     setIsRunning,
     setIsManaged,

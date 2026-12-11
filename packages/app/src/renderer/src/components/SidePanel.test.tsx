@@ -19,7 +19,34 @@ const getQueueMock = vi.fn(async () => ({ queue_running: [], queue_pending: [], 
 const qAppMenuRenders = { count: 0 }
 // Read by the mocks at render time, so a test can change them before it renders.
 const i18nState = { language: 'zh-CN' }
-const comfyStatusMock = { initialConnected: true }
+const comfyStatusMock = vi.hoisted(() => ({ initialConnected: true }))
+// A tiny store behind the mocked comfyStatus hooks: the selector subscribes to it, so a reconnect
+// (setIsConnected) re-renders the panel like the real store subscription would. reset() runs per
+// test; the first snapshot is created lazily at render time and reads comfyStatusMock, which a
+// test may still change between beforeEach and render (vi.hoisted keeps it alive at mock time).
+const comfyStatusStore = vi.hoisted(() => {
+  const listeners = new Set<() => void>()
+  let snapshot: { isConnected: boolean; objectInfos: Record<string, unknown> } | null = null
+  const getSnapshot = () =>
+    (snapshot ??= { isConnected: comfyStatusMock.initialConnected, objectInfos: {} })
+  return {
+    reset: () => {
+      snapshot = null
+      listeners.clear()
+    },
+    setIsConnected: (value: boolean) => {
+      if (getSnapshot().isConnected !== value) {
+        snapshot = { ...getSnapshot(), isConnected: value }
+        listeners.forEach((listener) => listener())
+      }
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    getSnapshot
+  }
+})
 const comfyProcessMock = { isRunning: false }
 const configUtilsState = { managedComfyAvailable: true }
 let comfyEventCallback: ((event: { type: string; data: Record<string, unknown> }) => void) | null =
@@ -49,16 +76,23 @@ vi.mock('@renderer/hooks/useComfyEvent', () => ({
 }))
 
 // Keeps the connection state like the store does, so a failed refresh turns the button red.
-vi.mock('@renderer/store/hooks/comfyStatus', () => ({
-  useComfyStatus: () => {
-    const [isConnected, setIsConnected] = React.useState(comfyStatusMock.initialConnected)
-    return {
-      state: { isConnected, isRunning: false },
-      setIsConnected,
+vi.mock('@renderer/store/hooks/comfyStatus', async () => {
+  const { useSyncExternalStore } = await import('react')
+  return {
+    useComfyStatus: () => ({
+      state: comfyStatusStore.getSnapshot(),
+      setIsConnected: comfyStatusStore.setIsConnected,
       setObjectInfos: setObjectInfosMock
-    }
+    }),
+    useComfyStatusActions: () => ({
+      setIsConnected: comfyStatusStore.setIsConnected,
+      setObjectInfos: setObjectInfosMock
+    }),
+    useComfyStatusSelector: <T,>(
+      selector: (state: { isConnected: boolean; objectInfos: Record<string, unknown> }) => T
+    ): T => selector(useSyncExternalStore(comfyStatusStore.subscribe, comfyStatusStore.getSnapshot))
   }
-}))
+})
 
 vi.mock('@renderer/utils/windowUtils', () => ({
   api: () => ({
@@ -162,6 +196,7 @@ const switchQApp = (detail: Record<string, unknown>) =>
 describe('SidePanel', () => {
   beforeEach(() => {
     dispatchMock.mockClear()
+    comfyStatusStore.reset()
     notifyErrorMock.mockClear()
     notifySuccessMock.mockClear()
     getObjectInfoMock.mockReset()

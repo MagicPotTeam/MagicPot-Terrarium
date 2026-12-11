@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useConfig } from '@renderer/hooks/useConfig'
 import { useMessage } from '@renderer/hooks/useMessage'
-import { useComfyStatus } from '@renderer/store/hooks/comfyStatus'
+import { useComfyStatusActions, useComfyStatusSelector } from '@renderer/store/hooks/comfyStatus'
 import { api } from '@renderer/utils/windowUtils'
 import { ComfyHistory } from '@shared/comfy/types'
 import { ResultItem } from '@shared/qApp/resultTypes'
@@ -134,14 +134,13 @@ export const useQAppRunner = (projectId?: string) => {
     submitSessionKey
   } = useQAppContext()
   const { config, configUtils } = useConfig()
-  const {
-    state: { isConnected, isRunning, objectInfos },
-    setIsConnected,
-    setIsRunning,
-    setObjectInfos,
-    appendResults,
-    setErrorPromptStatus
-  } = useComfyStatus()
+  // Only the three fields the runner reads: result appends and error-status updates change other
+  // fields of the slice and must not re-render every runner instance.
+  const isConnected = useComfyStatusSelector((s) => s.isConnected)
+  const isRunning = useComfyStatusSelector((s) => s.isRunning)
+  const objectInfos = useComfyStatusSelector((s) => s.objectInfos)
+  const { setIsConnected, setIsRunning, setObjectInfos, appendResults, setErrorPromptStatus } =
+    useComfyStatusActions()
   const { notifySuccess, notifyError, notifyInfo } = useMessage()
   const recoveringPromptIdsRef = useRef<Set<string>>(new Set())
 

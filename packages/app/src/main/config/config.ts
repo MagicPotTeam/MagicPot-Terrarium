@@ -8,7 +8,7 @@ import { deepMerge, DeepPartial } from '@shared/utils/utilTypes'
 import { getBuildEnv } from './buildEnv'
 import { exists } from '../utils/fileUtils'
 import { EventCenter, EventListener } from '../utils/eventCenter'
-import { migrateConfig } from './config_migration'
+import { migrateConfig, removeRetiredConfigData } from './config_migration'
 import { resolvePortableStorageRootForUserDataSync } from './portablePaths'
 
 const CONFIG_FILENAME = 'config.json'
@@ -94,6 +94,22 @@ async function seedPreviousConfigCopy(configPath: string, contents: string): Pro
     }
   }
   await writePreviousConfigCopy(configPath, contents)
+}
+
+/** Purge retired credentials even if the active file was already migrated. Preserve every
+ * other recovery setting, and never touch forensic .broken-*.bak copies. */
+async function removeRetiredPreviousConfigData(configPath: string): Promise<void> {
+  try {
+    const text = await fs.readFile(getPreviousConfigPath(configPath), 'utf8')
+    const previous: unknown = JSON.parse(sanitizeConfigText(text))
+    if (!previous || typeof previous !== 'object' || Array.isArray(previous)) return
+    const cleaned = removeRetiredConfigData(previous)
+    if (serializeConfig(previous) !== serializeConfig(cleaned))
+      await writePreviousConfigCopy(configPath, serializeConfig(cleaned))
+  } catch (error) {
+    if (getErrorCode(error) !== 'ENOENT')
+      console.warn('[Config] Failed to remove retired data from previous config copy:', error)
+  }
 }
 
 async function readPreviousConfig(configPath: string): Promise<Record<string, unknown> | null> {
@@ -239,6 +255,7 @@ async function loadConfigFromFile(): Promise<Config> {
     await seedPreviousConfigCopy(configPath, serializeConfig(configCache))
   }
 
+  await removeRetiredPreviousConfigData(configPath)
   return configCache
 }
 

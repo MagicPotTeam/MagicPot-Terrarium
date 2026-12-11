@@ -109,8 +109,6 @@ vi.mock('./components/SessionHistoryDialog', () => ({ default: () => null }))
 vi.mock('./components/ChatPrimarySelection', () => ({ default: () => null }))
 vi.mock('./components/ImagePreviewOverlay', () => ({ default: () => null }))
 vi.mock('./components/ImageContextMenu', () => ({ default: () => null }))
-vi.mock('./components/AgentLocalFilesPanel', () => ({ default: () => null }))
-vi.mock('./components/ChatImageGenerationSettings', () => ({ default: () => null }))
 vi.mock('./components/ChatComposer', () => ({
   default: ({
     inputValue,

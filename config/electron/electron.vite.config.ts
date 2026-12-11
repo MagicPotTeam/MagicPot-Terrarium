@@ -106,7 +106,33 @@ const generatedRuntimeWatchIgnores = createDevWatchIgnores(resolve('.'))
 // a multi-file patch) into one rebuild, so electron-vite restarts Electron once, not twice.
 const devRebuildWatch = () => ({ exclude: generatedRuntimeWatchIgnores, buildDelay: 300 })
 
-export default defineConfig({
+// react-router's package exports map points at dist/development (its module/main fields do
+// too), which includes ENABLE_DEV_WARNINGS and dev-only warning code. Production renderer
+// builds resolve to the package's production ESM entries instead; dev and tests keep
+// resolving the default (development) build, so their warnings and hooks stay available.
+// The finds are anchored regexes: a plain string alias would also rewrite the `react-router/dom`
+// subpath import into `<file>/dom`.
+const productionReactRouterAlias = () => [
+  {
+    // Entry file mirrors the package's "module"/"import" export conditions (both builds are ESM).
+    find: /^react-router$/,
+    replacement: resolve('node_modules/react-router/dist/production/index.mjs')
+  },
+  {
+    // HashRouter/RouterProvider come from the dom export; alias it too, or it would resolve
+    // through the package exports to the development build and duplicate the shared chunks.
+    find: /^react-router\/dom$/,
+    replacement: resolve('node_modules/react-router/dist/production/dom-export.mjs')
+  },
+  {
+    // react-router-dom re-exports react-router and adds the DOM RouterProvider; its own dist is
+    // not split into development/production.
+    find: /^react-router-dom$/,
+    replacement: resolve('node_modules/react-router-dom/dist/index.mjs')
+  }
+]
+
+export default defineConfig((configEnv) => ({
   main: {
     ...viteConfig,
     plugins: [
@@ -162,10 +188,14 @@ export default defineConfig({
     },
     resolve: {
       ...viteConfig.resolve,
-      alias: {
-        ...viteConfig.resolve.alias,
-        '@renderer': resolve('packages/app/src/renderer/src')
-      }
+      alias: [
+        ...Object.entries(viteConfig.resolve.alias ?? {}).map(([find, replacement]) => ({
+          find,
+          replacement
+        })),
+        { find: '@renderer', replacement: resolve('packages/app/src/renderer/src') },
+        ...(configEnv.command === 'build' ? productionReactRouterAlias() : [])
+      ]
     },
     plugins: [react(), ...createBundleAnalyzer('renderer')],
     // Production renderer minification without renaming: whitespace and syntax only, so function
@@ -181,4 +211,4 @@ export default defineConfig({
       }
     }
   }
-})
+}))

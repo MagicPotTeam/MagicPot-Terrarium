@@ -198,6 +198,22 @@ const hoisted = vi.hoisted(() => ({
 
 const cloneValue = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
+const AUTO_SAVE_FAILURE_LOG = '[自动保存] Agent 图片保存失败:'
+/** An assistant image save retries a failure asynchronously, so a failure of one test can land in
+ * the console spies of the next test and count as an attempt of that test. Waiting for the failure
+ * count to stop changing keeps every failure inside the test that caused it. */
+const settleAutoSaveFailures = async (countFailures: () => number) => {
+  let seen = countFailures()
+  for (let quiet = 0; quiet < 2;) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    })
+    const next = countFailures()
+    quiet = next === seen ? quiet + 1 : 0
+    seen = next
+  }
+}
+
 const createConfig = (): Config => ({
   ...DEFAULT_CONFIG,
   use_remote_llm: false,
@@ -16627,6 +16643,18 @@ describe('ChatPage runtime workflow integration', () => {
       ]
     })
 
+    // The generated URL is not readable here, so its auto-save attempt fails. Answer the read at
+    // once and wait for that failure before the test ends: an attempt still in flight logs its
+    // error into the next test's console spies, where it counts as an image-save error of it.
+    const autoSaveFetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response('', { status: 404 }))
+    onTestFinished(() => autoSaveFetch.mockRestore())
+    const autoSaveFailures = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => autoSaveFailures.mockRestore())
+    const autoSaveFailureCount = () =>
+      autoSaveFailures.mock.calls.filter(([line]) => line === AUTO_SAVE_FAILURE_LOG).length
+
     renderChatPage()
 
     await waitFor(() => expect(screen.getByTestId('chat-composer-mock')).toBeInTheDocument())
@@ -16659,6 +16687,7 @@ describe('ChatPage runtime workflow integration', () => {
           (attachmentUrl?.startsWith('file://') && attachmentUrl.includes('AutoSave/Agent'))
       ).toBe(true)
     })
+    await settleAutoSaveFailures(autoSaveFailureCount)
   })
 
   it('preserves an external edit made after an assistant attachment CAS commits but before its acknowledgement', async () => {
@@ -16978,6 +17007,9 @@ describe('ChatPage runtime workflow integration', () => {
         .mockImplementation(() => {})
       const successLogs = () =>
         logs.mock.calls.filter(([line]) => String(line).includes('[自动保存] Agent 图片已保存到'))
+      const errorCount = () =>
+        errors.mock.calls.filter(([line]) => line === AUTO_SAVE_FAILURE_LOG).length
+      let settled = false
       try {
         renderChatPage()
         await dispatchNewSession({ skillId: BUILT_IN_PROMPT_TRANSLATION_SKILL_ID })
@@ -17003,8 +17035,6 @@ describe('ChatPage runtime workflow integration', () => {
           expect(errors).toHaveBeenCalledWith('[自动保存] Agent 图片保存失败:', expect.anything())
         )
         expect(successLogs()).toHaveLength(0)
-        const errorCount = () =>
-          errors.mock.calls.filter(([line]) => line === '[自动保存] Agent 图片保存失败:').length
         expect(write).toHaveBeenCalledTimes(
           failure === 'write failure' || failure === 'write cap' ? 1 : 0
         )
@@ -17034,6 +17064,10 @@ describe('ChatPage runtime workflow integration', () => {
           )
           expect(slot(readCurrentSessionState())?.media).toEqual(attachment.media)
           await append('no duplicate export')
+          await settleAutoSaveFailures(errorCount)
+          settled = true
+          expect(errorCount()).toBe(2)
+          expect(successLogs()).toHaveLength(1)
           expect(fetchImage).toHaveBeenCalledTimes(3)
           expect(write).toHaveBeenCalledTimes(failure === 'write failure' ? 3 : 1)
         } else {
@@ -17042,6 +17076,8 @@ describe('ChatPage runtime workflow integration', () => {
             await waitFor(() => expect(errorCount()).toBe(3))
           }
           for (let i = 0; i < 4; ++i) await append(`later ${i}`)
+          await settleAutoSaveFailures(errorCount)
+          settled = true
           const attempts = transient ? 3 : 1
           expect(errorCount()).toBe(attempts)
           expect(materialize).toHaveBeenCalledTimes(missingOrCorrupt ? 1 : 0)
@@ -17056,6 +17092,7 @@ describe('ChatPage runtime workflow integration', () => {
           )
         }
       } finally {
+        if (!settled) await settleAutoSaveFailures(errorCount)
         fetchImage.mockRestore()
         errors.mockRestore()
         logs.mockRestore()

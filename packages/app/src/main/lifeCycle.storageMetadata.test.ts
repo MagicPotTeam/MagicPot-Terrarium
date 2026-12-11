@@ -72,7 +72,9 @@ describe('actual lifecycle and MainWindow share one lazy authoritative getter ca
     expect(h.storageInstall).toHaveBeenCalledOnce(); expect(h.storageInstall.mock.calls[0]?.[2]).toBe(getter)
     expect(read).not.toHaveBeenCalled()
     await expect(beforeShow()).rejects.toBe(h.stop) // Mock halts before runtime/kernel/MCP/provider steps.
-    expect(h.server).toHaveBeenCalledExactlyOnceWith(h.scheduler, getter)
+    expect(h.server).toHaveBeenCalledExactlyOnceWith(h.scheduler, getter, {
+      beforeInvoke: expect.any(Function)
+    })
     expect(h.server.mock.calls[0]?.[1]).toBe(h.storageInstall.mock.calls[0]?.[2])
     expect(read).not.toHaveBeenCalled(); expect(h.heavy).not.toHaveBeenCalled()
     expect(getter()).toBe(first)

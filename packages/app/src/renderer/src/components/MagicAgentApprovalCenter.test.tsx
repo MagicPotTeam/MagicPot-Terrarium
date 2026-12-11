@@ -1,6 +1,6 @@
 import { registerTeamApprovalSurface } from './teamApprovalSurface'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Profiler } from 'react'
 import i18n from '../i18n'
 import MagicAgentApprovalCenter from './MagicAgentApprovalCenter'
@@ -16,7 +16,7 @@ vi.mock('../utils/windowUtils', () => ({
 
 describe('MagicAgentApprovalCenter', () => {
   // The texts come from the locale files; the assertions below read the zh-CN copy.
-  beforeAll(async () => {
+  beforeEach(async () => {
     await i18n.changeLanguage('zh-CN')
   })
   afterEach(async () => {
@@ -2650,7 +2650,7 @@ describe('MagicAgentApprovalCenter idle polling', () => {
     })
   }
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     await i18n.changeLanguage('zh-CN')
   })
   beforeEach(() => {

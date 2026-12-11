@@ -303,6 +303,9 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
   private restorePromise: Promise<void> | undefined
   private storeWriteQueue: Promise<void> = Promise.resolve()
   private pumpPromise: Promise<void> | undefined
+  private closed = false
+  private shutdownSignal: AbortSignal | undefined
+  private observedSignals = new WeakSet<AbortSignal>()
 
   constructor() {
     // Warm the persisted state in the background, but never start recovered
@@ -824,15 +827,47 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
     await this.restoreJobs()
   }
 
+  private observeSignal(signal?: AbortSignal): AbortSignal | undefined {
+    if (signal) {
+      this.shutdownSignal = signal
+      if (signal.aborted) {
+        this.closed = true
+      } else if (!this.observedSignals.has(signal)) {
+        this.observedSignals.add(signal)
+        signal.addEventListener(
+          'abort',
+          () => {
+            this.closed = true
+          },
+          { once: true }
+        )
+      }
+    }
+    return signal ?? this.shutdownSignal
+  }
+
+  private isShuttingDown(signal?: AbortSignal): boolean {
+    if (signal?.aborted || this.shutdownSignal?.aborted) {
+      this.closed = true
+    }
+    return this.closed
+  }
+
+  stop(): void {
+    this.closed = true
+  }
+
   /**
    * Resume persisted queued work only when the application explicitly starts
    * the service. Observers such as listJobs/status intentionally do not pump
    * the queue, so a direct service instance can inspect recovery state without
    * racing a runner.
    */
-  async resumeRecoveredJobs(): Promise<void> {
+  async resumeRecoveredJobs(signal?: AbortSignal): Promise<void> {
+    const effectiveSignal = this.observeSignal(signal)
     await this.ensureRestored()
-    await this.pump()
+    if (this.isShuttingDown(effectiveSignal)) return
+    await this.pump(effectiveSignal)
   }
 
   private async persistProfiles(profiles: ComfyBatchProfile[]): Promise<void> {
@@ -930,11 +965,19 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
     return cloneJson(status)
   }
 
-  private schedulePump(): void {
-    void this.pump().catch((error) => this.reportRestoreError(error))
+  private schedulePump(signal?: AbortSignal): void {
+    const effectiveSignal = this.observeSignal(signal)
+    if (this.isShuttingDown(effectiveSignal)) return
+    void this.pump(effectiveSignal).catch((error) => this.reportRestoreError(error))
   }
 
-  private async processQueuedJob(nextId: string, record: JobRecord): Promise<void> {
+  private async processQueuedJob(
+    nextId: string,
+    record: JobRecord,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const effectiveSignal = this.observeSignal(signal)
+    if (this.isShuttingDown(effectiveSignal)) return
     let runner: ComfyBatchRunner | undefined
     try {
       if (record.cancelRequested || record.status.state === 'cancelled') {
@@ -984,6 +1027,8 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
         return
       }
 
+      // Preserve the persisted descriptor for next launch if shutdown won the startup race.
+      if (this.isShuttingDown(effectiveSignal)) return
       let finalStatus: ComfyBatchStatus
       try {
         finalStatus = await runner.run()
@@ -1021,10 +1066,12 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
     }
   }
 
-  private pump(): Promise<void> {
+  private pump(signal?: AbortSignal): Promise<void> {
+    const effectiveSignal = this.observeSignal(signal)
+    if (this.isShuttingDown(effectiveSignal)) return Promise.resolve()
     if (this.pumpPromise) return this.pumpPromise
     const run = (async () => {
-      while (this.jobQueue.length) {
+      while (this.jobQueue.length && !this.isShuttingDown(effectiveSignal)) {
         const nextId = this.jobQueue[0]
         const record = this.jobs.get(nextId)
         if (!record) {
@@ -1043,7 +1090,7 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
           await this.persistBestEffort()
           continue
         }
-        await this.processQueuedJob(nextId, record)
+        await this.processQueuedJob(nextId, record, effectiveSignal ?? this.shutdownSignal)
       }
     })().catch((error) => {
       // A per-job failure is handled by processQueuedJob. This guard is for
@@ -1053,7 +1100,10 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
     })
     this.pumpPromise = run.finally(() => {
       this.pumpPromise = undefined
-      if (this.jobQueue.length) this.schedulePump()
+      const nextSignal = effectiveSignal ?? this.shutdownSignal
+      if (this.jobQueue.length && !this.isShuttingDown(nextSignal)) {
+        this.schedulePump(nextSignal)
+      }
     })
     return this.pumpPromise
   }
