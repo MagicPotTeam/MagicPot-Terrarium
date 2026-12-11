@@ -3,10 +3,11 @@ import path from 'node:path'
 import { vol } from 'memfs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { writeJsonFileAtomic } from './jsonPersistence'
+import { renameTempFileWithWindowsLockRetry, writeJsonFileAtomic } from './jsonPersistence'
 
 const ROOT = '/json-persistence'
 const FILE_PATH = path.join(ROOT, 'state.json')
+const TEMP_PATH = path.join(ROOT, '.state.json.tmp')
 const permissionIt = process.platform === 'win32' ? it.skip : it
 
 describe('writeJsonFileAtomic', () => {
@@ -316,5 +317,101 @@ describe('writeJsonFileAtomic', () => {
       expect([shortText, longText]).toContain(await fs.readFile(FILE_PATH, 'utf8'))
       expect(await tempFiles()).toEqual([])
     })
+  })
+})
+
+describe('renameTempFileWithWindowsLockRetry', () => {
+  beforeEach(async () => {
+    vol.reset()
+    await fs.mkdir(ROOT, { recursive: true })
+    await fs.writeFile(TEMP_PATH, 'committed', 'utf8')
+  })
+
+  const locked = (code: string) =>
+    Object.assign(new Error(`${code}: operation not permitted, rename`), { code })
+
+  it('retries a briefly locked rename and leaves nothing behind', async () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    try {
+      const renameSpy = vi
+        .spyOn(fs, 'rename')
+        .mockRejectedValueOnce(locked('EPERM'))
+        .mockRejectedValueOnce(locked('EACCES'))
+
+      await renameTempFileWithWindowsLockRetry(TEMP_PATH, FILE_PATH)
+
+      expect(renameSpy).toHaveBeenCalledTimes(3)
+      expect(await fs.readFile(FILE_PATH, 'utf8')).toBe('committed')
+    } finally {
+      if (platformDescriptor) {
+        Object.defineProperty(process, 'platform', platformDescriptor)
+      }
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('retries by default, reusing the bounded writeJsonFileAtomic policy: five attempts, then the last error', async () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    try {
+      const renameSpy = vi.spyOn(fs, 'rename').mockRejectedValue(locked('EBUSY'))
+
+      await expect(renameTempFileWithWindowsLockRetry(TEMP_PATH, FILE_PATH)).rejects.toThrow(
+        'EBUSY'
+      )
+
+      expect(renameSpy).toHaveBeenCalledTimes(5)
+    } finally {
+      if (platformDescriptor) {
+        Object.defineProperty(process, 'platform', platformDescriptor)
+      }
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('does not retry when explicitly disabled, failing immediately like writeJsonFileAtomic', async () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    try {
+      const renameSpy = vi.spyOn(fs, 'rename').mockRejectedValueOnce(locked('EPERM'))
+
+      await expect(
+        renameTempFileWithWindowsLockRetry(TEMP_PATH, FILE_PATH, { retryWindowsRename: false })
+      ).rejects.toThrow('EPERM')
+
+      expect(renameSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      if (platformDescriptor) {
+        Object.defineProperty(process, 'platform', platformDescriptor)
+      }
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('does not retry other platforms or non-transient errors', async () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    try {
+      const exdev = Object.assign(new Error('EXDEV: cross-device link'), { code: 'EXDEV' })
+      const renameSpy = vi.spyOn(fs, 'rename').mockRejectedValueOnce(exdev)
+      await expect(
+        renameTempFileWithWindowsLockRetry(TEMP_PATH, FILE_PATH, { retryWindowsRename: true })
+      ).rejects.toThrow('EXDEV')
+      expect(renameSpy).toHaveBeenCalledTimes(1)
+      vi.restoreAllMocks()
+
+      Object.defineProperty(process, 'platform', { value: 'linux', configurable: true })
+      const renameSpyLinux = vi.spyOn(fs, 'rename').mockRejectedValueOnce(locked('EPERM'))
+      await expect(
+        renameTempFileWithWindowsLockRetry(TEMP_PATH, FILE_PATH, { retryWindowsRename: true })
+      ).rejects.toThrow('EPERM')
+      expect(renameSpyLinux).toHaveBeenCalledTimes(1)
+    } finally {
+      if (platformDescriptor) {
+        Object.defineProperty(process, 'platform', platformDescriptor)
+      }
+      vi.restoreAllMocks()
+    }
   })
 })

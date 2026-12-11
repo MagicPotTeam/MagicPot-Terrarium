@@ -1,5 +1,5 @@
-import fs from 'fs/promises'
-import path from 'path'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createNodeTestArtifactDir } from '../testSupport/nodeTestArtifacts'
 
@@ -105,6 +105,93 @@ describe('AssistantSessionStore', () => {
     renameSpy.mockRestore()
     expect((await store.getSession(route))?.messages[0].content).toBe('legacy')
     expect(JSON.parse(await fs.readFile(filePath, 'utf8')).version).toBe(4)
+  })
+
+  it('retries a briefly locked Windows rename during migration without replacing the backup', async () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const source = JSON.stringify({
+      version: 3,
+      sessions: [
+        {
+          sessionKey: 'generic:dm:retry',
+          route: { channel: 'generic', scopeType: 'dm', scopeId: 'retry' },
+          messages: [{ role: 'user', content: 'legacy' }],
+          createdAt: 1,
+          updatedAt: 2
+        }
+      ]
+    })
+    try {
+      await fs.writeFile(filePath, source, 'utf8')
+      const route = { channel: 'generic', scopeType: 'dm' as const, scopeId: 'retry' }
+      const locked = (code: 'EPERM' | 'EBUSY' | 'EACCES') =>
+        Object.assign(new Error(`${code}: operation not permitted, rename`), { code })
+      const renameSpy = vi
+        .spyOn(fs, 'rename')
+        .mockRejectedValueOnce(locked('EPERM'))
+        .mockRejectedValueOnce(locked('EACCES'))
+      const store = createStore()
+
+      await store.getSession(route)
+
+      expect(renameSpy).toHaveBeenCalledTimes(3)
+      expect(await fs.readFile(`${filePath}.v3.bak`, 'utf8')).toBe(source)
+      const migrated = JSON.parse(await fs.readFile(filePath, 'utf8'))
+      expect(migrated.version).toBe(4)
+      expect((await fs.readdir(tempDir)).filter((name) => name.endsWith('.tmp'))).toEqual([])
+    } finally {
+      if (platformDescriptor) {
+        Object.defineProperty(process, 'platform', platformDescriptor)
+      }
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('keeps the versioned backup and the source when every bounded migration rename retry fails', async () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const source = JSON.stringify({
+      version: 1,
+      sessions: [
+        {
+          sessionKey: 'generic:dm:exhaust',
+          route: { channel: 'generic', scopeType: 'dm', scopeId: 'exhaust' },
+          messages: [{ role: 'user', content: 'legacy' }],
+          createdAt: 1,
+          updatedAt: 2
+        }
+      ]
+    })
+    try {
+      await fs.writeFile(filePath, source, 'utf8')
+      const route = { channel: 'generic', scopeType: 'dm' as const, scopeId: 'exhaust' }
+      const locked = Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })
+      const renameSpy = vi.spyOn(fs, 'rename').mockRejectedValue(locked)
+      const store = createStore()
+
+      await expect(store.getSession(route)).rejects.toThrow('EBUSY')
+
+      expect(renameSpy).toHaveBeenCalledTimes(5)
+      expect(await fs.readFile(filePath, 'utf8')).toBe(source)
+      expect(await fs.readFile(`${filePath}.v1.bak`, 'utf8')).toBe(source)
+      expect((await fs.readdir(tempDir)).filter((name) => name.endsWith('.tmp'))).toEqual([])
+
+      // A retry after the lock clears must not overwrite the preserved backup with a second copy.
+      renameSpy.mockRestore()
+      const retried = await store.getSession(route)
+      expect(retried?.messages[0].content).toBe('legacy')
+      expect(await fs.readFile(`${filePath}.v1.bak`, 'utf8')).toBe(source)
+      expect((await fs.readdir(tempDir)).filter((name) => name.endsWith('.bak'))).toEqual([
+        'chat-sessions.json.v1.bak'
+      ])
+      expect(JSON.parse(await fs.readFile(filePath, 'utf8')).version).toBe(4)
+    } finally {
+      if (platformDescriptor) {
+        Object.defineProperty(process, 'platform', platformDescriptor)
+      }
+      vi.restoreAllMocks()
+    }
   })
 
   it('normalizes legacy session records into the v2 schema', async () => {

@@ -3,7 +3,10 @@ import crypto from 'crypto'
 import path from 'path'
 import { ChatMessage } from '@shared/api/svcLLMProxy'
 import { getBuildEnv } from '../config/buildEnv'
-import { writeJsonFileAtomic } from '../magicAgentRuntime/graph/jsonPersistence'
+import {
+  writeJsonFileAtomic,
+  renameTempFileWithWindowsLockRetry
+} from '../magicAgentRuntime/graph/jsonPersistence'
 import {
   AssistantArtifactRef,
   AssistantMessageEntry,
@@ -81,7 +84,10 @@ const persistMigratedEnvelope = async (
       .catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'EEXIST') throw error
       })
-    await fs.rename(tempPath, filePath)
+    // Antivirus and the search indexer can briefly hold the file open on Windows; retry the
+    // rename with the same bounded policy as the atomic JSON writer, never an in-place
+    // overwrite and never a re-copy over the preserved versioned backup.
+    await renameTempFileWithWindowsLockRetry(tempPath, filePath, { retryWindowsRename: true })
     const directory = await fs.open(dir, 'r').catch(() => null)
     if (directory) {
       try {

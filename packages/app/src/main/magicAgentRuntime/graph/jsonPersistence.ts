@@ -82,6 +82,16 @@ async function renameTempFile(tempPath: string, filePath: string, retry: boolean
   }
 }
 
+/** Commits a caller-owned temp file with the shared bounded Windows lock retry enabled by
+ * default. Pass retryWindowsRename: false to disable it. The caller owns cleanup on failure. */
+export async function renameTempFileWithWindowsLockRetry(
+  tempPath: string,
+  filePath: string,
+  options: { retryWindowsRename?: boolean } = {}
+): Promise<void> {
+  return renameTempFile(tempPath, filePath, options.retryWindowsRename !== false)
+}
+
 function getWindowsLockCode(error: unknown): string | undefined {
   const code = (error as NodeJS.ErrnoException | null)?.code
   return process.platform === 'win32' && code && WINDOWS_TRANSIENT_RENAME_CODES.has(code)
