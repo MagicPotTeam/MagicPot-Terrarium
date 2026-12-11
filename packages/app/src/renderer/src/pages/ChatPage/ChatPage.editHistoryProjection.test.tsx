@@ -129,7 +129,6 @@ vi.mock('./components/SessionHistoryDialog', () => ({ default: () => null }))
 vi.mock('./components/ChatPrimarySelection', () => ({ default: () => null }))
 vi.mock('./components/ImagePreviewOverlay', () => ({ default: () => null }))
 vi.mock('./components/ImageContextMenu', () => ({ default: () => null }))
-vi.mock('./components/AgentLocalFilesPanel', () => ({ default: () => null }))
 // The list renders what the edit form's report preflight would inspect for the whole kept history.
 vi.mock('./components/ChatMessageList', () => ({
   default: ({

@@ -84,9 +84,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-// Latest product requirement: creation opens the canvas immediately. Introduction/model
-// editing belongs to the project/trace panel, covered by ProjectDetailsDialog and
-// ProjectOneShotPanel tests; it must not be forced back into the creation path.
+// Latest product requirement: creation opens the canvas immediately; introduction/model
+// editing must not be forced back into the creation path.
 describe('MainPage immediate project creation', () => {
   it('does not create a project or call a model merely by opening the home page', () => {
     const { store } = renderPage()

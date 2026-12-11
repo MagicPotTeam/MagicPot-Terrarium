@@ -1,6 +1,6 @@
 /* eslint-disable react/prop-types */
 // packages/app/src/renderer/src/pages/SettingsPage/PanelEnvironment.tsx
-import { Alert, Box, Button, MenuItem, TextField, Typography } from '@mui/material'
+import { Alert, Box, Button, MenuItem, Typography } from '@mui/material'
 import { PanelProps } from './PanelProps'
 import AgentSkillContextSettings from './components/AgentSkillContextSettings'
 import AgentSkillPackagesSettings from './components/AgentSkillPackagesSettings'
@@ -9,7 +9,6 @@ import SettingSection from './components/SettingSection'
 import SettingAdvanced from './components/SettingAdvanced'
 import {
   SettingGroupLabel,
-  SettingNumberRow,
   SettingPathRow,
   SettingRow,
   SettingSwitchRow,
@@ -41,7 +40,7 @@ import {
 import { splitSpace } from '@shared/utils/utilFuncs'
 import { FastSettingTemplate } from '@shared/api/svcHyper'
 import type { LlmProxyAccessUsageSnapshot } from '@shared/api/svcState'
-import { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { api } from '@renderer/utils/windowUtils'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { DropdownButton } from '@renderer/components/DropdownButton'
@@ -492,7 +491,6 @@ const PanelEnvironment: React.FC<PanelProps> = ({ settingsValue, saveSettings }:
       isChineseUi ? fallbackChinese : fallbackEnglish,
     [isChineseUi]
   )
-  const figmaTokenId = useId()
 
   const configUtils = new ConfigUtils(settingsValue, buildEnv, window.path)
 
@@ -839,56 +837,6 @@ const PanelEnvironment: React.FC<PanelProps> = ({ settingsValue, saveSettings }:
               '例如：D:/Creative/Premiere/BridgeInbox',
               'D:/Creative/Premiere/BridgeInbox'
             )}
-          />
-        </SettingSection>
-
-        <SettingSection
-          title={text('\u0046\u0069\u0067\u006d\u0061 \u63a5\u5165', 'Figma Integration')}
-          hint={t('environment.figma_canvas_hint')}
-        >
-          <SettingRow
-            label="Figma Personal Access Token"
-            hint={text(
-              '用于画布绑定 Figma 文件、手动同步和自动检查更新。',
-              'Used for canvas-side Figma binding, manual sync, and automatic update checks.'
-            )}
-            htmlFor={figmaTokenId}
-          >
-            <TextField
-              id={figmaTokenId}
-              size="small"
-              fullWidth
-              type="password"
-              autoComplete="off"
-              value={settingsValue.figma_config?.personal_access_token || ''}
-              onChange={(event) =>
-                saveSettings({ figma_config: { personal_access_token: event.target.value } })
-              }
-              placeholder="figd_********************************"
-            />
-          </SettingRow>
-          <SettingSwitchRow
-            label={text('自动检查已绑定 Figma 文件更新', 'Automatically check bound Figma files')}
-            hint={text(
-              '开启后，画布侧已绑定的 Figma 文件会由 MagicPot 按间隔自动检查是否有新版本。',
-              'When enabled, MagicPot automatically checks bound Figma files for updates on the canvas side.'
-            )}
-            checked={settingsValue.figma_config?.auto_check_updates ?? true}
-            onChange={(value) => saveSettings({ figma_config: { auto_check_updates: value } })}
-          />
-          <SettingNumberRow
-            label={text('检查间隔（分钟）', 'Check interval (minutes)')}
-            hint={text(
-              '建议 5 到 60 分钟；绑定文件的自动检查会使用这个全局间隔。',
-              'Recommended range: 5 to 60 minutes. Bound-file auto checks use this global interval.'
-            )}
-            value={settingsValue.figma_config?.auto_check_interval_minutes ?? 15}
-            min={5}
-            max={1440}
-            step={1}
-            onChange={(value) =>
-              saveSettings({ figma_config: { auto_check_interval_minutes: value } })
-            }
           />
         </SettingSection>
 

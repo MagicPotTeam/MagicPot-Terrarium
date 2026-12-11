@@ -2,6 +2,7 @@ import React, { StrictMode } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createInstance } from 'i18next'
+import i18n from '../../i18n'
 import { I18nextProvider } from 'react-i18next'
 import en from '@shared/locales/en-US/renderer.json'
 import zh from '@shared/locales/zh-CN/renderer.json'
@@ -64,7 +65,7 @@ const renderInput = (value: InputVideoBoundaryFramesValue, onChange = vi.fn()) =
     />
   )
 
-// A private i18next instance passed through the provider only, so the other cases keep seeing keys.
+// A private instance for explicit locale cases, independent of the shared setup locale.
 const renderInLocale = async (
   language: 'en-US' | 'zh-CN',
   value: InputVideoBoundaryFramesValue
@@ -131,7 +132,7 @@ describe('InputVideoBoundaryFrames', () => {
 
     newPreview.resolve({ result: new Uint8Array([2]) })
     await waitFor(() =>
-      expect(screen.getByAltText('input.video_frames.first_frame')).toHaveAttribute(
+      expect(screen.getByAltText(i18n.t('input.video_frames.first_frame'))).toHaveAttribute(
         'src',
         'blob:preview-1'
       )
@@ -140,7 +141,7 @@ describe('InputVideoBoundaryFrames', () => {
     oldPreview.resolve({ result: new Uint8Array([1]) })
     await waitFor(() => expect(mocks.getView).toHaveBeenCalledTimes(2))
 
-    expect(screen.getByAltText('input.video_frames.first_frame')).toHaveAttribute(
+    expect(screen.getByAltText(i18n.t('input.video_frames.first_frame'))).toHaveAttribute(
       'src',
       'blob:preview-1'
     )
@@ -162,7 +163,7 @@ describe('InputVideoBoundaryFrames', () => {
     )
 
     await waitFor(() =>
-      expect(screen.getByAltText('input.video_frames.first_frame')).toHaveAttribute(
+      expect(screen.getByAltText(i18n.t('input.video_frames.first_frame'))).toHaveAttribute(
         'src',
         'blob:preview-1'
       )

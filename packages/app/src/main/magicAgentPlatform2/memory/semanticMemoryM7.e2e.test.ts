@@ -7,12 +7,10 @@ vi.unmock('node:fs')
 import type { SemanticEmbeddingProvider } from '@shared/magicAgentPlatform2/memory'
 import type { AssistantRuntime } from '../../assistantRuntime/runtime'
 import type { AssistantSessionRecord } from '../../assistantRuntime/types'
-import {
-  EmbeddingProviderRegistry,
-  PublicSemanticMemoryService,
-  SemanticMemoryService,
-  SqliteSemanticMemoryStore
-} from './index'
+import { EmbeddingProviderRegistry } from './embeddingProviderRegistry'
+import { PublicSemanticMemoryService } from './publicSemanticMemoryService'
+import { SemanticMemoryService } from './semanticMemoryService'
+import { SqliteSemanticMemoryStore } from './sqliteSemanticMemoryStore'
 
 const dirs: string[] = []
 const actor = { kind: 'user' as const, id: 'owner' }

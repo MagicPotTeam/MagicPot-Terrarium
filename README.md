@@ -221,6 +221,7 @@ npm run test:node
 npm run test:web:light:1
 npm run test:web:light:2
 npm run test:web:light:3
+npm run test:web:light:4
 ```
 
 本地组合 CI 关键检查（typecheck + Project Canvas benchmark smoke + overlay/QA 校验）：

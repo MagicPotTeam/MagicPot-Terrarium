@@ -1,7 +1,7 @@
 import { cloneBoundedMcpJson } from '@shared/api/agentThreadMcp'
 import { HTML_BRIDGE_PROTOCOL } from './agentThreadHtmlDocument'
 import { verifyHtmlBootstrap } from './agentThreadHtmlAssets'
-import { spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { createServer, type Socket } from 'node:net'
 import { app } from 'electron'
 import { randomBytes } from 'node:crypto'
@@ -12,6 +12,26 @@ import { validateHtmlHostDocument, type HtmlAppDocument, type HtmlAppEvent, type
 
 const FLAG = '--magicpot-isolated-html-child', PREFIX = 'MAGICPOT_HTML_V1 '
 let occupied = 0
+const capabilities = new Map<string, Promise<boolean>>()
+function supportsAtomicJob(helper: string): Promise<boolean> {
+  let pending = capabilities.get(helper)
+  if (!pending) {
+    pending = new Promise<boolean>((resolve) => {
+      execFile(
+        helper,
+        ['--capabilities'],
+        { shell: false, windowsHide: true, encoding: 'utf8', timeout: 2000, maxBuffer: 1024 },
+        (error, stdout) =>
+          resolve(!error && stdout.trim() === 'magicpot-command-job:atomic-job-list-empty-v2')
+      )
+    })
+    capabilities.set(helper, pending)
+    void pending.then((ok) => {
+      if (!ok) capabilities.delete(helper)
+    })
+  }
+  return pending
+}
 export type IsolatedHtmlProcess = { update(document: HtmlAppDocument): Promise<void>; captureState?(): Promise<HtmlAppState>; close(): Promise<{ confirmed: boolean }>; readonly closed: boolean }
 /** App-owned native child, never model-selected executable/argv/environment. Windows first. */
 export async function openHtmlProcess(document: HtmlAppDocument, options: {
@@ -27,8 +47,15 @@ export async function openHtmlProcess(document: HtmlAppDocument, options: {
   if (occupied >= 4) throw new Error('HTML process capacity exhausted or prior termination is unconfirmed.')
   const helper = resolveWindowsCommandJobHelper()
   if (!helper) throw new Error('Verified HTML process resource confinement is unavailable.')
-  const capability = spawnSync(helper, ['--capabilities'], { shell: false, windowsHide: true, encoding: 'utf8', timeout: 2000, maxBuffer: 1024 })
-  if (capability.error || capability.status !== 0 || capability.stdout.trim() !== 'magicpot-command-job:atomic-job-list-empty-v2') throw new Error('HTML execution requires the current atomically assigned Job Object helper; rebuild native assets.')
+  if (!(await supportsAtomicJob(helper)))
+    throw new Error(
+      'HTML execution requires the current atomically assigned Job Object helper; rebuild native assets.'
+    )
+  options.assertLive()
+  options.signal.throwIfAborted()
+  // Admission may have changed while the shared asynchronous probe was pending.
+  if (occupied >= 4)
+    throw new Error('HTML process capacity exhausted or prior termination is unconfirmed.')
   const confinement = createWindowsJobObjectConfinementAdapter('win32', [helper])
   if (!confinement) throw new Error('Verified HTML process resource confinement is unavailable.')
   const root = realpathSync.native(app.getAppPath())

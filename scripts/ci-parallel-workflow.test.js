@@ -45,7 +45,7 @@ const outcomes = ['success', 'failure', 'skipped', 'cancelled']
 describe('parallel CI preserves the complete existing validation contract', () => {
   it('assigns every original test command exactly once without changing its options', () => {
     const groups = workflow.jobs.tests.strategy.matrix.include
-    expect(groups).toHaveLength(7)
+    expect(groups).toHaveLength(9)
     expect(new Set(groups.map((group) => group.group)).size).toBe(groups.length)
     expect(groups.flatMap((group) => expand(group.command)).sort()).toEqual(
       expand('npm run test').sort()
@@ -54,27 +54,51 @@ describe('parallel CI preserves the complete existing validation contract', () =
       '${{ matrix.command }}'
     )
     expect(workflow.jobs.tests.strategy['fail-fast']).toBe(false)
-    expect(workflow.jobs.tests.strategy['max-parallel']).toBe(7)
+    expect(workflow.jobs.tests.strategy['max-parallel']).toBe(9)
     expect(workflow.jobs.tests).not.toHaveProperty('needs')
     expect(workflow.jobs.quality).not.toHaveProperty('needs')
   })
 
-  it('runs eight heavy suites in three serial groups alongside all light shards and the node suite', () => {
+  it('runs eleven heavy suites in three serial groups alongside all light shards and both node shards', () => {
     const commands = workflow.jobs.tests.strategy.matrix.include.flatMap((group) =>
       group.command.split(' && ')
     )
-    expect(commands).toContain('npm run test:node')
-    for (let shard = 1; shard <= 3; shard++) {
+    // One advisory used to fail all seven matrix jobs; only the quality job audits now.
+    expect(
+      workflow.jobs.tests.steps.filter((step) => (step.run ?? '').includes('npm audit'))
+    ).toHaveLength(0)
+    // The node run is split in two so one runner no longer pays for the whole suite.
+    for (const shard of [1, 2]) {
+      expect(commands.filter((command) => command === `npm run test:node:${shard}`)).toHaveLength(1)
+      expect(scripts[`test:node:${shard}`]).toContain(`--shard=${shard}/2`)
+    }
+    // The two pre-existing companion suites must stay in exactly one node shard.
+    expect(
+      workflow.jobs.tests.strategy.matrix.include.find((g) => g.group === 'node-1').command
+    ).toBe('npm run test:node:1')
+    expect(scripts['test:node:1']).toContain(
+      'npm run test:embedded-staging && npm run test:packaged-runtime-dependencies'
+    )
+    expect(scripts['test:node:2']).not.toContain('test:embedded-staging')
+    expect(scripts['test:node:2']).not.toContain('test:packaged-runtime-dependencies')
+    expect(scripts['test:node']).toBe('npm run test:node:1 && npm run test:node:2')
+    for (let shard = 1; shard <= 4; shard++) {
       expect(
         commands.filter((command) => command === `npm run test:web:light:${shard}`)
       ).toHaveLength(1)
-      expect(scripts[`test:web:light:${shard}`]).toContain(`--shard=${shard}/3`)
+      expect(scripts[`test:web:light:${shard}`]).toContain(`--shard=${shard}/4`)
     }
     const prefix = 'test:web:heavy:'
     const byGroup = [
       ['qapp-design', 'panel-plugin'],
-      ['panel-llm', 'chat-agent-skill', 'image-edit-panel'],
-      ['image-viewer', 'side-panel', 'qapp-context']
+      [
+        'panel-llm',
+        'chat-agent-skill',
+        'image-edit-panel',
+        'chat-runtime-flow',
+        'chat-conversation-protection'
+      ],
+      ['image-viewer', 'side-panel', 'qapp-context', 'canvas-webgl-layer']
     ]
     const singles = byGroup.flat().map((id) => prefix + id)
     const groups = byGroup.map((_, i) => `${prefix}group-${i + 1}`)
@@ -105,7 +129,7 @@ describe('parallel CI preserves the complete existing validation contract', () =
       expect(scripts[key]).toBe(`${base} ${serial} ${files.join(' ')}`)
       paths.push(...files)
     })
-    expect(new Set(paths).size).toBe(8)
+    expect(new Set(paths).size).toBe(11)
     expect([...paths].sort()).toEqual([...HEAVY_WEB_TESTS].sort())
   })
 

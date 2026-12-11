@@ -4,9 +4,6 @@
 
 // default to pure mode
 const packageMode = process.env.PACKAGE_MODE || 'pure'
-const updateOwner = process.env.MAGICPOT_UPDATE_OWNER || 'MagicPotTeam'
-const updateRepo = process.env.MAGICPOT_UPDATE_REPO || 'MagicPot-Terrarium'
-const updateChannel = process.env.MAGICPOT_UPDATE_CHANNEL || 'latest'
 const runtimeAssetsDir = 'packages/runtime-assets'
 const buildResourcesDir = `${runtimeAssetsDir}/build`
 const appResourcesDir = `${runtimeAssetsDir}/resources`
@@ -129,6 +126,14 @@ const config = {
     // Retired SQLite preview worker: a stale build of it may still sit in
     // out/ on a machine that built before its removal; never package it.
     '!out/sqlite-preview-worker/**',
+    '!out/bundle-analysis/**',
+    // Native sharp is available on each supported Electron target; never ship WASM fallbacks.
+    '!**/node_modules/@img/sharp-wasm32/**',
+    '!**/node_modules/@img/sharp-webcontainers-wasm32/**',
+    '!**/node_modules/@img/sharp-freebsd-wasm32/**',
+    // The document worker extracts text with denied canvas factories, never rasterises pages.
+    '!**/node_modules/@napi-rs/canvas/**',
+    '!**/node_modules/@napi-rs/canvas-*/**',
     'README.md',
     'LICENSE',
     '!**/*.map',

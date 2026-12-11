@@ -2,11 +2,17 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
+import { scryptSync } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.unmock('node:fs')
-import { CodexImageModelCooldownStore, imageCooldownScope } from './codexImageModelCooldownStore'
+import {
+  CodexImageModelCooldownStore,
+  imageCooldownScope,
+  closeImageModelCooldownStores
+} from './codexImageModelCooldownStore'
 
 const roots: string[] = []
 const fixture = (now: () => number) => {
@@ -16,26 +22,54 @@ const fixture = (now: () => number) => {
   return { file, store: () => new CodexImageModelCooldownStore(() => file, now) }
 }
 afterEach(() => {
+  closeImageModelCooldownStores()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
 describe('MAIN image-model cooldown SQLite store', () => {
-  it('persists isolated backend/account/model state across reopen; backoff grows and success clears', () => {
+  it('derives the same slow scope asynchronously and coalesces concurrent callers', async () => {
+    const args = ['async-endpoint', 'images-key', 'async-account', 'generation'] as const
+    const pending = imageCooldownScope(...args)
+    expect(imageCooldownScope(...args)).toBe(pending)
+    const expected = scryptSync(
+      JSON.stringify(['image_gen/v2', ...args]),
+      'magicpot/image-cooldown-scope/v2',
+      32
+    ).toString('hex')
+    expect(await pending).toBe(expected)
+  })
+
+  it('initializes a shared connection once per root and rolls back failed operations', () => {
+    const { store } = fixture(() => 10)
+    const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+    try {
+      store().probe('s', 'm')
+      store().rejected('s', 'm')
+      store().probe('s', 'm')
+      expect(exec.mock.calls.filter(([sql]) => sql.includes('CREATE TABLE'))).toHaveLength(1)
+      expect(() => store().rejected('s', null as never)).toThrow()
+      expect(store().probe('s', 'm').cooling).toBe(true)
+    } finally {
+      exec.mockRestore()
+    }
+  })
+
+  it('persists isolated backend/account/model state across reopen; backoff grows and success clears', async () => {
     let now = 100_000
     const { file, store } = fixture(() => now)
-    const a = imageCooldownScope(
+    const a = await imageCooldownScope(
       'https://images.fixture/v1',
       'images-key',
       'synthetic-key',
       'generations:still'
     )
-    const otherAccount = imageCooldownScope(
+    const otherAccount = await imageCooldownScope(
       'https://images.fixture/v1',
       'images-key',
       'other-key',
       'generations:still'
     )
-    const otherBackend = imageCooldownScope(
+    const otherBackend = await imageCooldownScope(
       'https://other.fixture/v1',
       'images-key',
       'synthetic-key',
@@ -60,10 +94,10 @@ describe('MAIN image-model cooldown SQLite store', () => {
     expect(readFileSync(file).includes(Buffer.from('synthetic-key'))).toBe(false)
   })
 
-  it('never extends a deadline after wall clock rollback and caps exponential growth', () => {
+  it('never extends a deadline after wall clock rollback and caps exponential growth', async () => {
     let now = 10_000
     const { store } = fixture(() => now)
-    const a = imageCooldownScope('endpoint', 'images-key', 'account', 'generation')
+    const a = await imageCooldownScope('endpoint', 'images-key', 'account', 'generation')
     for (let n = 0; n < 10; n++) store().rejected(a, 'gpt-image-1')
     now += 31 * 60_000
     expect(store().probe(a, 'gpt-image-1').cooling).toBe(true)
@@ -80,9 +114,9 @@ describe('MAIN image-model cooldown SQLite store', () => {
     expect(store().probe(a, 'gpt-image-1').cooling).toBe(false)
   })
 
-  it('a late managed acceptance does not reset a newer rejection, even at the same clock tick', () => {
+  it('a late managed acceptance does not reset a newer rejection, even at the same clock tick', async () => {
     const { store } = fixture(() => 100)
-    const scope = imageCooldownScope('endpoint', 'images-key', 'account', 'generation')
+    const scope = await imageCooldownScope('endpoint', 'images-key', 'account', 'generation')
     store().rejected(scope, 'gpt-image-1.5')
     const oldRevision = store().probe(scope, 'gpt-image-1.5').revision!
     store().rejected(scope, 'gpt-image-1.5')
@@ -94,7 +128,7 @@ describe('MAIN image-model cooldown SQLite store', () => {
   it('serializes concurrent writers across independent SQLite connections', async () => {
     let now = 50_000
     const { store, file } = fixture(() => now)
-    const a = imageCooldownScope('endpoint', 'images-key', 'account', 'generation')
+    const a = await imageCooldownScope('endpoint', 'images-key', 'account', 'generation')
     const moduleUrl = pathToFileURL(
       path.resolve('packages/app/src/main/api/codexImageModelCooldownStore.ts')
     ).href
@@ -123,5 +157,34 @@ describe('MAIN image-model cooldown SQLite store', () => {
     expect(store().probe(a, 'gpt-image-1').cooling).toBe(true)
     now++
     expect(store().probe(a, 'gpt-image-1').cooling).toBe(false)
+  })
+
+  it('closes idle file connections after the idle period and reopens cleanly on next use', () => {
+    vi.useFakeTimers()
+    const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+    const root = mkdtempSync(path.join(tmpdir(), 'image-model-cooldown-idle-'))
+    const file = path.join(root, 'cooldown.sqlite')
+    try {
+      const store = new CodexImageModelCooldownStore(
+        () => file,
+        () => 10,
+        5_000
+      )
+      store.rejected('scope-idle', 'gpt-image-1')
+      vi.advanceTimersByTime(4_999)
+      expect(store.probe('scope-idle', 'gpt-image-1').cooling).toBe(true)
+      expect(exec.mock.calls.filter(([sql]) => sql.includes('CREATE TABLE'))).toHaveLength(1)
+
+      vi.advanceTimersByTime(5_000)
+      // Once the idle timer closes the handle, the file can be removed on Windows without EBUSY.
+      rmSync(file, { force: true })
+      expect(store.probe('scope-idle', 'gpt-image-1').cooling).toBe(false)
+      expect(exec.mock.calls.filter(([sql]) => sql.includes('CREATE TABLE'))).toHaveLength(2)
+    } finally {
+      exec.mockRestore()
+      closeImageModelCooldownStores()
+      vi.useRealTimers()
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

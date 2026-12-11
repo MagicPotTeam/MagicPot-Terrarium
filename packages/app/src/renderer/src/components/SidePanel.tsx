@@ -27,7 +27,7 @@ import { useTranslation } from 'react-i18next'
 import { useConfig } from '@renderer/hooks/useConfig'
 import { useMessage } from '@renderer/hooks/useMessage'
 import { useComfyEventCallback } from '@renderer/hooks/useComfyEvent'
-import { useComfyStatus } from '@renderer/store/hooks/comfyStatus'
+import { useComfyStatusActions, useComfyStatusSelector } from '@renderer/store/hooks/comfyStatus'
 import { api } from '@renderer/utils/windowUtils'
 import { useAppDispatch, useAppSelector } from '../store'
 import { closeSidePanel } from '../store/slices/layoutSlice'
@@ -310,11 +310,11 @@ const SidePanel: React.FC<SidePanelProps> = ({ width = SIDE_PANEL_DEFAULT_WIDTH,
   }
   const getQuickAppHeaderTabLabel = (tab: QuickAppHeaderTab): string =>
     tab === 'models' ? t('menu.models') : t('quickapp.workspace.title')
-  const {
-    state: { isConnected, objectInfos },
-    setIsConnected,
-    setObjectInfos
-  } = useComfyStatus()
+  // Only the two fields this header reads: progress events and result appends change other
+  // fields of the slice and must not re-render the always-mounted panel.
+  const isConnected = useComfyStatusSelector((s) => s.isConnected)
+  const objectInfos = useComfyStatusSelector((s) => s.objectInfos)
+  const { setIsConnected, setObjectInfos } = useComfyStatusActions()
 
   const [queueState, setQueueState] = useState<QueueState>({
     queue_running: [],

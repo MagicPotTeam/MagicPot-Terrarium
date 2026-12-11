@@ -26,11 +26,13 @@ jobs:
     strategy:
       # Collect every result; the stable gate below rejects any non-success.
       fail-fast: false
-      max-parallel: 7
+      max-parallel: 9
       matrix:
         include:
-          - group: node
-            command: npm run test:node
+          - group: node-1
+            command: npm run test:node:1
+          - group: node-2
+            command: npm run test:node:2
           - group: web-heavy-1
             command: npm run test:web:heavy:group-1
           - group: web-heavy-2
@@ -43,6 +45,8 @@ jobs:
             command: npm run test:web:light:2
           - group: web-light-3
             command: npm run test:web:light:3
+          - group: web-light-4
+            command: npm run test:web:light:4
     steps:
       # Immutable event checkout survives a disappearing PR merge ref without
       # executing caller-selected code in a default-branch cache context.
@@ -85,9 +89,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
-
-      - name: Audit production dependencies
-        run: npm audit --omit=dev
 
       - name: Test
         run: ${{ matrix.command }}
@@ -138,6 +139,7 @@ jobs:
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
 
+      # The only audit: one advisory must fail one job, not every matrix job at once.
       - name: Audit production dependencies
         run: npm audit --omit=dev
 

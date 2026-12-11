@@ -3,6 +3,10 @@ import path from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { resolveDuplicateCheckTempRoot } from './tempArtifacts'
 
+// A desktop stand-in inside the repository: this test only resolves paths, and none of them may
+// point into the real user profile.
+const DESKTOP_FIXTURE = path.join(process.cwd(), '.magicpot-trash', 'duplicate-check-desktop')
+
 const ORIGINAL_ENV = {
   MAGICPOT_TEST_AUTOMATED_RUN: process.env['MAGICPOT_TEST_AUTOMATED_RUN'],
   MAGICPOT_TEST_DESKTOP_PATH: process.env['MAGICPOT_TEST_DESKTOP_PATH'],
@@ -24,20 +28,13 @@ afterEach(() => {
 describe('resolveDuplicateCheckTempRoot', () => {
   it('uses desktop .magicpot-trash/MagicPot/<run-id> during automated test runs', () => {
     process.env['MAGICPOT_TEST_AUTOMATED_RUN'] = '1'
-    process.env['MAGICPOT_TEST_DESKTOP_PATH'] = path.join(os.homedir(), 'MagicPotDesktop')
+    process.env['MAGICPOT_TEST_DESKTOP_PATH'] = DESKTOP_FIXTURE
     process.env['MAGICPOT_TEST_RUN_ID'] = 'run-123'
     delete process.env['MAGICPOT_TEST_UI_MODE']
     delete process.env['RUN_ELECTRON_STARTUP_SMOKE']
 
     expect(resolveDuplicateCheckTempRoot()).toBe(
-      path.join(
-        os.homedir(),
-        'MagicPotDesktop',
-        '.magicpot-trash',
-        'MagicPot',
-        'run-123',
-        'duplicate-check'
-      )
+      path.join(DESKTOP_FIXTURE, '.magicpot-trash', 'MagicPot', 'run-123', 'duplicate-check')
     )
   })
 

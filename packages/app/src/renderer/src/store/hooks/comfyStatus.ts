@@ -11,13 +11,13 @@ import {
 import { useCallback } from 'react'
 import { ComfyHistory, ObjectInfoMap } from '@shared/comfy/types'
 import { ResultItem } from '@shared/qApp/resultTypes'
+import type { ComfyStatusState } from '../slices/comfyStatus'
 
-export const useComfyStatus = () => {
-  const state = useAppSelector((state) => state.comfyStatus)
+/** The stable action callbacks of the comfyStatus slice, without any state subscription. */
+export const useComfyStatusActions = () => {
   const dispatch = useAppDispatch()
 
   return {
-    state,
     setIsConnected: useCallback(
       (isConnected: boolean) => dispatch(setIsConnected(isConnected)),
       [dispatch]
@@ -43,3 +43,17 @@ export const useComfyStatus = () => {
     )
   }
 }
+
+/** Selects all of the comfyStatus slice. Progress events, result appends and object_info refreshes
+ * re-render every consumer. Prefer `useComfyStatusSelector` or `useComfyStatusActions`. */
+export const useComfyStatus = () => {
+  const state = useAppSelector((state) => state.comfyStatus)
+  const actions = useComfyStatusActions()
+
+  return { state, ...actions }
+}
+
+/** Selects only the chosen fields of the comfyStatus slice, so unrelated slice updates do not
+ * re-render the component. */
+export const useComfyStatusSelector = <T>(selector: (state: ComfyStatusState) => T): T =>
+  useAppSelector((state) => selector(state.comfyStatus))

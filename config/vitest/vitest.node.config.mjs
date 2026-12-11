@@ -1,11 +1,24 @@
+import os from 'node:os'
+import path from 'node:path'
 import viteConfig from '../vite.config.shared.mjs'
 import { defineConfig } from 'vitest/config'
+
+// Production code routes the artifacts of an automated run to the desktop (testUiPolicy.ts).
+// A test run must never write there: this points that desktop at a folder per run under the system
+// temp directory, which is also short enough for the deepest artifact paths (a checkout path plus
+// a fixed folder is not). The global setup below creates and removes that folder. The name only
+// carries the process, so the folder is the same however often this file is loaded.
+const testDesktopPath = path.join(os.tmpdir(), `magicpot-vitest-node-${process.pid.toString(36)}`)
 
 export default defineConfig({
   ...viteConfig,
   test: {
     name: 'node',
     environments: 'node',
+    env: {
+      MAGICPOT_TEST_DESKTOP_PATH: testDesktopPath
+    },
+    globalSetup: ['packages/app/src/main/tests/setup/testArtifacts.globalSetup.ts'],
     setupFiles: [
       'packages/app/src/main/tests/setup/memfs.setup.ts',
       'packages/app/src/main/tests/setup/installedCatalogStorage.setup.ts'

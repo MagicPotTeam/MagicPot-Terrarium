@@ -1,10 +1,9 @@
 // packages/app/src/renderer/packages/app/src/main.tsx
 import './utils/loggingOverride' // override console.log before anything else
 import { installPerformanceMeasureGuard } from './utils/performanceMeasureGuard'
-import { startManagedMediaReferenceScanner } from './services/managedMediaReferenceBootstrap'
 import { shouldForceStartupHomeRoute } from './utils/agentManagementRouting'
 import './assets/main.css'
-import './i18n'
+import { i18nReady } from './i18n'
 import { Fragment, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { CacheProvider } from '@emotion/react'
@@ -21,11 +20,11 @@ import type { ErrorInfo, ReactNode } from 'react'
 import React from 'react'
 import { RootErrorFallback } from './RootErrorFallback'
 import { scheduleDevReload } from './utils/devReload'
+import StartupServices from './components/StartupServices'
 
 const root = createRoot(document.getElementById('root') as HTMLElement)
 
 installPerformanceMeasureGuard()
-startManagedMediaReferenceScanner()
 
 function forceStartupHomeRoute(): void {
   if (
@@ -90,23 +89,34 @@ window.addEventListener('unhandledrejection', (event) => {
 
 window.addEventListener('pagehide', teardownStore, { once: true })
 
-root.render(
-  <RootMode>
-    <RootErrorBoundary>
-      <CacheProvider value={cache}>
-        <ThemeProvider theme={theme} defaultMode="dark">
-          <CssBaseline />
-          <ReduxProvider store={store}>
-            <ConfigProvider>
-              <MessageProvider>
-                <ComfyEventProvider>
-                  <App />
-                </ComfyEventProvider>
-              </MessageProvider>
-            </ConfigProvider>
-          </ReduxProvider>
-        </ThemeProvider>
-      </CacheProvider>
-    </RootErrorBoundary>
-  </RootMode>
-)
+// The first render must already have the active locale bundle (see ./i18n): no raw keys flash.
+void i18nReady
+  .then(() => {
+    root.render(
+      <RootMode>
+        <RootErrorBoundary>
+          <CacheProvider value={cache}>
+            <ThemeProvider theme={theme} defaultMode="dark">
+              <CssBaseline />
+              <ReduxProvider store={store}>
+                <ConfigProvider>
+                  <MessageProvider>
+                    <ComfyEventProvider>
+                      <App />
+                      <StartupServices />
+                    </ComfyEventProvider>
+                  </MessageProvider>
+                </ConfigProvider>
+              </ReduxProvider>
+            </ThemeProvider>
+          </CacheProvider>
+        </RootErrorBoundary>
+      </RootMode>
+    )
+  })
+  .catch((error: unknown) => {
+    console.error('[renderer] failed to initialize locale', error)
+    root.render(
+      <RootErrorFallback error={error instanceof Error ? error : new Error(String(error))} />
+    )
+  })

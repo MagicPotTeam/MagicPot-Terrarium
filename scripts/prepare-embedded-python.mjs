@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
@@ -59,6 +58,11 @@ const skipTorch = process.env.EMBEDDED_SKIP_TORCH === '1'
 const skipSmoke = process.env.EMBEDDED_SKIP_SMOKE === '1'
 const strictSmoke = process.env.EMBEDDED_STRICT_SMOKE !== '0'
 const dryRun = process.env.EMBEDDED_DRY_RUN === '1'
+// EMBEDDED_PRUNE_REPORT_ONLY=1 prints what the pruning phase would delete (bytes, files and
+// samples per rule) and deletes nothing, so it is safe to run against a live staging runtime.
+const pruneReportOnly = process.env.EMBEDDED_PRUNE_REPORT_ONLY === '1'
+const pruneReportSampleCount = Number.parseInt(process.env.EMBEDDED_PRUNE_REPORT_SAMPLES ?? '', 10)
+const pruneReportSamples = Number.isNaN(pruneReportSampleCount) ? 5 : pruneReportSampleCount
 const reusePython = reuseEmbeddedPythonRequested(process.env.EMBEDDED_REUSE_PYTHON)
 const requirementsMode = process.env.EMBEDDED_REQUIREMENTS_MODE || 'prefer-fixed'
 const pruneRuntime = process.env.EMBEDDED_PRUNE_RUNTIME !== '0'
@@ -87,11 +91,14 @@ function removeDir(dirPath) {
   }
 }
 
-function assertInsideEmbeddedStage(targetPath) {
+function assertInsideRuntimeRoots(targetPath, roots) {
   const resolved = path.resolve(targetPath)
-  const rootWithSep = stagingRoot.endsWith(path.sep) ? stagingRoot : `${stagingRoot}${path.sep}`
-  if (resolved !== stagingRoot && !resolved.startsWith(rootWithSep)) {
-    throw new Error(`Refusing to touch path outside embedded staging: ${resolved}`)
+  const inside = roots.some((root) => {
+    const rootWithSep = root.endsWith(path.sep) ? root : `${root}${path.sep}`
+    return resolved === root || resolved.startsWith(rootWithSep)
+  })
+  if (!inside) {
+    throw new Error(`Refusing to touch path outside the embedded runtime: ${resolved}`)
   }
   return resolved
 }
@@ -431,93 +438,267 @@ function removePythonCaches() {
   }
 }
 
-function directorySizeBytes(dirPath) {
+function directorySizeBytes(dirPath, isCounted = null) {
   let bytes = 0
   walkFiles(dirPath, (filePath) => {
+    if (isCounted && isCounted(filePath)) return
     bytes += fs.statSync(filePath).size
   })
   return bytes
 }
 
-function removeRuntimePath(targetPath, stats) {
-  if (!fs.existsSync(targetPath)) return
+const prunableFileExtensions = new Set([
+  '.pyc',
+  '.pyo',
+  '.lib',
+  '.pdb',
+  '.exp',
+  '.h',
+  '.hpp',
+  '.c',
+  '.cpp',
+  '.cu',
+  '.map',
+  '.chm'
+])
 
-  const resolved = assertInsideEmbeddedStage(targetPath)
-  const fileStats = fs.statSync(resolved)
-  const bytes = fileStats.isDirectory() ? directorySizeBytes(resolved) : fileStats.size
+// Directory names that hold test suites across the runtime. `testing` is deliberately absent:
+// those directories are importable runtime modules that shipped packages import
+// (numpy.testing, absl.testing, streamlit.testing, sympy.testing, matplotlib.testing, ...).
+const prunableDirectoryNames = new Set([
+  'benchmark',
+  'benchmarks',
+  'example',
+  'examples',
+  'test',
+  'tests'
+])
 
-  fs.rmSync(resolved, { recursive: fileStats.isDirectory(), force: true })
-  stats.bytes += bytes
-  if (fileStats.isDirectory()) {
-    stats.directories += 1
-  } else {
-    stats.files += 1
-  }
+// Test-data directory names restricted to Python's Lib/site-packages so custom_nodes keep any
+// bundled templates, fixtures or runtime assets stored under those names.
+const sitePackagesTestDataDirectoryNames = new Set(['testdata', 'test_data'])
+
+// Test-named directories that are runtime modules; paths are relative to site-packages.
+const keptTestDirectoryPaths = ['torch/testing']
+
+const documentationExtensions = new Set(['.md', '.rst', '.txt'])
+// Documentation file names worth removing; everything else (tokenizer vocabularies, character
+// dictionaries, corpus data, requirements.txt, ...) is kept.
+const documentationFileStemPattern =
+  /^(?:readme|changelog|history|changes|news|contributing|code[_-]of[_-]conduct|install|building)(?:[._-]|$)/i
+// .txt files are overwhelmingly runtime data (easyocr character dictionaries, timm synsets,
+// tokenizer vocabularies, licence texts), so only the plain documentation names are removed.
+const documentationTextFileStemPattern = /^(?:readme|changelog|history|changes|news)(?:[._-]|$)/i
+// Licence obligations: these files must ship with the runtime.
+const protectedDocumentationStemPattern =
+  /^(?:licen[cs]e|copying|notice|patents?|authors?|contributors?|third[-_ ]?party|unlicense)/i
+// Package data directories: .md/.rst/.txt files in them are read by the packages themselves
+// (sklearn/datasets/descr/*.rst and huggingface_hub/templates/*.md for example).
+const runtimeDataDirectoryNames = new Set([
+  'descr',
+  'templates',
+  'licenses',
+  'licence',
+  'license',
+  'static'
+])
+// comfyui_embedded_docs/docs is served by ComfyUI itself (app/frontend_management.py -> /docs).
+const runtimeServedDocumentationPackages = new Set(['comfyui_embedded_docs'])
+// Documentation files read at run time by the package that ships them
+// (sklearn/datasets/_base.py calls load_descr("README.txt") for the sample images).
+const keptDocumentationPaths = new Set(['sklearn/datasets/images/README.txt'])
+// Packages that are installed from source can read their readme while building.
+const packagingMetadataFileNames = ['setup.py', 'setup.cfg', 'pyproject.toml']
+
+const toPosix = (value) => value.split(path.sep).join('/')
+
+function isUnderKeptDirectory(normalized, keptPaths) {
+  return keptPaths.some(
+    (keptPath) => normalized === keptPath || normalized.startsWith(`${keptPath}/`)
+  )
 }
 
-function pruneEmbeddedRuntime() {
-  if (!pruneRuntime) {
+/**
+ * Classifies one file of the embedded runtime. `sitePackagesRelativePath` is the path relative
+ * to `python_embeded/Lib/site-packages`, or null when the file is outside site-packages.
+ * Returns the pruning rule name, or null when the file must be kept.
+ */
+export function embeddedRuntimeFilePruneRule({ fileName, sitePackagesRelativePath = null }) {
+  const extension = path.extname(fileName).toLowerCase()
+  if (prunableFileExtensions.has(extension)) {
+    return 'extension'
+  }
+  if (!sitePackagesRelativePath) return null
+  // Type stubs are only read by static type checkers; restrict stub pruning to site-packages so
+  // custom_nodes keep every file they ship.
+  if (extension === '.pyi') return 'python-stub'
+  if (!documentationExtensions.has(extension)) return null
+
+  const normalized = toPosix(sitePackagesRelativePath)
+  const directories = normalized.toLowerCase().split('/').slice(0, -1)
+  const stem = path.basename(fileName, path.extname(fileName))
+  if (directories.some((name) => runtimeDataDirectoryNames.has(name))) return null
+  if (directories.some((name) => runtimeServedDocumentationPackages.has(name))) return null
+  if (keptDocumentationPaths.has(normalized)) return null
+  if (protectedDocumentationStemPattern.test(stem)) return null
+  const stemPattern =
+    extension === '.txt' ? documentationTextFileStemPattern : documentationFileStemPattern
+  return stemPattern.test(stem) ? 'documentation' : null
+}
+
+/**
+ * Classifies one directory of the embedded runtime. `sitePackagesRelativePath` is the path
+ * relative to `python_embeded/Lib/site-packages`, or null when the directory is outside it.
+ */
+export function embeddedRuntimeDirectoryPruneRule({
+  directoryName,
+  sitePackagesRelativePath = null
+}) {
+  const isEverywhereTestDir = prunableDirectoryNames.has(directoryName)
+  const isSitePackagesTestDataDir =
+    sitePackagesRelativePath !== null && sitePackagesTestDataDirectoryNames.has(directoryName)
+  if (!isEverywhereTestDir && !isSitePackagesTestDataDir) return null
+  if (sitePackagesRelativePath === null) return 'test-directory'
+  const normalized = toPosix(sitePackagesRelativePath)
+  if (isUnderKeptDirectory(normalized, keptTestDirectoryPaths)) return null
+  return 'test-directory'
+}
+
+function createPruneStats() {
+  return { bytes: 0, directories: 0, files: 0, rules: new Map() }
+}
+
+export function pruneEmbeddedRuntime(options = {}) {
+  if (!(options.enabled ?? pruneRuntime)) {
     console.log(
       '[prepare-embedded-python] Skipping runtime pruning because EMBEDDED_PRUNE_RUNTIME=0'
     )
-    return
+    return null
   }
 
-  const sitePackages = path.join(pythonDir, 'Lib', 'site-packages')
-  const stats = { bytes: 0, directories: 0, files: 0 }
-  const prunableExtensions = new Set([
-    '.pyc',
-    '.pyo',
-    '.lib',
-    '.pdb',
-    '.exp',
-    '.h',
-    '.hpp',
-    '.c',
-    '.cpp',
-    '.cu',
-    '.map',
-    '.chm'
-  ])
-  const prunableDirectoryNames = new Set([
-    'benchmark',
-    'benchmarks',
-    'example',
-    'examples',
-    'test',
-    'tests'
-  ])
+  const runtimePythonDir = path.resolve(options.pythonDir ?? pythonDir)
+  const runtimeComfyDir = path.resolve(options.comfyDir ?? comfyDir)
+  const reportOnly = options.reportOnly ?? false
+  const sampleLimit = options.sampleLimit ?? 0
+  const log = options.log ?? ((message) => console.log(message))
+  const roots = [runtimePythonDir, runtimeComfyDir]
+  const sitePackages = path.join(runtimePythonDir, 'Lib', 'site-packages')
+  const stats = createPruneStats()
+  const samples = new Map()
+  const prunedDirectories = new Set()
+  // reportOnly keeps the tree intact, so remember what is already counted to avoid
+  // counting a file once as a file and again as part of a directory.
+  const countedPaths = reportOnly ? new Set() : null
+  const skipCountedPath = reportOnly
+    ? (filePath) => countedPaths.has(filePath) || isInsidePrunedDirectory(filePath)
+    : null
+  const packagingMetadataDirs = new Map()
 
-  function shouldKeepPrunableDirectory(dirPath) {
-    const normalized = path.relative(sitePackages, dirPath).split(path.sep).join('/')
-    return normalized === 'torch/testing' || normalized.startsWith('torch/testing/')
+  function sitePackagesRelative(targetPath) {
+    const relative = toPosix(path.relative(sitePackages, targetPath))
+    return relative === '' || relative.startsWith('..') ? null : relative
   }
 
-  for (const root of [pythonDir, comfyDir]) {
+  function describePath(targetPath) {
+    for (const [root, label] of [
+      [runtimePythonDir, 'python_embeded'],
+      [runtimeComfyDir, 'ComfyUI']
+    ]) {
+      const relative = toPosix(path.relative(root, targetPath))
+      if (relative !== '' && !relative.startsWith('..')) return `${label}/${relative}`
+    }
+    return targetPath
+  }
+
+  function isInsidePrunedDirectory(targetPath) {
+    let current = path.resolve(targetPath)
+    while (true) {
+      if (prunedDirectories.has(current)) return true
+      const parent = path.dirname(current)
+      if (parent === current) return false
+      current = parent
+    }
+  }
+
+  function hasPackagingMetadata(dirPath) {
+    if (!packagingMetadataDirs.has(dirPath)) {
+      packagingMetadataDirs.set(
+        dirPath,
+        packagingMetadataFileNames.some((fileName) => fs.existsSync(path.join(dirPath, fileName)))
+      )
+    }
+    return packagingMetadataDirs.get(dirPath)
+  }
+
+  function removeRuntimePath(targetPath, rule) {
+    if (!fs.existsSync(targetPath)) return
+
+    const resolved = assertInsideRuntimeRoots(targetPath, roots)
+    if (isInsidePrunedDirectory(resolved)) return
+    const fileStats = fs.statSync(resolved)
+    const isDirectory = fileStats.isDirectory()
+    const bytes = isDirectory ? directorySizeBytes(resolved, skipCountedPath) : fileStats.size
+
+    if (!reportOnly) {
+      fs.rmSync(resolved, { recursive: isDirectory, force: true })
+    } else {
+      countedPaths.add(resolved)
+    }
+    if (isDirectory) prunedDirectories.add(resolved)
+
+    stats.bytes += bytes
+    if (isDirectory) {
+      stats.directories += 1
+    } else {
+      stats.files += 1
+    }
+
+    const ruleStats = stats.rules.get(rule) ?? { bytes: 0, directories: 0, files: 0 }
+    ruleStats.bytes += bytes
+    if (isDirectory) {
+      ruleStats.directories += 1
+    } else {
+      ruleStats.files += 1
+    }
+    stats.rules.set(rule, ruleStats)
+
+    const ruleSamples = samples.get(rule) ?? []
+    if (ruleSamples.length < sampleLimit) ruleSamples.push(describePath(resolved))
+    samples.set(rule, ruleSamples)
+  }
+
+  for (const root of roots) {
     walkFiles(root, (filePath) => {
-      if (prunableExtensions.has(path.extname(filePath).toLowerCase())) {
-        removeRuntimePath(filePath, stats)
-      }
+      if (isInsidePrunedDirectory(filePath)) return
+      const rule = embeddedRuntimeFilePruneRule({
+        fileName: path.basename(filePath),
+        sitePackagesRelativePath: sitePackagesRelative(filePath)
+      })
+      if (!rule) return
+      if (rule === 'documentation' && hasPackagingMetadata(path.dirname(filePath))) return
+      removeRuntimePath(filePath, rule)
     })
   }
 
-  walkDirs(pythonDir, (dirPath, dirName) => {
+  walkDirs(runtimePythonDir, (dirPath, dirName) => {
     if (dirName === '__pycache__' || dirName === '.pytest_cache') {
-      removeRuntimePath(dirPath, stats)
+      removeRuntimePath(dirPath, 'cache-directory')
     }
   })
 
-  walkDirs(pythonDir, (dirPath, dirName) => {
+  walkDirs(runtimePythonDir, (dirPath, dirName) => {
     if (dirName === 'include' || dirName === 'Include') {
-      removeRuntimePath(dirPath, stats)
+      removeRuntimePath(dirPath, 'include-directory')
     }
   })
 
-  for (const root of [pythonDir, comfyDir]) {
+  for (const root of roots) {
     walkDirs(root, (dirPath, dirName) => {
-      if (prunableDirectoryNames.has(dirName) && !shouldKeepPrunableDirectory(dirPath)) {
-        removeRuntimePath(dirPath, stats)
-      }
+      const rule = embeddedRuntimeDirectoryPruneRule({
+        directoryName: dirName,
+        sitePackagesRelativePath: sitePackagesRelative(dirPath)
+      })
+      if (rule) removeRuntimePath(dirPath, rule)
     })
   }
 
@@ -527,14 +708,14 @@ function pruneEmbeddedRuntime() {
         continue
       }
 
-      removeRuntimePath(path.join(sitePackages, entry.name, 'templates'), stats)
+      removeRuntimePath(path.join(sitePackages, entry.name, 'templates'), 'redundant-path')
     }
 
     const bitsAndBytesDir = path.join(sitePackages, 'bitsandbytes')
     if (fs.existsSync(bitsAndBytesDir)) {
       for (const entry of fs.readdirSync(bitsAndBytesDir, { withFileTypes: true })) {
         if (entry.isFile() && /^libbitsandbytes_cuda.*\.dll$/i.test(entry.name)) {
-          removeRuntimePath(path.join(bitsAndBytesDir, entry.name), stats)
+          removeRuntimePath(path.join(bitsAndBytesDir, entry.name), 'redundant-path')
         }
       }
     }
@@ -545,34 +726,40 @@ function pruneEmbeddedRuntime() {
         'onnxruntime_providers_cuda.dll',
         'onnxruntime_providers_tensorrt.dll'
       ]) {
-        removeRuntimePath(path.join(onnxRuntimeCapiDir, fileName), stats)
+        removeRuntimePath(path.join(onnxRuntimeCapiDir, fileName), 'redundant-path')
       }
     }
 
-    removeRuntimePath(path.join(sitePackages, 'torch', 'bin', 'protoc.exe'), stats)
-    removeRuntimePath(path.join(sitePackages, 'torch', 'lib', 'nvperf_host.dll'), stats)
+    removeRuntimePath(path.join(sitePackages, 'torch', 'bin', 'protoc.exe'), 'redundant-path')
+    removeRuntimePath(path.join(sitePackages, 'torch', 'lib', 'nvperf_host.dll'), 'redundant-path')
     if (!keepTorchMultiGpuSolver) {
-      removeRuntimePath(path.join(sitePackages, 'torch', 'lib', 'cusolverMg64_12.dll'), stats)
+      removeRuntimePath(
+        path.join(sitePackages, 'torch', 'lib', 'cusolverMg64_12.dll'),
+        'redundant-path'
+      )
     }
     if (!keepTorchNvrtcAlt) {
-      removeRuntimePath(path.join(sitePackages, 'torch', 'lib', 'nvrtc64_130_0.alt.dll'), stats)
+      removeRuntimePath(
+        path.join(sitePackages, 'torch', 'lib', 'nvrtc64_130_0.alt.dll'),
+        'redundant-path'
+      )
     }
 
     if (!keepUvInstaller) {
       for (const fileName of ['uv.exe', 'uvw.exe', 'uvx.exe']) {
-        removeRuntimePath(path.join(pythonDir, 'Scripts', fileName), stats)
+        removeRuntimePath(path.join(runtimePythonDir, 'Scripts', fileName), 'uv-installer')
       }
 
-      removeRuntimePath(path.join(sitePackages, 'uv'), stats)
+      removeRuntimePath(path.join(sitePackages, 'uv'), 'uv-installer')
       for (const entry of fs.readdirSync(sitePackages, { withFileTypes: true })) {
         if (entry.isDirectory() && /^uv-.+\.dist-info$/i.test(entry.name)) {
-          removeRuntimePath(path.join(sitePackages, entry.name), stats)
+          removeRuntimePath(path.join(sitePackages, entry.name), 'uv-installer')
         }
       }
     }
 
     for (const redundantPath of [
-      path.join(pythonDir, 'share', 'jupyter'),
+      path.join(runtimePythonDir, 'share', 'jupyter'),
       path.join(sitePackages, 'pydeck', 'nbextension'),
       path.join(sitePackages, 'comfyui_frontend_package', 'static', 'assets', 'video-BvOHf4P9.mp4'),
       path.join(sitePackages, 'selenium', 'webdriver', 'common', 'linux'),
@@ -580,14 +767,26 @@ function pruneEmbeddedRuntime() {
       path.join(sitePackages, 'skimage', 'data'),
       path.join(sitePackages, 'streamlit', 'static')
     ]) {
-      removeRuntimePath(redundantPath, stats)
+      removeRuntimePath(redundantPath, 'redundant-path')
     }
   }
 
   const removedMiB = (stats.bytes / 1024 / 1024).toFixed(1)
-  console.log(
-    `[prepare-embedded-python] Pruned ${removedMiB} MiB from embedded runtime (${stats.files} files, ${stats.directories} directories)`
+  log(
+    `[prepare-embedded-python] ${reportOnly ? 'Would prune' : 'Pruned'} ${removedMiB} MiB from embedded runtime (${stats.files} files, ${stats.directories} directories)`
   )
+  if (reportOnly) {
+    const ruleEntries = [...stats.rules.entries()].sort((a, b) => b[1].bytes - a[1].bytes)
+    for (const [rule, ruleStats] of ruleEntries) {
+      log(
+        `[prepare-embedded-python]   ${rule}: ${(ruleStats.bytes / 1024 / 1024).toFixed(2)} MiB (${ruleStats.files} files, ${ruleStats.directories} directories)`
+      )
+      for (const sample of samples.get(rule) ?? []) {
+        log(`[prepare-embedded-python]     ${sample}`)
+      }
+    }
+  }
+  return stats
 }
 
 function runPhase(name, action) {
@@ -661,6 +860,14 @@ async function main() {
     )
   }
 
+  if (pruneReportOnly) {
+    if (!fs.existsSync(pythonDir)) {
+      throw new Error(`Missing staged Python runtime: ${pythonDir}`)
+    }
+    pruneEmbeddedRuntime({ reportOnly: true, sampleLimit: pruneReportSamples })
+    return
+  }
+
   if (dryRun) {
     console.log(
       JSON.stringify(
@@ -727,7 +934,36 @@ async function main() {
   console.log(`[prepare-embedded-python] Wrote ${pythonDir}`)
 }
 
-main().catch((error) => {
-  console.error(error)
-  process.exit(1)
-})
+// Node resolves the real path of the main module for import.meta.url but leaves process.argv[1]
+// as typed, so comparing import.meta.url with pathToFileURL(argv[1]) is false when the script is
+// started through a junction, a symlink or another spelling of the same path - and the script
+// would then exit 0 having done nothing. import.meta.main (Node >= 24.2.0, backported to
+// 22.18.0; .node-version pins 24.18.0) compares the real entry module, so prefer it and fall back
+// to this comparison only on runtimes that do not provide it.
+export function isMainModulePath({ argv, moduleUrl, platform }) {
+  const entry = argv[1]
+  if (!entry) return false
+  const normalize = (filePath) => (platform === 'win32' ? filePath.toLowerCase() : filePath)
+  try {
+    return (
+      normalize(fs.realpathSync(entry)) === normalize(fs.realpathSync(fileURLToPath(moduleUrl)))
+    )
+  } catch {
+    // Never turn an unresolvable path into a silent no-op: fall back to the plain spelling.
+    return normalize(path.resolve(entry)) === normalize(fileURLToPath(moduleUrl))
+  }
+}
+
+export function isEntryPoint(options = {}) {
+  const { argv = process.argv, moduleUrl = import.meta.url, platform = process.platform } = options
+  const importMetaMain = 'importMetaMain' in options ? options.importMetaMain : import.meta.main
+  if (typeof importMetaMain === 'boolean') return importMetaMain
+  return isMainModulePath({ argv, moduleUrl, platform })
+}
+
+if (isEntryPoint()) {
+  main().catch((error) => {
+    console.error(error)
+    process.exit(1)
+  })
+}

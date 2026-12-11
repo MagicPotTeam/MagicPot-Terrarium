@@ -20,6 +20,9 @@ export class ProductionRuntimeChannelLifecycle {
   private readonly listeners = new Set<(event: RuntimeChannelWakeEvent) => void>()
   private readonly forwardInFlight = new Set<string>()
   private timer?: NodeJS.Timeout
+  private externalTimer?: NodeJS.Timeout
+  private readonly events: MagicAgentEventStore
+  private started = false
   private readonly now: () => number
   private readonly pollIntervalMs: number
 
@@ -29,10 +32,13 @@ export class ProductionRuntimeChannelLifecycle {
     now?: () => number
     pollIntervalMs?: number
   }) {
+    this.events = options.eventStore
     this.now = options.now ?? Date.now
     this.pollIntervalMs = options.pollIntervalMs ?? 1_000
     this.store = new PersistentRuntimeChannelStore(options.eventStore)
-    this.forwarding = new PersistentRuntimeChannelForwardingStore(options.eventStore)
+    this.forwarding = new PersistentRuntimeChannelForwardingStore(options.eventStore, () =>
+      this.scheduleForwarding()
+    )
     this.wires = new PersistentRuntimeChannelWireStore(options.eventStore, this.store)
     this.wireCommands = new RuntimeChannelWireCommandService(
       this.wires,
@@ -52,11 +58,21 @@ export class ProductionRuntimeChannelLifecycle {
   }
 
   start(): void {
-    if (this.timer) return
+    if (this.started) return
+    this.started = true
+    let version = this.events.getExternalDataVersion()
+    // Other connections cannot invoke our wake callback. Poll only SQLite's
+    // cheap change counter while idle, never decode completed forwarding history.
+    this.externalTimer = setInterval(() => {
+      const current = this.events.getExternalDataVersion()
+      if (current !== version) {
+        version = current
+        this.retryForwarding(this.now())
+      }
+    }, this.pollIntervalMs)
+    this.externalTimer.unref?.()
     this.recoverWakeups(this.now())
     this.retryForwarding(this.now())
-    this.timer = setInterval(() => this.retryForwarding(this.now()), this.pollIntervalMs)
-    this.timer.unref?.()
   }
 
   subscribeWake(listener: (event: RuntimeChannelWakeEvent) => void): () => void {
@@ -73,11 +89,15 @@ export class ProductionRuntimeChannelLifecycle {
       }))
       .filter((event) => event.pendingMessageIds.length > 0)
     for (const event of events) for (const listener of this.listeners) listener(event)
+    this.scheduleForwarding()
     return events
   }
 
   close(): void {
-    if (this.timer) clearInterval(this.timer)
+    this.started = false
+    if (this.externalTimer) clearInterval(this.externalTimer)
+    this.externalTimer = undefined
+    if (this.timer) clearTimeout(this.timer)
     this.timer = undefined
     this.listeners.clear()
   }
@@ -90,7 +110,27 @@ export class ProductionRuntimeChannelLifecycle {
       if (!source || !wire?.state.enabled) continue
       if (this.forwardOne(source.state.channelId, source, wire, now)) completed += 1
     }
+    this.scheduleForwarding()
     return completed
+  }
+
+  private scheduleForwarding(): void {
+    if (!this.started) return
+    if (!this.forwarding.hasPending()) {
+      if (this.timer) clearTimeout(this.timer)
+      this.timer = undefined
+      return
+    }
+    if (this.timer) return
+    this.timer = setTimeout(() => {
+      this.timer = undefined
+      try {
+        this.retryForwarding(this.now())
+      } finally {
+        this.scheduleForwarding()
+      }
+    }, this.pollIntervalMs)
+    this.timer.unref?.()
   }
 
   private forward(channelId: string, now: number): void {

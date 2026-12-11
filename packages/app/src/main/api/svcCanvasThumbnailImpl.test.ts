@@ -19,8 +19,11 @@ const electronMock = vi.hoisted(() => ({
   userDataRoot: '',
   isPackaged: false,
   createThumbnailFromPath: vi.fn(),
-  createFromPath: vi.fn()
+  createFromPath: vi.fn(),
+  decodeRegion: vi.fn()
 }))
+
+vi.mock('./canvasNativeRegion', () => ({ decodeCanvasNativeRegion: electronMock.decodeRegion }))
 
 vi.mock('electron', () => ({
   app: {
@@ -136,6 +139,8 @@ describe('CanvasThumbnailSvcImpl', () => {
     fs.mkdirSync(testRoot, { recursive: true })
     service = new CanvasThumbnailSvcImpl()
     electronMock.createThumbnailFromPath.mockReset()
+    electronMock.createFromPath.mockReset()
+    electronMock.decodeRegion.mockReset()
   })
 
   afterEach(() => {
@@ -756,49 +761,84 @@ describe('CanvasThumbnailSvcImpl', () => {
     })
   })
 
-  it('creates native regions with bounded crop and resize', async () => {
-    const sourcePath = await createSourceFile()
-    const authorizedSourcePath = path.join(electronMock.userDataRoot, '.chat_media', 'source.png')
-    fs.mkdirSync(path.dirname(authorizedSourcePath), { recursive: true })
-    fs.copyFileSync(sourcePath, authorizedSourcePath)
-    const png = Buffer.from([1, 2, 3, 4])
-    electronMock.createFromPath.mockReturnValue({
-      isEmpty: () => false,
-      getSize: () => ({ width: 640, height: 480 }),
-      crop: vi.fn(() => ({
-        resize: vi.fn(() => ({ toPNG: () => png })),
-        toPNG: () => png
-      }))
-    })
+  it.each(['png', 'jpg'])(
+    'routes large %s regions through the asynchronous decoder, never nativeImage',
+    async (extension) => {
+      const sourcePath = await createSourceFile()
+      const authorizedSourcePath = path.join(
+        electronMock.userDataRoot,
+        '.chat_media',
+        `source.${extension}`
+      )
+      fs.mkdirSync(path.dirname(authorizedSourcePath), { recursive: true })
+      fs.copyFileSync(sourcePath, authorizedSourcePath)
+      fs.truncateSync(authorizedSourcePath, 64 * 1024 * 1024)
+      const png = Buffer.from([1, 2, 3, 4])
+      electronMock.decodeRegion.mockResolvedValue({
+        data: new Uint8Array(png),
+        sourceWidth: 640,
+        sourceHeight: 480
+      })
 
-    const response = await service.createNativeRegion({
-      fullPath: authorizedSourcePath,
-      x: 4,
-      y: 8,
-      width: 64,
-      height: 32,
-      outputWidth: 32,
-      outputHeight: 16,
-      maxOutputPixels: 4096,
-      maxOutputBytes: 1024
-    })
+      const response = await service.createNativeRegion({
+        fullPath: authorizedSourcePath,
+        x: 4,
+        y: 8,
+        width: 64,
+        height: 32,
+        outputWidth: 32,
+        outputHeight: 16,
+        maxOutputPixels: 4096,
+        maxOutputBytes: 1024
+      })
 
-    expect(electronMock.createFromPath).toHaveBeenCalledWith(
-      path.resolve(fs.realpathSync.native(authorizedSourcePath))
-    )
-    expect(response).toMatchObject({
-      sourceWidth: 640,
-      sourceHeight: 480,
-      x: 4,
-      y: 8,
-      width: 64,
-      height: 32,
-      outputWidth: 32,
-      outputHeight: 16,
-      mimeType: 'image/png'
-    })
-    expect(Array.from(response.data)).toEqual([1, 2, 3, 4])
-  })
+      expect(electronMock.createFromPath).not.toHaveBeenCalled()
+      expect(electronMock.decodeRegion).toHaveBeenCalledWith(
+        path.resolve(fs.realpathSync.native(authorizedSourcePath)),
+        path.resolve(authorizedSourcePath),
+        {
+          x: 4,
+          y: 8,
+          width: 64,
+          height: 32,
+          outputWidth: 32,
+          outputHeight: 16,
+          maxOutputBytes: 1024
+        }
+      )
+      expect(response).toMatchObject({
+        sourceWidth: 640,
+        sourceHeight: 480,
+        x: 4,
+        y: 8,
+        width: 64,
+        height: 32,
+        outputWidth: 32,
+        outputHeight: 16,
+        mimeType: 'image/png'
+      })
+      expect(Array.from(response.data)).toEqual([1, 2, 3, 4])
+    }
+  )
+
+  it.each(['bmp', 'png'])(
+    'keeps the native BMP decoder even with a .%s extension',
+    async (extension) => {
+      const fullPath = path.join(electronMock.userDataRoot, '.chat_media', `source.${extension}`)
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true })
+      fs.writeFileSync(fullPath, 'BM fixture')
+      electronMock.createFromPath.mockReturnValue({
+        isEmpty: () => false,
+        getSize: () => ({ width: 2, height: 2 }),
+        crop: () => ({ toPNG: () => Buffer.from([1]) })
+      })
+      await expect(
+        service.createNativeRegion({ fullPath, x: 0, y: 0, width: 1, height: 1 })
+      ).resolves.toMatchObject({ mimeType: 'image/png' })
+      expect(electronMock.createFromPath).toHaveBeenCalledOnce()
+      expect(electronMock.decodeRegion).not.toHaveBeenCalled()
+    }
+  )
 
   it('rejects native regions above the output pixel budget', async () => {
     const sourcePath = await createSourceFile()

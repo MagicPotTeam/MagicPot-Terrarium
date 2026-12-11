@@ -1,10 +1,10 @@
-import os from 'os'
 import path from 'path'
 import { defineConfig } from 'vitest/config'
 import nodeConfig from './vitest.node.config.mjs'
 
+// Disposable coverage output stays in the repository's ignored trash, never on the real desktop.
 const goalTrashDir =
-  process.env.MAGICPOT_GOAL_TRASH || path.join(os.homedir(), 'Desktop', 'MagicPot-goal-trash')
+  process.env.MAGICPOT_GOAL_TRASH || path.resolve('.', '.magicpot-trash', 'magicpot-goal-trash')
 
 const coreFrameworkSources = [
   'packages/app/src/shared/agent/capabilityRegistry.ts',

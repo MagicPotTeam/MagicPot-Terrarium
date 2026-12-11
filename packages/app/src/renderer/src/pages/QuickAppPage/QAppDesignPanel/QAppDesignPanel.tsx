@@ -24,7 +24,7 @@ import {
 import { useCallback, useEffect, useState, useRef, ChangeEvent, useMemo } from 'react'
 import { QAppCfg } from '@shared/qApp/cfgTypes'
 import type { Config } from '@shared/config/config'
-import { useComfyStatus } from '@renderer/store/hooks/comfyStatus'
+import { useComfyStatusSelector } from '@renderer/store/hooks/comfyStatus'
 import { useConfig } from '@renderer/hooks/useConfig'
 import { useMessage } from '@renderer/hooks/useMessage'
 import {
@@ -354,9 +354,9 @@ const QAppDesignPanel: React.FC<QAppDesignPanelProps> = ({ initialLoadQAppKey })
     configRef.current = config
   }, [config])
 
-  const {
-    state: { objectInfos }
-  } = useComfyStatus()
+  // Only the object_info map is read, so connection flips and result appends do not re-render
+  // the design panel.
+  const objectInfos = useComfyStatusSelector((s) => s.objectInfos)
   const designState = useQAppDesignState(setQAppCfg, globalWorkflow, qAppCfg, objectInfos)
   const qAppCategoryOptions = useMemo(() => getQAppCategoryOptions(t), [t])
 

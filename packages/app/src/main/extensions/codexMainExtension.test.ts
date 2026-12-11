@@ -34,6 +34,7 @@ import { getConfig } from '../config/config'
 import { buildCodexDeviceCodeDialogOptions, codexMainLlmProxyExtension } from './codexMainExtension'
 import { __resetCodexRequestGovernorForTests } from '../api/codexRequestGovernor'
 import { CODEX_IMAGE_MODEL } from '../api/codexImageClient'
+import { closeImageModelCooldownStores } from '../api/codexImageModelCooldownStore'
 import { resetUiLanguageForTests, setUiLanguage } from '../i18n/mainText'
 
 // Main-process dialog text follows the UI language: pin it (the electron mock has no getLocale).
@@ -645,6 +646,7 @@ describe('existing private registry supplies an explicitly selected ordinary-thr
     const data = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-image-extension-'))
     onTestFinished(async () => {
       appGetPath.mockReset()
+      closeImageModelCooldownStores()
       await fs.rm(data, { recursive: true, force: true })
     })
     appGetPath.mockImplementation((name: string) => {

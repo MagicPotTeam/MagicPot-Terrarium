@@ -157,10 +157,6 @@ vi.mock('./components/FastSettingErrorModal', () => ({
   FastSettingErrorModal: () => null
 }))
 
-vi.mock('@renderer/pages/ProjectCanvasPage/Dialogs/FigmaBindingDialog', () => ({
-  default: () => null
-}))
-
 vi.mock('@renderer/pages/ProjectCanvasPage/canvasStorage', () => ({
   loadCanvasItems: vi.fn().mockResolvedValue({
     items: [],
@@ -216,8 +212,7 @@ describe('PanelEnvironment', () => {
     await openAdvancedSettings()
 
     expect(screen.getByText('Environment info')).toBeTruthy()
-    // Figma binding lives on the canvas now: Settings only points there and never reads a canvas.
-    expect(screen.getByText('environment.figma_canvas_hint')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'environment.security_title' })).toBeTruthy()
     expect(load).not.toHaveBeenCalled()
   })
 

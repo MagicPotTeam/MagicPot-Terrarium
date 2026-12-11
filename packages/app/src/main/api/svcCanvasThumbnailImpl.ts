@@ -1,4 +1,5 @@
 import { app, nativeImage } from 'electron'
+import { decodeCanvasNativeRegion } from './canvasNativeRegion'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'path'
@@ -915,6 +916,42 @@ export class CanvasThumbnailSvcImpl implements CanvasThumbnailSvc {
       outputPixels > maxOutputPixels
     ) {
       throw new Error('Native region output exceeds the pixel budget.')
+    }
+    // BMP/ICO are not supported by libvips. Sniff bytes rather than trusting
+    // extensions: a renamed BMP must retain its existing decoder.
+    const header = Buffer.alloc(4)
+    try {
+      const source = await fs.open(metadata.canonicalPath, 'r')
+      try {
+        await source.read(header, 0, header.length, 0)
+      } finally {
+        await source.close()
+      }
+    } catch {
+      throw new Error(`Failed to decode native region source: ${requestedPath}`)
+    }
+    const nativeOnly =
+      (header[0] === 0x42 && header[1] === 0x4d) || header.equals(Buffer.from([0, 0, 1, 0]))
+    if (!nativeOnly) {
+      const decoded = await decodeCanvasNativeRegion(metadata.canonicalPath, requestedPath, {
+        x,
+        y,
+        width,
+        height,
+        outputWidth,
+        outputHeight,
+        maxOutputBytes
+      })
+      return {
+        ...decoded,
+        x,
+        y,
+        width,
+        height,
+        outputWidth,
+        outputHeight,
+        mimeType: 'image/png'
+      }
     }
     const image = nativeImage.createFromPath(metadata.canonicalPath)
     if (image.isEmpty()) {

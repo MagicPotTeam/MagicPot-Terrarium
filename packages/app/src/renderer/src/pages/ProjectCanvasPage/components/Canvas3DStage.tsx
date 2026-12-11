@@ -10,7 +10,7 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { OrbitControls } from '@react-three/drei'
+import { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { getCanvasItemBounds } from '../projectCanvasPageShared'
@@ -708,6 +708,50 @@ const ModelAsset: React.FC<{
   }
 }
 
+// The viewer only needs this small subset of drei's controls wrapper. Keep the same
+// three-stdlib implementation as the model loaders, default controls and demand rendering.
+export const ViewerOrbitControls: React.FC = () => {
+  const { camera, gl, events, invalidate, get, set } = useThree()
+  const controls = useMemo(() => {
+    const next = new OrbitControlsImpl(camera)
+    next.enablePan = true
+    next.enableZoom = true
+    next.enableRotate = true
+    next.enableDamping = false
+    next.minDistance = 1
+    next.maxDistance = 10
+    next.mouseButtons = {
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.PAN,
+      RIGHT: THREE.MOUSE.DOLLY
+    }
+    return next
+  }, [camera])
+  const domElement = (events.connected || gl.domElement) as HTMLElement
+
+  useFrame(() => {
+    if (controls.enabled) controls.update()
+  }, -1)
+
+  useEffect(() => {
+    const onChange = () => invalidate()
+    controls.addEventListener('change', onChange)
+    controls.connect(domElement)
+    return () => {
+      controls.removeEventListener('change', onChange)
+      controls.dispose()
+    }
+  }, [controls, domElement, invalidate])
+
+  useEffect(() => {
+    const previousControls = get().controls
+    set({ controls })
+    return () => set({ controls: previousControls })
+  }, [controls, get, set])
+
+  return null
+}
+
 export const Canvas3DViewerSurface = React.memo(function Canvas3DViewerSurface({
   item,
   qualityPreset,
@@ -754,20 +798,7 @@ export const Canvas3DViewerSurface = React.memo(function Canvas3DViewerSurface({
           />
         </Suspense>
       </ViewerModelRenderBoundary>
-      <OrbitControls
-        makeDefault
-        enablePan
-        enableZoom
-        enableRotate
-        enableDamping={false}
-        minDistance={1}
-        maxDistance={10}
-        mouseButtons={{
-          LEFT: THREE.MOUSE.ROTATE,
-          MIDDLE: THREE.MOUSE.PAN,
-          RIGHT: THREE.MOUSE.DOLLY
-        }}
-      />
+      <ViewerOrbitControls />
       <AutoFitCamera />
     </Canvas>
   )

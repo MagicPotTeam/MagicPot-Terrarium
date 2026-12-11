@@ -151,14 +151,6 @@ function buildBaseProps(overrides: Record<string, unknown> = {}) {
     exportSubmenuAnchor: null,
     exportSubmenuPlacement: 'right' as const,
     exportableItems: [],
-    figmaAccessToken: '',
-    figmaAutoCheckIntervalMinutes: 60,
-    figmaBindingDialogOpen: false,
-    figmaBindingError: null,
-    figmaBusyAction: null,
-    figmaDialogBinding: null,
-    figmaFileKeyOrUrlInput: '',
-    figmaGlobalAutoCheckEnabled: false,
     fileDialogDraftContent: '',
     fileInputRef: { current: null },
     generationTaskDialogOpen: false,
@@ -179,14 +171,12 @@ function buildBaseProps(overrides: Record<string, unknown> = {}) {
     handleBringToFront: vi.fn(),
     handleCancelCanvasTarget: vi.fn(),
     handleCancelGroupRename: vi.fn(),
-    handleCheckFigmaUpdate: vi.fn(),
     handleCloseAgentSendMenu: vi.fn(),
     handleCloseCanvasTargetDialog: vi.fn(),
     handleCloseDccExportMenu: vi.fn(),
     handleCloseExportContextMenu: vi.fn(),
     handleCloseExportSubmenu: vi.fn(),
     handleExportCanvasProjectFile: vi.fn(),
-    handleCloseFigmaBindingDialog: vi.fn(),
     handleCloseFileDialog: vi.fn(),
     handleCloseGenerationTaskDialog: vi.fn(),
     handleCloseGenerationTraceHistory: vi.fn(),
@@ -216,8 +206,6 @@ function buildBaseProps(overrides: Record<string, unknown> = {}) {
     handleDrop: vi.fn(),
     handleExportGroupPlaybackAsGif: vi.fn(),
     handleExportScopeWithFormat: vi.fn(),
-    handleFigmaDraftAutoCheckUpdatesChange: vi.fn(),
-    handleFigmaDraftPageChange: vi.fn(),
     handleFileSelect: vi.fn(),
     handleFitAll: vi.fn(),
     handleFlipImage: vi.fn(),
@@ -243,13 +231,11 @@ function buildBaseProps(overrides: Record<string, unknown> = {}) {
     handleResize: vi.fn(),
     handleRenameGroup: vi.fn(),
     handleRenameGroupBranch: vi.fn(),
-    handleResolveFigmaBinding: vi.fn(),
     handleRunCanvasTarget: vi.fn(),
     handleSaveCanvas: vi.fn(),
     isSavingCanvasFile: false,
     handleSaveCanvasAs: vi.fn(),
     handleSaveCanvasAsFromContextMenu: vi.fn(),
-    handleSaveFigmaBinding: vi.fn(),
     handleSaveFileDialog: vi.fn(),
     handleSelectAgentTargetApp: vi.fn(),
     handleSelectDccExportTarget: vi.fn(),
@@ -261,13 +247,11 @@ function buildBaseProps(overrides: Record<string, unknown> = {}) {
     handleStageMouseMove: vi.fn(),
     handleStageMouseUp: vi.fn(),
     handleStartGroupRename: vi.fn(),
-    handleSyncFigmaBinding: vi.fn(),
     handleTextureFilesSelected: vi.fn(),
     handleToggleAnnotationFillMode: vi.fn(),
     handleToggleVideoPlayback: vi.fn(),
     handleToolbarImportClick: vi.fn(),
     handleTransformEnd: vi.fn(),
-    handleUnbindFigmaBinding: vi.fn(),
     handleUpdateGenerationTraceDecision: vi.fn(),
     handleUpdateHtmlItem: vi.fn(),
     handleUpdateModel3DTextures: vi.fn(),
@@ -320,7 +304,6 @@ function buildBaseProps(overrides: Record<string, unknown> = {}) {
     setColorPickerAnchor: vi.fn(),
     setCroppingImageId: vi.fn(),
     setCurrentShortcut: vi.fn(),
-    setFigmaFileKeyOrUrlInput: vi.fn(),
     setFileDialogDraftContent: vi.fn(),
     setGroupRenameDraft: vi.fn(),
     setGroupBranches: vi.fn(),
@@ -921,20 +904,6 @@ describe('ProjectCanvasPageTopToolbar workspace view switch', () => {
     )
 
     expect(screen.queryByRole('button', { name: 'ComfyUI' })).toBeNull()
-  })
-})
-
-describe('ProjectCanvasPageTopToolbar Figma binding', () => {
-  it('has no Figma binding button', () => {
-    render(
-      <ThemeProvider theme={theme}>
-        <ProjectCanvasPageTopToolbar
-          {...buildBaseProps({ canvasView: 'canvas', setCanvasView: vi.fn() })}
-        />
-      </ThemeProvider>
-    )
-
-    expect(screen.queryByRole('button', { name: /canvas.figma_binding/ })).toBeNull()
   })
 })
 

@@ -32,7 +32,14 @@ vi.mock('@renderer/store/hooks/comfyStatus', () => ({
     setIsRunning: mocks.setIsRunning,
     appendResults: mocks.appendResults,
     setErrorPromptStatus: mocks.setErrorPromptStatus
-  })
+  }),
+  useComfyStatusActions: () => ({
+    setIsRunning: mocks.setIsRunning,
+    appendResults: mocks.appendResults,
+    setErrorPromptStatus: mocks.setErrorPromptStatus
+  }),
+  useComfyStatusSelector: <T,>(selector: (state: { isRunning: boolean }) => T): T =>
+    selector({ isRunning: false })
 }))
 
 vi.mock('@renderer/utils/windowUtils', () => ({

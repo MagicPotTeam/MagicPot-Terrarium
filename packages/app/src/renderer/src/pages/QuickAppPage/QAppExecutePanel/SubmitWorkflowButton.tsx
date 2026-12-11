@@ -1,7 +1,7 @@
 import ImageIcon from '@mui/icons-material/Image'
 import { Alert, Button, CircularProgress } from '@mui/material'
 import { useMessage } from '@renderer/hooks/useMessage'
-import { useComfyStatus } from '@renderer/store/hooks/comfyStatus'
+import { useComfyStatusActions, useComfyStatusSelector } from '@renderer/store/hooks/comfyStatus'
 import { api } from '@renderer/utils/windowUtils'
 import { ComfyHistory, Workflow } from '@shared/comfy/types'
 import { ResultItem } from '@shared/qApp/resultTypes'
@@ -47,12 +47,10 @@ const SubmitWorkflowButton: React.FC<SubmitWorkflowButtonProps> = ({
     useQAppContext()
   const { notifySuccess, notifyError } = useMessage()
   const [status, setStatus] = useState<SubmitWorkflowStatus | null>(null)
-  const {
-    state: { isRunning },
-    setIsRunning,
-    appendResults,
-    setErrorPromptStatus
-  } = useComfyStatus()
+  // Only the running flag is read, so result appends and object_info refreshes do not re-render
+  // the button.
+  const isRunning = useComfyStatusSelector((s) => s.isRunning)
+  const { setIsRunning, appendResults, setErrorPromptStatus } = useComfyStatusActions()
 
   const emitQuickAppTraceEvent = (
     traceStatus: ProjectTraceEventStatus,

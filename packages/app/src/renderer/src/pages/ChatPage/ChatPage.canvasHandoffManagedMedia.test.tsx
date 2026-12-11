@@ -105,8 +105,6 @@ vi.mock('./components/ChatPrimarySelection', () => ({ default: () => null }))
 vi.mock('./components/ChatSkillPicker', () => ({ default: () => null }))
 vi.mock('./components/ImagePreviewOverlay', () => ({ default: () => null }))
 vi.mock('./components/ImageContextMenu', () => ({ default: () => null }))
-vi.mock('./components/AgentLocalFilesPanel', () => ({ default: () => null }))
-vi.mock('./components/ChatImageGenerationSettings', () => ({ default: () => null }))
 // Stands in for the edit form: registers the per-attachment receiver while a message is edited.
 vi.mock('./components/ChatMessageList', () => ({
   default: function MessageList({

@@ -130,7 +130,6 @@ vi.mock('./components/ChatMessageList', () => ({
 vi.mock('./components/SessionSidebar', () => ({ default: () => null }))
 vi.mock('./components/SessionHistoryDialog', () => ({ default: () => null }))
 vi.mock('./components/ChatPrimarySelection', () => ({ default: () => null }))
-vi.mock('./components/ChatImageGenerationSettings', () => ({ default: () => null }))
 
 const CANVAS_ID = 'canvas-fixture'
 const STORAGE_SCOPE = 'canvas-fixture.pane'

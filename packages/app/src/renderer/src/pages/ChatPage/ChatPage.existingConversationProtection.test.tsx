@@ -169,16 +169,11 @@ vi.mock('./chatStorage', async (original) => {
     hasSessionDeleteTombstone: () => false
   }
 })
-vi.mock('@renderer/features/projectTrace/projectTraceCapture', () => ({
-  finalizeActiveProjectTraceCapture: vi.fn()
-}))
-vi.mock('@renderer/features/projectTrace/ProjectTraceManagerPanel', () => ({ default: () => null }))
 vi.mock('./components/SessionSidebar', () => ({ default: () => null }))
 vi.mock('./components/SessionHistoryDialog', () => ({ default: () => null }))
 vi.mock('./components/ChatPrimarySelection', () => ({ default: () => null }))
 vi.mock('./components/ImagePreviewOverlay', () => ({ default: () => null }))
 vi.mock('./components/ImageContextMenu', () => ({ default: () => null }))
-vi.mock('./components/AgentLocalFilesPanel', () => ({ default: () => null }))
 vi.mock('./components/ChatComposer', () => ({
   default: ({ addMenuSlot }: { addMenuSlot?: (closeMenu: () => void) => React.ReactNode }) => (
     <div data-testid="composer">{addMenuSlot?.(() => undefined)}</div>
@@ -313,6 +308,9 @@ describe('actual ChatPage correlated post-request Open adapter, no Layout/UI cal
     f.load.mockResolvedValue([existing('target')])
     render(page(protection, { open: input }))
     await waitFor(() => expect(selected()).toBe('target'))
+    // The decision to acknowledge only exists once the third validate call is the pending one;
+    // waiting for it keeps the case deterministic when the calls shift under load.
+    await waitFor(() => expect(typeof accept).toBe('function'))
     expect(coordinator.getSnapshot().result).toBeNull()
     await act(async () => accept(true))
     await waitFor(() => expect(coordinator.getSnapshot().result?.status).toBe('succeeded'))
@@ -727,6 +725,8 @@ describe('actual Layout → Workspace → ChatPage renderer chain, real transien
       expect(feedback()).toHaveTextContent('Opening existing conversation')
       expect(f.load).not.toHaveBeenCalled()
       expect(screen.getByRole('heading', { name: 'Agent management' })).toBeVisible()
+      // Wait for the actual read, including the validator's lazy storage import.
+      await waitFor(() => expect(preflight).toEqual(expect.any(Function)))
       await act(async () => preflight({ status: 'ready', sessions: [row] }))
       await waitFor(() => expect(sharedOpen.getSnapshot().result?.status).toBe('succeeded'))
       expect(sharedOpen.getSnapshot().result?.handle).toBe(handle)
@@ -795,6 +795,8 @@ describe('actual Layout → Workspace → ChatPage renderer chain, real transien
       const handle =
         sharedOpen.getSnapshot().request?.handle ?? sharedOpen.getSnapshot().result!.handle
       if (failure === 'cancel') {
+        // Preserve the in-flight read scenario: cancel only after its resolver exists.
+        await waitFor(() => expect(late).toEqual(expect.any(Function)))
         fireEvent.click(within(feedback()).getByRole('button', { name: 'Cancel Open' }))
         await act(async () => late({ status: 'ready', sessions: [row] }))
       }

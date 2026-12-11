@@ -13,7 +13,9 @@ import type { LLMTeamIdentity } from '@shared/api/svcLLMProxy'
 import { getBuildEnv } from '../config/buildEnv'
 import {
   MagicAgentEventStore,
-  ResourceRevisionConflictError
+  MAX_RESOURCE_MUTATION_BATCH_SIZE,
+  ResourceRevisionConflictError,
+  type ResourceMutationInput
 } from '../magicAgentPlatform2/persistence/eventStore'
 import { activeInstanceLeasePids } from '../magicAgentPlatform2/persistence/writeLock'
 
@@ -136,13 +138,17 @@ export class AgentTeamStore {
     // Every team first, then the updates: rows are listed in updated_at order, so updating while
     // paging would move rows behind the offset and skip others.
     const teams: LLMTeamIdentity[] = []
+    const seenIds = new Set<string>()
     for (let offset = 0; ; offset += this.pageSize) {
       const rows = this.store.listResources({ kind: KIND, limit: this.pageSize, offset })
       for (const row of rows) {
         try {
           validateAgentTeamRoster(row.state)
           if (key(row.state.team) !== row.id) throw new Error('Invalid team roster key.')
-          teams.push(row.state.team)
+          if (!seenIds.has(row.id)) {
+            seenIds.add(row.id)
+            teams.push(row.state.team)
+          }
         } catch {
           if (requireComplete) throw new Error('Team roster restart validation failed.')
           console.warn('[TeamRoster] A roster that does not validate is left as it is.')
@@ -151,27 +157,72 @@ export class AgentTeamStore {
       if (rows.length < this.pageSize) break
     }
     let changed = 0
-    for (const team of teams) {
+    const settle = (roster: AgentTeamRoster): boolean => {
+      let dirty = false
+      for (const member of roster.members)
+        if (
+          member.state === 'live' ||
+          ((member.state === 'paused' || member.state === 'stopped') && member.heldBy === 'agent')
+        ) {
+          member.state = 'stopped'
+          member.heldBy = 'restart'
+          dirty = true
+        }
+      return dirty
+    }
+    for (let offset = 0; offset < teams.length; offset += MAX_RESOURCE_MUTATION_BATCH_SIZE) {
+      const batch = teams.slice(offset, offset + MAX_RESOURCE_MUTATION_BATCH_SIZE)
+      let ranSingleMutation = false
       try {
-        const updated = this.update(team, now, 'team-roster-restarted', (roster) => {
-          let dirty = false
-          for (const member of roster.members)
-            if (
-              member.state === 'live' ||
-              ((member.state === 'paused' || member.state === 'stopped') &&
-                member.heldBy === 'agent')
-            ) {
-              member.state = 'stopped'
-              member.heldBy = 'restart'
-              dirty = true
+        for (let attempt = 0; ; attempt++) {
+          ranSingleMutation = false
+          const mutations: ResourceMutationInput[] = []
+          for (const team of batch) {
+            const row = this.read(team)
+            if (!row) continue
+            const roster = structuredClone(row.roster)
+            if (!settle(roster)) continue
+            validateAgentTeamRoster(roster)
+            const id = key(team)
+            mutations.push({
+              operation: 'update',
+              kind: KIND,
+              id,
+              state: roster,
+              expectedRevision: row.revision,
+              createdAt: now,
+              idempotencyKey: `team-roster-restarted:${id}:${row.revision}`,
+              event: this.event(id, 'team-roster-restarted', row.revision + 1, now)
+            })
+          }
+          try {
+            if (mutations.length === 1) {
+              ranSingleMutation = true
+              this.store.mutateResource(mutations[0])
+            } else if (mutations.length > 1) {
+              this.store.mutateResourcesBatch(mutations)
             }
-          return dirty
-        })
-        if (updated) changed += 1
+            changed += mutations.length
+            break
+          } catch (error) {
+            if (!(error instanceof ResourceRevisionConflictError) || attempt >= 2) throw error
+          }
+        }
       } catch {
-        // In best-effort mode a bad team is skipped. Startup instead keeps the whole runtime closed.
+        // Startup (requireComplete) must fail closed on any failure; never run best-effort fallback.
         if (requireComplete) throw new Error('Team roster restart update failed.')
-        console.warn('[TeamRoster] A team could not be settled after the restart.')
+        if (ranSingleMutation || batch.length === 1) {
+          console.warn('[TeamRoster] A team could not be settled after the restart.')
+          continue
+        }
+        // Best-effort mode: a failed multi-team batch rolled back; settle remaining teams one by one.
+        for (const team of batch) {
+          try {
+            if (this.update(team, now, 'team-roster-restarted', settle)) changed++
+          } catch {
+            console.warn('[TeamRoster] A team could not be settled after the restart.')
+          }
+        }
       }
     }
     return changed

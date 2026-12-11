@@ -572,13 +572,29 @@ type ComfyBatchJobDetailsProps = {
   onRetry: (jobId: string) => Promise<void>
 }
 
+/** The only part of the details dialog that changes on its own: the 1 s countdown re-renders
+ * this leaf instead of the whole dialog. */
+const BatchEtaRow = ({ status }: { status: ComfyBatchStatus }): React.JSX.Element => {
+  const { t } = useTranslation()
+  const smoothEtaMs = useSmoothEta(status)
+  return (
+    <MetricRow
+      label={t('qapp.batch.eta')}
+      value={
+        status.state === 'completed' || status.state === 'cancelled'
+          ? '—'
+          : formatDuration(smoothEtaMs, t('qapp.batch.calculating'), '—')
+      }
+    />
+  )
+}
+
 const ComfyBatchJobDetails = ({
   status,
   onCancel,
   onRetry
 }: ComfyBatchJobDetailsProps): React.JSX.Element => {
   const { t } = useTranslation()
-  const smoothEtaMs = useSmoothEta(status)
   const jobId = status.jobId || ''
   const canRetry =
     status.state === 'error' ||
@@ -619,14 +635,7 @@ const ComfyBatchJobDetails = ({
               (rate) => t('qapp.batch.throughput_value', { rate })
             )}
           />
-          <MetricRow
-            label={t('qapp.batch.eta')}
-            value={
-              status.state === 'completed' || status.state === 'cancelled'
-                ? '—'
-                : formatDuration(smoothEtaMs, t('qapp.batch.calculating'), '—')
-            }
-          />
+          <BatchEtaRow status={status} />
           {status.sourceDir && (
             <MetricRow label={t('qapp.batch.source')} value={status.sourceDir} multiline />
           )}

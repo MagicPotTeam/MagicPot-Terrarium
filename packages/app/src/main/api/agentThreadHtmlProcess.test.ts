@@ -8,7 +8,7 @@ vi.unmock('node:fs/promises')
 const h = vi.hoisted(() => ({ cleanupFailure: false, profileRoot: '', prepare: vi.fn(), spawn: vi.fn(), verify: vi.fn(), capability: vi.fn(), helper: vi.fn(), children: [] as any[], pipeSockets: [] as any[] }))
 vi.mock('node:fs', async () => { const actual = await vi.importActual<typeof import('node:fs')>('node:fs'); return { ...actual, rmSync: (...args: Parameters<typeof actual.rmSync>) => { if (h.cleanupFailure) throw new Error('locked temp profile'); return actual.rmSync(...args) } } })
 vi.mock('electron', () => ({ app: { getAppPath: () => h.profileRoot, getPath: () => h.profileRoot, isPackaged: true } }))
-vi.mock('node:child_process', () => ({ spawnSync: h.capability }))
+vi.mock('node:child_process', () => ({ execFile: h.capability }))
 vi.mock('./agentThreadHtmlAssets', () => ({ verifyHtmlBootstrap: h.verify }))
 vi.mock('../magicAgentPlatform2/toolHost/windowsJobObjectConfinement', () => ({ resolveWindowsCommandJobHelper: h.helper, createWindowsJobObjectConfinementAdapter: () => ({ prepare: h.prepare }) }))
 import { openHtmlProcess } from './agentThreadHtmlProcess'
@@ -34,16 +34,53 @@ function childFixture(ack = true, bridgeProtocol = 'magicpot-html-bridge/v3') {
 beforeEach(() => {
   h.cleanupFailure = false
   root = realpathSync.native(mkdtempSync(tmpdir() + '/html-process-unit-')); h.profileRoot = root
-  h.verify.mockReset(); h.helper.mockReset().mockReturnValue('C:/verified/helper.exe'); h.capability.mockReset().mockReturnValue({ status: 0, stdout: 'magicpot-command-job:atomic-job-list-empty-v2' }); h.prepare.mockReset().mockImplementation(() => h.spawn); h.spawn.mockReset(); h.children.length = 0; h.pipeSockets.length = 0
+  h.verify.mockReset()
+  h.helper.mockReset().mockReturnValue(`C:/verified/${Math.random()}/helper.exe`)
+  h.capability.mockReset().mockImplementation((_file, _args, _opts, done) => {
+    queueMicrotask(() => done(null, 'magicpot-command-job:atomic-job-list-empty-v2'))
+  })
+  h.prepare.mockReset().mockImplementation(() => h.spawn)
+  h.spawn.mockReset()
+  h.children.length = 0
+  h.pipeSockets.length = 0
 })
 afterEach(() => { h.cleanupFailure = false; h.pipeSockets.forEach(socket => socket.destroy()); rmSync(root, { recursive: true, force: true }); vi.restoreAllMocks() })
 describe.runIf(process.platform === 'win32')('owned isolated HTML process launcher', () => {
   it('rejects missing atomic helper or stale bootstrap before spawning any application', async () => {
     const options = { signal: new AbortController().signal, assertLive: () => undefined, onEvent: vi.fn(), onClosed: vi.fn() }
-    h.capability.mockReturnValue({ status: 0, stdout: 'old-helper' })
+    h.capability.mockImplementation((_file, _args, _opts, done) => {
+      queueMicrotask(() => done(null, 'old-helper'))
+    })
     await expect(openHtmlProcess(document, options)).rejects.toThrow('current atomically')
-    h.capability.mockReturnValue({ status: 0, stdout: 'magicpot-command-job:atomic-job-list-empty-v2' }); h.verify.mockImplementation(() => { throw new Error('stale manifest') })
+    h.capability.mockImplementation((_file, _args, _opts, done) => {
+      queueMicrotask(() => done(null, 'magicpot-command-job:atomic-job-list-empty-v2'))
+    })
+    h.verify.mockImplementation(() => {
+      throw new Error('stale manifest')
+    })
     await expect(openHtmlProcess(document, options)).rejects.toThrow('stale manifest'); expect(h.spawn).not.toHaveBeenCalled()
+  })
+  it('awaits and coalesces capability probes without blocking cancellation', async () => {
+    let complete!: (error: null, output: string) => void
+    h.capability.mockImplementation((_file, _args, _opts, done) => {
+      complete = done
+    })
+    const controller = new AbortController()
+    const options = {
+      signal: controller.signal,
+      assertLive: () => controller.signal.throwIfAborted(),
+      onEvent: vi.fn(),
+      onClosed: vi.fn()
+    }
+    const first = openHtmlProcess(document, options)
+    const second = openHtmlProcess(document, options)
+    expect(h.capability).toHaveBeenCalledTimes(1)
+    expect(h.spawn).not.toHaveBeenCalled()
+    controller.abort()
+    const results = Promise.allSettled([first, second])
+    complete(null, 'magicpot-command-job:atomic-job-list-empty-v2')
+    expect((await results).every((result) => result.status === 'rejected')).toBe(true)
+    expect(h.spawn).not.toHaveBeenCalled()
   })
   it('rejects an older bootstrap without the gated bridge before sending model HTML', async () => {
     childFixture(true, 'magicpot-html-bridge/v1')

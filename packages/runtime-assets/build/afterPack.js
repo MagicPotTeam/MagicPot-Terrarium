@@ -54,10 +54,12 @@ exports.default = async function (context) {
     context.electronPlatformName
   )
 
-  // 只在 embedded 模式下运行
-  if (process.env.PACKAGE_MODE !== 'embedded') return
-
   const unpackDir = context.appOutDir
+  // Keep the three application locales (en-US, zh-CN, zh-TW) in every mode.
+  pruneElectronLocales(unpackDir)
+
+  // Only the ComfyUI layout and cleanup belong to embedded packages.
+  if (process.env.PACKAGE_MODE !== 'embedded') return
   const comfyDir = path.join(unpackDir, 'ComfyUI_windows_portable', 'ComfyUI')
 
   const dirsToCreate = ['models', 'input', 'output', 'user/default/workflows']
@@ -130,6 +132,4 @@ exports.default = async function (context) {
     fs.copyFileSync(readmeSrc, readmeDst)
     console.log(`[afterPack] Copied README to root: ${readmeDst}`)
   }
-
-  pruneElectronLocales(unpackDir)
 }

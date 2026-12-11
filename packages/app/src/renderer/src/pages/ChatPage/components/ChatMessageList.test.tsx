@@ -2620,4 +2620,53 @@ describe('model capacity retry countdown', () => {
       }
     }
   )
+
+  it('does not re-render between whole seconds although the countdown ticks every 250 ms', async () => {
+    vi.useFakeTimers()
+    let bubbleRenders = 0
+    const session: ChatSession = {
+      id: 'retry-render-count',
+      title: 'retry',
+      createdAt: 1,
+      messages: [
+        { role: 'user', content: 'hello' },
+        { role: 'assistant', content: '' }
+      ]
+    }
+    const retry = {
+      attempt: 9,
+      delayMs: 10_000,
+      nextRetryAt: Date.now() + 10_000,
+      reason: 'server-overloaded' as const
+    }
+    try {
+      render(
+        <React.Profiler id="assistant-bubble" onRender={() => (bubbleRenders += 1)}>
+          {buildChatMessageList(session, {
+            isLoading: true,
+            loadingStatus: { label: 'Model busy', retry }
+          })}
+        </React.Profiler>
+      )
+      expect(screen.getByText('Retry 9 in 10 seconds. You can stop at any time.')).toBeTruthy()
+      const afterMount = bubbleRenders
+
+      // Four 250 ms ticks inside the same displayed second: no commit for the bubble.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(999)
+      })
+      expect(screen.getByText('Retry 9 in 10 seconds. You can stop at any time.')).toBeTruthy()
+      expect(bubbleRenders).toBe(afterMount)
+
+      // The 1 s boundary moves the displayed second: exactly one commit.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(screen.getByText('Retry 9 in 9 seconds. You can stop at any time.')).toBeTruthy()
+      expect(bubbleRenders).toBe(afterMount + 1)
+    } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+  })
 })

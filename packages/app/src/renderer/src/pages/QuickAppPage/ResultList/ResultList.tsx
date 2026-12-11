@@ -2,7 +2,7 @@ import { Box, Stack, Typography, IconButton, Tooltip, useTheme } from '@mui/mate
 import ImageIcon from '@mui/icons-material/Image'
 import ChevronLeft from '@mui/icons-material/ChevronLeft'
 import ChevronRight from '@mui/icons-material/ChevronRight'
-import { useComfyStatus } from '@renderer/store/hooks/comfyStatus'
+import { useComfyStatusActions, useComfyStatusSelector } from '@renderer/store/hooks/comfyStatus'
 import { useConfig } from '@renderer/hooks/useConfig'
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import ModalLayout from '@renderer/components/ModalLayout'
@@ -52,10 +52,10 @@ export default function ResultList({}: ResultListProps) {
   const theme = useTheme()
   const isLight = theme.palette.mode === 'light'
   const { config, buildEnv } = useConfig()
-  const {
-    state: { results },
-    deleteResult
-  } = useComfyStatus()
+  // Only the results the list shows are read, so progress and connection updates do not
+  // re-render it.
+  const results = useComfyStatusSelector((s) => s.results)
+  const { deleteResult } = useComfyStatusActions()
 
   const [infoPromptId, setInfoPromptId] = useState<string | null>(null)
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null)

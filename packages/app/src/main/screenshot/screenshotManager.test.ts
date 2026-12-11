@@ -158,6 +158,12 @@ beforeEach(() => {
 })
 
 describe('resolveScreenshotTempDir', () => {
+  // These cases pin the desktop explicitly; the suite-wide MAGICPOT_TEST_DESKTOP_PATH redirect
+  // (config/vitest/vitest.node.config.mjs) would replace it otherwise.
+  beforeEach(() => {
+    delete process.env['MAGICPOT_TEST_DESKTOP_PATH']
+  })
+
   it('uses desktop .magicpot-trash/MagicPot/<run-id> during automated test runs', async () => {
     const { resolveScreenshotTempDir } = await loadModule()
 

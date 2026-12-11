@@ -380,11 +380,6 @@ function validateSyntheticConfig(runRoot, mockOrigin, explicitImageFixture = fal
     'MCP transports must be disabled.'
   )
   invariant(
-    config.figma_config?.auto_check_updates === false &&
-      !config.figma_config?.personal_access_token,
-    'Figma background updates must be disabled.'
-  )
-  invariant(
     Array.isArray(config.comfy_batch_profiles) && config.comfy_batch_profiles.length > 0,
     'A disabled valid Comfy profile is required.'
   )

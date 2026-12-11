@@ -370,10 +370,11 @@ export class MagicAgentEventStore {
       }
       const file = inspectDatabasePath(path)
       let expectedSnapshot = file.snapshot
+      let checkedForeignKeys = false
       if (expectedSnapshot && expectedSnapshot.size > 0n) {
         const probe = openReadOnlyDatabase(path)
         try {
-          validateDatabase(probe, true)
+          checkedForeignKeys = validateDatabase(probe, true) === 'v3'
         } finally {
           probe.close()
         }
@@ -397,7 +398,7 @@ export class MagicAgentEventStore {
           assertSameFile(requestedSnapshot, openedSnapshot, path)
           if (expectedSnapshot) assertSameFile(expectedSnapshot, openedSnapshot, path)
         }
-        this.initialize()
+        this.initialize(checkedForeignKeys)
         if (path !== ':memory:') {
           this.instanceLease = acquireInstanceLease(path)
           this.registryPath = normalizeFilePath(capturePathSnapshot(path).realPath)
@@ -685,6 +686,34 @@ export class MagicAgentEventStore {
         ...params,
         limit,
         offset
+      )
+      .map(readResource)
+  }
+
+  /** Cheap connection-local counter; changes only for commits by other connections. */
+  getExternalDataVersion(): number {
+    this.assertOpen()
+    return pragmaInteger(this.adapter, 'data_version')
+  }
+
+  /** Filter before LIMIT so completed forwarding history cannot starve retries. */
+  listPendingRuntimeChannelForwarding(now: number, limit = 1000): StoredResource[] {
+    this.assertOpen()
+    if (
+      !Number.isFinite(now) ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > MAX_READ_LIMIT
+    )
+      throw new RangeError('invalid forwarding query')
+    return this.adapter
+      .all(
+        `SELECT * FROM resources WHERE resource_kind = 'runtime-channel-forwarding'
+          AND deleted = 0 AND json_extract(state_json, '$.status') <> 'succeeded'
+          AND json_extract(state_json, '$.nextAttemptAt') <= ?
+          ORDER BY updated_at ASC, resource_kind ASC, resource_id ASC LIMIT ?`,
+        now,
+        limit
       )
       .map(readResource)
   }
@@ -1008,8 +1037,11 @@ export class MagicAgentEventStore {
     }
   }
 
-  private initialize(): void {
-    const state = validateDatabase(this.adapter, false)
+  private initialize(checkedForeignKeys: boolean): void {
+    // The read-only preflight already checked existing v3 data while holding the
+    // write lock. Keep all structural/identity checks, but do not scan FK data twice.
+    const state = validateDatabase(this.adapter, false, false)
+    if (state === 'v3' && !checkedForeignKeys) validateForeignKeys(this.adapter)
     this.configureConnection()
     if (state === 'empty') {
       this.setWal()
@@ -1069,6 +1101,7 @@ export class MagicAgentEventStore {
       metadata.run('schema_version', String(EVENT_STORE_SCHEMA_VERSION), now)
       metadata.run('created_at', String(now), now)
       validateExistingSchema(this.adapter, 3)
+      validateForeignKeys(this.adapter)
       this.adapter.exec('COMMIT')
     } catch (error) {
       try {
@@ -1140,6 +1173,7 @@ export class MagicAgentEventStore {
         .run(now)
       this.adapter.exec('PRAGMA user_version = 3')
       validateExistingSchema(this.adapter, 3)
+      validateForeignKeys(this.adapter)
       this.adapter.exec('COMMIT')
     } catch (error) {
       try {
@@ -2125,7 +2159,8 @@ export function validateAllResourceMutationChains(adapter: NodeSQLiteAdapter): v
 
 export function validateDatabase(
   adapter: NodeSQLiteAdapter,
-  requireExisting: boolean
+  requireExisting: boolean,
+  checkForeignKeys = true
 ): 'empty' | 'v1' | 'v2' | 'v3' {
   const applicationId = pragmaInteger(adapter, 'application_id')
   const userVersion = pragmaInteger(adapter, 'user_version')
@@ -2144,8 +2179,14 @@ export function validateDatabase(
       `Unsupported Event Store identity (${applicationId}/${userVersion}).`
     )
   }
+  if (checkForeignKeys && userVersion === 3) validateForeignKeys(adapter)
   validateExistingSchema(adapter, userVersion as 1 | 2 | 3)
   return userVersion === 1 ? 'v1' : userVersion === 2 ? 'v2' : 'v3'
+}
+
+function validateForeignKeys(adapter: NodeSQLiteAdapter): void {
+  if (adapter.all('PRAGMA foreign_key_check').length !== 0)
+    throw new CorruptEventStoreError('Event Store contains foreign key violations.')
 }
 
 function validateExistingSchema(adapter: NodeSQLiteAdapter, version: 1 | 2 | 3): void {
@@ -2155,9 +2196,6 @@ function validateExistingSchema(adapter: NodeSQLiteAdapter, version: 1 | 2 | 3):
     validateTable(adapter, 'events', EVENT_COLUMNS)
     if (version >= 2) validateTable(adapter, 'snapshots', SNAPSHOT_COLUMNS)
     if (version === 3) {
-      const foreignKeyErrors = adapter.all('PRAGMA foreign_key_check')
-      if (foreignKeyErrors.length !== 0)
-        throw new CorruptEventStoreError('Event Store contains foreign key violations.')
       validateTable(adapter, 'resources', RESOURCE_COLUMNS)
       validateTable(adapter, 'resource_mutations', RESOURCE_MUTATION_COLUMNS)
     }
@@ -2440,8 +2478,6 @@ export function validateEventStoreDatabaseV3(adapter: NodeSQLiteAdapter): Readon
   const integrity = adapter.all('PRAGMA integrity_check')
   if (integrity.length !== 1 || integrity[0].integrity_check !== 'ok')
     throw new CorruptEventStoreError('SQLite integrity_check failed.')
-  if (adapter.all('PRAGMA foreign_key_check').length !== 0)
-    throw new CorruptEventStoreError('Event Store contains foreign key violations.')
   adapter.all('SELECT * FROM events ORDER BY event_id').forEach(readStoredEvent)
   adapter.all('SELECT * FROM snapshots ORDER BY snapshot_id').forEach(readStoredSnapshot)
   auditStreamHistory(adapter)

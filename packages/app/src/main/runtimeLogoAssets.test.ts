@@ -37,10 +37,6 @@ describe('runtime logo assets', () => {
 
   it.each([
     ['packages/app/src/renderer/src/components/TitleBar.tsx', ["'../assets/logo-128.png'"]],
-    [
-      'packages/app/src/renderer/src/components/SidebarHeader.tsx',
-      ["'../assets/logo-128.png'", "'../assets/logo-256.png'"]
-    ],
     ['packages/app/src/main/mainWindow.ts', ["runtime-assets/resources/icon-256.png?asset'"]]
   ])('%s draws the small logo, never the 4096 px master', (relativePath, expected) => {
     const source = read(relativePath).toString('utf8')

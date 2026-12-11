@@ -1104,7 +1104,13 @@ export class AssistantSessionStore {
 
     this.persistPromise = this.persistPromise
       .catch(() => undefined)
-      .then(() => writeJsonFileAtomic(this.filePath, payload))
+      // Antivirus and the search indexer can briefly hold the file open on Windows; retry the
+      // atomic rename without falling back to a non-atomic in-place overwrite.
+      .then(() =>
+        writeJsonFileAtomic(this.filePath, payload, {
+          retryWindowsRename: true
+        })
+      )
 
     return this.persistPromise
   }

@@ -5,7 +5,7 @@ import TerminalIcon from '@mui/icons-material/Terminal'
 import PlayArrowIcon from '@mui/icons-material/PlayArrow'
 import StopIcon from '@mui/icons-material/Stop'
 import { api } from '@renderer/utils/windowUtils'
-import { useComfyProcess } from '@renderer/store/hooks/comfyProcess'
+import { useComfyProcessActions, useComfyProcessSelector } from '@renderer/store/hooks/comfyProcess'
 import { useLocation } from 'react-router-dom'
 import { isServerStreamingError } from '@shared/api/apiUtils/streaming'
 import { detectManagedComfyProcess } from '@renderer/components/managedComfyDetectionCoordinator'
@@ -24,7 +24,13 @@ const TerminalPage: React.FC = () => {
   const consoleScrollbarTrack = isLight ? '#e5e7eb' : '#161b22'
   const consoleScrollbarThumb = isLight ? '#c0c8d2' : '#30363d'
   const location = useLocation()
-  const { state, setPid, setIsRunning, setIsManaged, addOutput } = useComfyProcess()
+  // Only the fields the page shows; the log lines arrive through `output`, status-only updates
+  // (pid/isManaged) do not re-read it.
+  const output = useComfyProcessSelector((s) => s.output)
+  const isRunning = useComfyProcessSelector((s) => s.isRunning)
+  const isManaged = useComfyProcessSelector((s) => s.isManaged)
+  const pid = useComfyProcessSelector((s) => s.pid)
+  const { setPid, setIsRunning, setIsManaged, addOutput } = useComfyProcessActions()
   const [shouldAutoScroll, setShouldAutoScroll] = useState(true)
   const outputRef = useRef<HTMLDivElement>(null)
   const autoStartRef = useRef(false)
@@ -53,19 +59,21 @@ const TerminalPage: React.FC = () => {
     if (shouldAutoScroll) {
       scrollToBottom()
     }
-  }, [state.output, shouldAutoScroll])
+  }, [output, shouldAutoScroll])
 
   const handleStartServer = useCallback(async () => {
-    if (state.isRunning) {
+    if (isRunning) {
       return
     }
 
     let startedProcessStream = false
     try {
-      const { pid } = await detectManagedComfyProcess(() => api().svcHyper.comfyPortDetect({}))
-      if (pid !== 0) {
-        if (pid !== state.pid) {
-          setPid(pid)
+      const { pid: detected } = await detectManagedComfyProcess(() =>
+        api().svcHyper.comfyPortDetect({})
+      )
+      if (detected !== 0) {
+        if (detected !== pid) {
+          setPid(detected)
         }
         setIsManaged(false)
         setIsRunning(true)
@@ -81,7 +89,7 @@ const TerminalPage: React.FC = () => {
         {},
         {
           onData: (data) => {
-            if (data.pid !== 0 && data.pid !== state.pid) {
+            if (data.pid !== 0 && data.pid !== pid) {
               setPid(data.pid)
             }
           }
@@ -98,20 +106,20 @@ const TerminalPage: React.FC = () => {
         setIsRunning(false)
       }
     }
-  }, [setIsRunning, setIsManaged, addOutput, setPid, state.isRunning, state.pid, t])
+  }, [setIsRunning, setIsManaged, addOutput, setPid, isRunning, pid, t])
 
   // 快速启动逻辑（仅一次）
   useEffect(() => {
     const quickStart = location.state?.quickStart
-    if (quickStart && !state.isRunning && !autoStartRef.current) {
+    if (quickStart && !isRunning && !autoStartRef.current) {
       autoStartRef.current = true
       handleStartServer()
     }
-  }, [location.state, state.isRunning, handleStartServer])
+  }, [location.state, isRunning, handleStartServer])
 
   const handleStopServer = async () => {
     addOutput(t('terminal.stopping_server'))
-    await api().svcHyper.killSubProcess({ pid: state.pid })
+    await api().svcHyper.killSubProcess({ pid })
     addOutput(t('terminal.server_stopped'))
     setIsRunning(false)
   }
@@ -144,9 +152,9 @@ const TerminalPage: React.FC = () => {
         {/* 头部 */}
         <Box sx={{ p: 3, borderBottom: 1, borderColor: 'divider' }}>
           <Stack direction="row" justifyContent="space-between" alignItems="center">
-            {state.pid !== 0 && (
+            {pid !== 0 && (
               <Typography variant="body2" color="text.secondary">
-                {t('terminal.pid_label')}: {state.pid}
+                {t('terminal.pid_label')}: {pid}
               </Typography>
             )}
 
@@ -159,7 +167,7 @@ const TerminalPage: React.FC = () => {
                 color="success"
                 startIcon={<PlayArrowIcon />}
                 onClick={handleStartServer}
-                disabled={state.isRunning}
+                disabled={isRunning}
               >
                 {t('terminal.btn_start')}
               </Button>
@@ -168,7 +176,7 @@ const TerminalPage: React.FC = () => {
                 color="error"
                 startIcon={<StopIcon />}
                 onClick={handleStopServer}
-                disabled={!state.isRunning || !state.isManaged}
+                disabled={!isRunning || !isManaged}
               >
                 {t('terminal.btn_stop')}
               </Button>
@@ -219,12 +227,12 @@ const TerminalPage: React.FC = () => {
               '&::-webkit-scrollbar-corner': { background: consoleScrollbarTrack }
             }}
           >
-            {state.output.map((line, index) => (
+            {output.map((line, index) => (
               <Box key={index} sx={{ mb: 0.5, lineHeight: 1.4 }}>
                 {line}
               </Box>
             ))}
-            {state.output.length === 0 && (
+            {output.length === 0 && (
               <Typography variant="body2" sx={{ color: consoleMutedColor }}>
                 {t('terminal.title_ready')}
               </Typography>

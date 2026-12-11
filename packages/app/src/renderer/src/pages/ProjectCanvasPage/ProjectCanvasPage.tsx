@@ -147,7 +147,6 @@ import { useCanvasFilePreview } from './useCanvasFilePreview'
 import { useCanvasGenerationWorkflow } from './useCanvasGenerationWorkflow'
 import { useCanvasGenerationTrace } from './useCanvasGenerationTrace'
 import { useCanvasTargetWorkflow, type SelectionRect } from './useCanvasTargetWorkflow'
-import { useCanvasFigmaBinding } from './useCanvasFigmaBinding'
 import { useCanvasExportWorkflow } from './useCanvasExportWorkflow'
 import { useCanvasGroupManagement } from './useCanvasGroupManagement'
 import { useCanvasGroupPlayback } from './useCanvasGroupPlayback'
@@ -366,13 +365,6 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     notifyError
   })
 
-  const figmaAccessToken = config.figma_config?.personal_access_token?.trim() || ''
-  const figmaGlobalAutoCheckEnabled = config.figma_config?.auto_check_updates ?? true
-  const figmaAutoCheckIntervalMinutes = Math.min(
-    1440,
-    Math.max(5, config.figma_config?.auto_check_interval_minutes ?? 15)
-  )
-
   const actionMessageKeyRef = useRef<import('notistack').SnackbarKey | null>(null)
 
   useEffect(() => {
@@ -524,41 +516,10 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     t
   })
 
-  const {
-    figmaBinding,
-    setFigmaBinding,
-    figmaBindingDialogOpen,
-    figmaBusyAction,
-    figmaBindingError,
-    figmaFileKeyOrUrlInput,
-    setFigmaFileKeyOrUrlInput,
-    figmaDialogBinding,
-    handleOpenFigmaBindingDialog,
-    handleCloseFigmaBindingDialog,
-    handleResolveFigmaBinding,
-    handleFigmaDraftPageChange,
-    handleFigmaDraftAutoCheckUpdatesChange,
-    handleSaveFigmaBinding,
-    handleUnbindFigmaBinding,
-    handleCheckFigmaUpdate,
-    handleSyncFigmaBinding
-  } = useCanvasFigmaBinding({
-    isChineseUi,
-    figmaAccessToken,
-    figmaGlobalAutoCheckEnabled,
-    figmaAutoCheckIntervalMinutes,
-    items,
-    nextZIndexRef: nextZIndex,
-    getViewportBounds,
-    hydrateCanvasImageItemForCanvas,
-    setItems,
-    setGroups,
-    setSelectedIds,
-    setTool,
-    notifySuccess,
-    notifyWarning,
-    notifyInfo
-  })
+  // No toolbar entry binds a Figma file any more, so this board can only carry a binding that
+  // an older project file still stores. Keeping it in state keeps that data intact when the
+  // board is saved or exported again.
+  const [figmaBinding, setFigmaBinding] = useState<CanvasFigmaBinding | null>(null)
 
   const exportableItems = useMemo(() => getCanvasExportableItems(items), [items])
 
@@ -1421,15 +1382,6 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     exportSubmenuPlacement,
     exportableItems,
     forceRenderAllItemsForExport,
-    figmaAccessToken,
-    figmaAutoCheckIntervalMinutes,
-    figmaBindingDialogOpen,
-    figmaBindingUpdateAvailable: Boolean(figmaBinding?.updateAvailable),
-    figmaBindingError,
-    figmaBusyAction,
-    figmaDialogBinding,
-    figmaFileKeyOrUrlInput,
-    figmaGlobalAutoCheckEnabled,
     fileDialogDraftContent,
     fileDialogDraftSheets,
     fileInputRef,
@@ -1523,13 +1475,11 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     setCanvasTargetSelectedTraceIds,
     setCanvasTargetEvidenceMode,
     handleCancelGroupRename,
-    handleCheckFigmaUpdate,
     handleCloseAgentSendMenu,
     handleCloseCanvasTargetDialog,
     handleCloseDccExportMenu,
     handleCloseExportContextMenu,
     handleCloseExportSubmenu,
-    handleCloseFigmaBindingDialog,
     handleCloseFileDialog,
     handleCloseGenerationTaskDialog,
     handleCloseGenerationTraceHistory,
@@ -1563,8 +1513,6 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     handleDrop,
     handleExportGroupPlaybackAsGif,
     handleExportScopeWithFormat,
-    handleFigmaDraftAutoCheckUpdatesChange,
-    handleFigmaDraftPageChange,
     handleFileSelect,
     handleFitAll,
     handleFlipImage,
@@ -1580,7 +1528,6 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     handleOpenExportContextMenu,
     handleOpenExportMenu,
     handleOpenFileDialog,
-    handleOpenFigmaBindingDialog,
     handleOpenGenerationTraceHistory,
     handleOpenGroupMenu,
     handleOpenMediaCaptionEditor,
@@ -1592,14 +1539,12 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     handleRenameCanvasTargetHistoryTarget,
     handleRenameGroup,
     handleRenameGroupBranch,
-    handleResolveFigmaBinding,
     handleRunCanvasTarget,
     handleSaveCanvas,
     isSavingCanvasFile,
     handleSaveCanvasAs,
     handleSaveCanvasAsFromContextMenu,
     handleExportCanvasProjectFile,
-    handleSaveFigmaBinding,
     handleSaveFileDialog,
     handleSelectAgentTargetApp,
     handleSelectDccExportTarget,
@@ -1612,13 +1557,11 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     handleStageMouseUp,
     handleStageWheel,
     handleStartGroupRename,
-    handleSyncFigmaBinding,
     handleTextureFilesSelected,
     handleToggleAnnotationFillMode,
     handleToggleVideoPlayback,
     handleToolbarImportClick,
     handleTransformEnd,
-    handleUnbindFigmaBinding,
     handleUpdateGenerationTraceDecision,
     handleUpdateHtmlItem,
     handleUpdateModel3DTextures,
@@ -1645,7 +1588,6 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     setCroppingImageId,
     setExtractingImageId,
     setCurrentShortcut,
-    setFigmaFileKeyOrUrlInput,
     setFileDialogDraftContent,
     setFileDialogDraftSheets,
     setGroupRenameDraft,

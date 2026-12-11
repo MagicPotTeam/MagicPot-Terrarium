@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
+import * as nodeFs from 'node:fs'
 import {
   existsSync,
   mkdirSync,
@@ -13,7 +15,10 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('node:fs', async (importActual) => importActual())
+vi.mock('node:fs', async (importActual) => {
+  const actual = await importActual<typeof import('node:fs')>()
+  return { ...actual, fsyncSync: vi.fn(actual.fsyncSync) }
+})
 vi.mock('node:fs/promises', async (importActual) => importActual())
 
 import {
@@ -60,23 +65,23 @@ async function terminate(child: ChildProcess): Promise<void> {
 }
 
 async function crashWithLock(databasePath: string): Promise<ChildProcess> {
-  const { anchor, owner } = paths(databasePath)
+  const moduleUrl = pathToFileURL(resolve(__dirname, 'writeLock.ts')).href
   const script = `
-    const fs = require('node:fs');
-    const lockfile = require('proper-lockfile');
-    const anchor = process.argv[1];
-    const owner = process.argv[2];
-    fs.writeFileSync(anchor, '{}', { flag: 'wx' });
-    lockfile.lockSync(anchor, { realpath: false, stale: 30000, update: 10000, retries: 0 });
-    fs.writeFileSync(owner, JSON.stringify({ pid: process.pid, token: '${randomUUID()}', createdAt: Date.now() }), { flag: 'wx' });
-    process.stdout.write('READY\\n');
-    setInterval(() => {}, 1000);
+    import(${JSON.stringify(moduleUrl)}).then(({ acquireEventStoreWriteLock }) => {
+      acquireEventStoreWriteLock(process.argv[1]);
+      process.stdout.write('READY\\n');
+      setInterval(() => {}, 1000);
+    });
   `
-  const child = spawn(process.execPath, ['-e', script, anchor, owner], {
-    cwd: resolve(__dirname, '../../../../../..'),
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-    stdio: ['ignore', 'pipe', 'pipe']
-  })
+  const child = spawn(
+    process.execPath,
+    ['--experimental-transform-types', '-e', script, databasePath],
+    {
+      cwd: resolve(__dirname, '../../../../../..'),
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      stdio: ['ignore', 'pipe', 'pipe']
+    }
+  )
   children.add(child)
   await new Promise<void>((resolveReady, reject) => {
     let stdout = ''
@@ -106,6 +111,21 @@ afterEach(async () => {
 })
 
 describe('acquireEventStoreWriteLock', () => {
+  it('does not fsync transient owners but keeps exclusive ownership and release checks', async () => {
+    const path = await database()
+    acquireEventStoreWriteLock(path)() // create the durable permanent anchor first
+    const fsync = vi.mocked(nodeFs.fsyncSync)
+    fsync.mockClear()
+    const release = acquireEventStoreWriteLock(path)
+    const owner = JSON.parse(readFileSync(paths(path).owner, 'utf8'))
+    expect(owner.pid).toBe(process.pid)
+    expect(owner.token).toMatch(/^[0-9a-f-]{36}$/)
+    expect(() => acquireEventStoreWriteLock(path)).toThrow(/already being held/)
+    release()
+    expect(fsync).not.toHaveBeenCalled()
+    expect(existsSync(paths(path).owner)).toBe(false)
+  })
+
   it('does not take over a stale proper lock owned by a live PID', async () => {
     const path = await database()
     const release = acquireEventStoreWriteLock(path)

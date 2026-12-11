@@ -13,8 +13,8 @@ import {
 import RefreshIcon from '@mui/icons-material/Refresh'
 import CloseIcon from '@mui/icons-material/Close'
 import { useMessage } from '@renderer/hooks/useMessage'
-import { useComfyStatus } from '@renderer/store/hooks/comfyStatus'
-import { useComfyProcess } from '@renderer/store/hooks/comfyProcess'
+import { useComfyStatusActions, useComfyStatusSelector } from '@renderer/store/hooks/comfyStatus'
+import { useComfyProcessSelector } from '@renderer/store/hooks/comfyProcess'
 import { api } from '@renderer/utils/windowUtils'
 import { useComfyEventCallback } from '@renderer/hooks/useComfyEvent'
 import { ProgressChip } from '@renderer/components/ProgressChip'
@@ -60,14 +60,12 @@ export default function StatusBar({ status }: StatusBarProps) {
     }
   }, [])
 
-  // QuickApp 全局状态
-  const {
-    state: { isConnected },
-    setIsConnected,
-    setObjectInfos
-  } = useComfyStatus()
-  const { state: comfyProcessState } = useComfyProcess()
-  const prevIsRunningRef = useRef<boolean>(comfyProcessState.isRunning)
+  // QuickApp 全局状态：只订阅 isConnected，避免结果追加/进度更新时重渲染；动作不订阅状态。
+  const isConnected = useComfyStatusSelector((s) => s.isConnected)
+  const { setIsConnected, setObjectInfos } = useComfyStatusActions()
+  // 只取进程运行标志：日志行会替换 comfyProcess.output。
+  const comfyProcessIsRunning = useComfyProcessSelector((s) => s.isRunning)
+  const prevIsRunningRef = useRef<boolean>(comfyProcessIsRunning)
 
   // 刷新全局状态
   const refreshStatus = useCallback(
@@ -142,11 +140,11 @@ export default function StatusBar({ status }: StatusBarProps) {
   }, [isConnected, refreshStatus])
 
   useEffect(() => {
-    if (!prevIsRunningRef.current && comfyProcessState.isRunning) {
+    if (!prevIsRunningRef.current && comfyProcessIsRunning) {
       refreshStatus({ notify: false })
     }
-    prevIsRunningRef.current = comfyProcessState.isRunning
-  }, [comfyProcessState.isRunning, refreshStatus])
+    prevIsRunningRef.current = comfyProcessIsRunning
+  }, [comfyProcessIsRunning, refreshStatus])
 
   // 计算总体进度（如果有多个任务，取平均值）
   const overallProgress = getQueueOverallProgress(queueState.queue_running, animationStates)

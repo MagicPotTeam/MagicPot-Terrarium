@@ -28,10 +28,6 @@ vi.mock('./Dialogs/CanvasTargetDialog', () => ({
   default: () => <div data-testid="canvas-target-dialog" />
 }))
 
-vi.mock('./Dialogs/FigmaBindingDialog', () => ({
-  default: () => <div data-testid="figma-binding-dialog" />
-}))
-
 vi.mock('./ProjectCanvasPageDialogs', () => ({
   default: () => <div data-testid="dialogs" />
 }))
@@ -49,7 +45,6 @@ const baseProps = {
   hiddenInputsProps: {} as AssemblyProps['hiddenInputsProps'],
   shortcutDialogProps: {} as AssemblyProps['shortcutDialogProps'],
   canvasTargetDialogProps: {} as AssemblyProps['canvasTargetDialogProps'],
-  figmaBindingDialogProps: {} as AssemblyProps['figmaBindingDialogProps'],
   dialogsProps: {} as AssemblyProps['dialogsProps'],
   colorPopoversProps: {} as AssemblyProps['colorPopoversProps']
 }

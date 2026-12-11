@@ -61,6 +61,20 @@ describe('strict existing-conversation persisted validation; no ordinary loader 
     expect(await validateExistingConversationTarget(target, controller.signal)).toBe(false)
     expect(f.read).toHaveBeenCalledTimes(1)
   })
+  it.each(['metadata-changed', 'deleted', 'cancelled'] as const)(
+    'skips the reader when %s while the storage module is loading',
+    async (failure) => {
+      const controller = new AbortController()
+      const validation = validateExistingConversationTarget(target, controller.signal)
+      if (failure === 'metadata-changed') {
+        localStorage.setItem(paneKey, '[{"id":"agent-1","enabled":false}]')
+      }
+      if (failure === 'deleted') localStorage.setItem(tombstone, '')
+      if (failure === 'cancelled') controller.abort()
+      expect(await validation).toBe(false)
+      expect(f.read).not.toHaveBeenCalled()
+    }
+  )
   it('does not normalize, write preferences, restore panes, or read on already-cancelled input', async () => {
     const set = vi.spyOn(Storage.prototype, 'setItem'), remove = vi.spyOn(Storage.prototype, 'removeItem')
     const controller = new AbortController(); controller.abort()

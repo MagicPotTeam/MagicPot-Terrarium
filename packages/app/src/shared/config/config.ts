@@ -429,12 +429,6 @@ type ConfigShape = {
     after_effects_export_dir: string
     premiere_export_dir: string
   }
-  figma_config: {
-    personal_access_token: string
-    auto_check_updates: boolean
-    auto_check_interval_minutes: number
-  }
-
   use_remote_llm: boolean
 
   magic_agent_platform_config?: {
@@ -598,11 +592,6 @@ export const DEFAULT_CONFIG: Config = {
   adobe_bridge_config: {
     after_effects_export_dir: '',
     premiere_export_dir: ''
-  },
-  figma_config: {
-    personal_access_token: '',
-    auto_check_updates: true,
-    auto_check_interval_minutes: 15
   },
   use_remote_llm: false,
   magic_agent_platform_config: { enabled: false },

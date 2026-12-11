@@ -386,7 +386,7 @@ export class CodexImageClient {
       /\/v1$/i.test(new URL(auth.baseUrl).pathname) &&
       !images &&
       !body.output_format
-        ? imageCooldownScope(auth.baseUrl, 'images-key', auth.apiKey, 'generations:still')
+        ? await imageCooldownScope(auth.baseUrl, 'images-key', auth.apiKey, 'generations:still')
         : undefined
     const store = scope ? this.options.cooldown : undefined
     const control = new OpenAIRequestControl(

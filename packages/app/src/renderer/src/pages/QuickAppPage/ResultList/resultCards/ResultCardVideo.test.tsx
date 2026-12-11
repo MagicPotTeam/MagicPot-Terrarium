@@ -3,13 +3,14 @@ import React from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { createInstance } from 'i18next'
+import i18n from '@renderer/i18n'
 import { I18nextProvider } from 'react-i18next'
 import en from '@shared/locales/en-US/renderer.json'
 import zh from '@shared/locales/zh-CN/renderer.json'
 import ResultCardVideo from './ResultCardVideo'
 import { INTERNAL_IMAGE_DRAG_PREFIX, QAPP_IMAGE_DRAG_MIME } from '@renderer/utils/droppedImageUtils'
 
-// A private i18next instance passed through the provider only, so the other cases keep seeing keys.
+// A private instance for explicit locale cases, independent of the shared setup locale.
 const renderInLocale = async (language: 'en-US' | 'zh-CN', ui: React.ReactElement) => {
   const i18n = createInstance()
   await i18n.init({
@@ -359,7 +360,7 @@ describe('ResultCardVideo', () => {
       />
     )
 
-    fireEvent.click(screen.getByTestId('quickapp.results.load_qapp'))
+    fireEvent.click(screen.getByTestId(i18n.t('quickapp.results.load_qapp')))
 
     await waitFor(() => {
       expect(extractWorkflowFromImageMock).toHaveBeenCalledWith('blob:video-result-4', 'prompt-4')
@@ -410,7 +411,7 @@ describe('ResultCardVideo', () => {
       />
     )
 
-    fireEvent.click(screen.getByTestId('quickapp.results.load_qapp'))
+    fireEvent.click(screen.getByTestId(i18n.t('quickapp.results.load_qapp')))
 
     await waitFor(() => {
       expect(setQAppCfgMock).toHaveBeenCalledWith(importedCfg)

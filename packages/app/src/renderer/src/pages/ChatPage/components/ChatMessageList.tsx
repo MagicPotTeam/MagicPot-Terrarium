@@ -3028,13 +3028,29 @@ const AssistantMessageBubble = React.memo(function AssistantMessageBubble({
       : { visibleContent: message.content ?? '', reasoningText: '', isThinkingInProgress: false }
   const hasReasoning = Boolean(reasoningText || isThinkingInProgress)
   const retry = isLoading ? loadingStatus?.retry : undefined
+  // The countdown shows whole seconds, so `retryNow` (an absolute timestamp like Date.now())
+  // only needs to move when the displayed second changes. The 250 ms tick still runs and
+  // re-derives the remaining time from nextRetryAt, so the value the user sees at any moment is
+  // the same as before; setState (and the bubble re-render) fires at most once per second.
+  const retryNextRetryAt = retry?.nextRetryAt
   const [retryNow, setRetryNow] = React.useState(Date.now)
   React.useEffect(() => {
-    if (!retry) return
-    setRetryNow(Date.now())
-    const timer = setInterval(() => setRetryNow(Date.now()), 250)
+    if (retryNextRetryAt === undefined) return
+    const tick = (current: number): number => {
+      // Once the deadline passes the displayed second is 0 (clamped by Math.min).
+      const next = Math.min(retryNextRetryAt, Date.now())
+      // Same displayed second (ms differ, ceil agrees): keep the old value, no re-render.
+      return Math.ceil((retryNextRetryAt - next) / 1000) ===
+        Math.ceil((retryNextRetryAt - current) / 1000)
+        ? current
+        : next
+    }
+    setRetryNow(tick)
+    const timer = setInterval(() => {
+      setRetryNow(tick)
+    }, 250)
     return () => clearInterval(timer)
-  }, [retry])
+  }, [retryNextRetryAt])
   const retrySeconds = retry ? Math.max(0, Math.ceil((retry.nextRetryAt - retryNow) / 1000)) : 0
   const loadingDetail = retry
     ? retrySeconds > 0

@@ -27,7 +27,22 @@ vi.mock('@renderer/store/hooks/comfyProcess', () => ({
     setIsManaged: vi.fn(),
     addOutput: vi.fn(),
     clearOutput: vi.fn()
-  })
+  }),
+  useComfyProcessActions: () => ({
+    setPid: vi.fn(),
+    setIsRunning: vi.fn(),
+    setIsManaged: vi.fn(),
+    addOutput: vi.fn(),
+    clearOutput: vi.fn()
+  }),
+  useComfyProcessSelector: (
+    selector: (state: {
+      output: string[]
+      pid: number
+      isRunning: boolean
+      isManaged: boolean
+    }) => unknown
+  ) => selector({ output: [], pid: 0, isRunning: false, isManaged: false })
 }))
 
 const CJK = /[㐀-鿿]/

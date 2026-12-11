@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { MagicAgentEventStore } from '../persistence/eventStore'
 import { PersistentTriggerStore } from './persistentTriggerStore'
 import { TriggerCommandError, TriggerCommandService } from './triggerCommandService'
-import { THREAD_TRIGGER_CANDIDATE_PREFIX } from './threadTriggerNamespace'
+
+const THREAD_TRIGGER_CANDIDATE_PREFIX = 'thread-delivery-v1-'
 
 const makeRuntime = (enabled = true) => {
   const trigger = { id: 'trigger-1', revision: 3, state: { id: 'trigger-1', enabled } }

@@ -2,11 +2,6 @@ import { useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useMessage } from '@renderer/hooks/useMessage'
-import {
-  importCanvasFile,
-  purgeCanvasStorage,
-  saveCanvasItems
-} from '../pages/ProjectCanvasPage/canvasStorage'
 import { toProjectCanvasRoutePath } from '../pages/ProjectCanvasPage/projectCanvasRouting'
 import {
   createProjectRecord,
@@ -56,8 +51,12 @@ const CanvasProjectDropBridge = () => {
       const projectId = `tab-project-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
       let importStarted = false
       let projectListed = false
+      let storage: typeof import('../pages/ProjectCanvasPage/canvasStorage') | undefined
 
       try {
+        // Load only for an actual drop, inside the error boundary so a missing chunk uses
+        // the same notification as an import failure and never leaves partial project data.
+        storage = await import('../pages/ProjectCanvasPage/canvasStorage')
         // Pure, so it runs first: a name it refuses never leaves imported data behind.
         const project = createProjectRecord({
           id: projectId,
@@ -65,13 +64,13 @@ const CanvasProjectDropBridge = () => {
           createdAt: Date.now()
         })
         importStarted = true
-        const imported = await importCanvasFile(file, projectId)
+        const imported = await storage.importCanvasFile(file, projectId)
         // New projects go first, as on the main page.
         if (!trySaveProjects([project, ...listProjects()])) {
           throw new Error('The project list could not be saved.')
         }
         projectListed = true
-        await saveCanvasItems(
+        await storage.saveCanvasItems(
           imported.items,
           projectId,
           imported.groups,
@@ -88,8 +87,8 @@ const CanvasProjectDropBridge = () => {
         notifyError(t('project.canvas_drop_failed', { name: file.name }))
         // Nothing stays behind for a project that was never opened. Best effort, and not
         // awaited: storage that never answers must not hold back the notice above.
-        if (importStarted) {
-          void purgeCanvasStorage(projectId).catch((purgeError: unknown) => {
+        if (importStarted && storage) {
+          void storage.purgeCanvasStorage(projectId).catch((purgeError: unknown) => {
             console.warn('[Canvas Import] Could not remove the dropped project data:', purgeError)
           })
         }

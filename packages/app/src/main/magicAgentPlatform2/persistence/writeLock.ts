@@ -67,9 +67,13 @@ export function acquireEventStoreWriteLock(databasePath: string): WriteLockRelea
   let ownerIdentity: Stats
   try {
     removeDeadOwnerWithoutLock(ownerPath)
-    createJsonAnchor(ownerPath, owner)
+    // This is process-coordination metadata, not a database durability barrier.
+    // A process crash leaves the completed write visible to other processes. A power
+    // loss may lose either lock entry (even with fsync there is a mkdir/owner window);
+    // incomplete metadata still fails closed in recoverDeadWriteLock. SQLite owns
+    // data durability. Do not force the transient owner to disk on every transaction.
+    createJsonAnchor(ownerPath, owner, false)
     ownerIdentity = lstatSync(ownerPath)
-    fsyncDirectory(dirname(ownerPath))
   } catch (error) {
     release()
     throw error
@@ -84,7 +88,6 @@ export function acquireEventStoreWriteLock(databasePath: string): WriteLockRelea
       if (current.owner.token !== owner.token || current.owner.pid !== owner.pid)
         throw new Error(`Event-store write-lock owner changed before release: ${ownerPath}`)
       unlinkIfIdentityMatches(ownerPath, ownerIdentity, true)
-      fsyncDirectory(dirname(ownerPath))
     } finally {
       release()
     }
@@ -435,11 +438,13 @@ function ensureAnchor(anchor: string): void {
     throw new Error(`Event-store lock anchor must be a regular non-symbolic file: ${anchor}`)
 }
 
-function createJsonAnchor(path: string, value: unknown): void {
+function createJsonAnchor(path: string, value: unknown, durable = true): void {
   const fd = openSync(path, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600)
   try {
-    writeSync(fd, JSON.stringify(value))
-    fsyncSync(fd)
+    const data = Buffer.from(JSON.stringify(value))
+    let written = 0
+    while (written < data.length) written += writeSync(fd, data, written)
+    if (durable) fsyncSync(fd)
   } finally {
     closeSync(fd)
   }

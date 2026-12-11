@@ -19,10 +19,6 @@ const closeMessageMock = vi.fn()
 
 let currentLanguage = 'en-US'
 let translations: Record<string, string> = {
-  'quickapp_api.open_quickapp_api': 'Open Quick App API',
-  'llm.quickapp_api_hint_title': 'Quick App API lives in the plugin tab',
-  'llm.quickapp_api_hint':
-    'Quick Apps, prompt assistance, and image interrogation now use the separate Quick App API settings.',
   'llm.profile_title': 'Agent Thread Settings',
   'llm.model_name': 'Model Name',
   'llm.model_name_placeholder': 'Renderer Agent',
@@ -113,10 +109,6 @@ const PluginProfilesPanel = ({
 beforeEach(() => {
   currentLanguage = 'en-US'
   translations = {
-    'quickapp_api.open_quickapp_api': 'Open Quick App API',
-    'llm.quickapp_api_hint_title': 'Quick App API lives in the plugin tab',
-    'llm.quickapp_api_hint':
-      'Quick Apps, prompt assistance, and image interrogation now use the separate Quick App API settings.',
     'llm.profile_title': 'Agent Thread Settings',
     'llm.image_model_selected_automatically':
       'Image models are selected automatically. Enter a chat model here.',
@@ -641,36 +633,5 @@ describe('PanelLLM Agent API settings', () => {
 
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(screen.queryByRole('option', { name: 'gpt-5.4' })).toBeNull()
-  })
-
-  it('does not render the Quick App API button in Chinese either', () => {
-    currentLanguage = 'zh-CN'
-    translations = {
-      'llm.quickapp_api_hint_title': 'Quick App API lives in the plugin tab',
-      'llm.quickapp_api_hint':
-        'Quick Apps, prompt assistance, and image interrogation now use the separate Quick App API settings.'
-    }
-
-    render(<PanelLLM settingsValue={DEFAULT_CONFIG} saveSettings={vi.fn()} />)
-
-    expect(screen.queryByRole('button', { name: '打开快应用 API' })).toBeNull()
-
-    currentLanguage = 'en-US'
-    translations = {
-      'quickapp_api.open_quickapp_api': 'Open Quick App API',
-      'llm.quickapp_api_hint_title': 'Quick App API lives in the plugin tab',
-      'llm.quickapp_api_hint':
-        'Quick Apps, prompt assistance, and image interrogation now use the separate Quick App API settings.',
-      'llm.profile_title': 'Agent Thread Settings',
-      'llm.model_name': 'Model Name',
-      'llm.model_name_placeholder': 'Renderer Agent',
-      'llm.base_url': 'Base URL',
-      'llm.base_url_placeholder': 'https://example.com/v1',
-      'llm.api_key': 'API Key',
-      'llm.api_key_placeholder': 'sk-...',
-      'llm.add_backup_key': 'Add Backup Key',
-      'llm.backup_key': 'Backup Key',
-      'llm.add_api_profile': 'Add API Profile'
-    }
   })
 })

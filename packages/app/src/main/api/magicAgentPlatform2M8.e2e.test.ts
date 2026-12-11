@@ -37,12 +37,10 @@ import {
 import { ProductionRuntimeChannelLifecycle } from '../magicAgentPlatform2/channels/productionRuntimeChannelLifecycle'
 import { createRuntimeChannelWirePolicyRequest } from '../magicAgentPlatform2/channels/runtimeChannelWireCommandService'
 import { ProductionDriveRuntime } from '../magicAgentPlatform2/drives/productionDriveRuntime'
-import {
-  EmbeddingProviderRegistry,
-  PublicSemanticMemoryService,
-  SemanticMemoryService,
-  SqliteSemanticMemoryStore
-} from '../magicAgentPlatform2/memory'
+import { EmbeddingProviderRegistry } from '../magicAgentPlatform2/memory/embeddingProviderRegistry'
+import { PublicSemanticMemoryService } from '../magicAgentPlatform2/memory/publicSemanticMemoryService'
+import { SemanticMemoryService } from '../magicAgentPlatform2/memory/semanticMemoryService'
+import { SqliteSemanticMemoryStore } from '../magicAgentPlatform2/memory/sqliteSemanticMemoryStore'
 import { MagicAgentEventStore } from '../magicAgentPlatform2/persistence/eventStore'
 import {
   MagicAgentPolicyAuthorizationService,

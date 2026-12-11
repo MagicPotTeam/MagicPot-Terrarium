@@ -267,14 +267,6 @@ export default function ProjectCanvasPageShell(props: ProjectCanvasPageShellRunt
     exportSubmenuPlacement,
     exportableItems,
     forceRenderAllItemsForExport,
-    figmaAccessToken,
-    figmaAutoCheckIntervalMinutes,
-    figmaBindingDialogOpen,
-    figmaBindingError,
-    figmaBusyAction,
-    figmaDialogBinding,
-    figmaFileKeyOrUrlInput,
-    figmaGlobalAutoCheckEnabled,
     fileDialogDraftContent,
     fileDialogDraftSheets,
     fileInputRef,
@@ -297,13 +289,11 @@ export default function ProjectCanvasPageShell(props: ProjectCanvasPageShellRunt
     handleBringToFront,
     handleCancelCanvasTarget,
     handleCancelGroupRename,
-    handleCheckFigmaUpdate,
     handleCloseAgentSendMenu,
     handleCloseCanvasTargetDialog,
     handleCloseDccExportMenu,
     handleCloseExportContextMenu,
     handleCloseExportSubmenu,
-    handleCloseFigmaBindingDialog,
     handleCloseFileDialog,
     handleCloseGenerationTaskDialog,
     handleCloseGenerationTraceHistory,
@@ -334,8 +324,6 @@ export default function ProjectCanvasPageShell(props: ProjectCanvasPageShellRunt
     handleDrop,
     handleExportGroupPlaybackAsGif,
     handleExportScopeWithFormat,
-    handleFigmaDraftAutoCheckUpdatesChange,
-    handleFigmaDraftPageChange,
     handleFileSelect,
     handleFitAll,
     handleFlipImage,
@@ -357,13 +345,11 @@ export default function ProjectCanvasPageShell(props: ProjectCanvasPageShellRunt
     handleOpenTextureImportInput,
     handleRequestModel3DTextureImport,
     handleResize,
-    handleResolveFigmaBinding,
     handleRenameCanvasTargetHistoryTarget,
     handleRunCanvasTarget,
     handleSaveCanvas,
     handleSaveCanvasAs,
     handleSaveCanvasAsFromContextMenu,
-    handleSaveFigmaBinding,
     handleExportCanvasFile,
     handleSaveFileDialog,
     handleSelectAgentTargetApp,
@@ -376,13 +362,11 @@ export default function ProjectCanvasPageShell(props: ProjectCanvasPageShellRunt
     handleStageMouseMove,
     handleStageMouseUp,
     handleStartGroupRename,
-    handleSyncFigmaBinding,
     handleTextureFilesSelected,
     handleToggleAnnotationFillMode,
     handleToggleVideoPlayback,
     handleToolbarImportClick,
     handleTransformEnd,
-    handleUnbindFigmaBinding,
     handleUpdateGenerationTraceDecision,
     handleUpdateHtmlItem,
     handleUpdateModel3DTextures,
@@ -443,7 +427,6 @@ export default function ProjectCanvasPageShell(props: ProjectCanvasPageShellRunt
     setColorPickerAnchor,
     setCroppingImageId,
     setCurrentShortcut,
-    setFigmaFileKeyOrUrlInput,
     setFileDialogDraftContent,
     setFileDialogDraftSheets,
     setGroupRenameDraft,
@@ -854,27 +837,6 @@ export default function ProjectCanvasPageShell(props: ProjectCanvasPageShellRunt
     onCancelRun: handleCancelCanvasTarget,
     onClose: handleCloseCanvasTargetDialog
   })
-  const figmaBindingDialogProps = useStableCallbackProps<
-    OverlayDialogAssemblyProps['figmaBindingDialogProps']
-  >({
-    open: figmaBindingDialogOpen,
-    accessTokenConfigured: Boolean(figmaAccessToken),
-    busyAction: figmaBusyAction,
-    error: figmaBindingError,
-    fileKeyOrUrl: figmaFileKeyOrUrlInput,
-    binding: figmaDialogBinding,
-    globalAutoCheckEnabled: figmaGlobalAutoCheckEnabled,
-    globalAutoCheckIntervalMinutes: figmaAutoCheckIntervalMinutes,
-    onFileKeyOrUrlChange: setFigmaFileKeyOrUrlInput,
-    onPageNodeIdChange: handleFigmaDraftPageChange,
-    onAutoCheckUpdatesChange: handleFigmaDraftAutoCheckUpdatesChange,
-    onResolve: () => void handleResolveFigmaBinding(),
-    onBind: handleSaveFigmaBinding,
-    onSync: () => void handleSyncFigmaBinding(),
-    onCheck: () => void handleCheckFigmaUpdate(),
-    onUnbind: handleUnbindFigmaBinding,
-    onClose: handleCloseFigmaBindingDialog
-  })
   const generationTaskPackDialogProps = useStableCallbackProps<
     DialogsProps['generationTaskPackDialogProps']
   >({
@@ -1107,7 +1069,6 @@ export default function ProjectCanvasPageShell(props: ProjectCanvasPageShellRunt
         hiddenInputsProps={hiddenInputsProps}
         shortcutDialogProps={shortcutDialogProps}
         canvasTargetDialogProps={canvasTargetDialogProps}
-        figmaBindingDialogProps={figmaBindingDialogProps}
         dialogsProps={dialogsProps}
         colorPopoversProps={colorPopoversProps}
       />

@@ -41,7 +41,11 @@ vi.mock('./appRuntime', () => ({
   initializeMainProcessRuntime: vi.fn(),
   setupReadyAppRuntime: vi.fn()
 }))
-vi.mock('./lifeCycle', () => ({ beforeShow: vi.fn(), beforeQuit: vi.fn() }))
+vi.mock('./lifeCycle', () => ({
+  beforeShow: vi.fn(),
+  beforeQuit: vi.fn(),
+  cancelStartupTasks: vi.fn()
+}))
 vi.mock('./magicAgentPlatform2/productionRuntime', () => ({ runMagicAgentApprovalSmoke: vi.fn() }))
 vi.mock('./mainWindow', () => ({ createMainWindow: vi.fn() }))
 vi.mock('./qApp/watcher', () => ({ startQAppWatcher: vi.fn(), stopQAppWatcher: vi.fn() }))
@@ -187,7 +191,7 @@ describe('actual main entry publishes only successfully applied startup storage 
     expect(owner.capture()).toBeNull()
     expect(event.preventDefault).toHaveBeenCalledTimes(1)
     expect(h.confirm).not.toHaveBeenCalled()
-    expect(h.shutdown).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(h.shutdown).toHaveBeenCalledTimes(1))
     expect(h.app.quit).not.toHaveBeenCalled()
     complete()
     await pending

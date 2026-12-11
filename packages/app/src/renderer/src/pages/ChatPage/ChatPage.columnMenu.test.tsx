@@ -134,10 +134,6 @@ vi.mock('./components/ChatPrimarySelection', () => ({
     </button>
   )
 }))
-vi.mock('./components/ChatImageGenerationSettings', () => ({
-  default: ({ variant }: { variant?: string }) =>
-    variant === 'menuItem' ? <li data-testid="image-generation-entry" /> : null
-}))
 
 const route = {
   channel: 'canvas',

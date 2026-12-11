@@ -61,7 +61,6 @@ export function fixtureConfig(baseURL) {
     magic_agent_sdk_server_config: { enable_server: false, access_token: '' },
     chat_config: { enable: false },
     mcp_config: { client: { servers: [] }, server: { enabled: false, path: '/api/mcp', auth_token: '', expose_resources: false } },
-    figma_config: { personal_access_token: '', auto_check_updates: false },
     plugin_config: { api_profiles: [], usePromptTranslation: false, useImageInterrogation: false },
     llm_config: {
       api_profiles: [{

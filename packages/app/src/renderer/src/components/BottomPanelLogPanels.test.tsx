@@ -34,7 +34,23 @@ vi.mock('@renderer/store/hooks/comfyProcess', () => ({
     setIsManaged: vi.fn(),
     addOutput: vi.fn(),
     clearOutput
-  })
+  }),
+  useComfyProcessActions: () => ({
+    setPid: vi.fn(),
+    setIsRunning: vi.fn(),
+    setIsManaged: vi.fn(),
+    addOutput: vi.fn(),
+    clearOutput
+  }),
+  useComfyProcessSelector: (
+    selector: (state: {
+      output: string[]
+      outputStart: number | undefined
+      pid: number
+      isRunning: boolean
+      isManaged: boolean
+    }) => unknown
+  ) => selector({ output, outputStart, pid: 0, isRunning: comfyRunning, isManaged: false })
 }))
 
 describe('BottomPanel bounded log surfaces', () => {

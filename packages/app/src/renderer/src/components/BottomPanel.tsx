@@ -18,7 +18,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { api } from '@renderer/utils/windowUtils'
-import { useComfyProcess } from '@renderer/store/hooks/comfyProcess'
+import { useComfyProcessActions, useComfyProcessSelector } from '@renderer/store/hooks/comfyProcess'
 import { useAppLogs } from '@renderer/hooks/useAppLogs'
 import { normalizeLogBatch } from '@renderer/utils/logText'
 import VirtualLogViewport from './VirtualLogViewport'
@@ -854,13 +854,21 @@ const ComfyUIPanel: React.FC = () => {
   const { t } = useTranslation()
   const theme = useTheme()
   const consolePalette = getConsolePalette(theme.palette.mode as 'light' | 'dark')
-  const { state, setIsRunning, addOutput, clearOutput } = useComfyProcess()
+  // Only the fields the panel shows: a log line replaces `output` and would re-render it anyway,
+  // but this also keeps status-only changes (pid/isManaged) from re-reading the log.
+  const output = useComfyProcessSelector((s) => s.output)
+  const outputStart = useComfyProcessSelector((s) => s.outputStart)
+  const outputGeneration = useComfyProcessSelector((s) => s.outputGeneration)
+  const isRunning = useComfyProcessSelector((s) => s.isRunning)
+  const pid = useComfyProcessSelector((s) => s.pid)
+  const isManaged = useComfyProcessSelector((s) => s.isManaged)
+  const { setIsRunning, addOutput, clearOutput } = useComfyProcessActions()
   // The reducer stores rows already normalised and bounded (marked by outputStart), so they are
   // shown as they are. Only pre-fix state without outputStart, which may survive renderer HMR,
   // is normalised and bounded again here.
   const lines = useMemo(
-    () => (state.outputStart === undefined ? normalizeLogBatch(state.output) : state.output),
-    [state.output, state.outputStart]
+    () => (outputStart === undefined ? normalizeLogBatch(output) : output),
+    [output, outputStart]
   )
 
   const { startComfyUI: handleStartServer } = useStartComfyUI()
@@ -868,7 +876,7 @@ const ComfyUIPanel: React.FC = () => {
   const handleStopServer = useCallback(async () => {
     addOutput(t('terminal.stopping_server'))
     try {
-      await api().svcHyper.killSubProcess({ pid: state.pid })
+      await api().svcHyper.killSubProcess({ pid })
     } catch (error: unknown) {
       // The process may still be alive, so it stays marked as running and Stop can be retried.
       addOutput('ERROR> ' + (error instanceof Error ? error.message : String(error)))
@@ -876,7 +884,7 @@ const ComfyUIPanel: React.FC = () => {
     }
     addOutput(t('terminal.server_stopped'))
     setIsRunning(false)
-  }, [addOutput, t, state.pid, setIsRunning])
+  }, [addOutput, t, pid, setIsRunning])
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
@@ -890,7 +898,7 @@ const ComfyUIPanel: React.FC = () => {
           minHeight: 24
         }}
       >
-        {state.isRunning && (
+        {isRunning && (
           <Box sx={{ mr: 'auto', display: 'flex', alignItems: 'center', gap: 0.5, pl: 0.5 }}>
             <Box
               sx={{
@@ -905,10 +913,8 @@ const ComfyUIPanel: React.FC = () => {
             <span style={{ fontSize: 11, color: '#4ade80' }}>
               {t('terminal.running', { defaultValue: 'Running' })}
             </span>
-            {state.pid !== 0 && (
-              <span style={{ fontSize: 11, color: consolePalette.toolbarIcon }}>
-                PID:{state.pid}
-              </span>
+            {pid !== 0 && (
+              <span style={{ fontSize: 11, color: consolePalette.toolbarIcon }}>PID:{pid}</span>
             )}
           </Box>
         )}
@@ -917,7 +923,7 @@ const ComfyUIPanel: React.FC = () => {
             <IconButton
               size="small"
               onClick={handleStartServer}
-              disabled={state.isRunning}
+              disabled={isRunning}
               aria-label={t('terminal.btn_start')}
               sx={{
                 p: 0.3,
@@ -934,7 +940,7 @@ const ComfyUIPanel: React.FC = () => {
             <IconButton
               size="small"
               onClick={handleStopServer}
-              disabled={!state.isRunning || !state.isManaged}
+              disabled={!isRunning || !isManaged}
               aria-label={t('terminal.btn_stop')}
               sx={{
                 p: 0.3,
@@ -959,12 +965,10 @@ const ComfyUIPanel: React.FC = () => {
       </Box>
       <VirtualLogViewport
         lines={lines}
-        firstIndex={state.outputStart}
-        generation={state.outputGeneration}
+        firstIndex={outputStart}
+        generation={outputGeneration}
         label={t('bottom_panel.comfyui_log')}
-        emptyText={
-          state.isRunning ? t('terminal.empty_log') : t('bottom_panel.comfyui_offline_empty')
-        }
+        emptyText={isRunning ? t('terminal.empty_log') : t('bottom_panel.comfyui_offline_empty')}
         style={{ background: consolePalette.background, color: consolePalette.text }}
       />
     </Box>

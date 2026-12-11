@@ -72,6 +72,7 @@ import { stopMagicPotMcpPlatformRuntime } from '../mcp/platform/runtime'
 import { createNodeTestArtifactDir } from '../testSupport/nodeTestArtifacts'
 import { __resetCodexRequestGovernorForTests } from './codexRequestGovernor'
 import { CODEX_IMAGE_MODEL } from './codexImageClient'
+import { closeImageModelCooldownStores } from './codexImageModelCooldownStore'
 
 const auth = vi.hoisted(() => ({ ensure: vi.fn(), refresh: vi.fn() }))
 vi.mock('./codexOAuth', () => ({
@@ -194,6 +195,7 @@ afterEach(async () => {
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
   vi.clearAllMocks()
+  closeImageModelCooldownStores()
   await fs.rm(h.data, { recursive: true, force: true })
 })
 

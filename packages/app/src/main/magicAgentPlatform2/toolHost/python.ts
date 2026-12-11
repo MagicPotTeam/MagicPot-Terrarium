@@ -9,7 +9,8 @@ import {
   writeFileSync
 } from 'node:fs'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
+import { lstat, realpath, readFile } from 'node:fs/promises'
 import type { PolicyJsonRecord, PolicyRequest } from '../../../shared/magicAgentPlatform2'
 import { createTerminalPolicyRequest } from '../../../shared/magicAgentPlatform2'
 import type { CommandJobRecord, CommandsBackgroundInput } from './commandJobs'
@@ -71,13 +72,25 @@ export class PythonToolHost {
       authorization?: ConstructorParameters<typeof CommandJobsToolHost>[0]
       manager?: PythonJobManager
       probe?: PythonProbe
+      provenance?: PythonProvenance
     }>
   ) {
     this.root = canonicalExistingDirectory(options.workspaceRoot, 'workspaceRoot')
     if (!options.interpreter?.trim())
       throw new TerminalRunValidationError('A trusted Python interpreter must be configured.')
-    this.probe = options.probe ?? probePythonInterpreter
-    this.provenance = this.probe(options.interpreter)
+    this.provenance =
+      options.provenance ?? required(options.probe, 'provenance')(options.interpreter)
+    // Admission probes run asynchronously; the final synchronous commit fence only
+    // rechecks file identity, never starts another interpreter process.
+    this.probe =
+      options.probe ??
+      ((configured) => {
+        const executable = path.resolve(realpathSync.native(configured))
+        const info = lstatSync(executable)
+        if (!info.isFile() || info.isSymbolicLink())
+          throw new TerminalRunValidationError('Trusted Python interpreter must be a regular file.')
+        return { ...this.provenance, executable, sha256: sha256(readFileSync(executable)) }
+      })
     this.executable = this.provenance.executable
     this.manager =
       options.manager ??
@@ -86,6 +99,15 @@ export class PythonToolHost {
         allowedCommands: [this.executable],
         allowedEnvironmentKeys: Object.keys(SAFE_ENV)
       })
+  }
+
+  static async create(
+    options: ConstructorParameters<typeof PythonToolHost>[0]
+  ): Promise<PythonToolHost> {
+    const provenance = options.probe
+      ? options.probe(options.interpreter)
+      : await probePythonInterpreter(options.interpreter)
+    return new PythonToolHost({ ...options, provenance })
   }
 
   createPolicyRequest(
@@ -365,29 +387,35 @@ export class PythonToolHost {
 
 type Prepared = { cwd: string; args: string[]; codeSha256: string; artifactPaths: string[] }
 
-export const probePythonInterpreter: PythonProbe = (configured) => {
-  const executable = path.resolve(realpathSync.native(configured))
-  const info = lstatSync(executable)
+export const probePythonInterpreter = async (configured: string): Promise<PythonProvenance> => {
+  const executable = path.resolve(await realpath(configured))
+  const info = await lstat(executable)
   if (!info.isFile() || info.isSymbolicLink())
     throw new TerminalRunValidationError('Trusted Python interpreter must be a regular file.')
-  const probe = spawnSync(
-    executable,
-    [
-      ...FLAGS,
-      '-c',
-      'import json,platform,sys;print(json.dumps({"implementation":platform.python_implementation(),"version":platform.python_version(),"platform":sys.platform}))'
-    ],
-    { encoding: 'utf8', shell: false, timeout: 5000, env: SAFE_ENV }
-  )
-  if (probe.status !== 0 || probe.error)
-    throw new TerminalRunValidationError('Trusted Python interpreter could not be probed.')
+  let stdout: string
   try {
-    const data = JSON.parse(probe.stdout.trim()) as {
+    stdout = await new Promise<string>((resolve, reject) =>
+      execFile(
+        executable,
+        [
+          ...FLAGS,
+          '-c',
+          'import json,platform,sys;print(json.dumps({"implementation":platform.python_implementation(),"version":platform.python_version(),"platform":sys.platform}))'
+        ],
+        { encoding: 'utf8', shell: false, timeout: 5000, env: SAFE_ENV, maxBuffer: 1024 * 1024 },
+        (error, output) => (error ? reject(error) : resolve(output))
+      )
+    )
+  } catch {
+    throw new TerminalRunValidationError('Trusted Python interpreter could not be probed.')
+  }
+  try {
+    const data = JSON.parse(stdout.trim()) as {
       implementation: string
       version: string
       platform: string
     }
-    return Object.freeze({ executable, sha256: sha256(readFileSync(executable)), ...data })
+    return Object.freeze({ executable, sha256: sha256(await readFile(executable)), ...data })
   } catch {
     throw new TerminalRunValidationError('Trusted Python interpreter returned invalid provenance.')
   }

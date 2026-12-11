@@ -2,10 +2,15 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { createRequire } from 'node:module'
+import { spawnSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
+import { makePdfFixture } from '../packages/app/src/main/agentLocalFiles/documents/__fixtures__/pdfFixtures'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createPackage } from '@electron/asar'
 import {
   requiredRuntimeFiles,
+  maxPackagedProductionDependencies,
+  verifyPackagedDependencyBudget,
   documentWorkerRuntimeAssets,
   bridgeChildRuntimeAssets,
   verifyPackagedBridgeChild,
@@ -16,6 +21,7 @@ import {
 const tempRoots = []
 const require = createRequire(import.meta.url)
 const { createTransformer } = require('app-builder-lib/out/fileTransformer.js')
+const afterPack = require('../packages/runtime-assets/build/afterPack.js').default
 
 function removeFixtureDirectory(target, fixtureRoot) {
   const trashRoot = fs.realpathSync(path.join(process.cwd(), '.magicpot-trash'))
@@ -150,6 +156,102 @@ afterEach(() => {
 })
 
 describe('verify-packaged-runtime-dependencies', () => {
+  it('extracts PDF text with the optional native canvas unavailable', () => {
+    const bytes = makePdfFixture([
+      { content: 'BT /F1 12 Tf 72 720 Td (Text without rasterisation) Tj ET', compressed: true }
+    ])
+    const pdfUrl = pathToFileURL(require.resolve('pdfjs-dist/legacy/build/pdf.mjs')).href
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+      import Module from 'node:module'
+      const load = Module._load
+      Module._load = function (id, ...args) {
+        if (id === '@napi-rs/canvas') throw new Error('optional canvas excluded from package')
+        return load.call(this, id, ...args)
+      }
+      const pdf = await import(${JSON.stringify(pdfUrl)})
+      class DeniedFactory {
+        create() { throw new Error('must not rasterise') }
+        fetch() { throw new Error('must not fetch resources') }
+        destroy() {}
+      }
+      const task = pdf.getDocument({
+        data: new Uint8Array(Buffer.from('${Buffer.from(bytes).toString('base64')}', 'base64')),
+        enableXfa: false, useWorkerFetch: false, useWasm: false, useSystemFonts: false,
+        disableFontFace: true, stopAtErrors: true, verbosity: 0,
+        isOffscreenCanvasSupported: false, isImageDecoderSupported: false, maxImageSize: 0,
+        CanvasFactory: DeniedFactory, FilterFactory: DeniedFactory, BinaryDataFactory: DeniedFactory
+      })
+      try {
+        const document = await task.promise
+        const page = await document.getPage(1)
+        const reader = page.streamTextContent().getReader()
+        let text = ''
+        while (true) {
+          const chunk = await reader.read()
+          if (chunk.done) break
+          text += chunk.value.items.map(item => item.str || '').join('')
+        }
+        if (text !== 'Text without rasterisation') throw new Error('unexpected PDF text: ' + text)
+      } finally { await task.destroy() }
+    `
+      ],
+      { encoding: 'utf8', timeout: 15000 }
+    )
+    expect(result.error).toBeUndefined()
+    expect(result.status, result.stderr + result.stdout).toBe(0)
+  })
+
+  it.each(['pure', 'embedded'])('prunes Electron locales for %s packages', async (mode) => {
+    const appOutDir = await createTempApp(requiredRuntimeFiles, {
+      'node_modules/@modelcontextprotocol/sdk': { name: '@modelcontextprotocol/sdk' }
+    })
+    const locales = path.join(appOutDir, 'locales')
+    fs.mkdirSync(locales)
+    for (const name of ['en-US.pak', 'zh-CN.pak', 'zh-TW.pak', 'fr.pak']) {
+      fs.writeFileSync(path.join(locales, name), 'locale')
+    }
+    const previousMode = process.env.PACKAGE_MODE
+    process.env.PACKAGE_MODE = mode
+    try {
+      await afterPack({ appOutDir, electronPlatformName: 'win32' })
+      expect(fs.readdirSync(locales).sort()).toEqual(['en-US.pak', 'zh-CN.pak', 'zh-TW.pak'])
+      expect(fs.existsSync(path.join(appOutDir, 'ComfyUI_windows_portable'))).toBe(
+        mode === 'embedded'
+      )
+    } finally {
+      if (previousMode === undefined) delete process.env.PACKAGE_MODE
+      else process.env.PACKAGE_MODE = previousMode
+    }
+  })
+
+  it('bounds all production packages, including nested/scoped dependencies', async () => {
+    const files = Array.from(
+      { length: maxPackagedProductionDependencies - 1 },
+      (_, index) => `node_modules/fixture-${index}/package.json`
+    )
+    files.push('node_modules/fixture-0/node_modules/@fixture/nested/package.json')
+    const atLimit = await createTempApp(files)
+    expect(verifyPackagedDependencyBudget(path.join(atLimit, 'resources/app.asar'))).toBe(
+      maxPackagedProductionDependencies
+    )
+    const overLimit = await createTempApp([
+      ...requiredRuntimeFiles,
+      ...files,
+      'node_modules/@fixture/extra/package.json'
+    ])
+    expect(() =>
+      verifyPackagedDependencyBudget(path.join(overLimit, 'resources/app.asar'))
+    ).toThrow('production dependency budget exceeded')
+    expect(() => verifyPackagedRuntimeDependencies(overLimit, undefined, 'win32')).toThrow(
+      'production dependency budget exceeded'
+    )
+  })
+
   it.each(['win32', 'darwin', 'linux'])(
     'verifies the Bridge child in the complete %s packaged gate',
     async (platform) => {

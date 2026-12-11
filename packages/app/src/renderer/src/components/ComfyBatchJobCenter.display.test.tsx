@@ -31,11 +31,17 @@ const state = {
   error: undefined as string | undefined
 }
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
+// Counts the components that ask for translations: a re-render of the details dialog runs
+// useTranslation again, so the countdown's cost is measurable.
+const useTranslationMock = vi.hoisted(() =>
+  vi.fn(() => ({
     t: (key: string, options?: { count?: number; rate?: string }) =>
       `${key}:${options?.count ?? options?.rate ?? ''}`
-  })
+  }))
+)
+
+vi.mock('react-i18next', () => ({
+  useTranslation: useTranslationMock
 }))
 
 vi.mock('@renderer/hooks/useMessage', () => ({
@@ -265,6 +271,31 @@ describe('ComfyBatchJobCenter display', () => {
       expect(getComputedStyle(message).paddingLeft).toBe('16px')
       expect(getComputedStyle(message).paddingRight).toBe('16px')
       expect(getComputedStyle(message.closest('.MuiDialogContent-root')!).paddingLeft).toBe('0px')
+    }
+  })
+
+  it('ticks the countdown without re-rendering the job list', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-08-27T00:00:00.000Z'))
+    try {
+      render(
+        <ThemeProvider theme={theme}>
+          <ComfyBatchJobCenter />
+        </ThemeProvider>
+      )
+      expect(screen.getByText('5s')).toBeInTheDocument()
+      const translationsAfterMount = useTranslationMock.mock.calls.length
+
+      act(() => {
+        vi.advanceTimersByTime(1_000)
+      })
+
+      // The countdown moved and only the ETA leaf re-rendered: the details dialog and the
+      // center's rows did not run their bodies again.
+      expect(screen.getByText('4s')).toBeInTheDocument()
+      expect(useTranslationMock.mock.calls.length).toBe(translationsAfterMount + 1)
+    } finally {
+      vi.useRealTimers()
     }
   })
 })

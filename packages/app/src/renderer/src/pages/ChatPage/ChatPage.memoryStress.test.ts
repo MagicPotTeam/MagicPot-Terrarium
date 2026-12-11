@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { ChatAttachment, ChatMessage } from '@shared/api/svcLLMProxy'
 import type { ChatSession } from './chatStorage'
@@ -254,7 +253,8 @@ const resolveStressLogDir = (): string => {
     /[^a-zA-Z0-9_.-]+/g,
     '-'
   )
-  return join(homedir(), 'Desktop', '.magicpot-trash', 'MagicPot-OOM', runId)
+  // Inside the repository's ignored trash: the stress logs must not land on the real desktop.
+  return join(process.cwd(), '.magicpot-trash', 'MagicPot-OOM', runId)
 }
 
 const writeStressLog = (name: string, payload: Record<string, unknown>): void => {

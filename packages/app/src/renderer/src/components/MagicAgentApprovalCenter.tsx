@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next'
 import type { MagicAgentPlatformPendingApproval } from '@shared/api/svcMagicAgentPlatform'
 import { ChatPromptCard } from '../pages/ChatPage/components/ChatPromptCard'
 import { api } from '../utils/windowUtils'
+import i18n, { loadApprovalLanguages, supportedLanguages } from '../i18n'
 
 const POLL_MS = 1000
 
@@ -514,9 +515,10 @@ const lookalikeNameRules: VisibleRules = {
  */
 const unlabelledParameterName = (
   key: string,
-  knownSkeletons: ReadonlySet<string>
+  knownSkeletons: ReadonlySet<string> | null
 ): { text: string; cut: boolean } => {
-  const lookalike = knownSkeletons.has(nameSkeleton(key))
+  // Null means at least one shipped label is unavailable: quote every untrusted name.
+  const lookalike = knownSkeletons === null || knownSkeletons.has(nameSkeleton(key))
   if (
     key &&
     key === key.trim() &&
@@ -560,7 +562,7 @@ const shownText = (text: string): string => {
 const approvalDisplay = (
   approval: MagicAgentPlatformPendingApproval,
   t: TFunction<'translation'>,
-  knownSkeletons: ReadonlySet<string>
+  knownSkeletons: ReadonlySet<string> | null
 ) => {
   // Only use the redacted request supplied by the trusted main-process service.
   const redacted = isRecord(approval.request) ? approval.request : {}
@@ -697,16 +699,38 @@ const ClampedValue: React.FC<{
 export default function MagicAgentApprovalCenter(): React.JSX.Element | null {
   const [approvals, setApprovals] = useState<MagicAgentPlatformPendingApproval[]>([])
   const [busy, setBusy] = useState(false)
-  const { t, i18n } = useTranslation()
-  // The shipped languages, whose labels a field name must not read like.
-  const shipped = Object.keys(i18n.options?.resources ?? {})
-  const languages = (shipped.length ? shipped : [i18n.language]).join('\u0000')
-  // A name is compared with the labels of every shipped language, not only the shown one, and
-  // with the keys themselves; built once per language, not on every poll.
-  const knownSkeletons = React.useMemo(
-    () => labelSkeletons(t, languages.split('\u0000')),
-    [t, languages]
+  const { t } = useTranslation()
+  const [, setLocaleRevision] = useState(0)
+  // Never infer shipped languages from the currently loaded ResourceStore. Missing bundles or
+  // individual labels keep the check fail-closed, including a rejected fallback chunk load.
+  const allLabelsLoaded = supportedLanguages.every((lng) =>
+    [...parameterLabels.values()].every(
+      (key) =>
+        typeof i18n.getResource(
+          lng,
+          'translation',
+          `agent_workspace.approval.parameters.${key}`
+        ) === 'string'
+    )
   )
+  const knownSkeletons = React.useMemo(
+    () => (allLabelsLoaded ? labelSkeletons(t, supportedLanguages) : null),
+    [t, allLabelsLoaded]
+  )
+  const hasApprovals = approvals.length > 0
+  useEffect(() => {
+    if (!hasApprovals || allLabelsLoaded) return
+    let cancelled = false
+    void loadApprovalLanguages().then(
+      () => {
+        if (!cancelled) setLocaleRevision((revision) => revision + 1)
+      },
+      (error: unknown) => console.warn('[Approval] Failed to load anti-spoofing labels:', error)
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [hasApprovals, allLabelsLoaded])
 
   const resolving = React.useRef(false)
   const refreshEpoch = React.useRef(0)

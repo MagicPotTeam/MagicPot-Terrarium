@@ -96,6 +96,41 @@ describe('config', () => {
     vi.clearAllMocks()
   })
 
+  it.each([false, true])(
+    'purges retired credentials from an existing recovery copy (active migrated: %s)',
+    async (alreadyMigrated) => {
+      const retired = {
+        ...DEFAULT_CONFIG,
+        download_dir: 'keep-previous-projects',
+        figma_config: { access_token: 'removed-figma-secret' },
+        aigc3d_config: { api_key: 'removed-3d-secret' },
+        llm_config: {
+          ...DEFAULT_CONFIG.llm_config,
+          api_profiles: [
+            { id: 'removed', call_type: 'tripo', api_key: 'removed-tripo-secret' },
+            { id: 'kept', api_key: 'keep-api-key', api_secret: 'removed-legacy-secret' }
+          ]
+        }
+      }
+      const configPath = path.join(tempDir, 'config.json')
+      const backupPath = `${configPath}.broken-fixture.bak`
+      const original = JSON.stringify(retired)
+      await fs.writeFile(configPath, alreadyMigrated ? JSON.stringify(DEFAULT_CONFIG) : original)
+      await fs.writeFile(`${configPath}.prev`, original)
+      await fs.writeFile(backupPath, original)
+      const configModule = await loadConfigModule()
+      await configModule.initConfig()
+      const previous = JSON.parse(await fs.readFile(`${configPath}.prev`, 'utf8'))
+      expect(previous).not.toHaveProperty('figma_config')
+      expect(previous).not.toHaveProperty('aigc3d_config')
+      expect(previous.download_dir).toBe('keep-previous-projects')
+      expect(previous.llm_config.api_profiles).toEqual([{ id: 'kept', api_key: 'keep-api-key' }])
+      expect(await fs.readFile(backupPath, 'utf8')).toBe(original)
+      await configModule.initConfig()
+      expect(JSON.parse(await fs.readFile(`${configPath}.prev`, 'utf8'))).toEqual(previous)
+    }
+  )
+
   it('persists and explicitly clears the Agent image profile link without migrating an implicit backend', async () => {
     const configModule = await loadConfigModule()
     await configModule.initConfig()

@@ -34,7 +34,7 @@ function fixture() {
 }
 
 describe('Hono Node adapter production security', () => {
-  it('keeps production audit as a mandatory CI step before the full test suite', () => {
+  it('keeps production audit as one mandatory CI step outside the test matrix', () => {
     const workflow = fs
       .readFileSync(path.join(projectRoot, '.github/workflows/call-ci.yml'), 'utf8')
       .replace(/\r\n/g, '\n')
@@ -44,7 +44,22 @@ describe('Hono Node adapter production security', () => {
     expect(audit).toBeGreaterThan(
       workflow.indexOf('        run: npm ci --prefer-offline --no-audit')
     )
-    expect(audit).toBeLessThan(workflow.indexOf('      - name: Test\n'))
+    const qualitySteps = parse(workflow).jobs.quality.steps
+    const installIndex = qualitySteps.findIndex(
+      (step) => step.run === 'npm ci --prefer-offline --no-audit'
+    )
+    expect(installIndex).toBeGreaterThanOrEqual(0)
+    expect(qualitySteps.findIndex((step) => step.run === 'npm audit --omit=dev')).toBeGreaterThan(
+      installIndex
+    )
+    // One advisory must fail one job, not every shard of the test matrix, so the audit lives in
+    // the quality job and the matrix jobs run no audit at all.
+    expect(
+      parse(workflow).jobs.tests.steps.filter((step) => (step.run ?? '').includes('npm audit'))
+    ).toHaveLength(0)
+    expect(
+      parse(workflow).jobs.quality.steps.filter((step) => step.run === 'npm audit --omit=dev')
+    ).toHaveLength(1)
     expect(workflow).not.toContain('continue-on-error: true')
     expect(workflow).not.toContain('audit --omit=dev ||')
   })
@@ -146,23 +161,11 @@ describe('Hono Node adapter production security', () => {
     }
   )
 
-  it('keeps both package-manager locks on the same patched adapter integrity', () => {
-    const npmLock = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package-lock.json'), 'utf8'))
-    const pnpm = parse(fs.readFileSync(path.join(projectRoot, 'pnpm-lock.yaml'), 'utf8'))
-    expect(pnpm.importers['.'].dependencies['@hono/node-server']).toEqual({
-      specifier: '2.1.8',
-      version: '2.1.8(hono@4.13.18)'
-    })
-    expect(pnpm.packages['@hono/node-server@2.1.8'].resolution.integrity).toBe(
-      npmLock.packages['node_modules/@hono/node-server'].integrity
-    )
-    expect(
-      pnpm.snapshots['@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)'].dependencies[
-        '@hono/node-server'
-      ]
-    ).toBe('2.1.8(hono@4.13.18)')
-    expect(pnpm.packages).not.toHaveProperty('@hono/node-server@2.1.0')
-    expect(pnpm.packages).not.toHaveProperty('@hono/node-server@2.1.5')
+  it('keeps npm as the only package-manager lock', () => {
+    // A second, stale lock (pnpm-lock.yaml) once pinned a vulnerable adapter and i18next while CI
+    // and packaging only ever use package-lock.json. It must not come back.
+    expect(fs.existsSync(path.join(projectRoot, 'pnpm-lock.yaml'))).toBe(false)
+    expect(fs.existsSync(path.join(projectRoot, 'package-lock.json'))).toBe(true)
   })
 
   it('pins the patched adapter in the manifest, lock and actual MCP resolution', () => {

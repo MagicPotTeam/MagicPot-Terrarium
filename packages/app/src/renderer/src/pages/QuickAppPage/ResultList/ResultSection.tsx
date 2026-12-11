@@ -4,7 +4,7 @@ import { normalizeQAppBatchConfig } from '@shared/qApp/batchConfig'
 import SubmitWorkflowButton from '../QAppExecutePanel/SubmitWorkflowButton'
 import RealtimeGenerationSwitch from '../QAppExecutePanel/RealtimeGenerationSwitch'
 import BatchProcessButton from '../QAppExecutePanel/BatchProcessButton'
-import { useComfyStatus } from '@renderer/store/hooks/comfyStatus'
+import { useComfyStatusSelector } from '@renderer/store/hooks/comfyStatus'
 import { useQAppContext } from '../components/QAppContext'
 import { useAppSelector } from '@renderer/store'
 
@@ -19,9 +19,9 @@ type ResultSectionProps = {
 export default function ResultSection({ isDesignMode = false }: ResultSectionProps) {
   const { qAppCfg, workflow, validate, buildWorkflow } = useQAppContext()
   const objectInfos = useAppSelector((state) => state.comfyStatus.objectInfos)
-  const {
-    state: { isConnected }
-  } = useComfyStatus()
+  // Only the connection flag is read, so progress and result updates do not re-render the
+  // section.
+  const isConnected = useComfyStatusSelector((s) => s.isConnected)
 
   // Older QApps may have the image/output bindings configured but no
   // batchProcess block yet. Derive the effective bindings from the same

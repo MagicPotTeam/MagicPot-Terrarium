@@ -54,6 +54,24 @@ export const requiredRuntimeFiles = [
   'node_modules/zod-to-json-schema/package.json'
 ]
 
+// Renderer packages are already bundled in out/renderer. Leave room for runtime
+// dependency updates without allowing the former 600+ package duplicate tree back in.
+export const maxPackagedProductionDependencies = 300
+
+export function verifyPackagedDependencyBudget(asarPath) {
+  const packageCount = asar
+    .listPackage(asarPath)
+    .filter((file) =>
+      /(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/.test(file.replaceAll('\\', '/'))
+    ).length
+  if (packageCount > maxPackagedProductionDependencies) {
+    throw new Error(
+      `Packaged production dependency budget exceeded: ${packageCount} > ${maxPackagedProductionDependencies}. Keep renderer-only dependencies in devDependencies.`
+    )
+  }
+  return packageCount
+}
+
 const runtimeRootPackages = ['@modelcontextprotocol/sdk']
 const supportedElectronPlatformNames = new Set(['win32', 'darwin', 'linux'])
 
@@ -285,8 +303,9 @@ export function verifyPackagedRuntimeDependencies(appOutDir, packager, electronP
 
   verifyPackagedDocumentWorker(asarPath)
   verifyPackagedBridgeChild(asarPath)
+  const packageCount = verifyPackagedDependencyBudget(asarPath)
   console.log(
-    `[verify-packaged-runtime-dependencies] Verified ${requiredRuntimeFiles.length} files and ${closure.packageCount} runtime packages in ${asarPath}`
+    `[verify-packaged-runtime-dependencies] Verified ${requiredRuntimeFiles.length} files and ${closure.packageCount} runtime closure packages (${packageCount} total production dependencies) in ${asarPath}`
   )
 }
 

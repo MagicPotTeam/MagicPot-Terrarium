@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_CONFIG } from '@shared/config/config'
 import AgentSkillPackagesSettings from './AgentSkillPackagesSettings'
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
-vi.mock('@renderer/components/inputs/InputPath', () => ({ default: ({ value, onChange, label }: { value: string; onChange(value: string): void; label: string }) => <input aria-label={label} value={value} onChange={event => onChange(event.target.value)} /> }))
 afterEach(cleanup)
 describe('explicit passive Markdown directory registry settings', () => {
   it('defaults to none, adds disabled entries and saves only a registration without execution flags', async () => {

@@ -3,6 +3,7 @@ import { ThemeProvider, createTheme } from '@mui/material/styles'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { zhLocaleText } from '../../testUtils/localeTranslator'
+import i18n from '../../i18n'
 import { DEFAULT_BUILD_ENV } from '@shared/config/buildEnv'
 import { DEFAULT_CONFIG, type Config, type LLMAPIProfile } from '@shared/config/config'
 import type { ChatAttachment } from '@shared/llm'
@@ -140,7 +141,6 @@ vi.mock('./components/SessionHistoryDialog', () => ({ default: () => null }))
 vi.mock('./components/ChatPrimarySelection', () => ({ default: () => null }))
 vi.mock('./components/ImagePreviewOverlay', () => ({ default: () => null }))
 vi.mock('./components/ImageContextMenu', () => ({ default: () => null }))
-vi.mock('./components/AgentLocalFilesPanel', () => ({ default: () => null }))
 vi.mock('./components/ChatMessageList', () => ({
   default: (props: { currentSession?: ChatSession }) => {
     f.listProps = props
@@ -551,7 +551,7 @@ describe('registered report bundles in ChatPage (MAIN verify before the draft is
     })
     fireEvent.click(screen.getByTestId('send'))
     await waitFor(() =>
-      expect(f.error).toHaveBeenCalledWith('The images are too large for one request.')
+      expect(f.error).toHaveBeenCalledWith(i18n.t('chat.request_images_too_large'))
     )
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50))

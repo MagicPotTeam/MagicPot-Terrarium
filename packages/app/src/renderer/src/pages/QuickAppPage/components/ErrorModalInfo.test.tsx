@@ -11,7 +11,9 @@ const comfyState = vi.hoisted(() => ({
 }))
 
 vi.mock('@renderer/store/hooks/comfyStatus', () => ({
-  useComfyStatus: () => ({ state: comfyState })
+  useComfyStatus: () => ({ state: comfyState }),
+  useComfyStatusActions: () => ({}),
+  useComfyStatusSelector: <T,>(selector: (state: typeof comfyState) => T): T => selector(comfyState)
 }))
 
 const executionErrorStatus = (promptId: string, exceptionMessage: string): PromptStatus => ({
