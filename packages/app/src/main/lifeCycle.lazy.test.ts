@@ -131,17 +131,19 @@ describe('readInstalledCatalog through real lifeCycle + serverIpc + registerIpcS
     senderFrame: { url: 'file:///app/index.html#/agent-management', parent: null }
   })
 
+  // Each test below sets the real/mocked state of all five modules it touches, and afterEach
+  // queues no mock changes. A doMock and a doUnmock of the same module left pending across a
+  // test boundary can be replayed out of order by a concurrent import (vitest resolveMocks),
+  // which intermittently kept serverIpc mocked. These tests must stay after the
+  // 'startup lazy runtime barrier' tests, which rely on the file-level serverIpc mock.
   afterEach(() => {
-    vi.doMock('./api/serverIpc', () => ({ initServerIpc: h.register }))
-    vi.doUnmock('./api/svcMagicAgentPlatformImpl')
-    vi.doUnmock('./magicAgentRuntime/installedCatalogReadBinding')
-    vi.doUnmock('./api/svcLLMProxyImpl')
-    vi.doUnmock('./api/svcStateImpl')
     vi.restoreAllMocks()
   })
 
   it('serves a normal call without starting the runtime', async () => {
     vi.doUnmock('./api/serverIpc')
+    vi.doUnmock('./api/svcLLMProxyImpl')
+    vi.doUnmock('./api/svcStateImpl')
     const { registerInstalledCatalogPublication } =
       await import('@shared/api/createServer/installedCatalogPublication')
     const entries = Object.freeze([
@@ -184,6 +186,9 @@ describe('readInstalledCatalog through real lifeCycle + serverIpc + registerIpcS
 
   it('fails closed during quit without starting the runtime or loading the service', async () => {
     vi.doUnmock('./api/serverIpc')
+    vi.doUnmock('./magicAgentRuntime/installedCatalogReadBinding')
+    vi.doUnmock('./api/svcLLMProxyImpl')
+    vi.doUnmock('./api/svcStateImpl')
     const factoryLoaded = vi.fn()
     vi.doMock('./api/svcMagicAgentPlatformImpl', () => {
       factoryLoaded()
@@ -215,6 +220,8 @@ describe('readInstalledCatalog through real lifeCycle + serverIpc + registerIpcS
 
   it('fails closed when the lazy import rejects without leaking internal errors', async () => {
     vi.doUnmock('./api/serverIpc')
+    vi.doUnmock('./magicAgentRuntime/installedCatalogReadBinding')
+    vi.doUnmock('./api/svcLLMProxyImpl')
     vi.doMock('./api/svcMagicAgentPlatformImpl', () => {
       throw new Error('PRIVATE_LAZY_IMPORT_ERR')
     })
@@ -245,6 +252,9 @@ describe('readInstalledCatalog through real lifeCycle + serverIpc + registerIpcS
 
   it('runs the real MagicAgentPlatformSvcImpl catalog read without booting runtime, while other platform methods still require it', async () => {
     vi.doUnmock('./api/serverIpc')
+    vi.doUnmock('./api/svcMagicAgentPlatformImpl')
+    vi.doUnmock('./magicAgentRuntime/installedCatalogReadBinding')
+    vi.doUnmock('./api/svcStateImpl')
     vi.doMock('./api/svcLLMProxyImpl', () => ({ LLMProxySvcImpl: class {} }))
     h.start.mockRejectedValueOnce(new Error('PRIVATE_RUNTIME_BOOT_ERR'))
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})

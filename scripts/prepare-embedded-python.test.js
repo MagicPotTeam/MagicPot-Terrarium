@@ -76,13 +76,20 @@ afterEach(() => {
 })
 
 describe('embeddedRuntimeFilePruneRule', () => {
-  it('prunes type stubs only inside site-packages and compiled build artifacts anywhere in the runtime', () => {
+  it('keeps type stubs everywhere and prunes compiled build artifacts anywhere in the runtime', () => {
     expect(
       embeddedRuntimeFilePruneRule({
         fileName: 'app.pyi',
         sitePackagesRelativePath: 'demo/app.pyi'
       })
-    ).toBe('python-stub')
+    ).toBeNull()
+    // lazy_loader reads this stub at import time; without it `import skimage` fails.
+    expect(
+      embeddedRuntimeFilePruneRule({
+        fileName: '__init__.pyi',
+        sitePackagesRelativePath: 'skimage/__init__.pyi'
+      })
+    ).toBeNull()
     expect(embeddedRuntimeFilePruneRule({ fileName: 'app.pyi' })).toBeNull()
     expect(
       embeddedRuntimeFilePruneRule({ fileName: 'node.pyi', sitePackagesRelativePath: null })
@@ -318,13 +325,14 @@ describe('pruneEmbeddedRuntime', () => {
       'python_embeded/Lib/site-packages/demo-1.2.3.dist-info/top_level.txt',
       'python_embeded/Lib/site-packages/demo/LICENSE.md',
       'python_embeded/Lib/site-packages/demo/__init__.py',
+      'python_embeded/Lib/site-packages/demo/app.pyi',
       'python_embeded/Lib/site-packages/demo/descr/README.rst',
       'python_embeded/Lib/site-packages/demo/requirements.txt',
       'python_embeded/Lib/site-packages/demo/testing/__init__.py',
       'python_embeded/Lib/site-packages/sourcepkg/README.md',
       'python_embeded/Lib/site-packages/sourcepkg/setup.py'
     ])
-    expect(stats.rules.get('python-stub')).toMatchObject({ files: 1, directories: 0 })
+    expect(stats.rules.has('python-stub')).toBe(false)
     expect(stats.rules.get('extension')).toMatchObject({ files: 2 })
     expect(stats.rules.get('documentation')).toMatchObject({ files: 1, directories: 0 })
     expect(stats.rules.get('cache-directory')).toMatchObject({ files: 0, directories: 1 })
@@ -350,7 +358,7 @@ describe('pruneEmbeddedRuntime', () => {
     })
 
     expect(snapshotTree(runtime.root)).toEqual(before)
-    expect(report.rules.get('python-stub')).toMatchObject({ files: 1 })
+    expect(report.rules.has('python-stub')).toBe(false)
     expect(report.rules.get('test-directory')).toMatchObject({ directories: 4 })
     // A .pyc counted as a file must not be counted again as part of its __pycache__ directory.
     expect(report.rules.get('cache-directory')).toMatchObject({ bytes: 0, directories: 1 })
@@ -368,7 +376,7 @@ describe('pruneEmbeddedRuntime', () => {
     })
     expect(report.bytes).toBe(prunedStats.bytes)
     expect(messages.some((message) => message.includes('Would prune'))).toBe(true)
-    expect(messages.some((message) => message.includes('python-stub: '))).toBe(true)
+    expect(messages.some((message) => message.includes('python-stub'))).toBe(false)
     expect(
       messages.filter((message) => message.includes('python_embeded/')).length
     ).toBeGreaterThan(0)

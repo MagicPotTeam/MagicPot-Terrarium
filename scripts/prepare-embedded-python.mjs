@@ -529,9 +529,9 @@ export function embeddedRuntimeFilePruneRule({ fileName, sitePackagesRelativePat
     return 'extension'
   }
   if (!sitePackagesRelativePath) return null
-  // Type stubs are only read by static type checkers; restrict stub pruning to site-packages so
-  // custom_nodes keep every file they ship.
-  if (extension === '.pyi') return 'python-stub'
+  // Type stubs (.pyi) are never pruned: lazy_loader packages such as scikit-image and librosa
+  // read their __init__.pyi at import time (lazy.attach_stub), so a missing stub breaks the
+  // import and every ComfyUI node that depends on it.
   if (!documentationExtensions.has(extension)) return null
 
   const normalized = toPosix(sitePackagesRelativePath)
