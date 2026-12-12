@@ -1,5 +1,5 @@
-import fs from 'fs/promises'
-import path from 'path'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createNodeTestArtifactDir } from '../testSupport/nodeTestArtifacts'
 
@@ -248,6 +248,82 @@ describe('assistant workspace metadata persistence', () => {
       )
     ).toEqual([])
     renameSpy.mockRestore()
+  })
+
+  it('retries a briefly locked Windows rename instead of failing the workspace metadata write', async () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    try {
+      const workspace = getAssistantWorkspaceIdentityState('windows-retry')
+      await updateAssistantWorkspaceMeta(workspace, { title: 'Committed title' })
+      const committedFile = await fs.readFile(workspace.workspaceMetaFile, 'utf8')
+      const locked = (code: 'EPERM' | 'EBUSY' | 'EACCES') =>
+        Object.assign(new Error(`${code}: operation not permitted, rename`), { code })
+      const renameSpy = vi
+        .spyOn(fs, 'rename')
+        .mockRejectedValueOnce(locked('EPERM'))
+        .mockRejectedValueOnce(locked('EBUSY'))
+
+      await updateAssistantWorkspaceMeta(workspace, { appendSharedNote: 'retried note' })
+
+      expect(renameSpy).toHaveBeenCalledTimes(3)
+      const after = await fs.readFile(workspace.workspaceMetaFile, 'utf8')
+      expect(after).not.toBe(committedFile)
+      expect(await readAssistantWorkspaceMetaById(workspace.workspaceId)).toMatchObject({
+        title: 'Committed title',
+        sharedNotes: ['retried note']
+      })
+      expect(
+        (await fs.readdir(path.dirname(workspace.workspaceMetaFile))).filter((name) =>
+          name.endsWith('.tmp')
+        )
+      ).toEqual([])
+    } finally {
+      if (platformDescriptor) {
+        Object.defineProperty(process, 'platform', platformDescriptor)
+      }
+    }
+  })
+
+  it('keeps the previous task context bytes when every bounded Windows rename retry fails', async () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    try {
+      const route = { channel: 'generic', scopeType: 'dm' as const, scopeId: 'task-exhaust' }
+      const workspace = getAssistantWorkspaceState(route, 'task-exhaust')
+      await updateAssistantTaskContext(workspace, {
+        route,
+        runId: 'committed-run',
+        workspaceId: workspace.workspaceId,
+        status: 'running',
+        updatedAt: 1
+      })
+      const committed = await fs.readFile(workspace.taskContextFile, 'utf8')
+      const locked = Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })
+      const renameSpy = vi.spyOn(fs, 'rename').mockRejectedValue(locked)
+
+      await expect(
+        updateAssistantTaskContext(workspace, {
+          route,
+          runId: 'uncommitted-run',
+          workspaceId: workspace.workspaceId,
+          status: 'running',
+          updatedAt: 2
+        })
+      ).rejects.toThrow('EBUSY')
+
+      expect(renameSpy).toHaveBeenCalledTimes(5)
+      expect(await fs.readFile(workspace.taskContextFile, 'utf8')).toBe(committed)
+      expect(
+        (await fs.readdir(path.dirname(workspace.taskContextFile))).filter((name) =>
+          name.endsWith('.tmp')
+        )
+      ).toEqual([])
+    } finally {
+      if (platformDescriptor) {
+        Object.defineProperty(process, 'platform', platformDescriptor)
+      }
+    }
   })
 
   it('fails closed when sanitized workspace ids resolve to one identity directory', async () => {

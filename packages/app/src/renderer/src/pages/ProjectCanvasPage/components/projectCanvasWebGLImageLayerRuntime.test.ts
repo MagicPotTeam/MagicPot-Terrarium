@@ -7,6 +7,7 @@ import {
   buildProjectCanvasWebGLItemReconcileSnapshot,
   buildProjectCanvasWebGLItemIndexes,
   createProjectCanvasWebGLItemIndexesCache,
+  createProjectCanvasWebGLReconcileSnapshotBuilder,
   createProjectCanvasWebGLResidentTextureByteTracker,
   insertProjectCanvasWebGLPriorityQueueEntry,
   refreshProjectCanvasWebGLPriorityQueuePriorities,
@@ -235,6 +236,57 @@ describe('projectCanvasWebGLImageLayerRuntime', () => {
       )
     ).toBe(false)
     expect(areProjectCanvasWebGLItemReconcileSnapshotsEqual(undefined, snapshot)).toBe(false)
+  })
+})
+
+describe('reconcile pass metadata reuse', () => {
+  const item = () => ({
+    id: 'pass-image',
+    src: 'local-media:///image.png',
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 50,
+    scaleX: 1,
+    scaleY: 1,
+    rotation: 0,
+    zIndex: 1,
+    image: { width: 100, height: 50 },
+    sourceIdentity: { kind: 'local-file', cacheKey: 'source-v1', sizeBytes: 1024 },
+    thumbnailSet: {
+      cacheKey: 'thumb-v1',
+      updatedAt: 'first',
+      levels: [{ maxSide: 128, src: 'local-media:///thumb.png', width: 100, height: 50 }]
+    },
+    extraKeys: ['pending']
+  })
+
+  it('matches fresh snapshots while decoded size, transforms, cache state and options change', () => {
+    const source = item()
+    const build = createProjectCanvasWebGLReconcileSnapshotBuilder()
+    const first = build(source)
+    expect(first).toEqual(buildProjectCanvasWebGLItemReconcileSnapshot(source))
+    source.image.width = 200
+    source.x = 37
+    source.extraKeys[0] = 'loaded'
+    const options = { selected: true, stageScale: 0.5, viewportInteracting: true }
+    const next = build(source, options)
+    expect(next).toEqual(buildProjectCanvasWebGLItemReconcileSnapshot(source, options))
+    expect(next).not.toEqual(first)
+  })
+
+  it('rereads in-place metadata edits in the next pass and handles replacements in the current pass', () => {
+    const source = item()
+    const first = createProjectCanvasWebGLReconcileSnapshotBuilder()(source)
+    source.sourceIdentity.cacheKey = 'source-v2'
+    source.thumbnailSet.levels[0].src = 'local-media:///thumb-v2.png'
+    const buildNextPass = createProjectCanvasWebGLReconcileSnapshotBuilder()
+    const next = buildNextPass(source)
+    expect(next).toEqual(buildProjectCanvasWebGLItemReconcileSnapshot(source))
+    expect(next).not.toEqual(first)
+    source.thumbnailSet = { ...source.thumbnailSet, updatedAt: 'second' }
+    source.sourceIdentity = { ...source.sourceIdentity, sizeBytes: 2048 }
+    expect(buildNextPass(source)).toEqual(buildProjectCanvasWebGLItemReconcileSnapshot(source))
   })
 })
 

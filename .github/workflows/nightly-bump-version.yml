@@ -206,6 +206,7 @@ jobs:
     uses: ./.github/workflows/call-build.yml
     with:
       ref: ${{ needs.bump-version.outputs.ref }}
+      release_candidate: true
 
   candidate-embedded:
     needs: bump-version

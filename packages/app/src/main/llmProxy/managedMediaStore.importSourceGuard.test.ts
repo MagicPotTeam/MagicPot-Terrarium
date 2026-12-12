@@ -725,14 +725,45 @@ describe('a slow but working source is never cut, a stalled one is', () => {
   const stagingIsEmpty = async () =>
     expect(await fs.readdir(path.join(media, '.staging')).catch(() => [])).toEqual([])
 
-  /** One link shared by every copy: each read waits its turn at bytesPerSecond. */
-  const sharedLink = (bytesPerSecond: number) => {
+  /**
+   * A virtual monotonic clock for the throughput tests, faking only the timer functions and
+   * performance.now the guard uses: the simulated source advances it (one read at a time, the
+   * bytes of every copy serialized through the shared link), and every deadline the guard
+   * enforces — the copy cap, its per-call `notAfter`, the stall timers — runs on the same
+   * time, so a whole-copy cap that is too small for the shared link actually cuts these
+   * copies (that is the pre-change regression the negative case below asserts). Real fs
+   * work between reads is not charged, and a read that really hangs is still cut by its own
+   * deadline once time advances. Without this, one real timer per read (Windows quantizes a
+   * timer to ~15 ms) stretches a 50 MiB copy to ~12 s of wall clock while the guard sees no
+   * time passing at all. `vi.useRealTimers()` in afterEach restores the real clock.
+   */
+  const virtualClock = () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    return {
+      now: () => performance.now(),
+      advance(ms: number): void {
+        vi.advanceTimersByTime(ms)
+      },
+      elapsedMs: () => performance.now()
+    }
+  }
+
+  /**
+   * One link shared by every copy, on that virtual clock: each read reserves its bytes at
+   * bytesPerSecond, so the bytes of concurrent copies serialize (one 1.5 MiB/s link, not one
+   * per copy), and `deliveredBytes` reports what crossed it.
+   */
+  const sharedLink = (bytesPerSecond: number, clock: ReturnType<typeof virtualClock>) => {
     let freeAt = 0
-    return async (bytes: number): Promise<void> => {
-      const startAt = Math.max(performance.now(), freeAt)
-      freeAt = startAt + (bytes / bytesPerSecond) * 1000
-      const wait = freeAt - performance.now()
-      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
+    let delivered = 0
+    return {
+      deliveredBytes: () => delivered,
+      wait: async (bytes: number): Promise<void> => {
+        const startAt = Math.max(clock.now(), freeAt)
+        freeAt = startAt + (bytes / bytesPerSecond) * 1000
+        clock.advance(freeAt - clock.now())
+        delivered += bytes
+      }
     }
   }
 
@@ -833,9 +864,10 @@ describe('a slow but working source is never cut, a stalled one is', () => {
     )
 
   it('imports four 50 MiB files at once from one 1.5 MiB/s link (each needs 133 s)', async () => {
-    const link = sharedLink(1.5 * MiB * SCALE)
+    const clock = virtualClock()
+    const link = sharedLink(1.5 * MiB * SCALE, clock)
     const files = [1, 2, 3, 4].map((fill) =>
-      virtualPng(`photo-${fill}.png`, 50 * MiB, fill, (bytes) => link(bytes))
+      virtualPng(`photo-${fill}.png`, 50 * MiB, fill, (bytes) => link.wait(bytes))
     )
     const fileSystem = withVirtualFiles(files)
     const results = await Promise.allSettled(
@@ -849,16 +881,56 @@ describe('a slow but working source is never cut, a stalled one is', () => {
     ])
     for (const result of results)
       expect(result).toMatchObject({ value: { reference: { sizeBytes: 50 * MiB } } })
+    // The whole 200 MiB crossed the one shared link at 1.5 MiB/s: 133 s in production, scaled
+    // here to 2666.67 ms of virtual time — and the guard, which measures the same time, let
+    // all four copies run to the end under the production cap ratios.
+    expect(link.deliveredBytes()).toBe(4 * 50 * MiB)
+    expect(clock.elapsedMs()).toBeCloseTo(((4 * 50 * MiB) / (1.5 * MiB * SCALE)) * 1000, 1)
+    files.forEach((file) => expect(file.closed).toHaveBeenCalledOnce())
+    await stagingIsEmpty()
+  }, 60_000)
+
+  it('cuts the same four copies under a flat whole-copy cap that ignores the link (pre-change regression)', async () => {
+    // The old whole-copy deadline (15 s flat, whatever the source's speed) would stop exactly
+    // this topology: four copies sharing 133 s of link time cannot fit in 15 s. Scaled the
+    // same way, the flat cap is 300 ms of virtual time while the copies need 2666.67 ms.
+    const clock = virtualClock()
+    const link = sharedLink(1.5 * MiB * SCALE, clock)
+    const files = [1, 2, 3, 4].map((fill) =>
+      virtualPng(`old-limit-${fill}.png`, 50 * MiB, fill, (bytes) => link.wait(bytes))
+    )
+    const results = await Promise.allSettled(
+      files.map((file) =>
+        importVirtual(file, withVirtualFiles(files), {
+          ...scaledGuard(),
+          copyBaseTimeoutMs: 15_000 / SCALE,
+          copyMinBytesPerSecond: 1e12
+        })
+      )
+    )
+    expect(results.map((result) => result.status)).toEqual(Array(4).fill('rejected'))
+    for (const result of results) {
+      expect(result).toMatchObject({
+        reason: { code: 'MANAGED_MEDIA_IMPORT_TIMEOUT' }
+      })
+    }
+    // Cut well before the link delivered everything, with nothing left staged.
+    expect(link.deliveredBytes()).toBeLessThan(4 * 50 * MiB)
+    expect(clock.elapsedMs()).toBeLessThan(((4 * 50 * MiB) / (1.5 * MiB * SCALE)) * 1000)
+    // A cut copy still closes its handle (in the background once past its deadline).
     files.forEach((file) => expect(file.closed).toHaveBeenCalledOnce())
     await stagingIsEmpty()
   }, 60_000)
 
   it('imports one 50 MiB file alone from the same link', async () => {
-    const link = sharedLink(1.5 * MiB * SCALE)
-    const file = virtualPng('alone.png', 50 * MiB, 9, (bytes) => link(bytes))
+    const clock = virtualClock()
+    const link = sharedLink(1.5 * MiB * SCALE, clock)
+    const file = virtualPng('alone.png', 50 * MiB, 9, (bytes) => link.wait(bytes))
     await expect(
       importVirtual(file, withVirtualFiles([file]), scaledGuard())
     ).resolves.toMatchObject({ reference: { sizeBytes: 50 * MiB } })
+    expect(link.deliveredBytes()).toBe(50 * MiB)
+    expect(clock.elapsedMs()).toBeCloseTo(((50 * MiB) / (1.5 * MiB * SCALE)) * 1000, 1)
     await stagingIsEmpty()
   }, 60_000)
 
@@ -890,11 +962,14 @@ describe('a slow but working source is never cut, a stalled one is', () => {
   })
 
   it('imports one slow copy that outlasts the old whole-copy limit (20 MiB at 200 KiB/s: 102 s)', async () => {
-    const link = sharedLink(200 * 1024 * SCALE)
-    const file = virtualPng('slow.png', 20 * MiB, 5, (bytes) => link(bytes))
+    const clock = virtualClock()
+    const link = sharedLink(200 * 1024 * SCALE, clock)
+    const file = virtualPng('slow.png', 20 * MiB, 5, (bytes) => link.wait(bytes))
     await expect(
       importVirtual(file, withVirtualFiles([file]), scaledGuard())
     ).resolves.toMatchObject({ reference: { sizeBytes: 20 * MiB } })
+    expect(link.deliveredBytes()).toBe(20 * MiB)
+    expect(clock.elapsedMs()).toBeCloseTo(((20 * MiB) / (200 * 1024 * SCALE)) * 1000, 1)
     await stagingIsEmpty()
   }, 30_000)
 

@@ -4,6 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CanvasImageSourceIdentity, CanvasImageThumbnailSet } from '../canvasThumbnailTypes'
 import type { ProjectCanvasWebGLRuntimeMetrics } from '../projectCanvasWebGLRuntimeState'
 
+// Load the real dependency during setup; the compatibility test below times its behavior,
+// while the layer tests continue to install their Pixi mock before each case.
+const realPixi = await vi.importActual<typeof import('pixi.js')>('pixi.js')
+
 type CanvasImageItem = {
   id: string
   type: 'image'
@@ -2971,18 +2975,17 @@ describe('ProjectCanvasWebGLImageLayer', () => {
     expect(sprite.scale.y).toBe(2)
   }, 15000)
 
-  it('relies on the GPU copy record of the real Pixi texture source', async () => {
+  it('relies on the GPU copy record of the real Pixi texture source', () => {
     // The layer reads Pixi's private `TextureSource._gpuData` to tell an intact GPU copy from
     // a lost one; without the field it counts every copy as intact and never re-acquires.
     // Pin it, so that a Pixi upgrade that renames it shows up here.
-    const pixi = await vi.importActual<typeof import('pixi.js')>('pixi.js')
-    const source = new pixi.TextureSource({ width: 4, height: 4 })
+    const source = new realPixi.TextureSource({ width: 4, height: 4 })
     const gpuData = (source as unknown as { _gpuData?: unknown })._gpuData
     expect(gpuData).toBeTypeOf('object')
     expect(gpuData).not.toBeNull()
     expect(Object.keys(gpuData as object)).toEqual([])
     // The WebGL texture system keeps its texture there, per renderer...
-    const glTextureSystem = pixi.GlTextureSystem.prototype as unknown as Record<string, unknown>
+    const glTextureSystem = realPixi.GlTextureSystem.prototype as unknown as Record<string, unknown>
     expect(String(glTextureSystem._initSource)).toContain('_gpuData[this._renderer.uid]')
     // ...and an unload empties it.
     const glTexture = { destroy: vi.fn() }
@@ -5290,7 +5293,9 @@ describe('ProjectCanvasWebGLImageLayer', () => {
 
       // A reconcile pass asks for a render in the next animation frame.
       rerender(view([{ ...items[0], zIndex: 7 }]))
-      expect(frames.pending()).toBe(1)
+      // Reconciliation may be deferred to React's next task. The manual frame queue does
+      // not draw while we wait, so this still proves one queued render is cancelled.
+      await waitFor(() => expect(frames.pending()).toBe(1))
       expect(app.render.mock.calls.length).toBe(rendersBefore)
 
       act(() => ref.current?.setViewportInteracting(true))

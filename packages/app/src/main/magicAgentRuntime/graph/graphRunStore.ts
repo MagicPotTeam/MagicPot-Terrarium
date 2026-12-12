@@ -43,7 +43,11 @@ export class MagicAgentGraphRunStore {
       throw new Error('MagicAgentGraph run store requires a route session key.')
     }
     const record = { ...clone(run), runId, graphId, route, sessionKey }
-    await writeJsonFileAtomic(this.runFilePath(sessionKey, runId), record)
+    // Antivirus and the search indexer can briefly hold run files open on Windows; retry the
+    // atomic rename with the shared bounded policy, never an in-place overwrite.
+    await writeJsonFileAtomic(this.runFilePath(sessionKey, runId), record, {
+      retryWindowsRename: true
+    })
     if (
       record.status === 'completed' ||
       record.status === 'failed' ||

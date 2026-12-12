@@ -29,12 +29,37 @@ jobs:
     outputs:
       github_release_url: ${{ steps.publish_release.outputs.url }}
     steps:
-      - name: Checkout code
+      # Only the repository-owned release branch or the immutable event commit is
+      # ever checked out; the caller's ref pins the exact commit but never picks it.
+      - name: Checkout event commit
+        if: ${{ inputs.ref == github.sha }}
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
           submodules: recursive
+          persist-credentials: false
+
+      - name: Checkout owned release candidate
+        if: ${{ inputs.ref != github.sha }}
+        uses: actions/checkout@v4
+        with:
+          ref: refs/heads/release/nightly
+          token: ${{ secrets.GITHUB_TOKEN }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Verify trusted checkout identity before executing repository code
+        shell: bash
+        env:
+          REQUESTED_REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          [[ "$GITHUB_REF" == 'refs/heads/master' ]]
+          [[ "$GITHUB_EVENT_NAME" == 'schedule' || "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]
+          [[ "$REQUESTED_REF" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$actual" == "$REQUESTED_REF" ]]
 
       - name: Setup Node.js
         uses: actions/setup-node@v4

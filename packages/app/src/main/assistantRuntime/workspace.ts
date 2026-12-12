@@ -262,6 +262,10 @@ export const ensureAssistantWorkspaceState = async (
   return workspace
 }
 
+// Antivirus and the search indexer can briefly hold these files open on Windows; retry the
+// atomic rename with the shared bounded policy, never an in-place overwrite.
+const workspaceWriteOptions = { retryWindowsRename: true } as const
+
 export const createManagedFirstRunWorkspace = async (
   workspace: AssistantWorkspaceState,
   route: AssistantRoute
@@ -273,12 +277,23 @@ export const createManagedFirstRunWorkspace = async (
   await fs.mkdir(workspace.memoryDir)
   await fs.mkdir(path.dirname(workspace.workspaceRootDir), { recursive: true })
   await fs.mkdir(workspace.workspaceRootDir)
-  const now = Date.now(), sessionKey = getAssistantSessionKey(route)
-  await writeJsonFileAtomic(workspace.workspaceMetaFile, {
-    workspaceId: workspace.workspaceId, createdAt: now, updatedAt: now,
-    status: 'active', accessMode: 'private', attachedSessionKeys: [sessionKey],
-    attachedRoutes: [route], ownerSessionKey: sessionKey, ownerRoute: route
-  } satisfies AssistantWorkspaceMeta)
+  const now = Date.now()
+  const sessionKey = getAssistantSessionKey(route)
+  await writeJsonFileAtomic(
+    workspace.workspaceMetaFile,
+    {
+      workspaceId: workspace.workspaceId,
+      createdAt: now,
+      updatedAt: now,
+      status: 'active',
+      accessMode: 'private',
+      attachedSessionKeys: [sessionKey],
+      attachedRoutes: [route],
+      ownerSessionKey: sessionKey,
+      ownerRoute: route
+    } satisfies AssistantWorkspaceMeta,
+    workspaceWriteOptions
+  )
 }
 
 export const buildAssistantContextSnapshot = (
@@ -343,7 +358,11 @@ export const persistAssistantContextSnapshot = async (
       const revision = unchanged && sameRecord ? record.revision : randomUUID()
       // Hold the cross-MAIN lease across context publication and the independent
       // incarnation. A crash in between leaves the lease for explicit review.
-      await writeJsonFileAtomic(workspace.contextFile, { ...captured, memoryBindingRevision: revision })
+      await writeJsonFileAtomic(
+        workspace.contextFile,
+        { ...captured, memoryBindingRevision: revision },
+        workspaceWriteOptions
+      )
       lease.setRecord({ present: true, routeIdentity, workspaceId: captured.workspaceId }, revision)
     })
   })
@@ -500,7 +519,7 @@ export const ensureAssistantWorkspaceBinding = async (
         : {})
     }
 
-    await writeJsonFileAtomic(workspace.workspaceMetaFile, next)
+    await writeJsonFileAtomic(workspace.workspaceMetaFile, next, workspaceWriteOptions)
     return next
   })
 
@@ -592,7 +611,7 @@ export const manageAssistantWorkspaceGovernance = async (
         break
     }
 
-    await writeJsonFileAtomic(workspace.workspaceMetaFile, next)
+    await writeJsonFileAtomic(workspace.workspaceMetaFile, next, workspaceWriteOptions)
     return next
   })
 
@@ -643,7 +662,7 @@ export const detachAssistantWorkspaceBinding = async (
         : {})
     }
 
-    await writeJsonFileAtomic(workspace.workspaceMetaFile, next)
+    await writeJsonFileAtomic(workspace.workspaceMetaFile, next, workspaceWriteOptions)
     return next
   })
 }
@@ -710,7 +729,7 @@ export const updateAssistantWorkspaceMeta = async (
       ...(nextSharedNotes.length ? { sharedNotes: nextSharedNotes } : {})
     }
 
-    await writeJsonFileAtomic(workspace.workspaceMetaFile, next)
+    await writeJsonFileAtomic(workspace.workspaceMetaFile, next, workspaceWriteOptions)
     return next
   })
 
@@ -1318,7 +1337,7 @@ export const updateAssistantTaskContext = async (
       ]
     })
 
-    await writeJsonFileAtomic(workspace.taskContextFile, normalized)
+    await writeJsonFileAtomic(workspace.taskContextFile, normalized, workspaceWriteOptions)
     return normalized
   })
 }

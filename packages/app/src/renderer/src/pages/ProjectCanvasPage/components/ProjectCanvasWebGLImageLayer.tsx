@@ -76,7 +76,7 @@ import {
   insertProjectCanvasWebGLPriorityQueueEntry,
   refreshProjectCanvasWebGLPriorityQueuePriorities,
   reprioritizeProjectCanvasWebGLPriorityQueueEntry,
-  buildProjectCanvasWebGLItemReconcileSnapshot,
+  createProjectCanvasWebGLReconcileSnapshotBuilder,
   areProjectCanvasWebGLItemReconcileSnapshotsEqual,
   createProjectCanvasWebGLItemIndexesCache,
   createProjectCanvasWebGLSpatialTileStateMachine,
@@ -5561,13 +5561,14 @@ const ProjectCanvasWebGLImageLayer = forwardRef<
     const residentTextureBytesForReconcileSnapshot = getResidentTextureBytes()
     const deviceScaleForReconcileSnapshot = getProjectCanvasRenderDeviceScale()
     const reconciledSnapshotItems = new Map<string, CanvasImageItem>()
+    const buildReconcileSnapshot = createProjectCanvasWebGLReconcileSnapshotBuilder()
     const buildItemReconcileSnapshot = (
       item: CanvasImageItem,
       residentTextureBytes: number = residentTextureBytesForReconcileSnapshot
     ) => {
       const cachedSource = imageCacheRef.current.get(item.id)
       const cachedThumbnail = thumbnailCacheRef.current.get(item.id)
-      return buildProjectCanvasWebGLItemReconcileSnapshot(
+      return buildReconcileSnapshot(
         {
           ...item,
           imageIdentityKey: getCanvasImageAssetIdentityKey(item.image),
