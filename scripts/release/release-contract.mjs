@@ -80,7 +80,9 @@ function hasDownloadUrl(asset, tagName) {
   }
 }
 
-function inspectAssetContract(assets, version, tagName = '') {
+// A draft has no git tag yet, so GitHub serves its assets under an "untagged-..." slug instead of
+// the tag. Only a caller that is inspecting such a draft may turn the download URL check off.
+function inspectAssetContract(assets, version, tagName = '', { requireDownloadUrl = true } = {}) {
   if (!Array.isArray(assets) || assets.length !== 2 || !isStableSemver(version)) {
     return { ok: false, reason: 'expected exactly two assets' }
   }
@@ -111,7 +113,7 @@ function inspectAssetContract(assets, version, tagName = '') {
     if (
       asset.state !== 'uploaded' ||
       !normalizeDigest(asset.digest) ||
-      !hasDownloadUrl(asset, tagName)
+      (requireDownloadUrl && !hasDownloadUrl(asset, tagName))
     ) {
       return { ok: false, reason: `invalid uploaded state, digest, or URL for ${asset.name}` }
     }

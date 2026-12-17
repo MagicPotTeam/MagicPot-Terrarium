@@ -20,6 +20,8 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(scriptDir, '..', '..')
 const RETRY_ATTEMPTS = 8
 const RETRY_DELAY_MS = 1500
+const RELEASE_PAGE_SIZE = 100
+const MAX_RELEASE_PAGES = 10
 
 class GhError extends Error {
   constructor(message, { status, stdout, stderr } = {}) {
@@ -208,7 +210,9 @@ function releaseAssetsByName(release) {
 }
 
 function verifyAssets(release, local, version, tag) {
-  const contract = inspectAssetContract(release.assets, version, tag)
+  const contract = inspectAssetContract(release.assets, version, tag, {
+    requireDownloadUrl: release.draft !== true
+  })
   if (!contract.ok) throw new Error(`GitHub release asset contract failed: ${contract.reason}`)
   const apiAssets = releaseAssetsByName(release)
   for (const localAsset of local) {
@@ -249,8 +253,37 @@ function sleep(milliseconds) {
   if (milliseconds > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
 }
 
+// GitHub creates a release's git tag only when the release is published. Until then a draft has
+// no tag ref and releases/tags/<tag> answers 404 for it, so a managed draft is found by its
+// tag_name in the release list and read again by id.
+function findDraftRelease(tag) {
+  const drafts = []
+  let listed = false
+  for (let page = 1; page <= MAX_RELEASE_PAGES && !listed; page += 1) {
+    const releases = ghApiJson(
+      `repos/${repository()}/releases?per_page=${RELEASE_PAGE_SIZE}&page=${page}`
+    )
+    if (!Array.isArray(releases)) throw new Error('GitHub returned an invalid release list')
+    drafts.push(
+      ...releases.filter((release) => release?.draft === true && release.tag_name === tag)
+    )
+    listed = releases.length < RELEASE_PAGE_SIZE
+  }
+  if (!listed) throw new Error(`Too many releases to search for a draft of ${tag}`)
+  if (drafts.length > 1) {
+    throw new Error(
+      `Draft releases ${drafts.map((draft) => draft.id).join(', ')} all use tag ${tag}; refusing to choose one`
+    )
+  }
+  return drafts[0] ?? null
+}
+
 function getRelease(tag) {
-  return ghApiJson(releaseEndpoint(tag), { allowNotFound: true })
+  return ghApiJson(releaseEndpoint(tag), { allowNotFound: true }) ?? findDraftRelease(tag)
+}
+
+function getReleaseById(id) {
+  return ghApiJson(releaseIdEndpoint(id), { allowNotFound: true })
 }
 
 function resolvePeeledTagCommit(tag, depth = 0) {
@@ -283,6 +316,49 @@ function assertTagPointsToSource(tag, sourceCommit) {
   }
 }
 
+// While the release is a draft the tag normally does not exist. It may only exist already if it
+// points to the built commit, because publishing never moves an existing tag.
+function assertTagAbsentOrAtSource(tag, sourceCommit) {
+  const peeledCommit = resolvePeeledTagCommit(tag)
+  if (peeledCommit && peeledCommit !== sourceCommit) {
+    throw new Error(`Existing tag ${tag} does not point to checked out HEAD`)
+  }
+}
+
+// Publishing creates the missing tag from the draft's target_commitish, so that is what ties the
+// future tag to the built commit.
+function assertDraftTargetsSource(release, tag, sourceCommit) {
+  if (release.tag_name !== tag) {
+    throw new Error(`Draft release ${release.id} is for tag ${release.tag_name}, expected ${tag}`)
+  }
+  if (String(release.target_commitish).toLowerCase() !== sourceCommit) {
+    throw new Error(
+      `Draft release ${tag} targets ${release.target_commitish}, expected checked out HEAD ${sourceCommit}`
+    )
+  }
+}
+
+function assertPublishedTagPointsToSource(tag, sourceCommit) {
+  for (let attempt = 1; attempt < RETRY_ATTEMPTS && !resolvePeeledTagCommit(tag); attempt += 1) {
+    sleep(RETRY_DELAY_MS)
+  }
+  assertTagPointsToSource(tag, sourceCommit)
+}
+
+// A release whose tag cannot be verified must not stay public.
+function returnToDraft(id, tag) {
+  try {
+    const release = ghApiJson(releaseIdEndpoint(id), {
+      method: 'PATCH',
+      input: JSON.stringify({ draft: true })
+    })
+    if (release?.draft === true) return `release ${tag} was returned to draft`
+    return `release ${tag} could NOT be returned to draft and is still published`
+  } catch (error) {
+    return `release ${tag} could NOT be returned to draft and is still published: ${error.message}`
+  }
+}
+
 function uploadAssets(tag, local) {
   for (const asset of local) {
     gh(['release', 'upload', tag, asset.path, '--repo', repository(), '--clobber'])
@@ -299,10 +375,10 @@ function releaseName() {
   return process.env.RELEASE_NAME || `MagicPot ${readPackageVersion()}`
 }
 
-function waitForAssets(tag, version, local) {
+function waitForAssets(id, tag, version, local) {
   let lastError
   for (let attempt = 1; attempt <= RETRY_ATTEMPTS; attempt += 1) {
-    const release = getRelease(tag)
+    const release = getReleaseById(id)
     if (!release) throw new Error(`Release ${tag} disappeared while verifying uploaded assets`)
     try {
       verifyAssets(release, local, version, tag)
@@ -374,19 +450,16 @@ function stage() {
     throw new Error(`Refusing to modify published release ${tag}: ${classification.kind}`)
   }
 
-  const existingTag = resolvePeeledTagCommit(tag)
-  if (existingTag && existingTag !== source.sourceCommit) {
-    throw new Error(`Existing tag ${tag} does not point to checked out HEAD`)
-  }
+  assertTagAbsentOrAtSource(tag, source.sourceCommit)
 
   if (!release) {
     release = createDraft(tag, source, version, releaseTimestamp, marker)
     if (!release?.id) throw new Error(`GitHub did not return the created draft release for ${tag}`)
-    assertTagPointsToSource(tag, source.sourceCommit)
+    assertDraftTargetsSource(release, tag, source.sourceCommit)
   } else {
     if (release.prerelease) throw new Error(`Managed release ${tag} cannot be a prerelease`)
     ensureReleaseMarker(release, marker)
-    assertTagPointsToSource(tag, source.sourceCommit)
+    assertDraftTargetsSource(release, tag, source.sourceCommit)
     if (release.body !== bodyFor(marker)) {
       release = ghApiJson(releaseIdEndpoint(release.id), {
         method: 'PATCH',
@@ -409,7 +482,7 @@ function stage() {
   if (!assetsMatch) {
     deleteAssets(release)
     uploadAssets(tag, local)
-    release = waitForAssets(tag, version, local)
+    release = waitForAssets(release.id, tag, version, local)
   } else if (existingAssets.size !== 2) {
     throw new Error('Managed draft contains an unexpected asset state')
   }
@@ -446,19 +519,31 @@ function publish() {
   const releaseTimestamp = timestamp()
   const expectedMarker = markerValues(version, source, releaseTimestamp)
   ensureReleaseMarker(release, expectedMarker)
-  assertTagPointsToSource(tag, source.sourceCommit)
+  assertDraftTargetsSource(release, tag, source.sourceCommit)
+  assertTagAbsentOrAtSource(tag, source.sourceCommit)
   const local = localAssets(version, releaseTimestamp)
-  const verified = waitForAssets(tag, version, local)
+  const verified = waitForAssets(release.id, tag, version, local)
   const jobStart = jobStartedAt()
   const nowBeforePublish = Date.now()
   verifyAssetWindow(verified, jobStart, nowBeforePublish)
 
+  // The tag and its target travel with the request that publishes, so a draft edited after the
+  // checks above still cannot have its tag created anywhere but on the built commit.
   const published = ghApiJson(releaseIdEndpoint(verified.id), {
     method: 'PATCH',
-    input: JSON.stringify({ draft: false })
+    input: JSON.stringify({
+      draft: false,
+      tag_name: tag,
+      target_commitish: source.sourceCommit
+    })
   })
   if (!published || published.draft !== false)
     throw new Error(`GitHub did not publish draft release ${tag}`)
+  try {
+    assertPublishedTagPointsToSource(tag, source.sourceCommit)
+  } catch (error) {
+    throw new Error(`${error.message}; ${returnToDraft(verified.id, tag)}`)
+  }
 
   let finalRelease = published
   let publishedAt
