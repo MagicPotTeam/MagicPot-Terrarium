@@ -169,7 +169,6 @@
     "cors": "2.8.6",
     "cross-spawn": "7.1.2",
     "electron-log": "^5.4.3",
-    "electron-updater": "6.8.9",
     "eventsource": "3.0.7",
     "eventsource-parser": "3.0.6",
     "express": "5.2.1",
@@ -294,10 +293,6 @@
     },
     "dmg-builder": {
       "js-yaml": "4.3.2"
-    },
-    "electron-updater": {
-      "js-yaml": "4.3.2",
-      "semver": "7.8.6"
     },
     "eslint-plugin-react": {
       "es-iterator-helpers": "^1.2.1"
