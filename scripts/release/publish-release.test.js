@@ -256,8 +256,9 @@ afterEach(() => {
 })
 
 describe('publish-release stage', () => {
-  // Regression: every nightly since 2026-10-29 failed here with "Tag ... does not exist; refusing
-  // to publish without tag verification", because GitHub creates no tag for a draft release.
+  // Regression: the nightlies that got this far (2026-11-22, 11-30 and 12-14) failed here with
+  // "Tag ... does not exist; refusing to publish without tag verification", because GitHub creates
+  // no tag for a draft release.
   it('stages a new draft although GitHub has not created its tag yet', () => {
     main(['stage'])
 
