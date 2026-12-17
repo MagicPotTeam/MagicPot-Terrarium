@@ -168,6 +168,8 @@ export class ThreadInboxStore {
   private readonly keys = new Map<string, string>()
   /** holdId -> revision and whether the session is held now. */
   private readonly holds = new Map<string, { revision: number; held: boolean }>()
+  /** createdAt of the newest event; append goes past it, so createdAt alone gives the queue order. */
+  private newest = 0
   readonly unavailable: boolean
 
   constructor(
@@ -303,6 +305,7 @@ export class ThreadInboxStore {
     for (const [row, state] of rows) {
       const event = readRecord(this.store.getResource(THREAD_EVENT_KIND, row.id), row.id)
       if (!event) continue
+      this.newest = Math.max(this.newest, event.createdAt)
       const entry = freeze({ event, state, revision: row.revision, updatedAt: row.updatedAt })
       this.remember(entry)
       // A claim of another boot never started a turn: queued again (delivery stays at most once).
@@ -326,7 +329,12 @@ export class ThreadInboxStore {
       else if (existing) return { event: existing.event, state: existing.state, duplicate: true }
     }
     const id = randomUUID(),
-      createdAt = this.now()
+      now = this.now(),
+      expiresAt = now + LIMITS.ttlMs,
+      next = Math.max(now, this.newest + 1)
+    // Several events share a millisecond and the clock can step back: createdAt moves past the newest
+    // event, while the TTL runs from the clock. (A step back of a whole TTL starts over at the clock.)
+    const createdAt = next < expiresAt ? next : now
     const event = {
       v: 1 as const,
       id,
@@ -338,7 +346,7 @@ export class ThreadInboxStore {
       text: input.text,
       ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
       createdAt,
-      expiresAt: createdAt + LIMITS.ttlMs
+      expiresAt
     }
     if (!validRecord(event, id)) throw new Error('Invalid thread event.')
     const state: ThreadEventState = { v: 1, id, status: 'queued' }
@@ -346,6 +354,7 @@ export class ThreadInboxStore {
       this.mutation('create', THREAD_EVENT_KIND, id, event, createdAt),
       this.mutation('create', THREAD_EVENT_STATE_KIND, id, state, createdAt)
     ])
+    this.newest = createdAt
     const entry = freeze({
       event,
       state,
