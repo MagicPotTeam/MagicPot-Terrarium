@@ -140,6 +140,53 @@ describe('durable thread event store', () => {
     expect(fresh.expiresAt - fresh.createdAt).toBe(AGENT_THREAD_INBOX_LIMITS.ttlMs)
   })
 
+  it('keeps the order in which events were queued within one millisecond', () => {
+    const now = 1_000_000
+    const store = open(file(), 'boot-a', () => now)
+    const appended = Array.from({ length: 20 }, () => store.append(event()).event)
+    const ids = appended.map((item) => item.id)
+    expect(store.queued().map((entry) => entry.event.id)).toEqual(ids)
+    // Each one still lives exactly the TTL from the moment it was queued.
+    expect(new Set(appended.map((item) => item.expiresAt))).toEqual(
+      new Set([now + AGENT_THREAD_INBOX_LIMITS.ttlMs])
+    )
+    // A claim that is given back returns to its place.
+    store.claim(ids[3])
+    store.release(ids[3])
+    expect(store.queued().map((entry) => entry.event.id)).toEqual(ids)
+  })
+
+  it('keeps that order across a restart, also for events queued after it', () => {
+    const now = 1_000_000
+    const path = file()
+    const store = open(path, 'boot-a', () => now)
+    const ids = Array.from({ length: 20 }, () => store.append(event()).event.id)
+    // The old boot's claim is queued again at its place.
+    store.claim(ids[3])
+    const reopened = reopen(store, path, 'boot-b', () => now)
+    expect(reopened.queued().map((entry) => entry.event.id)).toEqual(ids)
+    ids.push(...Array.from({ length: 5 }, () => reopened.append(event()).event.id))
+    expect(reopened.queued().map((entry) => entry.event.id)).toEqual(ids)
+  })
+
+  it('keeps that order when the clock steps back, and the TTL follows the clock', () => {
+    const { ttlMs } = AGENT_THREAD_INBOX_LIMITS
+    let now = 10 * ttlMs
+    const store = open(file(), 'boot-a', () => now)
+    const before = store.append(event()).event
+    now -= 60_000
+    const after = [store.append(event()).event, store.append(event()).event]
+    expect(store.queued().map((entry) => entry.event.id)).toEqual(
+      [before, ...after].map((item) => item.id)
+    )
+    expect(after.map((item) => item.expiresAt)).toEqual([now + ttlMs, now + ttlMs])
+    // Further back than a whole TTL: still queued, and it still expires on time.
+    now -= 2 * ttlMs
+    const far = store.append(event()).event
+    expect(store.get(far.id)?.state.status).toBe('queued')
+    expect(far.expiresAt).toBe(now + ttlMs)
+  })
+
   it('expires the waiting and claimed events of one removed session, nothing else', () => {
     const store = open(file())
     const a1 = store.append(event()).event
