@@ -1945,8 +1945,6 @@
     "chat_label": "Session {{index}}",
     "close_thread": "Stop Session",
     "thread_list": "Sessions",
-    "no_threads": "No Sessions",
-    "threads_none_selected": "{{count}} Sessions · No Session selected",
     "status_running": "Running",
     "status_queued": "Queued",
     "status_waiting_tool": "Waiting for a tool",

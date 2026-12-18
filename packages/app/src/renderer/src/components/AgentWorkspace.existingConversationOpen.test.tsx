@@ -363,15 +363,12 @@ describe('actual AgentWorkspace optional existing-only Open adapter; no Layout/U
     expect(localStorage.getItem(storageKey)).toBe('[null]')
     expect(coordinator.isGuarded(projectId)).toBe(true)
   })
-  it('summarises a guarded visit with threads but no selected one, and offers no close row', async () => {
+  it('lists a guarded visit with threads but no selected one, and offers no close row', async () => {
     const { coordinator, handle } = await request()
     coordinator.cancel(handle)
     localStorage.setItem(`agent.workspace.active.${projectId}`, 'no-longer-open')
     render(wrap({ coordinator }))
     await waitFor(() => expect(screen.getByTestId('agent-thread-list')).toBeInTheDocument())
-    expect(screen.getByTestId('agent-thread-summary')).toHaveTextContent(
-      'agent_workspace.threads_none_selected'
-    )
     expect(document.querySelectorAll('[data-agent-thread-row]')).toHaveLength(2)
     expect(document.querySelector('[data-agent-thread-row][aria-current="true"]')).toBeNull()
     expect(screen.queryByTestId('agent-thread-close-current')).not.toBeInTheDocument()
