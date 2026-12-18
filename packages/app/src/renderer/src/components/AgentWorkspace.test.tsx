@@ -87,9 +87,6 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: Record<string, unknown>) => {
       if (key === 'chat.new_conversation') return '新对话'
-      if (key === 'agent_workspace.threads_none_selected') {
-        return `agent_workspace.threads_none_selected:${String(options?.count ?? '')}`
-      }
       if (key === 'agent_workspace.chat_label') {
         return zhRenderer.agent_workspace.chat_label.replace('{{index}}', String(options?.index))
       }
@@ -143,7 +140,6 @@ vi.mock('@renderer/pages/ChatPage/chatStorage', () => ({
   getChatScopeRevision: (scope?: string) => scopeRevisionMock(scope)
 }))
 
-const THREAD_LIST_STATE_KEY = 'agent.workspace.threadsCollapsed.project-1'
 const CURRENT_SESSION_KEY = 'chat.currentSessionId.project-1.agent-1'
 const testTheme = createTheme()
 
@@ -153,12 +149,6 @@ const renderWorkspace = (projectName?: string) =>
       <AgentWorkspace projectId="project-1" projectName={projectName} />
     </ThemeProvider>
   )
-
-/** The thread list starts collapsed; this renders with the person's stored "expanded" choice. */
-const renderWorkspaceWithThreadList = () => {
-  localStorage.setItem(THREAD_LIST_STATE_KEY, '0')
-  return renderWorkspace()
-}
 
 const storePanes = (count: number) =>
   localStorage.setItem(
@@ -172,8 +162,16 @@ const getThreadRows = (): HTMLElement[] => [
   ...document.querySelectorAll<HTMLElement>('[data-agent-thread-row]')
 ]
 
-const waitForThreadSummary = (title: string) =>
-  waitFor(() => expect(screen.getByTestId('agent-thread-summary')).toHaveTextContent(title))
+/** The selected thread's row: the list is always open, so its title is always on screen. */
+const getActiveThreadRow = (): HTMLElement | null =>
+  document.querySelector<HTMLElement>('[data-agent-thread-row][aria-current="true"]')
+
+const waitForActiveThreadTitle = (title: string | RegExp) =>
+  waitFor(() =>
+    expect(
+      getActiveThreadRow()?.querySelector('[data-testid="agent-thread-title"]') ?? null
+    ).toHaveTextContent(title)
+  )
 
 /** A row with nothing to report: muted dot named "idle", regular title, no unread marker. */
 const expectIdleRegularRow = (row: HTMLElement) => {
@@ -221,38 +219,40 @@ describe('AgentWorkspace', () => {
     ])
   })
 
-  it('has no title or project name: the header holds only the target and model slots, like upstream', () => {
+  it('has no title or project name: the header holds the target and model slots, then New and Refresh', () => {
     renderWorkspace('海报项目')
     expect(screen.queryByText('agent_workspace.title')).not.toBeInTheDocument()
     expect(screen.queryByText('海报项目')).not.toBeInTheDocument()
     expect(screen.queryByTestId('agent-workspace-subtitle')).not.toBeInTheDocument()
-    // No skills button host and no buttons of its own: just the two slots that the active
-    // conversation fills (team target select, then the model/team controls).
+    // No skills button host: the two slots that the active conversation fills (team target
+    // select, then the model/team controls), then the column's own New and Refresh at the end.
     expect(document.getElementById('agent-workspace-skill-portal')).toBeNull()
     const header = screen.getByTestId('agent-workspace-header')
-    expect(header.querySelector('button, [role="button"]')).toBeNull()
+    const toolbar = screen.getByTestId('agent-thread-toolbar')
     expect(Array.from(header.children)).toEqual([
       screen.getByTestId('agent-workspace-target-host'),
-      screen.getByTestId('agent-workspace-model-host')
+      screen.getByTestId('agent-workspace-model-host'),
+      toolbar
     ])
+    expect(
+      Array.from(header.querySelectorAll('button')).map((button) =>
+        button.getAttribute('aria-label')
+      )
+    ).toEqual(['agent_workspace.new_chat', 'agent_workspace.refresh_threads'])
+    expect(getComputedStyle(toolbar).marginLeft).toBe('auto')
     expect(header).toHaveTextContent(/^$/)
   })
 
-  it('takes no room while both slots are empty and shows as soon as one holds a control', () => {
+  it('shows the header with New and Refresh while both slots are empty', () => {
     renderWorkspace('海报项目')
     const header = screen.getByTestId('agent-workspace-header')
-    const target = screen.getByTestId('agent-workspace-target-host')
-    const model = screen.getByTestId('agent-workspace-model-host')
-    expect(header).not.toBeVisible()
-    const select = document.createElement('button')
-    target.append(select)
+    expect(screen.getByTestId('agent-workspace-target-host')).toBeEmptyDOMElement()
+    expect(screen.getByTestId('agent-workspace-model-host')).toBeEmptyDOMElement()
     expect(header).toBeVisible()
-    const actions = document.createElement('button')
-    model.append(actions)
-    select.remove()
-    expect(header).toBeVisible()
-    actions.remove()
-    expect(header).not.toBeVisible()
+    expect(within(header).getByRole('button', { name: 'agent_workspace.new_chat' })).toBeVisible()
+    expect(
+      within(header).getByRole('button', { name: 'agent_workspace.refresh_threads' })
+    ).toBeVisible()
   })
 
   it('hands every pane one overlay layer that covers the column, header included', async () => {
@@ -326,7 +326,8 @@ describe('AgentWorkspace', () => {
   it("has no trace or canvas target anywhere in the Agent column (owner's request)", async () => {
     renderWorkspace()
     const header = screen.getByTestId('agent-workspace-header')
-    expect(header.querySelector('button')).toBeNull()
+    // New and Refresh are the header's only buttons.
+    expect(header.querySelectorAll('button')).toHaveLength(2)
     expect(screen.queryByTestId('agent-workspace-trace-button')).not.toBeInTheDocument()
     await waitFor(() => expect(chatPageMock).toHaveBeenCalled())
     // The conversations get no workspace actions to put into a menu.
@@ -348,13 +349,13 @@ describe('AgentWorkspace', () => {
       expect(loadAllSessionsMock).toHaveBeenCalledWith('project-1.agent-1')
     })
     // The thread is named after its conversation, never after the latest message.
-    await waitForThreadSummary('画布检查')
+    await waitForActiveThreadTitle('画布检查')
     expect(screen.queryByText('画布执行已开始。')).not.toBeInTheDocument()
   })
 
   it('shows a visible status dot and the title in a thread row, with its stop button beside it', async () => {
-    renderWorkspaceWithThreadList()
-    await waitForThreadSummary('画布检查')
+    renderWorkspace()
+    await waitForActiveThreadTitle('画布检查')
     const row = document.querySelector(
       '[data-agent-workspace-scope="project-1.agent-1"][role="button"]'
     )
@@ -382,7 +383,7 @@ describe('AgentWorkspace', () => {
   it('shows the running indicator when an external loading session is active', async () => {
     updateScopedExternalLoadingSessionId('project-1.agent-1', 'session-1', true)
 
-    renderWorkspaceWithThreadList()
+    renderWorkspace()
 
     await waitFor(() => {
       expect(screen.getByRole('progressbar')).toBeInTheDocument()
@@ -396,7 +397,7 @@ describe('AgentWorkspace', () => {
 
   it('clears the running indicator immediately while the completion preview refresh is deferred', async () => {
     updateScopedExternalLoadingSessionId('project-1.agent-1', 'session-1', true)
-    renderWorkspaceWithThreadList()
+    renderWorkspace()
     await waitFor(() => expect(screen.getByRole('progressbar')).toBeInTheDocument())
 
     let resolvePreview: ((sessions: unknown[]) => void) | undefined
@@ -426,8 +427,8 @@ describe('AgentWorkspace', () => {
   })
 
   it('leaves the active thread regular weight and idle after its reply finishes', async () => {
-    const { container } = renderWorkspaceWithThreadList()
-    await waitForThreadSummary('画布检查')
+    const { container } = renderWorkspace()
+    await waitForActiveThreadTitle('画布检查')
     const row = container.querySelector(
       '[data-agent-workspace-scope="project-1.agent-1"][role="button"]'
     ) as HTMLElement
@@ -479,7 +480,7 @@ describe('AgentWorkspace', () => {
       ])
     )
 
-    const { container } = renderWorkspaceWithThreadList()
+    const { container } = renderWorkspace()
     const secondRow = await waitFor(() => {
       const row = container.querySelector(
         '[data-agent-workspace-scope="project-1.agent-2"][role="button"]'
@@ -527,8 +528,8 @@ describe('AgentWorkspace', () => {
   it('keeps the sub-rows of an inactive thread as a named group and lets its page activate it', async () => {
     storePanes(2)
     mockSubRowLabels.current = { 'project-1.agent-1': ['组长', '设计师'] }
-    renderWorkspaceWithThreadList()
-    await waitForThreadSummary('画布检查')
+    renderWorkspace()
+    await waitForActiveThreadTitle('画布检查')
     const host = () =>
       document.querySelector<HTMLElement>('[data-agent-thread-sub-rows="agent-1"]')!
     await waitFor(() =>
@@ -561,8 +562,8 @@ describe('AgentWorkspace', () => {
   it('makes a thread row bold only while conversations are listed under it', async () => {
     storePanes(2)
     mockSubRowLabels.current = { 'project-1.agent-1': ['主对话', '配色疑问'] }
-    renderWorkspaceWithThreadList()
-    await waitForThreadSummary('画布检查')
+    renderWorkspace()
+    await waitForActiveThreadTitle('画布检查')
     const titles = () => screen.getAllByTestId('agent-thread-title')
     await waitFor(() =>
       expect(
@@ -588,7 +589,7 @@ describe('AgentWorkspace', () => {
 
   it('clears a terminated run spinner', async () => {
     updateScopedExternalLoadingSessionId('project-1.agent-1', 'terminated-run', true)
-    const { container } = renderWorkspaceWithThreadList()
+    const { container } = renderWorkspace()
     await waitFor(() => expect(screen.getByRole('progressbar')).toBeInTheDocument())
 
     const row = container.querySelector(
@@ -613,7 +614,7 @@ describe('AgentWorkspace', () => {
       JSON.stringify(['stale-session'])
     )
 
-    renderWorkspaceWithThreadList()
+    renderWorkspace()
 
     await waitFor(() => {
       expect(screen.getByTestId('agent-thread-status')).toHaveAttribute('data-status', 'idle')
@@ -636,9 +637,9 @@ describe('AgentWorkspace', () => {
       }
     ])
 
-    const { container } = renderWorkspaceWithThreadList()
+    const { container } = renderWorkspace()
 
-    await waitForThreadSummary('Model preview')
+    await waitForActiveThreadTitle('Model preview')
 
     const addButton = container.querySelector('[data-testid="AddIcon"]')?.parentElement
     expect(addButton).toBeTruthy()
@@ -690,7 +691,7 @@ describe('AgentWorkspace', () => {
 
     const { container } = renderWorkspace()
 
-    await waitForThreadSummary('Image preview')
+    await waitForActiveThreadTitle('Image preview')
 
     const addButton = container.querySelector('[data-testid="AddIcon"]')?.parentElement
     expect(addButton).toBeTruthy()
@@ -711,7 +712,7 @@ describe('AgentWorkspace', () => {
     const terminateScope = vi.fn()
     window.addEventListener('chat:terminate-scope', terminateScope as EventListener)
 
-    const { container } = renderWorkspaceWithThreadList()
+    const { container } = renderWorkspace()
 
     const closeIcon = container.querySelector('[data-testid="StopRoundedIcon"]')
     expect(closeIcon?.parentElement).toBeTruthy()
@@ -732,7 +733,7 @@ describe('AgentWorkspace', () => {
       const terminateScope = vi.fn()
       window.addEventListener('chat:terminate-scope', terminateScope as EventListener)
       try {
-        renderWorkspaceWithThreadList()
+        renderWorkspace()
         const close = (
           await screen.findAllByRole('button', { name: /^agent_workspace\.close_thread: / })
         )[0]
@@ -774,7 +775,7 @@ describe('AgentWorkspace', () => {
   })
 
   it('does not treat attachment drags as pane reordering', async () => {
-    renderWorkspaceWithThreadList()
+    renderWorkspace()
 
     const workspaceRoot = await waitFor(() => {
       const root = document.querySelector('[data-agent-workspace-root="project-1"]')
@@ -802,7 +803,7 @@ describe('AgentWorkspace', () => {
   })
 
   it('keeps pane reordering active for its dedicated drag payload', async () => {
-    renderWorkspaceWithThreadList()
+    renderWorkspace()
 
     const workspaceRoot = await waitFor(() => {
       const root = document.querySelector('[data-agent-workspace-root="project-1"]')
@@ -847,13 +848,13 @@ describe('AgentWorkspace', () => {
     })
   })
 
-  it('gives the open thread a sub-row host under its row only while the list is open', async () => {
-    renderWorkspaceWithThreadList()
-    await waitForThreadSummary('画布检查')
+  it('gives the open thread a sub-row host right under its row, inside the always-open list', async () => {
+    renderWorkspace()
+    await waitForActiveThreadTitle('画布检查')
     const propsOf = () =>
       chatPageMock.mock.calls.at(-1)?.[0] as {
         threadSubRowsHost: HTMLElement | null
-        onThreadSubRowChange: (title: string | null) => void
+        onThreadSubRowChange?: (title: string | null) => void
       }
     const host = document.querySelector<HTMLElement>('[data-agent-thread-sub-rows="agent-1"]')!
     expect(host).toBeInTheDocument()
@@ -862,30 +863,8 @@ describe('AgentWorkspace', () => {
     expect(host.previousElementSibling).toBe(getThreadRows()[0].parentElement)
     expect(screen.getByTestId('agent-thread-list')).toContainElement(host)
     expect(host).toBeEmptyDOMElement()
-
-    fireEvent.click(screen.getByTestId('agent-thread-toggle'))
-    expect(screen.queryByTestId('agent-thread-list')).not.toBeInTheDocument()
-    await waitFor(() => expect(propsOf().threadSubRowsHost).toBeNull())
-  })
-
-  it('appends the open sub-row title to the toolbar summary', async () => {
-    renderWorkspace()
-    await waitForThreadSummary('画布检查')
-    const propsOf = () =>
-      chatPageMock.mock.calls.at(-1)?.[0] as {
-        onThreadSubRowChange: (title: string | null) => void
-      }
-    const handler = propsOf().onThreadSubRowChange
-    act(() => handler('配色疑问'))
-    expect(screen.getByTestId('agent-thread-summary')).toHaveTextContent('画布检查 · 配色疑问')
-    expect(screen.getByTestId('agent-thread-toggle')).toHaveAttribute(
-      'title',
-      '画布检查 · 配色疑问'
-    )
-    // The callback keeps its identity, so the chat page is not re-subscribed on every render.
-    expect(propsOf().onThreadSubRowChange).toBe(handler)
-    act(() => handler(null))
-    expect(screen.getByTestId('agent-thread-summary')).toHaveTextContent(/^画布检查$/)
+    // Nothing repeats the open conversation's title outside the list, so no title is asked for.
+    expect(propsOf().onThreadSubRowChange).toBeUndefined()
   })
 
   it("offers Refresh after New in the toolbar and runs the active pane's reload with it", async () => {
@@ -930,7 +909,7 @@ describe('AgentWorkspace', () => {
   })
 
   it('keeps opened chat panes mounted and switches visibility without a reload', async () => {
-    const { container } = renderWorkspaceWithThreadList()
+    const { container } = renderWorkspace()
 
     await waitFor(() => {
       expect(chatPageMock).toHaveBeenCalled()
@@ -985,7 +964,7 @@ describe('AgentWorkspace', () => {
       ])
     )
 
-    const { container } = renderWorkspaceWithThreadList()
+    const { container } = renderWorkspace()
 
     await waitFor(() => {
       expect(chatPageMock).toHaveBeenCalled()
@@ -1065,51 +1044,46 @@ describe('AgentWorkspace', () => {
         { id: `${scope}-session`, title: `Thread ${scope.split('-').pop()}`, messages: [] }
       ])
 
-    it('starts as two flat rows: the header and a 34px toolbar, with the list collapsed', async () => {
+    it('starts with one row for the only thread, right under the header, with no toggle or summary row', async () => {
+      // A choice stored by the old collapsible list changes nothing.
+      localStorage.setItem('agent.workspace.threadsCollapsed.project-1', '1')
       renderWorkspace()
-      await waitForThreadSummary('画布检查')
+      await waitForActiveThreadTitle('画布检查')
 
       const root = document.querySelector<HTMLElement>('[data-agent-workspace-root="project-1"]')!
-      const toolbar = screen.getByTestId('agent-thread-toolbar')
-      const toggle = screen.getByTestId('agent-thread-toggle')
+      const header = screen.getByTestId('agent-workspace-header')
+      const list = screen.getByTestId('agent-thread-list')
       const paneHost = root.querySelector<HTMLElement>(':scope > [data-agent-workspace-scope]')!
 
-      // Column top to transcript: header, the toolbar section, the status line host (empty: it
-      // draws nothing), then the pane host.
-      expect([...root.children].indexOf(paneHost)).toBe(3)
+      // Column top to transcript: header (with New and Refresh), the thread list section, the
+      // status line host (empty: it draws nothing), then the pane host.
+      expect(root.children[0]).toBe(header)
+      expect(header).toContainElement(screen.getByTestId('agent-thread-toolbar'))
+      expect(root.children[1]).toHaveAttribute('aria-label', 'agent_workspace.thread_list')
+      expect(Array.from(root.children[1].children)).toEqual([list])
       expect(root.children[2]).toBe(screen.getByTestId('agent-workspace-error-line-host'))
       expect(root.children[2]).toBeEmptyDOMElement()
-      expect(root.children[1]).toContainElement(toolbar)
-      expect(root.children[1].children).toHaveLength(1)
-      expect(screen.queryByTestId('agent-thread-list')).not.toBeInTheDocument()
-      expect(getThreadRows()).toHaveLength(0)
+      expect([...root.children].indexOf(paneHost)).toBe(3)
 
-      expect(toggle).toHaveAttribute('aria-expanded', 'false')
-      expect(toggle).not.toHaveAttribute('aria-controls')
-      expect(getComputedStyle(toolbar).minHeight).toBe('34px')
-      expect(getComputedStyle(toolbar).padding).toBe('2px 6px')
-      for (const element of [toolbar, toggle]) {
-        expect(['0', '0px']).toContain(getComputedStyle(element).borderRadius)
-        expect(getComputedStyle(element).boxShadow).toBe('none')
-      }
-      expect(getComputedStyle(root.children[0]).minHeight).toBe('49.9px')
-      expect(localStorage.getItem(THREAD_LIST_STATE_KEY)).toBe('1')
+      // One thread, one row: its title shows once, in its own row.
+      expect(getThreadRows()).toHaveLength(1)
+      expect(screen.getAllByText('画布检查')).toHaveLength(1)
+      expect(screen.queryByTestId('agent-thread-toggle')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('agent-thread-summary')).not.toBeInTheDocument()
+      expect(document.querySelector('[aria-expanded]')).toBeNull()
+      expect(getComputedStyle(header).minHeight).toBe('49.9px')
     })
 
-    it('toggles the list in place under the toolbar and keeps it open after picking a thread', async () => {
+    it('lists every thread as one row and keeps the list open after picking a thread', async () => {
       storePanes(2)
       loadAllSessionsMock.mockImplementation(titledSessions)
       renderWorkspace()
-      await waitForThreadSummary('Thread 1')
-
-      const toggle = screen.getByTestId('agent-thread-toggle')
-      fireEvent.click(toggle)
+      await waitForActiveThreadTitle('Thread 1')
 
       const list = screen.getByTestId('agent-thread-list')
-      expect(toggle).toHaveAttribute('aria-expanded', 'true')
-      expect(toggle).toHaveAttribute('aria-controls', list.id)
-      expect(screen.getByTestId('agent-thread-toolbar').nextElementSibling).toBe(list)
-      expect(localStorage.getItem(THREAD_LIST_STATE_KEY)).toBe('0')
+      expect(list.parentElement?.previousElementSibling).toBe(
+        screen.getByTestId('agent-workspace-header')
+      )
 
       const rows = getThreadRows()
       expect(rows.map((row) => row.textContent)).toEqual(['Thread 1', 'Thread 2'])
@@ -1128,39 +1102,32 @@ describe('AgentWorkspace', () => {
 
       fireEvent.click(rows[1])
 
-      await waitForThreadSummary('Thread 2')
+      await waitForActiveThreadTitle('Thread 2')
       expect(screen.getByTestId('agent-thread-list')).toBeInTheDocument()
-      expect(toggle).toHaveAttribute('aria-expanded', 'true')
       expect(getThreadRows()[1]).toHaveAttribute('aria-current', 'true')
       const activeScopes = screen
         .getAllByTestId('mock-chat-page')
         .filter((element) => element.getAttribute('data-active') === 'true')
         .map((element) => element.getAttribute('data-storage-scope'))
       expect(activeScopes).toEqual(['project-1.agent-2'])
-
-      fireEvent.click(toggle)
-      expect(toggle).toHaveAttribute('aria-expanded', 'false')
-      expect(screen.queryByTestId('agent-thread-list')).not.toBeInTheDocument()
     })
 
-    it('closes the list with Escape and returns focus to the toolbar toggle', async () => {
-      renderWorkspaceWithThreadList()
-      await waitForThreadSummary('画布检查')
-      const toggle = screen.getByTestId('agent-thread-toggle')
+    it('keeps the list open when Escape is pressed on a row', async () => {
+      renderWorkspace()
+      await waitForActiveThreadTitle('画布检查')
 
       const row = getThreadRows()[0]
       row.focus()
       fireEvent.keyDown(row, { key: 'Escape' })
 
-      expect(screen.queryByTestId('agent-thread-list')).not.toBeInTheDocument()
-      expect(toggle).toHaveAttribute('aria-expanded', 'false')
-      expect(toggle).toHaveFocus()
+      expect(screen.getByTestId('agent-thread-list')).toBeInTheDocument()
+      expect(row).toHaveFocus()
     })
 
     it('caps a long list at min(38vh, 280px) with its own scroll box', async () => {
       storePanes(12)
       loadAllSessionsMock.mockImplementation(titledSessions)
-      renderWorkspaceWithThreadList()
+      renderWorkspace()
 
       await waitFor(() => expect(getThreadRows()).toHaveLength(12))
       const list = screen.getByTestId('agent-thread-list')
@@ -1204,8 +1171,8 @@ describe('AgentWorkspace', () => {
       }
       loadAllSessionsMock.mockResolvedValue([lead, designer, writer])
 
-      renderWorkspaceWithThreadList()
-      await waitForThreadSummary('合成团队验收组长')
+      renderWorkspace()
+      await waitForActiveThreadTitle('合成团队验收组长')
       expect(getThreadRows()[0]).toHaveTextContent('合成团队验收组长')
 
       // A member conversation becomes the open one and a reply arrives in the lead.
@@ -1225,7 +1192,6 @@ describe('AgentWorkspace', () => {
         await Promise.resolve()
       })
 
-      expect(screen.getByTestId('agent-thread-summary')).toHaveTextContent('合成团队验收组长')
       expect(getThreadRows()[0].textContent).toBe('合成团队验收组长')
       expect(screen.queryByText('文案')).not.toBeInTheDocument()
       expect(screen.queryByText('ok')).not.toBeInTheDocument()
@@ -1239,7 +1205,7 @@ describe('AgentWorkspace', () => {
       ])
 
       renderWorkspace()
-      await waitForThreadSummary('Newer conversation')
+      await waitForActiveThreadTitle('Newer conversation')
 
       localStorage.setItem(CURRENT_SESSION_KEY, 'older')
       act(() => {
@@ -1247,7 +1213,7 @@ describe('AgentWorkspace', () => {
           new CustomEvent('chat:preview-refresh', { detail: { scope: 'project-1.agent-1' } })
         )
       })
-      await waitForThreadSummary('Older conversation')
+      await waitForActiveThreadTitle('Older conversation')
     })
 
     it('stops the active thread from its own stop button and keeps the list open on the next thread', async () => {
@@ -1256,10 +1222,10 @@ describe('AgentWorkspace', () => {
       const terminateScope = vi.fn()
       window.addEventListener('chat:terminate-scope', terminateScope as EventListener)
       try {
-        renderWorkspaceWithThreadList()
+        renderWorkspace()
         await waitFor(() => expect(getThreadRows()).toHaveLength(2))
         fireEvent.click(getThreadRows()[1])
-        await waitForThreadSummary('Thread 2')
+        await waitForActiveThreadTitle('Thread 2')
 
         const close = screen.getAllByTestId('agent-thread-stop')[1]
         expect(close).toHaveAccessibleName('agent_workspace.close_thread: Thread 2')
@@ -1272,7 +1238,7 @@ describe('AgentWorkspace', () => {
         expect(
           (terminateScope.mock.calls[0]?.[0] as CustomEvent<{ scope?: string }>).detail
         ).toEqual({ scope: 'project-1.agent-2' })
-        await waitForThreadSummary('Thread 1')
+        await waitForActiveThreadTitle('Thread 1')
         expect(getThreadRows().map((row) => row.textContent)).toEqual(['Thread 1'])
         expect(screen.getByTestId('agent-thread-list')).toBeInTheDocument()
         expect(screen.getAllByTestId('agent-thread-stop')).toHaveLength(1)
@@ -1281,11 +1247,11 @@ describe('AgentWorkspace', () => {
       }
     })
 
-    it('draws one divider under the region and one above the list, never two together', async () => {
+    it('draws the header divider above the list and one divider under it, never two together', async () => {
       storePanes(2)
       loadAllSessionsMock.mockImplementation(titledSessions)
       renderWorkspace()
-      await waitForThreadSummary('Thread 1')
+      await waitForActiveThreadTitle('Thread 1')
       const divider = `1px solid ${cssColor(testTheme.palette.divider)}`
       const border = (element: Element, side: 'Top' | 'Bottom') => {
         const style = getComputedStyle(element)
@@ -1294,19 +1260,17 @@ describe('AgentWorkspace', () => {
           ? 'none'
           : `${style[`border${side}Width`]} ${style[`border${side}Style`]} ${style[`border${side}Color`]}`
       }
-      const region = screen.getByTestId('agent-thread-toolbar').parentElement!
-      const toolbar = screen.getByTestId('agent-thread-toolbar')
-
-      // Closed: the region's bottom divider is the only line.
-      expect(border(region, 'Bottom')).toBe(divider)
-      expect(border(region, 'Top')).toBe('none')
-      expect(border(toolbar, 'Bottom')).toBe('none')
-
-      fireEvent.click(screen.getByTestId('agent-thread-toggle'))
+      const header = screen.getByTestId('agent-workspace-header')
       const list = screen.getByTestId('agent-thread-list')
+      const region = list.parentElement!
+
+      // The header's divider is the line above the list; the region closes it below.
+      expect(region.previousElementSibling).toBe(header)
+      expect(border(header, 'Bottom')).toBe(divider)
+      expect(border(region, 'Top')).toBe('none')
       expect(border(region, 'Bottom')).toBe(divider)
-      expect(border(toolbar, 'Bottom')).toBe('none')
-      expect(border(list, 'Top')).toBe(divider)
+      expect(border(screen.getByTestId('agent-thread-toolbar'), 'Bottom')).toBe('none')
+      expect(border(list, 'Top')).toBe('none')
       expect(border(list, 'Bottom')).toBe('none')
       const lines = getThreadRows().map((row) => row.parentElement!)
       for (const [index, line] of lines.entries()) {
@@ -1350,7 +1314,7 @@ describe('AgentWorkspace', () => {
               : [{ id: 's', title: '海报配色', messages: [] }]
         )
       )
-      renderWorkspaceWithThreadList()
+      renderWorkspace()
       await waitFor(() =>
         expect(getThreadRows().map((row) => row.textContent)).toEqual([
           '会话 1',
@@ -1358,7 +1322,7 @@ describe('AgentWorkspace', () => {
           '海报配色'
         ])
       )
-      expect(screen.getByTestId('agent-thread-summary')).toHaveTextContent(/^会话 1$/)
+      expect(getActiveThreadRow()).toHaveTextContent(/^会话 1$/)
       expect(screen.queryByText('新对话')).not.toBeInTheDocument()
 
       // Reordering renumbers: the label follows the position, not the pane.
@@ -1386,7 +1350,7 @@ describe('AgentWorkspace', () => {
         '会话 2',
         '海报配色'
       ])
-      expect(screen.getByTestId('agent-thread-summary')).toHaveTextContent(/^会话 2$/)
+      expect(getActiveThreadRow()).toHaveTextContent(/^会话 2$/)
     })
 
     it('labels a new thread at once and never flashes a placeholder while titles load', async () => {
@@ -1397,21 +1361,18 @@ describe('AgentWorkspace', () => {
             resolveSessions = resolve
           })
       )
-      renderWorkspaceWithThreadList()
+      renderWorkspace()
       // The title is not known yet: no numbered label and no "新对话" in its place.
       await waitFor(() => expect(loadAllSessionsMock).toHaveBeenCalled())
       expect(getThreadRows().map((row) => row.textContent)).toEqual([''])
-      expect(screen.getByTestId('agent-thread-summary')).toHaveTextContent(/^$/)
-      // The disclosure button is never left without a name while its summary is empty.
-      const toggle = screen.getByTestId('agent-thread-toggle')
-      expect(toggle).toHaveAccessibleName('agent_workspace.thread_list')
-      expect(toggle).not.toHaveAttribute('title')
+      // The list region keeps its name while the row's title is still empty.
+      expect(screen.getByRole('region', { name: 'agent_workspace.thread_list' })).toContainElement(
+        getThreadRows()[0]
+      )
       await act(async () => {
         resolveSessions?.([{ id: 'session-1', title: '画布检查', messages: [] }])
       })
-      await waitForThreadSummary('画布检查')
-      expect(toggle).toHaveAccessibleName('画布检查')
-      expect(toggle).toHaveAttribute('title', '画布检查')
+      await waitForActiveThreadTitle('画布检查')
 
       // A thread created here is known to have no conversation: it is numbered immediately.
       loadAllSessionsMock.mockImplementation((scope: string) =>
@@ -1422,7 +1383,7 @@ describe('AgentWorkspace', () => {
         )
       )
       fireEvent.click(screen.getByRole('button', { name: 'agent_workspace.new_chat' }))
-      expect(screen.getByTestId('agent-thread-summary')).toHaveTextContent(/^会话 2$/)
+      expect(getActiveThreadRow()).toHaveTextContent(/^会话 2$/)
       expect(getThreadRows().map((row) => row.textContent)).toEqual(['画布检查', '会话 2'])
       fireEvent.click(screen.getByRole('button', { name: 'agent_workspace.new_chat' }))
       expect(getThreadRows().map((row) => row.textContent)).toEqual([
@@ -1443,8 +1404,8 @@ describe('AgentWorkspace', () => {
     })
 
     it('keeps the previous title when the workspace is mounted again, until the real one is known', async () => {
-      const first = renderWorkspaceWithThreadList()
-      await waitForThreadSummary('画布检查')
+      const first = renderWorkspace()
+      await waitForActiveThreadTitle('画布检查')
       first.unmount()
 
       let resolveSessions: ((sessions: unknown[]) => void) | undefined
@@ -1454,21 +1415,20 @@ describe('AgentWorkspace', () => {
             resolveSessions = resolve
           })
       )
-      renderWorkspaceWithThreadList()
+      renderWorkspace()
       // Synchronously, before the conversations are read again.
-      expect(screen.getByTestId('agent-thread-summary')).toHaveTextContent(/^画布检查$/)
       expect(getThreadRows().map((row) => row.textContent)).toEqual(['画布检查'])
       await waitFor(() => expect(resolveSessions).toBeDefined())
       await act(async () => {
         resolveSessions?.([{ id: 'session-1', title: '画布检查（改名）', messages: [] }])
       })
-      await waitForThreadSummary('画布检查（改名）')
+      await waitForActiveThreadTitle('画布检查（改名）')
     })
 
     it('moves focus to the next stop button, and to New when the last thread is stopped', async () => {
       storePanes(2)
       loadAllSessionsMock.mockImplementation(titledSessions)
-      renderWorkspaceWithThreadList()
+      renderWorkspace()
       await waitFor(() => expect(getThreadRows()).toHaveLength(2))
       const add = screen.getByRole('button', { name: 'agent_workspace.new_chat' })
 
@@ -1484,7 +1444,6 @@ describe('AgentWorkspace', () => {
       fireEvent.click(screen.getByTestId('agent-thread-stop'))
       await waitFor(() => expect(screen.queryByTestId('agent-thread-list')).not.toBeInTheDocument())
       expect(getThreadRows()).toHaveLength(0)
-      expect(screen.getByTestId('agent-thread-toggle')).toBeDisabled()
       expect(add).toHaveFocus()
       expect(document.activeElement).not.toBe(document.body)
     })
@@ -1492,7 +1451,7 @@ describe('AgentWorkspace', () => {
     it('reorders threads by dragging one row onto another', async () => {
       storePanes(3)
       loadAllSessionsMock.mockImplementation(titledSessions)
-      renderWorkspaceWithThreadList()
+      renderWorkspace()
       await waitFor(() => expect(getThreadRows()).toHaveLength(3))
 
       const dataTransfer = {
@@ -1559,7 +1518,7 @@ describe('AgentWorkspace', () => {
 
     it('keeps that line out of a column that has a thread', async () => {
       renderWorkspace()
-      await waitForThreadSummary('画布检查')
+      await waitForActiveThreadTitle('画布检查')
       expect(screen.queryByTestId('agent-workspace-no-thread-composer')).not.toBeInTheDocument()
       expect(zhRenderer.agent_workspace.no_thread_composer).toBe('选择或新建一个会话开始对话')
       expect(enRenderer.agent_workspace.no_thread_composer).toBe(
@@ -1567,35 +1526,31 @@ describe('AgentWorkspace', () => {
       )
     })
 
-    it('summarises an empty column and offers the new-thread button with a name', async () => {
+    it('shows no list in an empty column and offers the new-thread button with a name', async () => {
       localStorage.setItem(
         'agent.workspace.project-1',
         JSON.stringify([{ id: 'agent-1', enabled: false }])
       )
-      renderWorkspaceWithThreadList()
+      renderWorkspace()
 
-      expect(screen.getByTestId('agent-thread-summary')).toHaveTextContent(
-        'agent_workspace.no_threads'
-      )
-      expect(screen.getByTestId('agent-thread-toggle')).toBeDisabled()
-      expect(screen.getByTestId('agent-thread-toggle')).toHaveAttribute('aria-expanded', 'false')
+      // No empty list region and no row: the header's divider is the only line.
       expect(screen.queryByTestId('agent-thread-list')).not.toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: 'agent_workspace.thread_list' })).toBeNull()
 
       const add = screen.getByRole('button', { name: 'agent_workspace.new_chat' })
+      expect(screen.getByTestId('agent-workspace-header')).toContainElement(add)
       expect(getComputedStyle(add).width).toBe('26px')
       expect(getComputedStyle(add).height).toBe('26px')
       fireEvent.click(add)
 
       await waitFor(() => expect(getThreadRows()).toHaveLength(1))
-      expect(screen.getByTestId('agent-thread-toggle')).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByTestId('agent-thread-list')).toBeInTheDocument()
     })
 
     it('ships every toolbar and list string in both locales', () => {
       const keys = [
         'close_thread',
         'thread_list',
-        'no_threads',
-        'threads_none_selected',
         'new_chat',
         'refresh_threads',
         'status_running',
@@ -1620,8 +1575,11 @@ describe('AgentWorkspace', () => {
       expect(enRenderer.agent_workspace.new_chat).toBe('New Session')
       expect(zhRenderer.agent_workspace.new_chat).toBe('新会话')
       expect(zhRenderer.agent_workspace.refresh_threads).toBe('刷新会话')
-      expect(zhRenderer.agent_workspace.threads_none_selected).toContain('{{count}}')
-      expect(enRenderer.agent_workspace.threads_none_selected).toContain('{{count}}')
+      // The summary row is gone, and its strings with it.
+      expect(zhRenderer.agent_workspace).not.toHaveProperty('threads_none_selected')
+      expect(zhRenderer.agent_workspace).not.toHaveProperty('no_threads')
+      expect(enRenderer.agent_workspace).not.toHaveProperty('threads_none_selected')
+      expect(enRenderer.agent_workspace).not.toHaveProperty('no_threads')
     })
   })
 
@@ -1652,7 +1610,7 @@ describe('AgentWorkspace', () => {
     it('reads a pane once and again only after its scope was written', async () => {
       const intervalSpy = vi.spyOn(window, 'setInterval')
       try {
-        renderWorkspaceWithThreadList()
+        renderWorkspace()
         await waitFor(() => expect(shownTitles()).toEqual(['First thread', 'Second thread']))
         expect(loadAllSessionsMock.mock.calls.map(([scope]) => scope).sort()).toEqual([
           FIRST,
@@ -1734,7 +1692,7 @@ describe('AgentWorkspace', () => {
           releaseStaleRead = () => resolve(snapshot)
         })
       })
-      renderWorkspaceWithThreadList()
+      renderWorkspace()
       await waitFor(() => expect(releaseStaleRead).toBeDefined())
 
       // The read took its snapshot before this save; its result must not be trusted afterwards.
@@ -1761,7 +1719,7 @@ describe('AgentWorkspace', () => {
         loadAllSessionsMock.mockRejectedValueOnce(
           new DOMException('Broken record', 'NotReadableError')
         )
-        renderWorkspaceWithThreadList()
+        renderWorkspace()
         await waitFor(() => expect(loadAllSessionsMock).toHaveBeenCalledTimes(2))
         await settle()
 
@@ -1802,7 +1760,6 @@ describe('AgentWorkspace', () => {
 
     it('does not re-render the workspace when a poll finds the previews unchanged', async () => {
       const intervalSpy = vi.spyOn(window, 'setInterval')
-      localStorage.setItem(THREAD_LIST_STATE_KEY, '0')
       try {
         render(
           <ThemeProvider theme={testTheme}>

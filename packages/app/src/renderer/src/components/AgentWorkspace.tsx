@@ -1,10 +1,9 @@
-import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Box, ButtonBase, IconButton, Tooltip, Typography } from '@mui/material'
 import { useTheme } from '@mui/material/styles'
 import AddIcon from '@mui/icons-material/Add'
 import RefreshIcon from '@mui/icons-material/Autorenew'
 import StopRoundedIcon from '@mui/icons-material/StopRounded'
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import ChatPage from '@renderer/pages/ChatPage/ChatPage'
@@ -78,8 +77,6 @@ const DEFAULT_PANES: AgentPane[] = [{ id: 'agent-1', enabled: true }]
 const buildWorkspaceStorageKey = (projectId: string): string => `agent.workspace.${projectId}`
 const buildActivePaneStorageKey = (projectId: string): string =>
   `agent.workspace.active.${projectId}`
-const buildThreadsCollapsedStorageKey = (projectId: string): string =>
-  `agent.workspace.threadsCollapsed.${projectId}`
 
 const readLocalStorage = (key: string): string | null => {
   try {
@@ -601,7 +598,6 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
   const { sink: columnToasts, stack: columnToastStack } = useAgentColumnToasts(rootRef)
   const storageKey = buildWorkspaceStorageKey(projectId)
   const activeStorageKey = buildActivePaneStorageKey(projectId)
-  const collapsedStorageKey = buildThreadsCollapsedStorageKey(projectId)
   const {
     isProtected: isVisitGuarded,
     isBlocked: isVisitBlocked,
@@ -625,16 +621,12 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
     return !guardedVisit || enabled.some((pane) => pane.id === remembered) ? remembered : null
   })
   const explicitPaneMutationRef = useRef(false)
-  // The thread list starts collapsed; the stored value keeps the person's last choice.
-  const [threadsCollapsed, setThreadsCollapsed] = useState<boolean>(
-    () => readLocalStorage(collapsedStorageKey) !== '0'
-  )
   const [panePreviews, setPanePreviews] = useState<Record<string, PanePreview>>(() =>
     recallPanePreviews(projectId, readPanesForVisit())
   )
   const panePreviewsRef = useRef(panePreviews)
-  // Per pane: the host under its thread row (while the list is open), the open sub-row's title
-  // and how many sub-rows the pane's chat page shows in that host.
+  // Per pane: the host under its thread row and how many sub-rows the pane's chat page shows
+  // in that host.
   const [subRowHosts, setSubRowHosts] = useState<Record<string, HTMLElement | null>>({})
   // Header slot of the model pill; the active pane's chat page renders its pill into it.
   const [modelPillHost, setModelPillHost] = useState<HTMLElement | null>(null)
@@ -643,16 +635,14 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
   // The layer over the column below the header; the active pane's chat page draws its overlay
   // drawer (model switcher, member form, team management) into it.
   const [overlayHost, setOverlayHost] = useState<HTMLElement | null>(null)
-  // The status line under the toolbar: the active pane's chat page puts its error line here.
+  // The status line under the thread list: the active pane's chat page puts its error line here.
   const [statusLineHost, setStatusLineHost] = useState<HTMLElement | null>(null)
   const headerRef = useRef<HTMLDivElement | null>(null)
   const [headerHeight, setHeaderHeight] = useState(50)
   // A drawer is open in the overlay host: the header under its dimmed layer takes no input.
   const [overlayOpen, setOverlayOpen] = useState(false)
-  const [paneSubRowTitles, setPaneSubRowTitles] = useState<Record<string, string | null>>({})
   const [paneSubRowCounts, setPaneSubRowCounts] = useState<Record<string, number>>({})
   const subRowHostRefs = useRef(new Map<string, (element: HTMLElement | null) => void>())
-  const subRowChangeHandlers = useRef(new Map<string, (title: string | null) => void>())
   const subRowPresenceHandlers = useRef(new Map<string, (delta: 1 | -1) => void>())
   const paneActivateHandlers = useRef(new Map<string, () => void>())
   // Per pane: the reload its chat page registered (Refresh runs the active pane's).
@@ -670,17 +660,6 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
       subRowHostRefs.current.set(paneId, ref)
     }
     return ref
-  }
-  const getSubRowChangeHandler = (paneId: string) => {
-    let handler = subRowChangeHandlers.current.get(paneId)
-    if (!handler) {
-      handler = (title) =>
-        setPaneSubRowTitles((prev) =>
-          (prev[paneId] ?? null) === title ? prev : { ...prev, [paneId]: title }
-        )
-      subRowChangeHandlers.current.set(paneId, handler)
-    }
-    return handler
   }
   const getSubRowPresenceHandler = (paneId: string) => {
     let handler = subRowPresenceHandlers.current.get(paneId)
@@ -739,18 +718,8 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
     }),
     [t]
   )
-  const activePaneIndex = activePane ? openPanes.findIndex((pane) => pane.id === activePane.id) : -1
-  const activeSubRowTitle = activePane ? paneSubRowTitles[activePane.id] : null
-  const threadSummary = activePane
-    ? [resolveThreadTitle(panePreviews[activePane.id], activePaneIndex, t), activeSubRowTitle]
-        .filter(Boolean)
-        .join(' · ')
-    : openPanes.length > 0
-      ? t('agent_workspace.threads_none_selected', { count: openPanes.length })
-      : t('agent_workspace.no_threads')
-  const threadListOpen = !threadsCollapsed && openPanes.length > 0
-  const threadListId = `agent-thread-list-${useId()}`
-  const threadToggleRef = useRef<HTMLButtonElement | null>(null)
+  // The list is always open: one row per thread, no separate summary row above it.
+  const threadListOpen = openPanes.length > 0
   const newThreadButtonRef = useRef<HTMLButtonElement | null>(null)
   const pendingStopFocusPaneIdRef = useRef<string | null>(null)
   const threadListRef = useRef<HTMLDivElement | null>(null)
@@ -903,10 +872,6 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
   }, [activeStorageKey, storageKey])
 
   useEffect(() => {
-    setThreadsCollapsed(readLocalStorage(collapsedStorageKey) !== '0')
-  }, [collapsedStorageKey])
-
-  useEffect(() => {
     // A guarded mount, refresh, or failed Open must not persist repaired/fallback metadata.
     if (isVisitBlocked() || (isVisitGuarded() && !explicitPaneMutationRef.current)) return
     explicitPaneMutationRef.current = false
@@ -931,13 +896,9 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
     removeLocalStorage(activeStorageKey)
   }, [activePaneId, activeStorageKey, openPanes, isVisitGuarded])
 
-  useEffect(() => {
-    writeLocalStorage(collapsedStorageKey, threadsCollapsed ? '1' : '0')
-  }, [collapsedStorageKey, threadsCollapsed])
-
   const selectedPaneId = activePane?.id ?? null
   useLayoutEffect(() => {
-    // Keep the selected row inside the list's own scroll box when the list opens or the
+    // Keep the selected row inside the list's own scroll box when the list appears or the
     // selection changes. Scrolling is done by hand so no ancestor is ever scrolled.
     const list = threadListRef.current
     if (!threadListOpen || !list || !selectedPaneId) return
@@ -1210,9 +1171,9 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
           data-testid="agent-workspace-header"
           inert={overlayOpen || undefined}
           sx={(theme) => ({
-            // Like upstream's header: the "send to" select and the model select, no title. A
-            // wrapping row (the model select drops onto its own line when it does not fit),
-            // gone entirely while both hosts are empty.
+            // Like upstream's header: the "send to" select and the model select, no title, then
+            // New and Refresh at the end. A wrapping row (the model select drops onto its own line
+            // when it does not fit).
             display: 'flex',
             flexWrap: 'wrap',
             alignItems: 'center',
@@ -1226,8 +1187,7 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
             zIndex: 3,
             overflow: 'visible',
             containerType: 'inline-size',
-            WebkitAppRegion: 'no-drag',
-            '&:not(:has(> :not(:empty)))': { display: 'none' }
+            WebkitAppRegion: 'no-drag'
           })}
         >
           {/* Filled by the active pane's chat page; empty (and out of the layout) without one. */}
@@ -1247,84 +1207,18 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
               '&:empty': { display: 'none' }
             }}
           />
-        </Box>
-
-        <Box
-          component="section"
-          aria-label={t('agent_workspace.thread_list')}
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape' || !threadListOpen) return
-            event.stopPropagation()
-            setThreadsCollapsed(true)
-            threadToggleRef.current?.focus()
-          }}
-          sx={{
-            flexShrink: 0,
-            minWidth: 0,
-            // The one divider under the region, with the list closed or open.
-            borderBottom: `1px solid ${columnTokens.border}`,
-            WebkitAppRegion: 'no-drag'
-          }}
-        >
+          {/* New and Refresh sit at the end of the header row, so the thread list below needs
+            no row of its own: every thread is one row and nothing repeats its title. */}
           <Box
             data-testid="agent-thread-toolbar"
             sx={{
               display: 'flex',
               alignItems: 'center',
-              minWidth: 0,
-              minHeight: 34,
-              padding: '2px 6px',
-              borderRadius: 0,
-              boxShadow: 'none'
+              gap: '2px',
+              flex: 'none',
+              marginLeft: 'auto'
             }}
           >
-            <ButtonBase
-              ref={threadToggleRef}
-              type="button"
-              disableRipple
-              disabled={openPanes.length === 0}
-              aria-expanded={threadListOpen}
-              aria-controls={threadListOpen ? threadListId : undefined}
-              data-testid="agent-thread-toggle"
-              // The summary names the button; while a title is still loading it is empty.
-              aria-label={threadSummary ? undefined : t('agent_workspace.thread_list')}
-              title={threadSummary || undefined}
-              onClick={() => setThreadsCollapsed((prev) => !prev)}
-              sx={{
-                ...flatControlSx(columnTokens),
-                flex: 1,
-                minWidth: 0,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'flex-start',
-                gap: '5px',
-                padding: '5px 2px',
-                color: activePane ? columnTokens.text : columnTokens.muted
-              }}
-            >
-              <ExpandMoreIcon
-                aria-hidden
-                sx={{
-                  fontSize: 16,
-                  flex: 'none',
-                  transition: 'transform 120ms ease',
-                  transform: threadListOpen ? 'rotate(180deg)' : 'none'
-                }}
-              />
-              <Box
-                component="span"
-                data-testid="agent-thread-summary"
-                sx={{
-                  minWidth: 0,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap'
-                }}
-              >
-                {threadSummary}
-              </Box>
-            </ButtonBase>
-
             <Tooltip title={t('agent_workspace.new_chat')} arrow>
               <IconButton
                 ref={newThreadButtonRef}
@@ -1371,18 +1265,28 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
               </IconButton>
             </Tooltip>
           </Box>
+        </Box>
 
-          {threadListOpen && (
+        {threadListOpen && (
+          <Box
+            component="section"
+            aria-label={t('agent_workspace.thread_list')}
+            sx={{
+              flexShrink: 0,
+              minWidth: 0,
+              // The one divider under the list.
+              borderBottom: `1px solid ${columnTokens.border}`,
+              WebkitAppRegion: 'no-drag'
+            }}
+          >
             <Box
-              id={threadListId}
               ref={threadListRef}
               data-testid="agent-thread-list"
               sx={{
                 position: 'relative',
                 maxHeight: 'min(38vh, 280px)',
                 overflowX: 'hidden',
-                overflowY: 'auto',
-                borderTop: `1px solid ${columnTokens.border}`
+                overflowY: 'auto'
               }}
             >
               {openPanes.map((pane, index) => (
@@ -1451,11 +1355,11 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
                 </React.Fragment>
               ))}
             </Box>
-          )}
-        </Box>
+          </Box>
+        )}
 
-        {/* The status line under the toolbar (text only): the active thread's error line, which its
-          chat page draws into this host (role=alert). */}
+        {/* The status line under the thread list (text only): the active thread's error line,
+          which its chat page draws into this host (role=alert). */}
         <Box
           ref={setStatusLineHost}
           data-testid="agent-workspace-error-line-host"
@@ -1508,7 +1412,6 @@ const AgentWorkspace: React.FC<AgentWorkspaceProps> = ({
                     overlayHost={overlayHost}
                     statusLineHost={statusLineHost}
                     onRegisterReload={getPaneReloadRegistration(pane.id)}
-                    onThreadSubRowChange={getSubRowChangeHandler(pane.id)}
                     onActivate={getPaneActivateHandler(pane.id)}
                   />
                 </AgentThreadSubRowPresenceContext.Provider>

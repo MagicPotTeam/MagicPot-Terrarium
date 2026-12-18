@@ -1852,8 +1852,6 @@
     "chat_label": "会话 {{index}}",
     "close_thread": "停止会话",
     "thread_list": "会话列表",
-    "no_threads": "没有会话",
-    "threads_none_selected": "{{count}} 个会话 · 未选择会话",
     "status_running": "运行中",
     "status_queued": "排队中",
     "status_waiting_tool": "等待工具返回",
