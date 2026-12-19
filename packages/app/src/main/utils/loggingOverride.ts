@@ -123,9 +123,10 @@ if (originalConsoleWriteFn) {
 
 let consoleStreamErrorReported = false
 
-// The try/catch above only sees a write that throws. On Windows a write to a closed pipe fails
-// later, as an 'error' event on the stream. Without a listener that event becomes an
-// uncaughtException, whose handler logs a line, which writes to the same closed pipe again: the
+// The try/catch above only sees a write that throws, and a write to a closed pipe does not: on
+// every platform Node reports it on a later tick, as an 'error' event on the stream. Without a
+// listener that event becomes an uncaughtException, whose handler logs a line, which writes to the
+// same closed pipe again: the
 // loop rotated everything useful out of main.log within seconds. Stop mirroring to the console
 // instead; the file, the history and the live streams keep receiving every line.
 function handleConsoleStreamError(error: NodeJS.ErrnoException): void {

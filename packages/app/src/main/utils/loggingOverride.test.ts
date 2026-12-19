@@ -59,6 +59,8 @@ describe('loggingOverride listener lifecycle', () => {
   let shouldSkipFileLog: typeof import('./loggingOverride').shouldSkipFileLog
 
   beforeAll(async () => {
+    // A shell that sets this to 1 would start the module with console output switched off.
+    vi.stubEnv('MAGICPOT_MCP_STDIO_SERVER', '')
     ;({
       addLogListener,
       capLogHistoryMessage,
@@ -68,6 +70,7 @@ describe('loggingOverride listener lifecycle', () => {
   })
 
   afterAll(() => {
+    vi.unstubAllEnvs()
     console.log = originalConsole.log
     console.debug = originalConsole.debug
     console.info = originalConsole.info
@@ -254,8 +257,8 @@ describe('loggingOverride listener lifecycle', () => {
   })
 
   it('stops mirroring to the console once a closed pipe reports its error later', () => {
-    // On Windows the write itself succeeds and the stream emits 'error' afterwards. Unhandled, that
-    // is an uncaughtException whose handler logs again: an endless loop that floods main.log.
+    // The write does not throw; the stream emits 'error' on a later tick. Unhandled, that is an
+    // uncaughtException whose handler logs again: an endless loop that floods main.log.
     const closedPipe = Object.assign(new Error('EPIPE: broken pipe, write'), { code: 'EPIPE' })
     const reports = (): unknown[][] =>
       logger.fileWrites
