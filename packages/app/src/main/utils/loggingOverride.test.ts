@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const logger = vi.hoisted(() => {
-  const consoleTransport = {}
+  const consoleWrite = vi.fn()
+  const consoleTransport = { writeFn: consoleWrite as (payload: unknown) => void }
   const fileTransport: { resolvePathFn: unknown } = { resolvePathFn: undefined }
   const fileWrites: Array<{ level: string; data: unknown[] }> = []
   const hooks: Array<(message: unknown, transport: unknown) => unknown> = []
@@ -26,6 +27,7 @@ const logger = vi.hoisted(() => {
 
   return {
     consoleTransport,
+    consoleWrite,
     fileWrites,
     hooks,
     log: makeWriter('info'),
@@ -57,6 +59,8 @@ describe('loggingOverride listener lifecycle', () => {
   let shouldSkipFileLog: typeof import('./loggingOverride').shouldSkipFileLog
 
   beforeAll(async () => {
+    // A shell that sets this to 1 would start the module with console output switched off.
+    vi.stubEnv('MAGICPOT_MCP_STDIO_SERVER', '')
     ;({
       addLogListener,
       capLogHistoryMessage,
@@ -66,6 +70,7 @@ describe('loggingOverride listener lifecycle', () => {
   })
 
   afterAll(() => {
+    vi.unstubAllEnvs()
     console.log = originalConsole.log
     console.debug = originalConsole.debug
     console.info = originalConsole.info
@@ -249,6 +254,34 @@ describe('loggingOverride listener lifecycle', () => {
       const written = logger.fileWrites.slice(fileBefore).map((entry) => entry.data)
       expect(written).toEqual(cases.filter((entry) => !entry.skip).map((entry) => entry.data))
     })
+  })
+
+  it('stops mirroring to the console once a closed pipe reports its error later', () => {
+    // The write does not throw; the stream emits 'error' on a later tick. Unhandled, that is an
+    // uncaughtException whose handler logs again: an endless loop that floods main.log.
+    const closedPipe = Object.assign(new Error('EPIPE: broken pipe, write'), { code: 'EPIPE' })
+    const reports = (): unknown[][] =>
+      logger.fileWrites
+        .map((entry) => entry.data)
+        .filter(([first]) => String(first).includes('Console output is unavailable (EPIPE)'))
+
+    logger.consoleTransport.writeFn('while the console is open')
+    expect(logger.consoleWrite).toHaveBeenCalledTimes(1)
+
+    expect(() => process.stdout.emit('error', closedPipe)).not.toThrow()
+    expect(() => process.stderr.emit('error', closedPipe)).not.toThrow()
+    logger.consoleTransport.writeFn('after the pipe closed')
+
+    expect(logger.consoleWrite).toHaveBeenCalledTimes(1)
+    expect(reports()).toHaveLength(1)
+
+    // The file and the live streams are not affected.
+    const live = vi.fn()
+    const remove = addLogListener(live)
+    logger.info('still recorded')
+    remove()
+    expect(logger.fileWrites.at(-1)?.data).toEqual(['still recorded'])
+    expect((live.mock.calls.at(-1) as [{ message: string }])[0].message).toBe('still recorded')
   })
 
   it('keeps Chinese text intact at the cut points', () => {
