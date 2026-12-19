@@ -121,6 +121,25 @@ if (originalConsoleWriteFn) {
   }
 }
 
+let consoleStreamErrorReported = false
+
+// The try/catch above only sees a write that throws. On Windows a write to a closed pipe fails
+// later, as an 'error' event on the stream. Without a listener that event becomes an
+// uncaughtException, whose handler logs a line, which writes to the same closed pipe again: the
+// loop rotated everything useful out of main.log within seconds. Stop mirroring to the console
+// instead; the file, the history and the live streams keep receiving every line.
+function handleConsoleStreamError(error: NodeJS.ErrnoException): void {
+  consoleTransportDisabled = true
+  if (consoleStreamErrorReported) return
+  consoleStreamErrorReported = true
+  log.warn(
+    `[App] Console output is unavailable (${error.code ?? error.message}); logging without it`
+  )
+}
+
+process.stdout?.on('error', handleConsoleStreamError)
+process.stderr?.on('error', handleConsoleStreamError)
+
 // Hook into electron-log
 log.hooks.push((message, transport) => {
   if (transport !== log.transports.console) return message
