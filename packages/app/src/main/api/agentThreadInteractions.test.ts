@@ -1517,6 +1517,8 @@ describe('local Agent thread interactions', () => {
     const { prepareCanvasAgentTools } = await import('./canvasAgentTools')
     const runtime = {
       isLead: (caller: { self: string; team: { lead: string } }) => caller.self === caller.team.lead,
+      // No roster row: the member turn takes no persona text, which this test does not cover.
+      roster: vi.fn(() => undefined),
       section: vi.fn(() => '## Your group\nlive wiring'),
       send: vi.fn(() => ({ delivered: true }))
     }

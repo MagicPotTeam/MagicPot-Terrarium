@@ -128,7 +128,11 @@ const setup = (overrides: Partial<BrowserProcessLauncherDeps> = {}) => {
   }
 }
 
-describe('browser child process launcher skeleton (B4a)', () => {
+// The launcher drives the Windows-only command-job helper with Windows paths; like the HTML
+// process launcher (agentThreadHtmlProcess.test.ts), it is tested on Windows only.
+const describeOnWindows = describe.runIf(process.platform === 'win32')
+
+describeOnWindows('browser child process launcher skeleton (B4a)', () => {
   it('spawns the helper with the exact argv/env/stdio contract', () => {
     const h = setup()
     const session = h.launcher.launch(CHILD_ENV)
@@ -497,7 +501,7 @@ const makeCapableDeps = (manifestSha: string, capabilityOutput: string) => {
   }
 }
 
-describe('browser helper resolver (B4b)', () => {
+describeOnWindows('browser helper resolver (B4b)', () => {
   it('resolves helper through capability, sha and --supports child-stdio-nul', async () => {
     const resolveCapableHelper = vi.fn(async () => HELPER.helperPath)
     const readHelperSha256 = vi.fn(() => HELPER.sha256)
@@ -672,7 +676,7 @@ describe('browser helper resolver (B4b)', () => {
   })
 })
 
-describe('B6b-5 launcher patch: exited, killNow and helper survivor probe', () => {
+describeOnWindows('B6b-5 launcher patch: exited, killNow and helper survivor probe', () => {
   const receipt = `MAGICPOT_JOB_EMPTY ${COMPLETION_NONCE}
 `
   const emitGracefulEnd = (h: ReturnType<typeof setup>): void => {

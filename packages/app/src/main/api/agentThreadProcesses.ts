@@ -18,7 +18,7 @@ type Entry = {
   createdAt: number; expiresAt: number; finishedAt?: number; control?: ThreadProcessControl
   controller: AbortController; lease: AgentThreadInteractionChannel; revoked: boolean; settled: boolean; failed: boolean; started: boolean
   done: Promise<void>; detachParent(): void; expiry: ReturnType<typeof setTimeout>
-  /** A team member's process reports nothing (its turns belong to the team queue). */
+  /** Always true: every process, a team member's included, reports to its own conversation, as each KT creature's jobs do. */
   reportable: boolean; reported: boolean; consumed: boolean; cancelCause?: JobCancelCause
 }
 /** The agent's own process tools run inside its chat request; the user's controls are IPC calls. */

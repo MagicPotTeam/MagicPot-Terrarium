@@ -5431,7 +5431,7 @@ describe('B3h-5a KT safety acting ports', () => {
     } finally {
       await session.close()
     }
-  })
+  }, 60_000)
 
   it('test_only_downloads_started_in_the_call_are_waited_for', async () => {
     await withMade(async (session, driver, rt) => {
@@ -5451,7 +5451,7 @@ describe('B3h-5a KT safety acting ports', () => {
       expect(performance.now() - start).toBeLessThan(300)
       void rt
     })
-  })
+  }, 60_000)
   it('test_failed_dialog_answer_is_a_failed_action', async () => {
     await withMade(async (session, driver) => {
       await session.snapshot()

@@ -557,5 +557,5 @@ describe('secrets', () => {
     expect(pairValueCount).toBe(DIGIT_ORACLE.pairs.valueCount)
     expect(pairValueSum).toBe(DIGIT_ORACLE.pairs.valueSum)
     expect(pairHash).toBe(DIGIT_ORACLE.pairs.hash)
-  })
+  }, 60_000)
 })

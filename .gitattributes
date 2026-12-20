@@ -1,0 +1,3 @@
+# Vendored upstream LICENSE and NOTICE texts keep their CRLF bytes; the vendor scripts check them byte for byte.
+packages/app/src/main/api/agentThreadBrowserAriaScript.NOTICE.md -text
+packages/app/src/main/api/agentThreadBrowserUtilityScript.NOTICE.md -text

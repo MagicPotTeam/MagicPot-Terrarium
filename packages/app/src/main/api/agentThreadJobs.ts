@@ -20,7 +20,7 @@ type Entry = {
   finish(): void
   detachParent(): void
   expiry: ReturnType<typeof setTimeout>
-  /** A team member's job reports nothing (its turns belong to the team queue). */
+  /** Always true: every job, a team member's included, reports to its own conversation, as each KT creature's jobs do. */
   reportable: boolean
   reported: boolean
   /** The agent already got the final result through jobs.read/jobs.wait in its session. */
