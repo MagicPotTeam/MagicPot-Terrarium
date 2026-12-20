@@ -4,6 +4,7 @@ vi.mock('../config/buildEnv', () => ({ getBuildEnv: () => ({ pathMap: { data: pr
 import { DEFAULT_CONFIG, type McpExternalServerConfig } from '@shared/config/config'
 import { McpClientManager, mcpServerConfigDigest, type McpPinnedTool } from '../mcp/clientManager'
 import { createAgentThreadMcpTools } from './agentThreadMcpTools'
+import { isEffectUncertain } from '../assistantRuntime/toolFailure'
 import { closeAssistantTerminalPolicyRuntime, getAssistantTerminalPolicyRuntime } from '../magicAgentPlatform2/productionRuntime'
 const route = { channel: 'canvas', scopeType: 'thread', scopeId: 'project', threadId: 'pane' } as const
 const server = (access: McpExternalServerConfig['agentThreadAccess'] = 'call'): McpExternalServerConfig => ({ id: 'echo', enabled: true, transport: 'stdio', command: process.execPath, args: [path.resolve('scripts/mcp/echoServer.cjs')], agentThreadAccess: access })
@@ -177,9 +178,15 @@ describe('request-owned per-service MCP tools', () => {
   it('does not report server isError or transport uncertainty as successful effects', async () => {
     const t = setup()
     t.manager.callPinnedTool.mockResolvedValueOnce({ content: 'private error body', metadata: { isError: true } })
-    await expect(t.call('mcp_call', { token: (await t.discover()).token, arguments: { message: 'x' } })).rejects.toThrow('not successful')
+    const serverError = await t.call('mcp_call', { token: (await t.discover()).token, arguments: { message: 'x' } }).catch((e) => e)
+    expect(serverError).toBeInstanceOf(Error)
+    expect(serverError.message).toContain('not successful')
+    expect(isEffectUncertain(serverError)).toBe(true)
     t.manager.callPinnedTool.mockRejectedValueOnce(new Error('Authorization: Bearer secret'))
-    await expect(t.call('mcp_call', { token: (await t.discover()).token, arguments: { message: 'x' } })).rejects.toThrow('outcome may be unknown')
+    const transport = await t.call('mcp_call', { token: (await t.discover()).token, arguments: { message: 'x' } }).catch((e) => e)
+    expect(transport).toBeInstanceOf(Error)
+    expect(transport.message).toContain('outcome may be unknown')
+    expect(isEffectUncertain(transport)).toBe(true)
   })
   it('bounds calls and discoveries, rejects cross-route access and never dispatches after document revocation', async () => {
     const t = setup()

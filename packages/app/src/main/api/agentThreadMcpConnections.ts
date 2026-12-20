@@ -4,6 +4,7 @@ import { getAgentSessionKey, normalizeAgentRoute, type AgentRouteLike } from '@s
 import { cloneBoundedMcpJson } from '@shared/api/agentThreadMcp'
 import type { Config } from '@shared/config/config'
 import type { AssistantRunToolProvider } from '../assistantRuntime/types'
+import { markEffectUncertain } from '../assistantRuntime/toolFailure'
 import {
   mcpServerConfigDigest,
   type McpClientManager,
@@ -149,8 +150,12 @@ export function createAgentThreadMcpConnectionTools(options: {
             }
           })
         } catch {
-          throw new Error(
-            'MCP connection operation failed or was cancelled. Check service status; local process/remote effect outcome may be unknown. Do not blindly retry.'
+          // Unknown close is quarantined, not proof of exit: the local process or remote side may
+          // still be running, so the model must not treat this as a clean failure.
+          throw markEffectUncertain(
+            new Error(
+              'MCP connection operation failed or was cancelled. Check service status; local process/remote effect outcome may be unknown. Do not blindly retry.'
+            )
           )
         }
         current()

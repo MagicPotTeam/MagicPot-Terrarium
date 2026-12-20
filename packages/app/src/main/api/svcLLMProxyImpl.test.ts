@@ -13,11 +13,14 @@ import type { AssistantRuntime } from '../assistantRuntime/runtime'
 import { mainHostExtensionApiV1 } from '../extensions/generatedRegistry'
 import { clearTrustedLocalFileSelectionsForTest } from './trustedFileSelection'
 import {
+  AUTOMATIC_TURN_CAPACITY_RETRIES,
   createElectronRequestFetch,
   type ElectronClientRequestLike,
+  isAutomaticTurn,
   LLM_CONVERSATION_REQUEST_ACTIVE_ERROR_CODE,
   LLMProxySvcImpl,
-  materializeChunkedBinaryAttachments
+  materializeChunkedBinaryAttachments,
+  projectContextSectionForTurn
 } from './svcLLMProxyImpl'
 
 const {
@@ -2799,7 +2802,10 @@ describe('LLMProxySvcImpl', () => {
               'search_memory'
             )
           expect(input.systemPrompt || '').toContain('search_memory')
-          expect(input.systemPrompt || '').toContain('auto is local BM25')
+          expect(input.systemPrompt || '').toContain('the lead may search the lead and every member')
+          expect(input.systemPrompt || '').toContain(
+            'hybrid is keyword-only with a warning, and semantic fails'
+          )
           expect(input.systemPrompt || '').toContain('scratchpad')
           return { content: 'Ordinary response without recall helpers.' }
         })
@@ -7253,5 +7259,166 @@ describe('native Agent tool loop', () => {
     expect(callToolMock).toHaveBeenCalledTimes(64)
     expect(chat).toHaveBeenCalledTimes(66)
     expect(chat.mock.calls.at(-1)?.[0].tools).toBeUndefined()
+  })
+})
+
+describe('capacity retry bound for automatic turns', () => {
+  const requestParams = async (
+    extra: Record<string, unknown>,
+    options?: { retryModelCapacity: false }
+  ): Promise<Record<string, unknown>> => {
+    mockAgentProfile()
+    const chat = vi.fn().mockResolvedValue('answer')
+    vi.mocked(cliFromProfile).mockReturnValue({ chat, supportsNativeTools: false } as never)
+    const svc = new LLMProxySvcImpl(options)
+    await svc.chat({
+      profileId: 'agent-profile',
+      messages: [{ role: 'user', content: 'hello' }],
+      ...extra
+    } as never)
+    return chat.mock.calls[0][0] as Record<string, unknown>
+  }
+
+  it('names exactly the event, team-delivery and goal fields as automatic', () => {
+    expect(AUTOMATIC_TURN_CAPACITY_RETRIES).toBe(5)
+    for (const field of [
+      { teamMessageHop: 1 },
+      { teamMessageDelivery: { id: 'message', lease: 'lease' } },
+      { threadEvent: { id: 'event', lease: 'lease' } },
+      { threadEventOrigin: 'trigger_fire' },
+      { goalProgressToken: 'goal-token' }
+    ])
+      expect(isAutomaticTurn(field as never)).toBe(true)
+    expect(isAutomaticTurn({ messages: [] } as never)).toBe(false)
+    expect(
+      isAutomaticTurn({
+        messages: [],
+        teamMember: { scope: 's', thread: 't', lead: 'l', member: 'm' }
+      } as never)
+    ).toBe(false)
+  })
+
+  it('passes retryCapacity true and the cap for a turn woken by an event', async () => {
+    const input = await requestParams({ threadEventOrigin: 'trigger_fire' })
+    expect(input.retryCapacity).toBe(true)
+    expect(input.retryCapacityMaxRetries).toBe(5)
+  })
+
+  it('passes no cap for a turn the user typed', async () => {
+    const input = await requestParams({})
+    expect(input.retryCapacity).toBe(true)
+    expect('retryCapacityMaxRetries' in input).toBe(false)
+  })
+
+  it('still does not retry a team message hop', async () => {
+    const { registerMagicAgentTrustedRouteBinding, clearMagicAgentTrustedRouteBindingsForTest } =
+      await import('../magicAgentRuntime/trustedRouteBinding')
+    const { AgentTeamStore, closeAgentTeamStore, initializeAgentTeamStore } = await import(
+      './agentTeamStore'
+    )
+    const { MagicAgentEventStore } = await import('../magicAgentPlatform2/persistence/eventStore')
+    const { seedLiveTeam } = await import('../tests/teamRosterFixture')
+    const { buildCanvasThreadStorageScope } = await import('@shared/agent')
+    const route = {
+      channel: 'canvas',
+      scopeType: 'thread',
+      scopeId: 'owned-project',
+      threadId: 'owned-pane'
+    } as const
+    const url = 'file:///D:/owned/app/out/renderer/index.html#/canvas?id=owned-project'
+    registerMagicAgentTrustedRouteBinding(24, route, {
+      trustedUrl: url,
+      trustedWebContents: { id: 24, isDestroyed: () => false }
+    })
+    const db = new MagicAgentEventStore(':memory:')
+    initializeAgentTeamStore(() => new AgentTeamStore(db))
+    const team = {
+      scope: buildCanvasThreadStorageScope(route.scopeId, route.threadId),
+      thread: route.threadId,
+      lead: 'lead-conversation'
+    }
+    seedLiveTeam(db, team, ['member-1'])
+    const teamEnd = await import('./teamEndStore')
+    const teamActive = vi
+      .spyOn(teamEnd, 'assertTeamRequestActive')
+      .mockImplementation(() => undefined)
+    try {
+      mockAgentProfile()
+      const sender = {
+        id: 24,
+        isDestroyed: () => false,
+        getURL: () => url,
+        on: vi.fn(),
+        removeListener: vi.fn()
+      }
+      webContentsFromIdMock.mockReturnValue(sender)
+      browserWindowFromWebContentsMock.mockReturnValue({
+        isDestroyed: () => false,
+        webContents: sender
+      })
+      listToolsMock.mockReturnValue([])
+      const chat = vi.fn().mockResolvedValue('answer')
+      vi.mocked(cliFromProfile).mockReturnValue({ chat } as never)
+      await new LLMProxySvcImpl().chat(
+        {
+          profileId: 'agent-profile',
+          conversationId: 'member-1',
+          route,
+          teamMember: { ...team, member: 'member-1' },
+          teamMessageHop: 1,
+          messages: [{ role: 'user', content: 'hello' }]
+        },
+        {
+          methodName: 'svcLLMProxy.chat',
+          senderId: 24,
+          isMainFrame: true,
+          frameUrl: url,
+          senderUrl: url
+        }
+      )
+      const input = chat.mock.calls[0][0] as Record<string, unknown>
+      expect(input.retryCapacity).toBe(false)
+      expect('retryCapacityMaxRetries' in input).toBe(false)
+    } finally {
+      teamActive.mockRestore()
+      closeAgentTeamStore()
+      clearMagicAgentTrustedRouteBindingsForTest()
+      webContentsFromIdMock.mockReset()
+      browserWindowFromWebContentsMock.mockReset()
+      listToolsMock.mockReset()
+    }
+  })
+
+  it('passes neither the flag nor the cap when the service retry policy is off', async () => {
+    const input = await requestParams(
+      { threadEventOrigin: 'trigger_fire' },
+      { retryModelCapacity: false }
+    )
+    expect('retryCapacity' in input).toBe(false)
+    expect('retryCapacityMaxRetries' in input).toBe(false)
+  })
+})
+
+describe('project context files by turn kind', () => {
+  const canvas = { general: true, generalWorkspace: { root: '/workspace' } }
+  const section = (req: Record<string, unknown>, prepared: unknown, review?: unknown) =>
+    projectContextSectionForTurn(
+      { messages: [], ...req } as never,
+      prepared as never,
+      review as never,
+      new AbortController().signal
+    )
+
+  it('gives nothing to structured output, skill runtime, image review or a turn neither general nor a team member', async () => {
+    expect(
+      await section(
+        { structuredOutput: { name: 'probe', schema: { type: 'object' } } },
+        canvas
+      )
+    ).toBe('')
+    expect(await section({ skillRuntime: { skillId: 's' } }, canvas)).toBe('')
+    expect(await section({}, canvas, 'last-output')).toBe('')
+    expect(await section({}, {})).toBe('')
+    expect(await section({}, { general: true })).toBe('')
   })
 })

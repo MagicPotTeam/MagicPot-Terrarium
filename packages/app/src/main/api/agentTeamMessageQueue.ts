@@ -10,7 +10,6 @@ import type { LLMChatReq, LLMTeamIdentity, LLMTeamMember } from '@shared/api/svc
 import { getBuildEnv } from '../config/buildEnv'
 import { MagicAgentEventStore } from '../magicAgentPlatform2/persistence/eventStore'
 import { activeInstanceLeasePids } from '../magicAgentPlatform2/persistence/writeLock'
-import type { TeamMessageIntent } from './agentTeamMessageTools'
 import { authorizeAgentTeamPane, TEAM_MESSAGE_UNAVAILABLE } from './agentTeamAdmission'
 import { getAgentTeamStore } from './agentTeamStore'
 import { getTeamEndStore } from './teamEndStore'
@@ -37,6 +36,15 @@ export type TeamMessageStoreOpener = {
   open(create: boolean): TeamMessageStore | undefined
   close(): void
 }
+
+/** A message of the earlier team queue. New deliveries are thread events; this one only runs dry. */
+export type TeamMessageIntent = Readonly<{
+  source: Readonly<{ scope: string; thread: string; lead: string; member: string }>
+  kind: 'message' | 'channel'
+  hop: 1 | 2
+  recipient?: string
+  text: string
+}>
 
 /**
  * Opens <file> on first use, like getTeamEndStore. A failure is remembered and the file is not

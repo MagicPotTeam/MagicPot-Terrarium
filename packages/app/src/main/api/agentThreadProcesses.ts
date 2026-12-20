@@ -8,6 +8,8 @@ import { agentThreadInteractions, type AgentThreadInteractionChannel } from './a
 import { authorizeAgentThreadScope } from './agentThreadScope'
 import type { ThreadProcessControl } from './agentThreadProcessHost'
 import { isApprovalContinuationRefusal } from '../magicAgentPlatform2/approvalContinuationGate'
+import { terminalApprovalRefusal } from '../magicAgentPlatform2/terminalApprovalCoordinator'
+import { markEffectUncertain } from '../assistantRuntime/toolFailure'
 import { formatProcessJobReport, JOB_REPORT_LOG_BYTES, type AgentThreadJobReportSink, type JobCancelCause, type ProcessLogHead } from './agentThreadJobReports'
 
 const ownerKey = (scope: AgentThreadInteractionScope, sender: number) => JSON.stringify([sender, getAgentSessionKey(scope.route), scope.conversationId])
@@ -16,7 +18,7 @@ type Entry = {
   createdAt: number; expiresAt: number; finishedAt?: number; control?: ThreadProcessControl
   controller: AbortController; lease: AgentThreadInteractionChannel; revoked: boolean; settled: boolean; failed: boolean; started: boolean
   done: Promise<void>; detachParent(): void; expiry: ReturnType<typeof setTimeout>
-  /** A team member's process reports nothing (its turns belong to the team queue). */
+  /** Always true: every process, a team member's included, reports to its own conversation, as each KT creature's jobs do. */
   reportable: boolean; reported: boolean; consumed: boolean; cancelCause?: JobCancelCause
 }
 /** The agent's own process tools run inside its chat request; the user's controls are IPC calls. */
@@ -78,7 +80,7 @@ export class AgentThreadProcesses {
       scope: structuredClone(scope), sender, cancellationId: options.request.cancellationId, id: randomUUID(), kind: options.kind,
       createdAt: Date.now(), expiresAt: Date.now() + LIMITS.retentionMs, controller, lease, revoked: false, settled: false, failed: false, started: false,
       done: new Promise<void>((resolve) => { finish = resolve }), detachParent: () => options.parentSignal?.removeEventListener('abort', parentAbort),
-      reportable: !options.request.teamMember, reported: false, consumed: false,
+      reportable: true, reported: false, consumed: false,
       expiry: setTimeout(() => { this.cause(entry, 'host'); entry.revoked = true; controller.abort(new Error('Background process retention expired.')); if (entry.settled && this.view(entry).status !== 'unknown') this.remove(entry) }, LIMITS.retentionMs)
     }
     this.entries.set(entry.id, entry)
@@ -109,7 +111,18 @@ export class AgentThreadProcesses {
       } catch (error) {
         entry.failed = true
         // A start refused right after its approval (for example: the member's team ended) keeps its own reason.
-        notStarted(isApprovalContinuationRefusal(error) ? error : new Error('Background process did not start successfully; approval, configuration or execution failed.'))
+        // A user refusal or an expired approval keeps its code and message too; any other failure may have
+        // started something, so it is marked as an uncertain effect.
+        const refusal = terminalApprovalRefusal(error)
+        notStarted(
+          isApprovalContinuationRefusal(error) || refusal
+            ? error instanceof Error
+              ? error
+              : Object.assign(new Error(String(error)), { code: refusal === 'expired' ? 'TERMINAL_APPROVAL_EXPIRED' : 'TERMINAL_APPROVAL_DENIED' })
+            : markEffectUncertain(
+                new Error('Background process did not start successfully; approval, configuration or execution failed.')
+              )
+        )
       } finally {
         entry.settled = true; entry.finishedAt = Date.now(); signal.removeEventListener('abort', abort); finish()
         this.report(entry)
@@ -192,6 +205,11 @@ export class AgentThreadProcesses {
       }
       return this.view(entry)
     } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort) }
+  }
+  /** MAIN-only: the team stopped or removed this member; its background work ends with it. */
+  stopConversation(conversationId: string): void {
+    for (const entry of this.entries.values())
+      if (!entry.settled && entry.scope.conversationId === conversationId) { this.cause(entry, 'user-stop'); entry.controller.abort() }
   }
   cancelConversation(conversationId: string, cancellationId: string | undefined, invocation?: ServiceInvocationContext): boolean {
     let cancelled = false

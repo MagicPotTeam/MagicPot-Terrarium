@@ -2,7 +2,7 @@ import { searchAgentBm25 } from './agentBm25Search'
 import { searchAgentSessionEvents } from './agentEventSearch'
 import { escapedMemoryLiteral, validateAgentArchiveSearch } from '@shared/api/agentThreadMemorySearch'
 import type { ChatMessage } from '@shared/api/svcLLMProxy'
-import { AGENT_THREAD_MEMORY_LIMITS as LIMITS, type AgentArchiveSearch, type AgentArchiveSearchResult } from '@shared/api/agentThreadMemory'
+import { AGENT_THREAD_MEMORY_LIMITS as LIMITS, type AgentArchiveContextRequest, type AgentArchiveContextResult, type AgentArchiveSearch, type AgentArchiveSearchResult, type AgentArchiveWindowMessage } from '@shared/api/agentThreadMemory'
 
 function findLiteralOffset(content: string, pattern: RegExp, before: number): number {
   pattern.lastIndex = 0
@@ -11,7 +11,7 @@ function findLiteralOffset(content: string, pattern: RegExp, before: number): nu
 }
 
 /** Local text-only scan with message+character cursors; no permanently skipped long tails. */
-export async function searchAgentSessionArchive(messages: readonly ChatMessage[], search: AgentArchiveSearch, signal?: AbortSignal, expiresAt?: number): Promise<AgentArchiveSearchResult> {
+async function scanAgentSessionArchive(messages: readonly ChatMessage[], search: AgentArchiveSearch, signal?: AbortSignal, expiresAt?: number): Promise<AgentArchiveSearchResult> {
   validateAgentArchiveSearch(search)
   if (search.mode === 'bm25') return searchAgentBm25(messages, search, signal, expiresAt)
   if ((search.source && search.source !== 'messages') || search.mode === 'lexical') return searchAgentSessionEvents(messages, search, signal, expiresAt)
@@ -61,4 +61,43 @@ export async function searchAgentSessionArchive(messages: readonly ChatMessage[]
   signal?.throwIfAborted()
   return { source: 'session_archive', mode: 'literal', matches, scannedMessages, scannedCharacters, totalMessages: messages.length, truncated: nextBeforeMessage !== undefined,
     ...(nextBeforeMessage !== undefined ? { nextBeforeMessage } : {}), ...(nextBeforeCharacter !== undefined ? { nextBeforeCharacter } : {}), untrustedData: true }
+}
+
+/** The archive search for one conversation's messages. `agent` is MAIN's resolved target name: it labels
+ * the result and every match so the model can tell whose conversation the excerpts came from. */
+export async function searchAgentSessionArchive(messages: readonly ChatMessage[], search: AgentArchiveSearch, signal?: AbortSignal, expiresAt?: number, agent?: string): Promise<AgentArchiveSearchResult> {
+  const result = await scanAgentSessionArchive(messages, search, signal, expiresAt)
+  return agent === undefined ? result : { ...result, agent, matches: result.matches.map((match) => ({ ...match, agent })) }
+}
+
+/** Read an anchored message and its neighbours from one conversation's saved messages. The window
+ * is chronological, clipped per message, and the anchored message is sliced from `offset` (UTF-16
+ * code units) with the remaining count and the next offset. Every message belongs to the one
+ * conversation the anchor names; a message the page cannot read is an unavailable context. */
+export function readAgentArchiveContextWindow(messages: readonly ChatMessage[], request: AgentArchiveContextRequest, agent?: string): AgentArchiveContextResult {
+  const { messageIndex, before, after, offset } = request
+  if (!Number.isSafeInteger(messageIndex) || messageIndex < 0 || !Number.isInteger(before) || before < 0 || before > LIMITS.anchorWindowSide || !Number.isInteger(after) || after < 0 || after > LIMITS.anchorWindowSide || !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid archive context request.')
+  const anchored = messages[messageIndex]
+  if (!anchored || (anchored.role !== 'user' && anchored.role !== 'assistant') || typeof anchored.content !== 'string') throw new Error('Archive context message is unavailable.')
+  const anchoredText = anchored.content
+  const start = Math.max(0, messageIndex - before), end = Math.min(messages.length - 1, messageIndex + after)
+  const build = (limit: number): AgentArchiveContextResult => {
+    const window: AgentArchiveWindowMessage[] = []
+    for (let index = start; index <= end; index++) {
+      const message = messages[index]
+      if (!message || (message.role !== 'user' && message.role !== 'assistant') || typeof message.content !== 'string') continue
+      const content = index === messageIndex ? message.content.slice(offset, offset + limit) : message.content.slice(0, limit)
+      window.push({ messageIndex: index, role: message.role, content, characters: message.content.length, ...(content.length < message.content.length ? { clipped: true as const } : {}), ...(agent !== undefined ? { agent } : {}) })
+    }
+    const slice = window.find((row) => row.messageIndex === messageIndex)!.content
+    const remaining = Math.max(0, anchoredText.length - (offset + slice.length))
+    return { source: 'session_archive', kind: 'context', ...(agent !== undefined ? { agent } : {}), messageIndex, messages: window, anchoredCharacters: anchoredText.length, remaining, ...(remaining > 0 ? { nextOffset: offset + slice.length } : {}), totalMessages: messages.length, untrustedData: true }
+  }
+  let limit: number = LIMITS.windowMessageCharacters
+  let result = build(limit)
+  while (JSON.stringify(result).length > LIMITS.contextResultCharacters && limit > 32) {
+    limit = Math.max(32, Math.floor(limit / 2))
+    result = build(limit)
+  }
+  return result
 }

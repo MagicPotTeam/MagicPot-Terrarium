@@ -76,10 +76,15 @@ const turns: Record<string, LLMChatReq> = {
   'trigger_fire event': { ...user, threadEventOrigin: 'trigger_fire' },
   'job_done event': { ...user, threadEventOrigin: 'job_done' },
   'event delivery': { ...user, threadEvent: { id: 'event-1', lease: 'lease-1' } as never },
-  'team member': { ...user, teamMember: { leadSessionId: 'lead', memberId: 'm1' } as never },
   'team message hop': { ...user, teamMessageHop: 1 },
   'team message delivery': { ...user, teamMessageDelivery: { id: 'message-1', lease: 'lease-1' } },
   'goal progress': { ...user, goalProgressToken: 'goal-token' }
+}
+/** The user's own message typed in a member's conversation: teamMember alone is not an event. */
+const memberConversation: LLMChatReq = {
+  ...user,
+  conversationId: 'member-1',
+  teamMember: { scope: 'project.pane', thread: 'pane', lead: 'conversation', member: 'member-1' }
 }
 function tools(request: LLMChatReq, triggers = fakeTriggers()) {
   const provider = createAgentThreadTriggerTools({
@@ -168,8 +173,22 @@ describe('trigger tools (KohakuTerrarium 2.2.3)', () => {
     expect(triggers.install).not.toHaveBeenCalled()
   })
 
+  it("lets the user's own send in a member conversation install", async () => {
+    expect(mayInstallTriggers(memberConversation)).toBe(true)
+    const { provider, call, triggers } = tools(memberConversation)
+    expect(provider.listTools().map((tool) => tool.name)).toEqual([
+      'add_timer',
+      'add_schedule',
+      'delete_trigger'
+    ])
+    expect((await call('add_timer', { interval: 60, prompt: 'Check it' })).content).toContain(
+      'trigger_id=trigger_0a1b2c3d'
+    )
+    expect(triggers.install).toHaveBeenCalledOnce()
+  })
+
   it.each(Object.entries(turns))(
-    "lets only the user's own turn install: a %s turn can only delete",
+    "lets only a turn of the user's own send install: a %s turn can only delete",
     async (_label, request) => {
       expect(mayInstallTriggers(request)).toBe(false)
       const { provider, call, triggers } = tools(request)

@@ -287,6 +287,7 @@ export function assertCodexReviewParams(params: LLMChatParams, modelName?: strin
     params.disableProviderTools !== true ||
     params.disableAutomaticImageGeneration !== true ||
     params.retryCapacity ||
+    params.retryCapacityMaxRetries !== undefined ||
     params.imageRequest ||
     (params.imageGenerationOptions &&
       (params.imageGenerationOptions.enabled !== false ||

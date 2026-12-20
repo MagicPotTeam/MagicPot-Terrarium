@@ -408,6 +408,9 @@ class FakeTeamMain {
             }
           }
         ),
+        // The roster of these teams is the conversations themselves: MAIN has nothing to add.
+        importAgentTeam: this.track('importAgentTeam', async () => ({ imported: false })),
+        listAgentTeams: this.track('listAgentTeams', async () => ({ version: 'v0', teams: [] })),
         // MAIN holds no thread events for these sessions: the wake pump lists and claims nothing.
         listAgentThreadEvents: this.track('listAgentThreadEvents', async () => ({ events: [] })),
         // A stop holds the session's (absent) events; the user's next send resumes it.

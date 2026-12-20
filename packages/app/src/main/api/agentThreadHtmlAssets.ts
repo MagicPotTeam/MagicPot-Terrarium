@@ -4,6 +4,9 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, rea
 import path from 'node:path'
 
 const MAX_CHUNK = 16 * 1024 * 1024
+// The main pure build currently emits 80 chunks (including the browser child chunk); the old
+// 64-chunk cap was below the actual chunk count. Keep per-file/total byte caps unchanged.
+const MAX_FILES = 128
 function boundedRegular(file: string, maxBytes: number, virtual = false): Buffer {
   const before = lstatSync(file)
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size < 1 || before.size > maxBytes) throw new Error('Invalid bounded HTML bootstrap asset.')
@@ -39,7 +42,7 @@ export function verifyHtmlBootstrap(appRoot: string): string {
   let dir = root
   for (const part of ['out', 'main']) { dir = path.join(dir, part); const stat = lstatSync(dir); if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Linked HTML bootstrap directory.') }
   const manifest = JSON.parse(boundedRegular(path.join(dir, 'html-bootstrap-manifest.json'), 65536, virtual).toString('utf8'))
-  if (manifest.protocol !== 'magicpot-isolated-html-bootstrap/v1' || manifest.entry !== 'index.js' || !Array.isArray(manifest.files) || !manifest.files.length || manifest.files.length > 64) throw new Error('Current isolated HTML bootstrap manifest unavailable; rebuild sources.')
+  if (manifest.protocol !== 'magicpot-isolated-html-bootstrap/v1' || manifest.entry !== 'index.js' || !Array.isArray(manifest.files) || !manifest.files.length || manifest.files.length > MAX_FILES) throw new Error('Current isolated HTML bootstrap manifest unavailable; rebuild sources.')
   let total = 0
   const names = new Set<string>()
   for (const item of manifest.files) {

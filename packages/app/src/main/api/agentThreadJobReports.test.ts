@@ -264,7 +264,7 @@ describe('background sub-agents report their end once', () => {
     expect(reports).toHaveLength(1)
   })
 
-  it('reports a failure, but neither the agent’s own stop, the user’s stop, nor a team member’s job', async () => {
+  it('reports a failure and a team member’s own job, but neither the agent’s own stop nor the user’s stop', async () => {
     const failed = launch()
     failed.fail(new Error('synthetic failure'))
     await failed.done()
@@ -275,10 +275,16 @@ describe('background sub-agents report their end once', () => {
     jobs.stop({ ...scope, jobId: own.view.job.id }, invocation('chat'), 'chat')
     const user = launch()
     jobs.stop({ ...scope, jobId: user.view.job.id }, invocation('stopAgentJob'))
-    const member = launch({ teamMember: { teamId: 't', member: 'm' } })
+    // A member's job reports to the member's own conversation, like every KT creature's jobs.
+    const member = launch({ teamMember: { scope: 's', thread: 't', lead: 'l', member: 'm' } })
     member.finish()
     await member.done()
-    expect(reports).toHaveLength(1)
+    expect(reports).toHaveLength(2)
+    expect(reports[1]).toMatchObject({
+      ...scope,
+      jobId: member.view.job.id,
+      text: expect.stringContaining(`[Tool ${member.view.job.id} completed]`)
+    })
   })
 
   it('reports a job the host cancels (the document ended) as cancelled', async () => {
@@ -380,7 +386,7 @@ describe('background processes report their end once', () => {
     expect(withdrawn).toEqual([t.id])
   })
 
-  it('reports a non-zero exit as failed; the agent’s own stop and a team member’s process stay silent', async () => {
+  it('reports a non-zero exit as failed and a team member’s own process; the agent’s own stop stays silent', async () => {
     const failed = await launch({}, 'c1')
     failed.end(3)
     const own = await launch({}, 'c2')
@@ -389,7 +395,11 @@ describe('background processes report their end once', () => {
       invocation('chat'),
       'chat'
     )
-    const member = await launch({ teamMember: { teamId: 't', member: 'm' } }, 'c3')
+    // A member's process reports to the member's own conversation.
+    const member = await launch(
+      { teamMember: { scope: 's', thread: 't', lead: 'l', member: 'm' } },
+      'c3'
+    )
     member.end()
     await vi.waitFor(() =>
       expect(
@@ -400,8 +410,9 @@ describe('background processes report their end once', () => {
           .every((job) => job.operationSettled)
       ).toBe(true)
     )
-    expect(reports.map((report) => report.text.split('\n')[0])).toEqual([
-      `[Tool ${failed.id} failed, exit 3]`
+    expect(reports.map((report) => [report.conversationId, report.text.split('\n')[0]])).toEqual([
+      ['c1', `[Tool ${failed.id} failed, exit 3]`],
+      ['c3', `[Tool ${member.id} completed]`]
     ])
   })
 })

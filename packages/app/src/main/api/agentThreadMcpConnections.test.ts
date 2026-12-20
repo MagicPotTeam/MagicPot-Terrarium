@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_CONFIG } from '@shared/config/config'
 import { McpClientManager, type McpConnectionControl, type McpConnectionIdentity } from '../mcp/clientManager'
 import { createAgentThreadMcpConnectionTools } from './agentThreadMcpConnections'
+import { isEffectUncertain } from '../assistantRuntime/toolFailure'
 import { closeAssistantTerminalPolicyRuntime, getAssistantTerminalPolicyRuntime } from '../magicAgentPlatform2/productionRuntime'
 vi.mock('../config/buildEnv', () => ({ getBuildEnv: () => ({ pathMap: { data: process.cwd() } }) }))
 const route = { channel: 'canvas', scopeType: 'thread', scopeId: 'p', threadId: 't' } as const
@@ -59,7 +60,10 @@ describe('thread approved MCP connection controls', () => {
   it('caps request attempts and does not expose raw remote failures', async () => {
     const t = setup()
     t.manager.controlConnection.mockRejectedValueOnce(new Error('Authorization: SECRET_PATH'))
-    await expect(t.call()).rejects.toThrow('outcome may be unknown')
+    const failed = await t.call().catch((e) => e)
+    expect(failed).toBeInstanceOf(Error)
+    expect(failed.message).toContain('outcome may be unknown')
+    expect(isEffectUncertain(failed)).toBe(true)
     for (let i = 0; i < 3; i++) await t.call()
     await expect(t.call()).rejects.toThrow('budget')
     expect(t.manager.controlConnection).toHaveBeenCalledTimes(4)

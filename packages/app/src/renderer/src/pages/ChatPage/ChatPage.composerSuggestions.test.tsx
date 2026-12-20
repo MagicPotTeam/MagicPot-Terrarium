@@ -208,6 +208,10 @@ describe('ChatPage composer suggestions', () => {
       'goal',
       'status',
       'team',
+      'spawn',
+      'start',
+      'stop',
+      'channels',
       'jobs',
       'triggers',
       'compact',
@@ -221,16 +225,20 @@ describe('ChatPage composer suggestions', () => {
       'env',
       'system_prompt',
       'module',
-      'tool'
+      'tool',
+      'help',
+      'fork',
+      'plugin',
+      'drives'
     ])
 
     fireEvent.click(await within(rowsHost).findByRole('button', { name: 'designer' }))
     await waitFor(() => expect(screen.getByTestId('session')).toHaveTextContent('designer'))
-    // A member conversation cannot be compacted.
-    await waitFor(() => expect(props().commands).not.toContain('compact'))
+    // Only the lead's conversation offers to add members here.
+    await waitFor(() => expect(props().commands).not.toContain('spawn'))
     expect(props().hasMentionMembers).toBe(false)
     expect(props().commands).toEqual(
-      expect.arrayContaining(['goal', 'status', 'jobs', 'btw', 'skill', 'edit'])
+      expect.arrayContaining(['goal', 'status', 'jobs', 'compact', 'btw', 'skill', 'edit'])
     )
   })
 
@@ -247,7 +255,10 @@ describe('ChatPage composer suggestions', () => {
       'repair-images',
       'env',
       'system_prompt',
-      'module'
+      'module',
+      'help',
+      'fork',
+      'plugin'
     ])
   })
 
@@ -292,6 +303,14 @@ describe('ChatPage composer suggestions', () => {
     renderPage(route)
     await waitFor(() => expect(screen.getByTestId('session')).toHaveTextContent('lead'))
     await waitFor(() => expect(props().commands).toContain('status'))
-    expect(props().commands).toEqual(['status', 'compact', 'env', 'system_prompt', 'module'])
+    expect(props().commands).toEqual([
+      'status',
+      'compact',
+      'env',
+      'system_prompt',
+      'module',
+      'help',
+      'plugin'
+    ])
   })
 })

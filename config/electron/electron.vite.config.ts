@@ -14,6 +14,31 @@ import {
 } from './devBuildPlugins.mjs'
 import { createDevWatchIgnores } from './devWatchIgnores.mjs'
 
+const normalizeModuleId = (id: string): string => id.replaceAll('\\', '/')
+const MAIN_INDEX_MODULE_SUFFIX = '/main/index.ts'
+const BROWSER_CHILD_MODULE_SUFFIX = '/packages/app/src/main/api/agentThreadBrowserChild.ts'
+const BROWSER_PIPE_SERVER_SUFFIX = '/packages/app/src/main/api/agentThreadBrowserPipeServer.ts'
+const BROWSER_PIPE_CLIENT_SUFFIX = '/packages/app/src/main/api/agentThreadBrowserPipeClient.ts'
+const BROWSER_ENTRY_FORBIDDEN_MODULE_SUFFIXES = [
+  BROWSER_CHILD_MODULE_SUFFIX,
+  BROWSER_PIPE_CLIENT_SUFFIX,
+  '/packages/app/src/main/api/agentThreadBrowserAriaScript.generated.ts',
+  '/packages/app/src/main/api/agentThreadBrowserUtilityScript.generated.ts',
+  '/packages/app/src/main/api/agentThreadBrowserAriaInvoke.ts',
+  '/packages/app/src/main/api/agentThreadBrowserAriaFrames.ts',
+  '/packages/app/src/main/api/agentThreadBrowserSnapshot.ts',
+  '/packages/app/src/main/api/agentThreadBrowserCdpSession.ts',
+  '/packages/app/src/main/api/agentThreadBrowserCdpPage.ts',
+  '/packages/app/src/main/api/agentThreadBrowserCdpInput.ts',
+  '/packages/app/src/main/api/agentThreadBrowserCdpActions.ts',
+  '/packages/app/src/main/api/agentThreadBrowserCdpPlaceScript.ts',
+  '/packages/app/src/main/api/agentThreadBrowserHost.ts',
+  '/packages/app/src/main/api/agentThreadBrowserHostCdp.ts',
+  '/packages/app/src/main/api/agentThreadBrowserHostPages.ts',
+  '/packages/app/src/main/api/agentThreadBrowserHostEvents.ts',
+  '/packages/app/src/main/api/agentThreadBrowserHostPorts.ts'
+]
+
 const htmlBootstrapManifest = (): Plugin => ({
   name: 'magicpot-html-bootstrap-manifest',
   generateBundle(_options, bundle) {
@@ -21,9 +46,49 @@ const htmlBootstrapManifest = (): Plugin => ({
     const entry = chunks.find((item) => item.isEntry && item.name === 'index')
     if (
       !entry ||
-      Object.keys(entry.modules).some((id) => id.replaceAll('\\', '/').endsWith('/main/index.ts'))
+      Object.keys(entry.modules).some((id) =>
+        normalizeModuleId(id).endsWith(MAIN_INDEX_MODULE_SUFFIX)
+      )
     )
       throw new Error('HTML bootstrap must not eagerly include normal app initialization.')
+    const entryModuleIds = Object.keys(entry.modules).map(normalizeModuleId)
+    if (
+      entryModuleIds.some((id) =>
+        BROWSER_ENTRY_FORBIDDEN_MODULE_SUFFIXES.some((suffix) => id.endsWith(suffix))
+      )
+    )
+      throw new Error(
+        'Browser child modules (child/aria/snapshot) must not be included in the main entry chunk.'
+      )
+    const chunksByFileName = new Map(chunks.map((item) => [item.fileName, item]))
+    const browserChildChunks = chunks.filter((item) =>
+      Object.keys(item.modules).some((id) =>
+        normalizeModuleId(id).endsWith(BROWSER_CHILD_MODULE_SUFFIX)
+      )
+    )
+    if (browserChildChunks.length === 0)
+      throw new Error('Browser child chunk is missing from the main bundle.')
+    const seen = new Set<string>()
+    const queue = [...browserChildChunks]
+    while (queue.length > 0) {
+      const current = queue.pop()!
+      if (seen.has(current.fileName)) continue
+      seen.add(current.fileName)
+      for (const id of Object.keys(current.modules)) {
+        const moduleId = normalizeModuleId(id)
+        if (
+          moduleId.endsWith(MAIN_INDEX_MODULE_SUFFIX) ||
+          moduleId.endsWith(BROWSER_PIPE_SERVER_SUFFIX)
+        )
+          throw new Error(
+            'Browser child chunk closure must not include normal app initialization or PipeServer.'
+          )
+      }
+      for (const dependency of [...current.imports, ...current.dynamicImports]) {
+        const next = chunksByFileName.get(dependency)
+        if (next !== undefined) queue.push(next)
+      }
+    }
     this.emitFile({
       type: 'asset',
       fileName: 'html-bootstrap-manifest.json',
@@ -145,7 +210,9 @@ export default defineConfig((configEnv) => ({
     build: {
       watch: devRebuildWatch(),
       rollupOptions: {
-        input: { index: resolve('packages/app/src/main/bootstrap.ts') },
+        input: {
+          index: resolve('packages/app/src/main/bootstrap.ts')
+        },
         output: {
           // Keep normal application side effects behind the conditional bootstrap import.
           // Rollup inlining would eagerly evaluate otherwise lazy modules in the helper.

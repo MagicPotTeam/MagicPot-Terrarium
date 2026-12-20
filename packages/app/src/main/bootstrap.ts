@@ -10,6 +10,14 @@ if (process.argv.includes('--magicpot-isolated-html-child')) {
   } catch {
     app.exit(1)
   }
+} else if (process.argv.includes('--magicpot-isolated-browser-child')) {
+  // Keep the browser child module (and the vendored aria script it will later pull in) out of
+  // the main startup path: only a dynamic import reaches it from the early flag branch.
+  void import('./api/agentThreadBrowserChild')
+    .then(({ startBrowserChildRuntime }) => startBrowserChildRuntime())
+    .catch(() => {
+      app.exit(1)
+    })
 } else {
   // Before the main chunk is loaded, so its compilation can come from the cache. Never throws.
   enableMainV8CompileCache()

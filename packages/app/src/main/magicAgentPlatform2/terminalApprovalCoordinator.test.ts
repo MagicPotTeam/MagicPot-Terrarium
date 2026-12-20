@@ -75,7 +75,10 @@ describe('TerminalApprovalCoordinator', () => {
       coordinator.resolve({ approvalId: first.approvalId, expectedRevision: 1, approved: true })
     ).toThrow('not found or has changed')
     coordinator.resolve({ approvalId: first.approvalId, expectedRevision: 0, approved: false })
-    await expect(denied).rejects.toThrow('denied by the user')
+    await expect(denied).rejects.toMatchObject({
+      message: 'Terminal execution was denied by the user.',
+      code: 'TERMINAL_APPROVAL_DENIED'
+    })
 
     const shuttingDown = coordinator.request(request())
     coordinator.shutdown()
@@ -130,12 +133,42 @@ describe('terminal approval lifetime', () => {
     try {
       await vi.advanceTimersByTimeAsync(5 * 60_000 + 1)
       expect(coordinator.list()).toEqual([])
-      expect((await observed).message).toMatch(/expired/i)
+      expect(await observed).toMatchObject({
+        message: 'Terminal approval expired.',
+        code: 'TERMINAL_APPROVAL_EXPIRED'
+      })
       expect(createGrant).not.toHaveBeenCalled()
     } finally {
       coordinator.shutdown()
       await observed
       vi.useRealTimers()
     }
+  })
+
+  it('codes a late click on an expired request and rejects the pending decision with the same code', async () => {
+    const coordinator = new TerminalApprovalCoordinator(service() as never, () => ({
+      grantId: 'grant',
+      expectedGrantUseCount: 0
+    }))
+    const decision = coordinator.request(request())
+    const observed = decision.catch((e) => e)
+    const [approval] = coordinator.list()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(approval.expiresAt + 1)
+    try {
+      expect(() =>
+        coordinator.resolve({
+          approvalId: approval.approvalId,
+          expectedRevision: 0,
+          approved: true
+        })
+      ).toThrow('Terminal approval expired.')
+    } finally {
+      clock.mockRestore()
+      coordinator.shutdown()
+    }
+    await expect(observed).resolves.toMatchObject({
+      message: 'Terminal approval expired.',
+      code: 'TERMINAL_APPROVAL_EXPIRED'
+    })
   })
 })

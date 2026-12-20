@@ -17,14 +17,17 @@ vi.mock('../config/buildEnv', () => ({
 
 import {
   ASSISTANT_WORKSPACE_RETENTION,
+  createManagedFirstRunWorkspace,
   ensureAssistantWorkspaceBinding,
   clearAssistantReusableContext,
   getAssistantWorkspaceIdentityState,
   getAssistantWorkspaceState,
   readAssistantContextSnapshotFromFile,
   readAssistantTaskContextFromFile,
+  readAssistantWorkspaceAuthorityState,
   readAssistantWorkspaceMetaById,
   persistAssistantContextSnapshot,
+  subscribeAssistantWorkspaceAuthority,
   updateAssistantTaskContext,
   updateAssistantWorkspaceMeta
 } from './workspace'
@@ -351,4 +354,168 @@ describe('assistant workspace metadata persistence', () => {
       title: 'first workspace'
     })
   })
+})
+
+describe('workspace authority generation', () => {
+  let tempDir = ''
+
+  beforeEach(async () => {
+    tempDir = await createNodeTestArtifactDir('assistant-workspace-authority')
+    buildDataDirRef.current = tempDir
+    await fs.rm(tempDir, { recursive: true, force: true })
+    await fs.mkdir(tempDir, { recursive: true })
+  })
+
+  afterEach(async () => {
+    await fs.rm(tempDir, { recursive: true, force: true })
+    buildDataDirRef.current = process.cwd()
+    vi.restoreAllMocks()
+  })
+
+  it('does not advance generation or notify when the authorization projection is unchanged', async () => {
+    const route = { channel: 'generic', scopeType: 'dm' as const, scopeId: 'authority-stable' }
+    const workspace = getAssistantWorkspaceState(route)
+    await ensureAssistantWorkspaceBinding(workspace, route)
+    const before = readAssistantWorkspaceAuthorityState(workspace.workspaceMetaFile)
+    expect(before.publishing).toBe(false)
+    const listener = vi.fn()
+    const unsubscribe = subscribeAssistantWorkspaceAuthority(
+      workspace.workspaceMetaFile,
+      before.generation,
+      listener
+    )
+
+    await ensureAssistantWorkspaceBinding(workspace, route)
+    await ensureAssistantWorkspaceBinding(workspace, route)
+    await updateAssistantWorkspaceMeta(workspace, {
+      title: 'Title only',
+      description: 'Description only',
+      appendSharedNote: 'note only'
+    })
+
+    expect(readAssistantWorkspaceAuthorityState(workspace.workspaceMetaFile)).toEqual(before)
+    expect(listener).not.toHaveBeenCalled()
+    unsubscribe()
+    unsubscribe()
+  })
+
+  it('advances generation and notifies once for projection changes while isolating listener errors', async () => {
+    const route = { channel: 'generic', scopeType: 'dm' as const, scopeId: 'authority-change' }
+    const workspace = getAssistantWorkspaceState(route)
+    await ensureAssistantWorkspaceBinding(workspace, route)
+    const before = readAssistantWorkspaceAuthorityState(workspace.workspaceMetaFile)
+    const bad = vi.fn(() => {
+      throw new Error('listener boom')
+    })
+    const good = vi.fn()
+    const unsubscribeBad = subscribeAssistantWorkspaceAuthority(
+      workspace.workspaceMetaFile,
+      before.generation,
+      bad
+    )
+    const unsubscribeGood = subscribeAssistantWorkspaceAuthority(
+      workspace.workspaceMetaFile,
+      before.generation,
+      good
+    )
+
+    await updateAssistantWorkspaceMeta(workspace, { accessMode: 'shared' })
+
+    const after = readAssistantWorkspaceAuthorityState(workspace.workspaceMetaFile)
+    expect(after.generation).toBe(before.generation + 1)
+    expect(after.publishing).toBe(false)
+    expect(bad).toHaveBeenCalledTimes(1)
+    expect(good).toHaveBeenCalledTimes(1)
+    unsubscribeBad()
+
+    await updateAssistantWorkspaceMeta(workspace, { title: 'Still no projection change' })
+    expect(readAssistantWorkspaceAuthorityState(workspace.workspaceMetaFile).generation).toBe(
+      after.generation
+    )
+    expect(good).toHaveBeenCalledTimes(1)
+    unsubscribeGood()
+  })
+
+  it('does not roll back generation when the projection write fails and clears publishing', async () => {
+    const route = { channel: 'generic', scopeType: 'dm' as const, scopeId: 'authority-failure' }
+    const workspace = getAssistantWorkspaceState(route)
+    await ensureAssistantWorkspaceBinding(workspace, route)
+    const before = readAssistantWorkspaceAuthorityState(workspace.workspaceMetaFile)
+    const listener = vi.fn()
+    const unsubscribe = subscribeAssistantWorkspaceAuthority(
+      workspace.workspaceMetaFile,
+      before.generation,
+      listener
+    )
+    const renameSpy = vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('rename failed'))
+
+    await expect(updateAssistantWorkspaceMeta(workspace, { accessMode: 'shared' })).rejects.toThrow(
+      'rename failed'
+    )
+    renameSpy.mockRestore()
+
+    const after = readAssistantWorkspaceAuthorityState(workspace.workspaceMetaFile)
+    expect(after.generation).toBe(before.generation + 1)
+    expect(after.publishing).toBe(false)
+    expect(listener).toHaveBeenCalledTimes(1)
+    unsubscribe()
+
+    const late = vi.fn()
+    const unsubscribeLate = subscribeAssistantWorkspaceAuthority(
+      workspace.workspaceMetaFile,
+      before.generation,
+      late
+    )
+    expect(late).toHaveBeenCalledTimes(1)
+    unsubscribeLate()
+
+    await updateAssistantWorkspaceMeta(workspace, { accessMode: 'shared' })
+    expect(readAssistantWorkspaceAuthorityState(workspace.workspaceMetaFile).generation).toBe(
+      after.generation + 1
+    )
+  })
+
+  it('advances generation once for createManagedFirstRunWorkspace', async () => {
+    const route = { channel: 'generic', scopeType: 'dm' as const, scopeId: 'authority-first-run' }
+    const workspace = getAssistantWorkspaceState(route)
+    const before = readAssistantWorkspaceAuthorityState(workspace.workspaceMetaFile)
+    const listener = vi.fn()
+    const unsubscribe = subscribeAssistantWorkspaceAuthority(
+      workspace.workspaceMetaFile,
+      before.generation,
+      listener
+    )
+
+    await createManagedFirstRunWorkspace(workspace, route)
+
+    const after = readAssistantWorkspaceAuthorityState(workspace.workspaceMetaFile)
+    expect(after.generation).toBe(before.generation + 1)
+    expect(after.publishing).toBe(false)
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(await readAssistantWorkspaceMetaById(workspace.workspaceId)).toMatchObject({
+      workspaceId: workspace.workspaceId,
+      status: 'active',
+      accessMode: 'private'
+    })
+    unsubscribe()
+  })
+
+  it.skipIf(process.platform !== 'win32')(
+    'folds metadata file casing on win32 for authority state and queue',
+    async () => {
+      const route = { channel: 'generic', scopeType: 'dm' as const, scopeId: 'authority-win32' }
+      const workspace = getAssistantWorkspaceState(route)
+      await ensureAssistantWorkspaceBinding(workspace, route)
+      const upperMetaFile = workspace.workspaceMetaFile.toUpperCase()
+      const before = readAssistantWorkspaceAuthorityState(workspace.workspaceMetaFile)
+      expect(readAssistantWorkspaceAuthorityState(upperMetaFile)).toEqual(before)
+      const listener = vi.fn()
+      subscribeAssistantWorkspaceAuthority(upperMetaFile, before.generation, listener)
+      await updateAssistantWorkspaceMeta(workspace, { accessMode: 'shared' })
+      expect(listener).toHaveBeenCalledTimes(1)
+      expect(readAssistantWorkspaceAuthorityState(upperMetaFile).generation).toBe(
+        before.generation + 1
+      )
+    }
+  )
 })

@@ -326,16 +326,16 @@ describe('a member turn cut by End keeps what it already started or finished', (
     })
   })
   it.each(['chat', 'chatStream'] as const)(
-    'keeps a completed background report when send_message meets End in its own check (%s)',
+    'keeps a completed background report when group_send meets End in its own check (%s)',
     async (method) => {
       const dispatch = mocks.callTool.getMockImplementation()!
       mocks.callTool.mockImplementation((r, name, args, options) => {
-        // End is recorded after the batch check admitted send_message, before the tool's own End check.
-        if (name === 'send_message') mocks.assertActive.mockImplementation(ended)
+        // End is recorded after the batch check admitted group_send, before the tool's own End check.
+        if (name === 'group_send') mocks.assertActive.mockImplementation(ended)
         return dispatch(r, name, args, options)
       })
       const { outcome, jobId } = await runWithCompletedJob(method, async (params) =>
-        toolCall(params, 'send_message', { recipient: 'member-x', text: 'hi' }, 'message')
+        toolCall(params, 'group_send', { to: 'lead', message: 'hi' }, 'message')
       )
       expect(outcome).toBe('Team has ended.')
       expect(mocks.disposals).toEqual(['ended'])

@@ -3536,8 +3536,9 @@ export class AssistantRuntime {
         signal: options?.signal,
         readExternalFile: options?.readExternalFile,
         exactFileWriteApproval: options?.generalTools,
-        autoApproveWorkspaceFileWrites:
-          options?.generalTools || options?.autoApproveWorkspaceFileWrites,
+        // General tools no longer imply approval-free writes: the turn's approval mode is
+        // decided by the caller (a general turn that leads a live team asks for approval).
+        autoApproveWorkspaceFileWrites: options?.autoApproveWorkspaceFileWrites,
         toolProvider: options?.toolProvider,
         startTaskGroup: this.startTaskGroup.bind(this),
         progressTaskGroup: this.progressTaskGroup.bind(this),

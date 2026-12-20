@@ -20,7 +20,7 @@ type Entry = {
   finish(): void
   detachParent(): void
   expiry: ReturnType<typeof setTimeout>
-  /** A team member's job reports nothing (its turns belong to the team queue). */
+  /** Always true: every job, a team member's included, reports to its own conversation, as each KT creature's jobs do. */
   reportable: boolean
   reported: boolean
   /** The agent already got the final result through jobs.read/jobs.wait in its session. */
@@ -93,7 +93,7 @@ export class AgentThreadJobs {
       controller, lease, done: new Promise<void>((resolve) => { done = resolve }), finish: () => done(),
       detachParent: () => parentSignal?.removeEventListener('abort', parentAbort),
       expiry: setTimeout(() => this.remove(entry), LIMITS.retentionMs),
-      reportable: !options.request.teamMember, reported: false, consumed: false
+      reportable: true, reported: false, consumed: false
     }
     // The parent turn was stopped: the user's stop (the session is held anyway).
     const parentAbort = () => this.cancel(entry, 'user-stop')
@@ -226,6 +226,11 @@ export class AgentThreadJobs {
       signal?.throwIfAborted()
       return this.read(req, invocation, method)
     } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort) }
+  }
+  /** MAIN-only: the team stopped or removed this member; its background work ends with it. */
+  stopConversation(conversationId: string): void {
+    for (const entry of this.entries.values())
+      if (entry.scope.conversationId === conversationId) this.cancel(entry, 'user-stop')
   }
   cancelConversation(conversationId: string, cancellationId: string | undefined, invocation?: ServiceInvocationContext): boolean {
     let cancelled = false

@@ -67,9 +67,10 @@ test('dev builds the document worker without a shell before launch, watches it a
     const { calls, root, executable } = runLauncher('dev', { status: 0 }, platform)
     assert.deepEqual(
       calls.map(({ kind }) => kind),
-      ['build', 'image-worker', 'launch', 'document-worker-watch']
+      ['build', 'build', 'image-worker', 'launch', 'document-worker-watch']
     )
-    const [build, imageWorker, launch, documentWorkerWatch] = calls
+    const [build, cpuBuild, imageWorker, launch, documentWorkerWatch] = calls
+    assert.equal(cpuBuild.options.cwd, root)
     assert.equal(imageWorker.options.repoRoot, root)
     assert.equal(imageWorker.options.env.ELECTRON_CLI_ARGS, launch.options.env.ELECTRON_CLI_ARGS)
     assert.equal(build.file, executable)
@@ -82,7 +83,12 @@ test('dev builds the document worker without a shell before launch, watches it a
     assert.equal(build.options.stdio, 'inherit')
     assert.equal(build.options.env.ELECTRON_CLI_ARGS, launch.options.env.ELECTRON_CLI_ARGS)
     assert.deepEqual(Array.from(launch.args), [
-      'dev', '--config', 'config/electron/electron.vite.config.ts', '-w', '--mode', 'pure'
+      'dev',
+      '--config',
+      'config/electron/electron.vite.config.ts',
+      '-w',
+      '--mode',
+      'pure'
     ])
     assert.equal(documentWorkerWatch.options.repoRoot, root)
     assert.equal(documentWorkerWatch.options.execPath, executable)
@@ -99,13 +105,22 @@ test('dev builds the document worker without a shell before launch, watches it a
     [{ status: null }, 1]
   ]) {
     const { calls } = runLauncher('dev', result)
-    assert.deepEqual(calls.map(({ kind }) => kind), ['build', 'exit'])
+    assert.deepEqual(
+      calls.map(({ kind }) => kind),
+      ['build', 'exit']
+    )
     assert.equal(calls.at(-1).code, code)
   }
 
   const signaled = runLauncher('dev', { status: null, signal: 'SIGTERM' }).calls
-  assert.deepEqual(signaled.map(({ kind }) => kind), ['build', 'kill', 'exit'])
+  assert.deepEqual(
+    signaled.map(({ kind }) => kind),
+    ['build', 'kill', 'exit']
+  )
   assert.equal(signaled[1].signal, 'SIGTERM')
   assert.equal(signaled[1].pid, 123)
-  assert.deepEqual(runLauncher('preview').calls.map(({ kind }) => kind), ['launch'])
+  assert.deepEqual(
+    runLauncher('preview').calls.map(({ kind }) => kind),
+    ['launch']
+  )
 })

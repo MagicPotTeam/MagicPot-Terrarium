@@ -25,6 +25,7 @@ vi.mock(import('../magicAgentPlatform2/persistence/writeLock'), async (original)
   const actual = await original()
   return { ...actual, activeInstanceLeasePids: vi.fn(actual.activeInstanceLeasePids) }
 })
+import { resolveAgentTeamPreset } from './agentTeamPresets'
 import {
   AgentTeamStore,
   closeAgentTeamStore,
@@ -244,6 +245,69 @@ describe('legacy team import (S6-1)', () => {
     const saved = store.get(team)
     db.close()
     expect(open(path).store.get(team)).toEqual(saved)
+  })
+})
+
+describe('preset identity persistence (E2a)', () => {
+  it('round-trips a member preset through a real store reopen without data or revision loss', () => {
+    const { store, db, path } = open()
+    store.ensure(team, 1)
+    store.mutate(team, 'team-member-added', (roster) => {
+      roster.members.push({ ...member('m-1', 'live'), preset: 'swe' })
+    })
+    const saved = store.get(team)!
+    expect(saved.roster.members[0]).toMatchObject({ id: 'm-1', preset: 'swe' })
+    db.close()
+    const reopened = open(path).store.get(team)!
+    expect(reopened).toEqual(saved)
+    expect(reopened.revision).toBe(saved.revision)
+    expect(reopened.roster.members[0]).toMatchObject({ id: 'm-1', preset: 'swe' })
+  })
+
+  it('keeps an older row without a preset valid and unchanged after reopen', () => {
+    const { store, db, path } = open()
+    store.ensure(team, 1)
+    store.mutate(team, 'team-member-added', (roster) => {
+      roster.members.push(member('m-old', 'live'))
+    })
+    const saved = store.get(team)!
+    expect(Object.hasOwn(saved.roster.members[0], 'preset')).toBe(false)
+    db.close()
+    expect(open(path).store.get(team)).toEqual(saved)
+  })
+
+  it('imports a legacy member whose role is the swe preset summary without a preset, and refuses a preset claim', () => {
+    const { store } = open()
+    const sweRole = resolveAgentTeamPreset('swe')!.role
+    store.importLegacy(
+      team,
+      {
+        lead: { id: 'lead-1' },
+        members: [
+          {
+            id: 'm-1',
+            teamLeadId: 'lead-1',
+            title: 'Writer',
+            teamMemberName: 'writer',
+            teamRole: sweRole
+          }
+        ]
+      },
+      1
+    )
+    const row = store.get(team)!.roster.members.find((item) => item.id === 'm-1')!
+    expect(row.role).toBe(sweRole)
+    expect(Object.hasOwn(row, 'preset')).toBe(false)
+    const forged = {
+      lead: { id: 'lead-1' },
+      members: [
+        { id: 'm-2', teamLeadId: 'lead-1', title: 'Writer', teamRole: sweRole, preset: 'swe' }
+      ]
+    }
+    expect(() => store.importLegacy({ ...team, thread: 'thread-forged' }, forged, 1)).toThrow(
+      'Invalid legacy team member.'
+    )
+    expect(store.get({ ...team, thread: 'thread-forged' })).toBeUndefined()
   })
 })
 

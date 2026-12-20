@@ -1,11 +1,13 @@
 import path from 'node:path'
 import { realpathSync } from 'node:fs'
 import type { AgentGoalCollection, AgentGoalMutation, AgentGoalMutationReq, AgentGoalMutationResult, AgentGoalScope, AgentGoalView } from '@shared/api/agentThreadGoal'
+import type { AgentThreadInteractionScope } from '@shared/api/agentThreadInteraction'
 import type { ServiceInvocationContext } from '@shared/api/apiUtils/serviceInvocation'
 import { getConfig } from '../config/config'
 import { AgentThreadGoalStore } from './agentThreadGoalStore'
 import { AgentGoalRevisionConflict, validateAgentGoalMutation } from './agentThreadGoalPolicy'
 import { captureAgentGoalScope } from './agentThreadGoalScope'
+import { authorizeAgentThreadScope } from './agentThreadScope'
 import { agentThreadInteractions } from './agentThreadInteractions'
 
 let production: Promise<AgentThreadGoalStore> | undefined
@@ -51,6 +53,31 @@ export class AgentThreadGoals {
     const check = () => { access(); lease.assertLive(); if (getConfig().use_remote_llm) throw new Error('Goal records require local desktop routing.') }
     try { check(); const store = await this.store(); check(); return view(store.read(input)) }
     finally { lease.dispose() }
+  }
+  /** Read-only snapshot for sender-authorized /drives reads: no /goal document binding is read, taken, bumped or released, and nothing is written. */
+  async snapshot(
+    req: AgentThreadInteractionScope,
+    invocation?: ServiceInvocationContext
+  ): Promise<AgentGoalView> {
+    const input = structuredClone(req)
+    authorizeAgentThreadScope(input, invocation, 'agentGoalSnapshot')
+    if (Object.keys(input).some((key) => !['route', 'conversationId'].includes(key)))
+      throw new Error('Invalid goal snapshot request.')
+    const lease = agentThreadInteractions.createScoped(input, invocation!)
+    if (!lease) throw new Error('Goal records require a trusted document.')
+    const check = () => {
+      authorizeAgentThreadScope(input, invocation, 'agentGoalSnapshot')
+      lease.assertLive()
+      if (getConfig().use_remote_llm) throw new Error('Goal records require local desktop routing.')
+    }
+    try {
+      check()
+      const store = await this.store()
+      check()
+      return view(store.read(input))
+    } finally {
+      lease.dispose()
+    }
   }
   async mutate(req: AgentGoalMutationReq, invocation?: ServiceInvocationContext): Promise<AgentGoalMutationResult> {
     const input = structuredClone(req), access = captureAgentGoalScope(input, invocation, 'mutateAgentGoal')

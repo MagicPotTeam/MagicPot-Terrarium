@@ -30,11 +30,12 @@ export const createChatSession = (
   createdAt: Date.now()
 })
 
-// Team leads created from ordinary conversations can have members but no settings of their own.
+// The lead of a team stays the ordinary conversation it was: only a member, a record of the older
+// team settings or a skill is something else. MAIN still refuses it for every turn the user did not
+// start (isOrdinaryGeneralTurn).
 export function ordinarySessionPreset(
   session: ChatSession,
-  requestedSkill: string | null | undefined,
-  sessions: readonly ChatSession[]
+  requestedSkill: string | null | undefined
 ): 'general' | undefined {
   if (
     session.assistantPreset !== 'general' ||
@@ -51,8 +52,7 @@ export function ordinarySessionPreset(
     session.teamChannel !== undefined ||
     session.teamTasks !== undefined ||
     session.teamMessageReceipts !== undefined ||
-    session.memberModelChoice !== undefined ||
-    sessions.some((other) => other.teamLeadId === session.id)
+    session.memberModelChoice !== undefined
   )
     return undefined
   return 'general'

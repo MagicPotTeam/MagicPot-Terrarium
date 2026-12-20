@@ -1191,7 +1191,9 @@ export class CodexChatGPTCli implements LLMCli {
         }
       }
       const streamResult = params.retryCapacity
-        ? await retryModelCapacity(params, sample)
+        ? await retryModelCapacity(params, sample, {
+            maxRetries: params.retryCapacityMaxRetries
+          })
         : await sample(params.onDelta)
       const persistedResult = await persistCodexImageArtifacts(streamResult.result, {
         enabled: useImageGeneration,

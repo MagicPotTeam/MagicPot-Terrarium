@@ -1725,7 +1725,7 @@ it.each([false, true])(
 // The real runtime, desktop read callback and journal remain in the path. Only
 // the model, image service and Electron document are fixtures.
 it.each(['chat', 'chatStream'] as const)(
-  'oversized desktop read: %s retains prose and the previous managed image, but not the remaining batch',
+  'oversized desktop read: %s tells the model the failure and keeps the earlier managed image',
   async (method) => {
     const file = path.join(h.data, 'oversized-fixture.png')
     await fs.writeFile(file, Buffer.alloc(4 * 1024 * 1024))
@@ -1737,15 +1737,23 @@ it.each(['chat', 'chatStream'] as const)(
       }
       if (chat.mock.calls.length === 1)
         return { content: '', toolCalls: [call('image_gen', args, 'image')] }
-      const content = 'Checking the saved file.'
-      input.onDelta({ type: 'text-delta', delta: content })
-      return {
-        content,
-        toolCalls: [
-          call('files.read', { path: file }, 'read'),
-          call('image_gen', args, 'must-not-run')
-        ]
+      if (chat.mock.calls.length === 2) {
+        const content = 'Checking the saved file.'
+        input.onDelta({ type: 'text-delta', delta: content })
+        return {
+          content,
+          toolCalls: [
+            call('files.read', { path: file }, 'read'),
+            call('image_gen', args, 'second-image')
+          ]
+        }
       }
+      // The failed read is a tool result the model answers from; the rest of the batch ran too.
+      expect(input.toolTurns.at(-1).results).toMatchObject([
+        { output: expect.stringContaining('FILE_TOO_LARGE') },
+        { output: expect.stringContaining('image_count=1') }
+      ])
+      return { content: 'The saved file is too large to inspect.', finishReason: 'stop' }
     })
     vi.mocked(cliFromProfile).mockReturnValue({ chat, supportsNativeTools: true } as never)
     const events = vi.fn<(event: LLMChatStreamResp) => void>()
@@ -1761,6 +1769,8 @@ it.each(['chat', 'chatStream'] as const)(
       ]
     })
     ;(await approval()).resolve()
+    // The remaining call in that batch still runs, under its own approval.
+    ;(await approval()).resolve()
     const outcome = await pending
     if (!outcome.ok) throw outcome.error
     const response =
@@ -1768,30 +1778,33 @@ it.each(['chat', 'chatStream'] as const)(
         ? (outcome.value as LLMChatResp)
         : events.mock.calls.map(([e]) => e).findLast((e) => e.type === 'done')
     expect(response?.finishReason).toBe('stop')
-    expect(response?.content).toMatch(/^Checking the saved file\./u)
-    expect(response?.content).toContain(method === 'chat' ? '未能检查' : 'could not inspect')
+    expect(response?.content).toBe('The saved file is too large to inspect.')
     expect(response?.content).not.toContain(file)
     expect(response?.attachments).toHaveLength(1)
     expect(response?.attachments?.[0].url).toMatch(/^local-media:/u)
     expect(response?.metadata?.toolHistory).toMatchObject([
       { toolName: 'image_gen', status: 'completed' },
-      { toolName: 'files.read', status: 'failed' }
+      { toolName: 'files.read', status: 'failed' },
+      { toolName: 'image_gen', status: 'completed' }
     ])
     expect((await results()).map((a) => a!.payload)).toMatchObject([
       { toolName: 'image_gen', ok: true },
-      { toolName: 'files.read', ok: false, error: { code: 'FILE_TOO_LARGE' } }
+      { toolName: 'files.read', ok: false, error: { code: 'FILE_TOO_LARGE' } },
+      { toolName: 'image_gen', ok: true }
     ])
-    expect(chat).toHaveBeenCalledTimes(2)
-    expect(h.generate).toHaveBeenCalledOnce()
+    expect(chat).toHaveBeenCalledTimes(3)
+    expect(h.generate).toHaveBeenCalledTimes(2)
     expect(h.fetch).not.toHaveBeenCalled()
     if (method === 'chatStream') {
-      expect(events.mock.calls.filter(([e]) => e.type === 'attachment')).toHaveLength(1)
+      expect(events.mock.calls.filter(([e]) => e.type === 'attachment').length).toBeGreaterThanOrEqual(
+        1
+      )
       expect(
         events.mock.calls
           .filter(([e]) => e.type === 'text-delta')
           .map(([e]) => e.delta)
           .join('')
-      ).toBe(response?.content)
+      ).toBe('Checking the saved file.')
     }
   }
 )
@@ -1825,9 +1838,17 @@ it.each([
     const { AgentLocalFileError } = await import('@shared/api/svcAgentLocalFiles')
     vi.spyOn(h.runtime!, 'callTool').mockRejectedValue(new AgentLocalFileError('FILE_TOO_LARGE'))
   }
-  const chat = vi
-    .fn()
-    .mockResolvedValue(JSON.stringify({ toolName: 'files.read', args: { path: file } }))
+  const chat = vi.fn().mockImplementation(async (input) => {
+    if (chat.mock.calls.length > 1) {
+      // A settled tool failure is a result the model reads, not a silent success.
+      const raw = String(input.messages.at(-1)?.content)
+      expect(JSON.parse(raw.slice(raw.indexOf('\n\n') + 2))).toMatchObject({
+        error: { code: 'PATH_DENIED' }
+      })
+      return { content: 'That path is not permitted.', finishReason: 'stop' }
+    }
+    return JSON.stringify({ toolName: 'files.read', args: { path: file } })
+  })
   vi.mocked(cliFromProfile).mockReturnValue({ chat, supportsNativeTools: false } as never)
   const request = service.chat(
     {
@@ -1837,9 +1858,16 @@ it.each([
     },
     { ...invocation('chat'), signal: abort.signal }
   )
-  if (mode === 'cancel after host size failure')
+  if (mode === 'path denial') {
+    await expect(request).resolves.toMatchObject({
+      content: 'That path is not permitted.',
+      finishReason: 'stop'
+    })
+    expect(chat).toHaveBeenCalledTimes(2)
+  } else if (mode === 'cancel after host size failure') {
     await expect(request).rejects.toThrow('fixture stopped')
-  else await expect(request).rejects.toThrow()
+  } else await expect(request).rejects.toThrow()
+  if (mode !== 'path denial' && mode !== 'same-code impostor') expect(chat).toHaveBeenCalledOnce()
   if (mode !== 'same-code impostor')
     expect((await results()).map((a) => a!.payload)).toMatchObject([
       {
@@ -1848,7 +1876,6 @@ it.each([
         error: { code: mode === 'path denial' ? 'PATH_DENIED' : 'FILE_TOO_LARGE' }
       }
     ])
-  expect(chat).toHaveBeenCalledOnce()
   expect(h.generate).not.toHaveBeenCalled()
   expect(h.fetch).not.toHaveBeenCalled()
 })

@@ -336,6 +336,8 @@ function installChannelDenyGuards(): ChannelDenyGuards {
     return node
   }
   const resolve = (path: readonly string[]): unknown => {
+    // i18n.ts reports the page language once while modules load, before any test can list it.
+    if (path.join('.') === 'win.setUiLanguage') return () => undefined
     const listed = lookup(path)
     if (typeof listed === 'function') return listed
     if (listed && typeof listed === 'object') return listedNode(path)

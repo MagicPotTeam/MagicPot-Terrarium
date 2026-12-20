@@ -9,6 +9,22 @@ export type TerminalApprovalReference = Readonly<{
   expectedGrantUseCount: number
 }>
 
+/** A human refusal and an unanswered request are not tool failures: the code says which one it is. */
+export const TERMINAL_APPROVAL_DENIED = 'TERMINAL_APPROVAL_DENIED'
+export const TERMINAL_APPROVAL_EXPIRED = 'TERMINAL_APPROVAL_EXPIRED'
+export type TerminalApprovalRefusal = 'denied' | 'expired'
+/** Which approval refusal this error is, or undefined for any other failure. */
+export const terminalApprovalRefusal = (error: unknown): TerminalApprovalRefusal | undefined => {
+  const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined
+  return code === TERMINAL_APPROVAL_DENIED
+    ? 'denied'
+    : code === TERMINAL_APPROVAL_EXPIRED
+      ? 'expired'
+      : undefined
+}
+const expiredError = (): Error =>
+  Object.assign(new Error('Terminal approval expired.'), { code: TERMINAL_APPROVAL_EXPIRED })
+
 export type PendingTerminalApproval = Readonly<{
   approvalId: string
   revision: number
@@ -107,7 +123,7 @@ export class TerminalApprovalCoordinator {
         cancel(error)
       }
       const timer = setTimeout(
-        () => cancel(new Error('Terminal approval expired.')),
+        () => cancel(expiredError()),
         Math.max(1, approval.expiresAt - Date.now())
       )
       timer.unref?.()
@@ -138,7 +154,7 @@ export class TerminalApprovalCoordinator {
     this.pending.delete(input.approvalId)
     pending.cleanup()
     if (Date.now() >= pending.approval.expiresAt) {
-      const error = new Error('Terminal approval expired.')
+      const error = expiredError()
       pending.reject(error)
       throw error
     }
@@ -151,7 +167,11 @@ export class TerminalApprovalCoordinator {
 
     if (!input.approved) {
       this.pending.delete(input.approvalId)
-      pending.reject(new Error('Terminal execution was denied by the user.'))
+      pending.reject(
+        Object.assign(new Error('Terminal execution was denied by the user.'), {
+          code: TERMINAL_APPROVAL_DENIED
+        })
+      )
       return resolvedApproval
     }
 

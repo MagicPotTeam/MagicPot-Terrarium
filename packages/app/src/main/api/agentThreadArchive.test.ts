@@ -27,7 +27,7 @@ afterEach(() => { lease.dispose(); clearMagicAgentTrustedRouteBindingsForTest();
 describe('current-conversation archive query bridge', () => {
   it('returns only bounded text excerpts and discards duplicate replies', async () => {
     const pending = archive.search(scope, 71, lease, { query: 'old' })
-    const [query] = list(); expect(query.search).toEqual({ query: 'old' })
+    const [query] = list(); expect('search' in query ? query.search : undefined).toEqual({ query: 'old' })
     resolve(query.id)
     expect(await pending).toEqual(result())
     expect(list()).toEqual([])
@@ -182,5 +182,103 @@ describe('current-conversation archive query bridge', () => {
     const [query] = list()
     for (const value of [{ ...result(), hiddenContext: 'must not pass' }, { ...result(), matches: [{ messageIndex: 0, role: 'system', excerpt: 'hidden' }] }, { ...result(), matches: [{ messageIndex: 2, role: 'user', excerpt: 'wrong range' }] }, { ...result(), nextBeforeMessage: 2 }, { ...result(), matches: [{ messageIndex: 0, role: 'user', excerpt: 'x'.repeat(501) }] }]) expect(() => resolve(query.id, value as AgentArchiveSearchResult)).toThrow('Invalid')
     resolve(query.id); expect(await pending).toEqual(result())
+  })
+  it('carries MAIN-resolved targets in the query view and requires matching agent labels on the result', async () => {
+    const target = { conversationId: 'member-id', agent: 'helper' }
+    const pending = archive.search(scope, 71, lease, { query: 'old' }, undefined, target)
+    const [query] = list()
+    expect(query.target).toEqual(target)
+    const labelled: AgentArchiveSearchResult = { ...result(), agent: 'helper', matches: [{ ...result().matches[0], agent: 'helper' }] }
+    expect(() => resolve(query.id, result())).toThrow('agent label')
+    expect(() => resolve(query.id, { ...labelled, agent: 'other' })).toThrow('agent label')
+    expect(() => resolve(query.id, { ...labelled, matches: [{ ...labelled.matches[0], agent: 'other' }] })).toThrow('agent label')
+    expect(() => resolve(query.id, { ...labelled, agent: 'x'.repeat(65) })).toThrow('Invalid')
+    resolve(query.id, labelled); expect(await pending).toEqual(labelled)
+  })
+  it('rejects a forged search target before any query exists and refuses labels when no agent was named', async () => {
+    await expect(archive.search(scope, 71, lease, { query: 'old' }, undefined, { conversationId: '' })).rejects.toThrow('target')
+    await expect(archive.search(scope, 71, lease, { query: 'old' }, undefined, { conversationId: 'member', agent: 'x'.repeat(65) })).rejects.toThrow('target')
+    await expect(archive.search(scope, 71, lease, { query: 'old' }, undefined, { conversationId: 'member', agent: 'bad\u0001name' })).rejects.toThrow('target')
+    expect(list()).toEqual([])
+    const pending = archive.search(scope, 71, lease, { query: 'old' })
+    const [query] = list()
+    expect(query.target).toBeUndefined()
+    expect(() => resolve(query.id, { ...result(), agent: 'lead' })).toThrow('agent label')
+    expect(() => resolve(query.id, { ...result(), matches: [{ ...result().matches[0], agent: 'lead' }] })).toThrow('agent label')
+    resolve(query.id); expect(await pending).toEqual(result())
+  })
+})
+
+describe('anchors and context queries', () => {
+  const target = { conversationId: 'member-id', agent: 'helper' }
+  const contextValue = (overrides: Record<string, unknown> = {}): any => ({
+    source: 'session_archive', kind: 'context', agent: 'helper', messageIndex: 2,
+    messages: [
+      { messageIndex: 1, role: 'assistant', content: 'before', characters: 6, agent: 'helper' },
+      { messageIndex: 2, role: 'user', content: 'anchored', characters: 8, agent: 'helper' },
+      { messageIndex: 3, role: 'assistant', content: 'after', characters: 5, agent: 'helper' }
+    ],
+    anchoredCharacters: 8, remaining: 0, totalMessages: 5, untrustedData: true,
+    ...overrides
+  })
+  it('mints random anchors per asker and caps the table per asking conversation, oldest dropped first', () => {
+    const minted: string[] = []
+    for (let n = 0; n < 100; n++) minted.push(archive.mintAnchors(scope, 71, target, [{ messageIndex: n, role: 'user' }])[0])
+    for (const token of minted.slice(0, 20)) expect(token).toMatch(/^[A-Za-z0-9_-]{16,48}$/)
+    expect(new Set(minted).size).toBe(100)
+    for (let n = 100; n < 512; n++) minted.push(archive.mintAnchors(scope, 71, target, [{ messageIndex: n, role: 'user' }])[0])
+    expect(archive.anchorFor(scope, 71, minted[0])).toMatchObject({ target, message: { messageIndex: 0, role: 'user' } })
+    const [overflow] = archive.mintAnchors(scope, 71, target, [{ messageIndex: 7, role: 'user' }])
+    expect(() => archive.anchorFor(scope, 71, minted[0])).toThrow('unknown or expired')
+    expect(archive.anchorFor(scope, 71, minted[1]).message.messageIndex).toBe(1)
+    expect(archive.anchorFor(scope, 71, overflow).message.messageIndex).toBe(7)
+    // A second asking conversation keeps its own table, and another asker cannot use it.
+    const otherScope = { ...scope, conversationId: 'second-conversation' }
+    const [mine] = archive.mintAnchors(otherScope, 71, target, [{ messageIndex: 1, role: 'user' }])
+    expect(archive.anchorFor(otherScope, 71, mine).message.messageIndex).toBe(1)
+    expect(archive.anchorFor(scope, 71, minted[1]).message.messageIndex).toBe(1)
+    expect(() => archive.anchorFor(scope, 72, mine)).toThrow('unknown or expired')
+  })
+  it('refuses another asker anchor before any query exists', async () => {
+    const [anchor] = archive.mintAnchors(scope, 71, target, [{ messageIndex: 2, role: 'user' }])
+    await expect(archive.context(scope, 72, lease, anchor, { before: 0, after: 0, offset: 0 })).rejects.toThrow('unknown or expired')
+    expect(list()).toEqual([])
+  })
+  it('rejects a context reply whose messages do not all belong to the anchor target', async () => {
+    const [anchor] = archive.mintAnchors(scope, 71, target, [{ messageIndex: 2, role: 'user' }])
+    const pending = archive.context(scope, 71, lease, anchor, { before: 1, after: 1, offset: 0 })
+    const [query] = list()
+    expect(query).toMatchObject({ kind: 'context', context: { messageIndex: 2, before: 1, after: 1, offset: 0 }, target })
+    const msg = contextValue().messages
+    expect(() => resolve(query.id, contextValue({ messages: [msg[0], msg[1], { ...msg[2], agent: 'other' }] }))).toThrow('agent label')
+    expect(() => resolve(query.id, contextValue({ agent: 'other' }))).toThrow('agent label')
+    expect(() => resolve(query.id, contextValue({ messages: [msg[0], msg[2]] }))).toThrow('context index')
+    expect(() => resolve(query.id, contextValue({ messageIndex: 1 }))).toThrow('context index')
+    expect(() => resolve(query.id, contextValue({ messages: [{ ...msg[0], messageIndex: 0 }, msg[1]] }))).toThrow('context index')
+    expect(() => resolve(query.id, contextValue({ totalMessages: 2 }))).toThrow('context index')
+    expect(() => resolve(query.id, contextValue({ remaining: 4 }))).toThrow('context length')
+    expect(() => resolve(query.id, contextValue({ messages: [msg[0], { ...msg[1], clipped: true }, msg[2]] }))).toThrow('context length')
+    expect(() => resolve(query.id, { ...contextValue(), extra: true })).toThrow('Invalid')
+    resolve(query.id, contextValue())
+    expect(await pending).toEqual(contextValue())
+  })
+  it('validates the anchored offset continuation fields of a context reply', async () => {
+    const [anchor] = archive.mintAnchors(scope, 71, target, [{ messageIndex: 2, role: 'user' }])
+    const pending = archive.context(scope, 71, lease, anchor, { before: 0, after: 0, offset: 4 })
+    const [query] = list()
+    expect(query).toMatchObject({ context: { messageIndex: 2, before: 0, after: 0, offset: 4 } })
+    const done: any = { source: 'session_archive', kind: 'context', agent: 'helper', messageIndex: 2, messages: [{ messageIndex: 2, role: 'user', content: 'anchored', characters: 12, clipped: true, agent: 'helper' }], anchoredCharacters: 12, remaining: 0, totalMessages: 3, untrustedData: true }
+    expect(() => resolve(query.id, { ...done, nextOffset: 12 })).toThrow('context length')
+    expect(() => resolve(query.id, { ...done, remaining: 1 })).toThrow('context length')
+    expect(() => resolve(query.id, { ...done, anchoredCharacters: 11 })).toThrow('context length')
+    resolve(query.id, done)
+    expect(await pending).toEqual(done)
+    const more = archive.context(scope, 71, lease, anchor, { before: 0, after: 0, offset: 0 })
+    const [next] = list()
+    const continuing: any = { ...done, remaining: 4, nextOffset: 8 }
+    expect(() => resolve(next.id, { ...continuing, nextOffset: 7 })).toThrow('context length')
+    expect(() => resolve(next.id, { ...continuing, nextOffset: undefined })).toThrow('Invalid')
+    resolve(next.id, continuing)
+    expect(await more).toEqual(continuing)
   })
 })

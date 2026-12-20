@@ -52,7 +52,6 @@ import {
   teamMessageStoreOpener,
   type TeamMessageStoreOpener
 } from './agentTeamMessageQueue'
-import { createAgentTeamMessageTools } from './agentTeamMessageTools'
 import { TEAM_MESSAGE_STATE_KIND, TeamMessageStore } from './teamMessageStore'
 
 const route = {
@@ -341,25 +340,14 @@ describe('durable team message queue', () => {
     expect(existsSync(join(file, '..'))).toBe(false)
   })
 
-  it('answers the tool call with an error and lists nothing when the store cannot write', async () => {
+  it('answers an enqueue with an error and lists nothing when the store cannot write', async () => {
     sender(1)
     const { q, store } = queue()
     store.open(true)
     vi.spyOn(TeamMessageStore.prototype, 'append').mockImplementation(() => {
       throw Error('disk full')
     })
-    const tools = createAgentTeamMessageTools({
-      source,
-      outgoingHop: 1,
-      route,
-      lease: { assertLive: vi.fn() },
-      assertInvocation: vi.fn(),
-      assertNotEnded: vi.fn(),
-      enqueue: async (i) => q.enqueue(i, options())
-    })
-    await expect(
-      tools.callTool('send_message', { recipient: 'other', text: 'hello' }, { route, runId: 'run' })
-    ).rejects.toThrow('disk full')
+    expect(() => q.enqueue(intent, options())).toThrow('disk full')
     expect(list(q, 1)).toEqual([])
   })
 

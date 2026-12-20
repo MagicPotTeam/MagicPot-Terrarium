@@ -187,4 +187,21 @@ describe('thread GIF output bounded framing only (not pixel decode)', () => {
     bytes[39] = 0 // Still bounded framing; pixel validity must not be inferred.
     expect(inspectThreadImageGif(bytes).frameCount).toBe(2)
   })
+  it('accepts a single-frame GIF only with the explicit minFrames: 1 option', () => {
+    expect(() => inspectThreadImageGif(gif(1))).toThrow('GIF output')
+    expect(inspectThreadImageGif(gif(1), { minFrames: 1 })).toEqual({
+      width: 1,
+      height: 1,
+      frameCount: 1,
+      totalFramePixels: 1
+    })
+    expect(inspectThreadImageGif(gif(2), { minFrames: 1 }).frameCount).toBe(2)
+    expect(inspectThreadImageGif(gif(2), { minFrames: 2 }).frameCount).toBe(2)
+    expect(THREAD_IMAGE_GIF_LIMITS.minFrames).toBe(2)
+  })
+  it('validates the minFrames option and keeps the default at 2', () => {
+    expect(() => inspectThreadImageGif(gif(1), { minFrames: 0 as never })).toThrow('minFrames')
+    expect(() => inspectThreadImageGif(gif(1), { minFrames: 3 as never })).toThrow('minFrames')
+    expect(() => inspectThreadImageGif(gif(0), { minFrames: 1 })).toThrow('GIF output')
+  })
 })

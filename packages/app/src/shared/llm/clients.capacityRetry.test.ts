@@ -125,6 +125,44 @@ describe('OpenAI capacity retry', () => {
       await expect(client(fetcher).chat({ messages: [] })).rejects.toThrow('503')
       expect(fetcher).toHaveBeenCalledOnce()
     })
+    it.each(['responses', 'chat-completions'] as const)(
+      'stops after retryCapacityMaxRetries transient failures (%s)',
+      async (mode) => {
+        const fetcher = vi.fn<typeof fetch>().mockImplementation(async () =>
+          mode === 'responses'
+            ? sse([fail])
+            : new Response('{"error":{"code":"server_overloaded"}}', { status: 503 })
+        )
+        const pending = client(fetcher, mode).chat({
+          messages: [{ role: 'user', content: 'hello' }],
+          retryCapacity: true,
+          retryCapacityMaxRetries: 2,
+          onDelta: () => {}
+        })
+        const outcome = pending.then(
+          () => 'resolved' as const,
+          (error: unknown) => error
+        )
+        for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(60000)
+        const thrown = await outcome
+        expect(thrown).toBeInstanceOf(Error)
+        expect(fetcher).toHaveBeenCalledTimes(3)
+        expect(vi.getTimerCount()).toBe(0)
+      }
+    )
+    it('refuses a retry cap on a read-only image review', async () => {
+      const fetcher = vi.fn<typeof fetch>()
+      await expect(
+        client(fetcher).chat({
+          messages: [],
+          readOnlyImageReview: true,
+          disableProviderTools: true,
+          disableAutomaticImageGeneration: true,
+          retryCapacityMaxRetries: 1
+        })
+      ).rejects.toThrow('Image review requires')
+      expect(fetcher).not.toHaveBeenCalled()
+    })
   })
 
   describe('OpenAI transport retries reported processing errors', () => {
@@ -371,6 +409,33 @@ describe('non-OpenAI capacity retry', () => {
         provider.create(fetcher).chat(baseParams({ retryCapacity: true, onDelta: callback }))
       ).rejects.toBe(callbackError)
       expect(fetcher).toHaveBeenCalledOnce()
+    })
+
+    it('stops after retryCapacityMaxRetries transient failures', async () => {
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => transientFailure())
+      const pending = provider
+        .create(fetcher)
+        .chat(baseParams({ retryCapacity: true, retryCapacityMaxRetries: 2 }))
+      const outcome = pending.then(
+        () => 'resolved' as const,
+        (error: unknown) => error
+      )
+      for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(60000)
+      const thrown = await outcome
+      expect(thrown).toMatchObject({ statusCode: 503 })
+      expect(fetcher).toHaveBeenCalledTimes(3)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('keeps retrying beyond six failures when no cap is given', async () => {
+      let calls = 0
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockImplementation(async () => (++calls <= 6 ? transientFailure() : provider.success()))
+      const pending = provider.create(fetcher).chat(baseParams({ retryCapacity: true }))
+      for (let i = 0; i < 8; i++) await vi.advanceTimersByTimeAsync(60000)
+      await expect(pending).resolves.toMatchObject({ content: `${provider.name.toLowerCase()} ok` })
+      expect(fetcher).toHaveBeenCalledTimes(7)
     })
   })
 

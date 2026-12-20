@@ -5,7 +5,12 @@ import path from 'path'
 import { Config } from '@shared/config/config'
 import { getBuildEnv } from '../config/buildEnv'
 import { randomUUID } from 'node:crypto'
-import { acquireMemoryFileBindingLease, memoryFileRouteIdentity, readMemoryFileBindingRecord, type MemoryFileBindingLease } from './memoryFileBinding'
+import {
+  acquireMemoryFileBindingLease,
+  memoryFileRouteIdentity,
+  readMemoryFileBindingRecord,
+  type MemoryFileBindingLease
+} from './memoryFileBinding'
 import { writeJsonFileAtomic } from '../magicAgentRuntime/graph/jsonPersistence'
 import {
   AssistantWorkspaceAccessMode,
@@ -65,6 +70,140 @@ const workspaceMetaMutationQueues = new Map<string, Promise<void>>()
 const contextSnapshotMutationQueues = new Map<string, Promise<void>>()
 const taskContextMutationQueues = new Map<string, Promise<void>>()
 
+const workspaceMetaKey = (workspaceMetaFile: string): string => {
+  const absolute = path.resolve(workspaceMetaFile)
+  return process.platform === 'win32' ? absolute.toLowerCase() : absolute
+}
+
+type WorkspaceAuthorityListener = () => void
+type WorkspaceAuthorityEntry = {
+  generation: number
+  publishing: boolean
+  listeners: Set<WorkspaceAuthorityListener>
+}
+const workspaceAuthorityStates = new Map<string, WorkspaceAuthorityEntry>()
+
+const getWorkspaceAuthorityEntry = (workspaceMetaFile: string): WorkspaceAuthorityEntry => {
+  const key = workspaceMetaKey(workspaceMetaFile)
+  let entry = workspaceAuthorityStates.get(key)
+  if (!entry) {
+    entry = { generation: 0, publishing: false, listeners: new Set() }
+    workspaceAuthorityStates.set(key, entry)
+  }
+  return entry
+}
+
+/** In-memory authority state for a workspace metadata file; synchronous by design. */
+export const readAssistantWorkspaceAuthorityState = (
+  workspaceMetaFile: string
+): { generation: number; publishing: boolean } => {
+  const entry = getWorkspaceAuthorityEntry(workspaceMetaFile)
+  return { generation: entry.generation, publishing: entry.publishing }
+}
+
+/**
+ * Subscribes to authority revocations for a metadata file. If the generation already differs
+ * from expectedGeneration, or a publication is in progress, revoke is invoked immediately and
+ * synchronously (still returning an idempotent unsubscribe). revoke is called at most once.
+ */
+export const subscribeAssistantWorkspaceAuthority = (
+  workspaceMetaFile: string,
+  expectedGeneration: number,
+  revoke: () => void
+): (() => void) => {
+  const entry = getWorkspaceAuthorityEntry(workspaceMetaFile)
+  let active = true
+  const listener = () => {
+    if (!active) return
+    active = false
+    entry.listeners.delete(listener)
+    try {
+      revoke()
+    } catch {
+      /* Listener callbacks are isolated. */
+    }
+  }
+  const unsubscribe = () => {
+    if (!active) return
+    active = false
+    entry.listeners.delete(listener)
+  }
+  if (entry.generation !== expectedGeneration || entry.publishing) {
+    listener()
+    return unsubscribe
+  }
+  entry.listeners.add(listener)
+  return unsubscribe
+}
+
+const routeAuthorityIdentity = (route: unknown): string => {
+  if (!route || typeof route !== 'object') return 'null'
+  const item = route as Record<string, unknown>
+  const text = (value: unknown): string | null =>
+    typeof value === 'string' ? value : value === null || value === undefined ? null : String(value)
+  return JSON.stringify([
+    text(item.channel),
+    text(item.scopeType),
+    text(item.scopeId),
+    text(item.threadId)
+  ])
+}
+
+const authorityProjectionOf = (meta: AssistantWorkspaceMeta | undefined): string => {
+  if (!meta) return 'absent'
+  const attachedSessionKeys = Array.from(
+    new Set((Array.isArray(meta.attachedSessionKeys) ? meta.attachedSessionKeys : []).map(String))
+  ).sort()
+  const attachedRoutes = Array.from(
+    new Set(
+      (Array.isArray(meta.attachedRoutes) ? meta.attachedRoutes : []).map((route) =>
+        routeAuthorityIdentity(route)
+      )
+    )
+  ).sort()
+  const ownerSessionKey = typeof meta.ownerSessionKey === 'string' ? meta.ownerSessionKey : null
+  const ownerRoute = meta.ownerRoute ? routeAuthorityIdentity(meta.ownerRoute) : null
+  return JSON.stringify([
+    meta.workspaceId ?? '',
+    meta.status ?? '',
+    meta.accessMode ?? '',
+    attachedSessionKeys,
+    attachedRoutes,
+    ownerSessionKey,
+    ownerRoute
+  ])
+}
+
+const writeWorkspaceMetaWithAuthority = async (
+  workspaceMetaFile: string,
+  previousMeta: AssistantWorkspaceMeta | undefined,
+  next: AssistantWorkspaceMeta
+): Promise<void> => {
+  const previousProjection = authorityProjectionOf(previousMeta)
+  const nextProjection = authorityProjectionOf(next)
+  const entry = getWorkspaceAuthorityEntry(workspaceMetaFile)
+  if (previousProjection === nextProjection) {
+    await writeJsonFileAtomic(workspaceMetaFile, next, workspaceWriteOptions)
+    return
+  }
+  entry.publishing = true
+  entry.generation += 1
+  for (const listener of Array.from(entry.listeners)) {
+    if (!entry.listeners.has(listener)) continue
+    try {
+      listener()
+    } catch {
+      /* Listener failures are isolated. */
+    }
+  }
+  try {
+    await writeJsonFileAtomic(workspaceMetaFile, next, workspaceWriteOptions)
+  } finally {
+    // Generation and already-emitted revocations intentionally never roll back.
+    entry.publishing = false
+  }
+}
+
 /**
  * Workspace identity directories use a readable, sanitized name for backwards
  * compatibility. Different IDs can therefore map to the same directory (for
@@ -100,7 +239,7 @@ const serializeWorkspaceMetaMutation = async <T>(
   workspaceMetaFile: string,
   mutation: () => Promise<T>
 ): Promise<T> => {
-  const key = path.resolve(workspaceMetaFile)
+  const key = workspaceMetaKey(workspaceMetaFile)
   const previous = workspaceMetaMutationQueues.get(key) || Promise.resolve()
   const operation = previous.catch(() => undefined).then(mutation)
   const tail = operation.then(
@@ -270,18 +409,17 @@ export const createManagedFirstRunWorkspace = async (
   workspace: AssistantWorkspaceState,
   route: AssistantRoute
 ): Promise<void> => {
-  // Only the actual runtime's freshly prepared namespace uses this path. Never
-  // adopt metadata/history from an ordinary or previously used workspace.
-  await fs.mkdir(path.dirname(workspace.rootDir), { recursive: true })
-  await fs.mkdir(workspace.rootDir)
-  await fs.mkdir(workspace.memoryDir)
-  await fs.mkdir(path.dirname(workspace.workspaceRootDir), { recursive: true })
-  await fs.mkdir(workspace.workspaceRootDir)
-  const now = Date.now()
-  const sessionKey = getAssistantSessionKey(route)
-  await writeJsonFileAtomic(
-    workspace.workspaceMetaFile,
-    {
+  // First-run writes share the per-file mutation queue and authority publication flow. Only the
+  // actual runtime's freshly prepared namespace uses this path; never adopt existing metadata.
+  await serializeWorkspaceMetaMutation(workspace.workspaceMetaFile, async () => {
+    await fs.mkdir(path.dirname(workspace.rootDir), { recursive: true })
+    await fs.mkdir(workspace.rootDir)
+    await fs.mkdir(workspace.memoryDir)
+    await fs.mkdir(path.dirname(workspace.workspaceRootDir), { recursive: true })
+    await fs.mkdir(workspace.workspaceRootDir)
+    const now = Date.now()
+    const sessionKey = getAssistantSessionKey(route)
+    const next: AssistantWorkspaceMeta = {
       workspaceId: workspace.workspaceId,
       createdAt: now,
       updatedAt: now,
@@ -291,9 +429,11 @@ export const createManagedFirstRunWorkspace = async (
       attachedRoutes: [route],
       ownerSessionKey: sessionKey,
       ownerRoute: route
-    } satisfies AssistantWorkspaceMeta,
-    workspaceWriteOptions
-  )
+    }
+    // The prior projection of a brand-new first-run workspace is treated as absent, so this
+    // always advances the generation once.
+    await writeWorkspaceMetaWithAuthority(workspace.workspaceMetaFile, undefined, next)
+  })
 }
 
 export const buildAssistantContextSnapshot = (
@@ -314,28 +454,60 @@ export const buildAssistantContextSnapshot = (
   localLLMServerEnabled: Boolean(config.local_llm_server_config?.enable_server)
 })
 
-const serializeContextMutation = async <T>(contextFile: string, operation: () => Promise<T>): Promise<T> => {
-  const absolute = path.resolve(contextFile), key = process.platform === 'win32' ? absolute.toLowerCase() : absolute
-  const previous = contextSnapshotMutationQueues.get(key) ?? Promise.resolve(), next = previous.catch(() => undefined).then(operation)
-  const tail = next.then(() => undefined, () => undefined)
+const serializeContextMutation = async <T>(
+  contextFile: string,
+  operation: () => Promise<T>
+): Promise<T> => {
+  const absolute = path.resolve(contextFile),
+    key = process.platform === 'win32' ? absolute.toLowerCase() : absolute
+  const previous = contextSnapshotMutationQueues.get(key) ?? Promise.resolve(),
+    next = previous.catch(() => undefined).then(operation)
+  const tail = next.then(
+    () => undefined,
+    () => undefined
+  )
   contextSnapshotMutationQueues.set(key, tail)
-  try { return await next }
-  finally { if (contextSnapshotMutationQueues.get(key) === tail) contextSnapshotMutationQueues.delete(key) }
+  try {
+    return await next
+  } finally {
+    if (contextSnapshotMutationQueues.get(key) === tail) contextSnapshotMutationQueues.delete(key)
+  }
 }
-const withMemoryBindingLease = async <T>(workspace: { rootDir: string }, operation: (lease: MemoryFileBindingLease) => Promise<T>): Promise<T> => {
+const withMemoryBindingLease = async <T>(
+  workspace: { rootDir: string },
+  operation: (lease: MemoryFileBindingLease) => Promise<T>
+): Promise<T> => {
   const lease = acquireMemoryFileBindingLease(workspace)
   try {
     const result = await operation(lease)
-    lease.release(); return result
+    lease.release()
+    return result
   } catch (error) {
-    try { if ((error as NodeJS.ErrnoException).code === 'TOOL_EXECUTION_OUTCOME_UNKNOWN') lease.abandon(); else lease.release() }
-    catch (cleanup) { throw Object.assign(new Error('Memory binding mutation/cleanup requires review.', { cause: new AggregateError([error, cleanup]) }), { code: 'TOOL_EXECUTION_OUTCOME_UNKNOWN' }) }
+    try {
+      if ((error as NodeJS.ErrnoException).code === 'TOOL_EXECUTION_OUTCOME_UNKNOWN')
+        lease.abandon()
+      else lease.release()
+    } catch (cleanup) {
+      throw Object.assign(
+        new Error('Memory binding mutation/cleanup requires review.', {
+          cause: new AggregateError([error, cleanup])
+        }),
+        { code: 'TOOL_EXECUTION_OUTCOME_UNKNOWN' }
+      )
+    }
     throw error
   }
 }
-const invalidateMemoryBinding = (workspace: { rootDir: string }, lease: MemoryFileBindingLease): void => {
+const invalidateMemoryBinding = (
+  workspace: { rootDir: string },
+  lease: MemoryFileBindingLease
+): void => {
   const prior = readMemoryFileBindingRecord(workspace)
-  lease.setRecord({ present: false, ...(prior?.routeIdentity ? { routeIdentity: prior.routeIdentity } : {}), ...(prior?.workspaceId ? { workspaceId: prior.workspaceId } : {}) })
+  lease.setRecord({
+    present: false,
+    ...(prior?.routeIdentity ? { routeIdentity: prior.routeIdentity } : {}),
+    ...(prior?.workspaceId ? { workspaceId: prior.workspaceId } : {})
+  })
 }
 
 export const persistAssistantContextSnapshot = async (
@@ -345,16 +517,31 @@ export const persistAssistantContextSnapshot = async (
   const captured = structuredClone(snapshot)
   return serializeContextMutation(workspace.contextFile, async () => {
     await fs.mkdir(workspace.rootDir, { recursive: true })
-    return withMemoryBindingLease(workspace, async lease => {
+    return withMemoryBindingLease(workspace, async (lease) => {
       let prior: Partial<AssistantContextSnapshot> | undefined
       try {
         const stat = await fs.lstat(workspace.contextFile)
-        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > ASSISTANT_WORKSPACE_RETENTION.maxContextSnapshotBytes) throw new Error('Invalid MAIN workspace context binding.')
+        if (
+          !stat.isFile() ||
+          stat.isSymbolicLink() ||
+          stat.size > ASSISTANT_WORKSPACE_RETENTION.maxContextSnapshotBytes
+        )
+          throw new Error('Invalid MAIN workspace context binding.')
         prior = JSON.parse(await fs.readFile(workspace.contextFile, 'utf8'))
-      } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
-      const record = readMemoryFileBindingRecord(workspace), routeIdentity = memoryFileRouteIdentity(captured.route)
-      const unchanged = prior?.route && JSON.stringify(memoryFileRouteIdentity(prior.route)) === JSON.stringify(routeIdentity) && prior.workspaceId === captured.workspaceId
-      const sameRecord = record?.present && JSON.stringify(record.routeIdentity) === JSON.stringify(routeIdentity) && record.workspaceId === captured.workspaceId && record.revision === prior?.memoryBindingRevision
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+      const record = readMemoryFileBindingRecord(workspace),
+        routeIdentity = memoryFileRouteIdentity(captured.route)
+      const unchanged =
+        prior?.route &&
+        JSON.stringify(memoryFileRouteIdentity(prior.route)) === JSON.stringify(routeIdentity) &&
+        prior.workspaceId === captured.workspaceId
+      const sameRecord =
+        record?.present &&
+        JSON.stringify(record.routeIdentity) === JSON.stringify(routeIdentity) &&
+        record.workspaceId === captured.workspaceId &&
+        record.revision === prior?.memoryBindingRevision
       const revision = unchanged && sameRecord ? record.revision : randomUUID()
       // Hold the cross-MAIN lease across context publication and the independent
       // incarnation. A crash in between leaves the lease for explicit review.
@@ -519,7 +706,7 @@ export const ensureAssistantWorkspaceBinding = async (
         : {})
     }
 
-    await writeJsonFileAtomic(workspace.workspaceMetaFile, next, workspaceWriteOptions)
+    await writeWorkspaceMetaWithAuthority(workspace.workspaceMetaFile, existing, next)
     return next
   })
 
@@ -611,7 +798,7 @@ export const manageAssistantWorkspaceGovernance = async (
         break
     }
 
-    await writeJsonFileAtomic(workspace.workspaceMetaFile, next, workspaceWriteOptions)
+    await writeWorkspaceMetaWithAuthority(workspace.workspaceMetaFile, existing, next)
     return next
   })
 
@@ -662,7 +849,7 @@ export const detachAssistantWorkspaceBinding = async (
         : {})
     }
 
-    await writeJsonFileAtomic(workspace.workspaceMetaFile, next, workspaceWriteOptions)
+    await writeWorkspaceMetaWithAuthority(workspace.workspaceMetaFile, existing, next)
     return next
   })
 }
@@ -729,7 +916,7 @@ export const updateAssistantWorkspaceMeta = async (
       ...(nextSharedNotes.length ? { sharedNotes: nextSharedNotes } : {})
     }
 
-    await writeJsonFileAtomic(workspace.workspaceMetaFile, next, workspaceWriteOptions)
+    await writeWorkspaceMetaWithAuthority(workspace.workspaceMetaFile, existing, next)
     return next
   })
 
@@ -1175,23 +1362,39 @@ export const readAssistantContextSnapshot = async (
 export const readAssistantContextSnapshotFromFile = async (
   contextFile: string
 ): Promise<AssistantContextSnapshot | undefined> => {
-  const inspect = async (): Promise<{ kind: 'valid'; value: AssistantContextSnapshot } | { kind: 'missing' | 'malformed' | 'remove' }> => {
+  const inspect = async (): Promise<
+    | { kind: 'valid'; value: AssistantContextSnapshot }
+    | { kind: 'missing' | 'malformed' | 'remove' }
+  > => {
     try {
       const stat = await fs.lstat(contextFile)
       if (!stat.isFile() || stat.isSymbolicLink()) return { kind: 'malformed' }
-      if (stat.size > ASSISTANT_WORKSPACE_RETENTION.maxContextSnapshotBytes) return { kind: 'remove' }
+      if (stat.size > ASSISTANT_WORKSPACE_RETENTION.maxContextSnapshotBytes)
+        return { kind: 'remove' }
       const raw = await fs.readFile(contextFile, 'utf8')
       if (!raw.trim()) return { kind: 'malformed' }
       let parsed: Partial<AssistantContextSnapshot>
-      try { parsed = JSON.parse(raw) } catch { return { kind: 'malformed' } }
-      return isFreshEnough(Number(parsed.generatedAt), ASSISTANT_WORKSPACE_RETENTION.contextSnapshotTtlMs) ? { kind: 'valid', value: parsed as AssistantContextSnapshot } : { kind: 'remove' }
-    } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' }; throw error }
+      try {
+        parsed = JSON.parse(raw)
+      } catch {
+        return { kind: 'malformed' }
+      }
+      return isFreshEnough(
+        Number(parsed.generatedAt),
+        ASSISTANT_WORKSPACE_RETENTION.contextSnapshotTtlMs
+      )
+        ? { kind: 'valid', value: parsed as AssistantContextSnapshot }
+        : { kind: 'remove' }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' }
+      throw error
+    }
   }
   const observed = await inspect()
   if (observed.kind !== 'remove') return observed.kind === 'valid' ? observed.value : undefined
   return serializeContextMutation(contextFile, async () => {
     const workspace = { rootDir: path.dirname(contextFile) }
-    return withMemoryBindingLease(workspace, async lease => {
+    return withMemoryBindingLease(workspace, async (lease) => {
       // Never delete a fresh replacement based on the earlier unleased read.
       const current = await inspect()
       if (current.kind !== 'remove') return current.kind === 'valid' ? current.value : undefined
@@ -1461,30 +1664,54 @@ export const readAssistantReusableContextPackFromFiles = async (files: {
 
 export const clearAssistantReusableContext = async (
   workspace: AssistantWorkspaceState
-): Promise<void> => serializeContextMutation(workspace.contextFile, async () => {
-  const root = await fs.lstat(workspace.rootDir).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error })
-  if (!root) return
-  if (!root.isDirectory() || root.isSymbolicLink()) throw new Error('Refuse reusable-context cleanup through a replaced route directory.')
-  await withMemoryBindingLease(workspace, async lease => {
-  invalidateMemoryBinding(workspace, lease)
-  await fs.rm(workspace.contextFile, { force: true })
-  await fs.rm(workspace.taskContextFile, { force: true })
-  await fs.rm(workspace.pinnedContextFile, { force: true })
-  // Persistent agent memory has its own owner/incarnation, approval and recovery
-  // boundary. Routine context cleanup must neither traverse it nor replace its
-  // ancestors (including malformed/unowned or review-locked namespaces).
-  try {
-    const memoryStat = await fs.lstat(workspace.memoryDir)
-    if (!memoryStat.isDirectory() || memoryStat.isSymbolicLink() ||
-      (process.platform === 'win32' ? path.resolve(await fs.realpath(workspace.memoryDir)).toLowerCase() !== path.resolve(workspace.memoryDir).toLowerCase() : path.resolve(await fs.realpath(workspace.memoryDir)) !== path.resolve(workspace.memoryDir))) throw new Error(`Refuse reusable-context cleanup through a replaced memory directory: ${workspace.memoryDir}, canonical=${await fs.realpath(workspace.memoryDir)}.`)
-    const directory = await fs.opendir(workspace.memoryDir)
-    for await (const entry of directory) {
-      const reserved = process.platform === 'win32' ? entry.name.toLowerCase() === '.agent-memory-v1' : entry.name === '.agent-memory-v1'
-      if (!reserved) await fs.rm(path.join(workspace.memoryDir, entry.name), { recursive: true, force: true })
-    }
-  } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+): Promise<void> =>
+  serializeContextMutation(workspace.contextFile, async () => {
+    const root = await fs.lstat(workspace.rootDir).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined
+      throw error
+    })
+    if (!root) return
+    if (!root.isDirectory() || root.isSymbolicLink())
+      throw new Error('Refuse reusable-context cleanup through a replaced route directory.')
+    await withMemoryBindingLease(workspace, async (lease) => {
+      invalidateMemoryBinding(workspace, lease)
+      await fs.rm(workspace.contextFile, { force: true })
+      await fs.rm(workspace.taskContextFile, { force: true })
+      await fs.rm(workspace.pinnedContextFile, { force: true })
+      // Persistent agent memory has its own owner/incarnation, approval and recovery
+      // boundary. Routine context cleanup must neither traverse it nor replace its
+      // ancestors (including malformed/unowned or review-locked namespaces).
+      try {
+        const memoryStat = await fs.lstat(workspace.memoryDir)
+        if (
+          !memoryStat.isDirectory() ||
+          memoryStat.isSymbolicLink() ||
+          (process.platform === 'win32'
+            ? path.resolve(await fs.realpath(workspace.memoryDir)).toLowerCase() !==
+              path.resolve(workspace.memoryDir).toLowerCase()
+            : path.resolve(await fs.realpath(workspace.memoryDir)) !==
+              path.resolve(workspace.memoryDir))
+        )
+          throw new Error(
+            `Refuse reusable-context cleanup through a replaced memory directory: ${workspace.memoryDir}, canonical=${await fs.realpath(workspace.memoryDir)}.`
+          )
+        const directory = await fs.opendir(workspace.memoryDir)
+        for await (const entry of directory) {
+          const reserved =
+            process.platform === 'win32'
+              ? entry.name.toLowerCase() === '.agent-memory-v1'
+              : entry.name === '.agent-memory-v1'
+          if (!reserved)
+            await fs.rm(path.join(workspace.memoryDir, entry.name), {
+              recursive: true,
+              force: true
+            })
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+    })
   })
-})
 
 export const buildAssistantReusableContextPrompt = (
   pack: AssistantReusableContextPack

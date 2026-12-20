@@ -11,7 +11,30 @@ import type { LLMTeamIdentity } from './svcLLMProxy'
 export const AGENT_TEAM_MAX_MEMBERS = 6
 export const AGENT_TEAM_MAX_CHANNELS = 16
 export const AGENT_TEAM_MAX_WIRES = 32
+export const AGENT_TEAM_MAX_WATCHES = 32
+export const AGENT_TEAM_PROMPT_CHARACTERS = 2000
+/** The name the lead is addressed by; 'root' is KohakuTerrarium's name for the same creature. */
+export const AGENT_TEAM_LEAD_NAME = 'lead'
+export const AGENT_TEAM_LEAD_NAMES: readonly string[] = [AGENT_TEAM_LEAD_NAME, 'root']
 export const AGENT_TEAM_ROSTER_VERSION = 1
+/**
+ * The builtin creature presets a member row may name, in the preset table's order. A member's
+ * preset is persona identity chosen from MAIN's resolved config_ref at spawn — never derived from
+ * a role, a name or renderer data, and never a tool or permission. Rows stored before it existed
+ * (and legacy imports) carry no preset.
+ */
+export const AGENT_TEAM_PRESET_NAMES = Object.freeze([
+  'general',
+  'swe',
+  'researcher',
+  'reviewer',
+  'critic'
+] as const)
+export type AgentTeamPresetName = (typeof AGENT_TEAM_PRESET_NAMES)[number]
+export const isAgentTeamPresetName = (value: unknown): value is AgentTeamPresetName =>
+  typeof value === 'string' && (AGENT_TEAM_PRESET_NAMES as readonly string[]).includes(value)
+/** MAIN ends the running turn of a team member it stopped as cancelled with this message. */
+export const TEAM_MEMBER_STOPPED_MESSAGE = 'Team member stopped.'
 
 /**
  * live: may run turns. paused / stopped: runs nothing and is shown as a dormant row. Who held it
@@ -28,19 +51,41 @@ export type AgentTeamMember = {
   /** Display name and the name tools address it by: unique among the members still in the team. */
   name: string
   role: string
+  /** The builtin preset chosen at spawn from MAIN's resolved config_ref. Persona identity only; not a permission. */
+  preset?: AgentTeamPresetName
   /** A profile the user already has, by id; null uses the lead's model. */
   profileId: string | null
   state: AgentTeamMemberState
   /** Present exactly when state is paused or stopped. */
   heldBy?: AgentTeamHolder
-  /** The member that spawned this one (group_spawn_child); absent for members the lead added. */
+  /** Who spawned this one (the lead or a member); absent for members that came in by the import. */
   parent?: string
+  /** group_kill_node: force-stopped and marked; cleared when the member starts again. */
+  killed?: true
   createdAt: number
 }
 
-export type AgentTeamChannel = { name: string; kind: 'queue' | 'broadcast'; description: string }
+/** watch_channel: wakes `member` on a channel message, with its own prompt and sender filter. */
+export type AgentTeamWatch = { id: string; member: string; prompt?: string; filterSender?: string }
+export type AgentTeamChannel = {
+  name: string
+  kind: 'queue' | 'broadcast'
+  description: string
+  /** Conversation ids (the lead's included) wired with group_channel. */
+  listeners?: string[]
+  senders?: string[]
+  watches?: AgentTeamWatch[]
+}
 /** A group_wire output wire: from's turn output is delivered to `to`. A self-wire needs allowSelfTrigger. */
-export type AgentTeamWire = { from: string; to: string; allowSelfTrigger: boolean }
+export type AgentTeamWire = {
+  from: string
+  to: string
+  allowSelfTrigger: boolean
+  id?: string
+  /** false: a turn-end signal without the text. */
+  withContent?: boolean
+  prompt?: string
+}
 
 export type AgentTeamRoster = {
   version: typeof AGENT_TEAM_ROSTER_VERSION
@@ -82,6 +127,17 @@ export type AgentTeamLegacySnapshot = {
 export type AgentTeamImportReq = AgentTeamScope & { snapshot: AgentTeamLegacySnapshot }
 export type AgentTeamImportResp = AgentTeamRosterView & { imported: boolean }
 
+/** Every team of one pane. `since` is the version of the last answer: unchanged teams are not sent again. */
+export type AgentTeamListReq = AgentThreadInteractionScope & { storageScope: string; since?: string }
+export type AgentTeamListResp = { version: string; teams?: AgentTeamRosterView[] }
+
+/** The user's own team commands: /spawn, /start, /stop and a message typed to a member that is not running. */
+export type AgentTeamUserAction =
+  | { kind: 'spawn'; configRef: string; name?: string }
+  | { kind: 'start' | 'stop'; member: string }
+export type AgentTeamActionReq = AgentTeamScope & { action: AgentTeamUserAction }
+export type AgentTeamActionResp = { team: AgentTeamRosterView; memberId: string; changed: boolean }
+
 const MEMBER_NAME = /^[\p{L}\p{N}_-]{1,32}$/u
 const CHANNEL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 const hasControl = (value: string) =>
@@ -106,6 +162,25 @@ const isCount = (value: unknown): value is number =>
   (value as number) < Number.MAX_SAFE_INTEGER
 export const isAgentTeamMemberName = (value: unknown): value is string =>
   typeof value === 'string' && MEMBER_NAME.test(value)
+export const isAgentTeamChannelName = (value: unknown): value is string =>
+  typeof value === 'string' && CHANNEL_NAME.test(value)
+const isPrompt = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.trim().length > 0 &&
+  value.length <= AGENT_TEAM_PROMPT_CHARACTERS
+const isWatch = (value: unknown, ends: ReadonlySet<unknown>): value is AgentTeamWatch =>
+  isRecord(value) &&
+  exactKeys(value, ['id', 'member'], ['prompt', 'filterSender']) &&
+  isAgentTeamId(value.id) &&
+  ends.has(value.member) &&
+  (value.prompt === undefined || isPrompt(value.prompt)) &&
+  (value.filterSender === undefined || isAgentTeamId(value.filterSender))
+/** Absent, or distinct conversation ids of this team. */
+const areEnds = (value: unknown, ends: ReadonlySet<unknown>): boolean =>
+  value === undefined ||
+  (Array.isArray(value) &&
+    new Set(value).size === value.length &&
+    value.every((id) => ends.has(id)))
 const isRole = (value: unknown): value is string =>
   typeof value === 'string' &&
   value.trim() === value &&
@@ -134,7 +209,7 @@ function validateMember(value: unknown, lead: string): asserts value is AgentTea
     !exactKeys(
       value,
       ['id', 'name', 'role', 'profileId', 'state', 'createdAt'],
-      ['heldBy', 'parent']
+      ['heldBy', 'parent', 'killed', 'preset']
     )
   )
     throw new Error('Invalid team member.')
@@ -150,6 +225,8 @@ function validateMember(value: unknown, lead: string): asserts value is AgentTea
     (held && !['user', 'agent', 'restart'].includes(value.heldBy as string)) ||
     (Object.hasOwn(value, 'parent') &&
       (!isAgentTeamId(value.parent) || value.parent === value.id)) ||
+    (Object.hasOwn(value, 'killed') && (value.killed !== true || value.state !== 'stopped')) ||
+    (Object.hasOwn(value, 'preset') && !isAgentTeamPresetName(value.preset)) ||
     !isCount(value.createdAt)
   )
     throw new Error('Invalid team member.')
@@ -195,43 +272,65 @@ export function validateAgentTeamRoster(value: unknown): asserts value is AgentT
     present.length > AGENT_TEAM_MAX_MEMBERS ||
     new Set(members.map((m) => m.id)).size !== members.length ||
     new Set(present.map((m) => m.name)).size !== present.length ||
-    members.some((m) => m.parent !== undefined && !members.some((other) => other.id === m.parent))
+    members.some(
+      (m) =>
+        m.parent !== undefined &&
+        m.parent !== lead &&
+        !members.some((other) => other.id === m.parent)
+    )
   )
     throw new Error('Invalid team members.')
   if (value.channels.length > AGENT_TEAM_MAX_CHANNELS) throw new Error('Invalid team channels.')
+  const ends = new Set<unknown>([lead, ...members.map((m) => m.id)])
+  const watchIds: string[] = []
   for (const channel of value.channels) {
     if (
       !isRecord(channel) ||
-      !exactKeys(channel, ['name', 'kind', 'description']) ||
-      typeof channel.name !== 'string' ||
-      !CHANNEL_NAME.test(channel.name) ||
+      !exactKeys(
+        channel,
+        ['name', 'kind', 'description'],
+        ['listeners', 'senders', 'watches']
+      ) ||
+      !isAgentTeamChannelName(channel.name) ||
+      !areEnds(channel.listeners, ends) ||
+      !areEnds(channel.senders, ends) ||
+      (channel.watches !== undefined &&
+        !(
+          Array.isArray(channel.watches) && channel.watches.every((watch) => isWatch(watch, ends))
+        )) ||
       !['queue', 'broadcast'].includes(channel.kind as string) ||
       typeof channel.description !== 'string' ||
       channel.description.length > 512 ||
       hasControl(channel.description)
     )
       throw new Error('Invalid team channels.')
+    for (const watch of (channel.watches as AgentTeamWatch[] | undefined) ?? [])
+      watchIds.push(watch.id)
   }
+  if (watchIds.length > AGENT_TEAM_MAX_WATCHES || new Set(watchIds).size !== watchIds.length)
+    throw new Error('Invalid team channels.')
   if (
     new Set((value.channels as AgentTeamChannel[]).map((c) => c.name)).size !==
     value.channels.length
   )
     throw new Error('Invalid team channels.')
   if (value.wires.length > AGENT_TEAM_MAX_WIRES) throw new Error('Invalid team wires.')
-  const ends = new Set([lead, ...members.map((m) => m.id)])
   for (const wire of value.wires) {
     if (
       !isRecord(wire) ||
-      !exactKeys(wire, ['from', 'to', 'allowSelfTrigger']) ||
-      !ends.has(wire.from as string) ||
-      !ends.has(wire.to as string) ||
+      !exactKeys(wire, ['from', 'to', 'allowSelfTrigger'], ['id', 'withContent', 'prompt']) ||
+      (wire.id !== undefined && !isAgentTeamId(wire.id)) ||
+      (wire.withContent !== undefined && typeof wire.withContent !== 'boolean') ||
+      (wire.prompt !== undefined && !isPrompt(wire.prompt)) ||
+      !ends.has(wire.from) ||
+      !ends.has(wire.to) ||
       typeof wire.allowSelfTrigger !== 'boolean' ||
       (wire.from === wire.to && wire.allowSelfTrigger !== true)
     )
       throw new Error('Invalid team wires.')
   }
   if (
-    new Set((value.wires as AgentTeamWire[]).map((w) => `${w.from}\u0000${w.to}`)).size !==
+    new Set((value.wires as AgentTeamWire[]).map((w) => w.id ?? `${w.from}\u0000${w.to}`)).size !==
     value.wires.length
   )
     throw new Error('Invalid team wires.')

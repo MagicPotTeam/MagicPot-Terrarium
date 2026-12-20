@@ -8,6 +8,7 @@ import {
   prepareMcpSchema
 } from '@shared/api/agentThreadMcp'
 import type { AssistantRunToolProvider } from '../assistantRuntime/types'
+import { markEffectUncertain } from '../assistantRuntime/toolFailure'
 import type { McpClientManager, McpPinnedTool } from '../mcp/clientManager'
 import { mcpServerConfigDigest } from '../mcp/clientManager'
 import {
@@ -299,14 +300,18 @@ export function createAgentThreadMcpTools(options: {
             }
           })
         } catch {
-          throw new Error(
-            'MCP call failed or was cancelled; remote effect outcome may be unknown. Do not blindly retry.'
+          throw markEffectUncertain(
+            new Error(
+              'MCP call failed or was cancelled; remote effect outcome may be unknown. Do not blindly retry.'
+            )
           )
         }
         live()
         if (result.metadata?.isError === true)
-          throw new Error(
-            'MCP server reported a tool error; this is not successful completion. Remote effects may already have occurred.'
+          throw markEffectUncertain(
+            new Error(
+              'MCP server reported a tool error; this is not successful completion. Remote effects may already have occurred.'
+            )
           )
         return {
           content: JSON.stringify({

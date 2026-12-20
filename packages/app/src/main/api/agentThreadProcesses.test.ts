@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentThreadProcesses } from './agentThreadProcesses'
+import { isEffectUncertain } from '../assistantRuntime/toolFailure'
 import type { ThreadProcessControl } from './agentThreadProcessHost'
 import type { CommandJobRecord } from '../magicAgentPlatform2/toolHost'
 import { registerMagicAgentTrustedRouteBinding, clearMagicAgentTrustedRouteBindingsForTest } from '../magicAgentRuntime/trustedRouteBinding'
@@ -116,5 +117,16 @@ describe('owned approved background processes', () => {
     const result = await t.pending
     expect(result).toHaveProperty('error'); expect(String('error' in result && result.error)).not.toContain('SECRET_PROVIDER')
     expect(list()[0]).toMatchObject({ status: 'failed', operationSettled: true })
+  })
+  it('keeps an approval refusal code and message, and marks any other start failure as an uncertain effect', async () => {
+    const denied = await launch({ execute: async () => { throw Object.assign(new Error('Terminal execution was denied by the user.'), { code: 'TERMINAL_APPROVAL_DENIED' }) } }).pending
+    expect(denied).toMatchObject({ error: { message: 'Terminal execution was denied by the user.', code: 'TERMINAL_APPROVAL_DENIED' } })
+    expect(isEffectUncertain('error' in denied && denied.error)).toBe(false)
+    const expired = await launch({ execute: async () => { throw Object.assign(new Error('Terminal approval expired.'), { code: 'TERMINAL_APPROVAL_EXPIRED' }) } }).pending
+    expect(expired).toMatchObject({ error: { message: 'Terminal approval expired.', code: 'TERMINAL_APPROVAL_EXPIRED' } })
+    expect(isEffectUncertain('error' in expired && expired.error)).toBe(false)
+    const generic = await launch({ execute: async () => { throw new Error('setup failed after spawn') } }).pending
+    expect(generic).toMatchObject({ error: { message: 'Background process did not start successfully; approval, configuration or execution failed.' } })
+    expect(isEffectUncertain('error' in generic && generic.error)).toBe(true)
   })
 })

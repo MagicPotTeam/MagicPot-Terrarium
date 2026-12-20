@@ -180,13 +180,13 @@ describe('ChatComposer slash-command suggestions', () => {
   it('starts again at the first option when the query changes or the list reopens', async () => {
     render(<Harness commands={threadCommands} />)
     const user = await typeInto('/')
-    // goal, status, team, jobs, triggers, compact
-    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}')
+    // goal, status, team, spawn, start, stop, channels, jobs, triggers, compact
+    await user.keyboard('{ArrowDown}'.repeat(9))
     expect(activeOption()).toHaveTextContent('/compact')
     await user.keyboard('s')
     expect(activeOption()).toHaveTextContent('/status')
     await user.keyboard('{ArrowDown}')
-    expect(activeOption()).toHaveTextContent('/skill')
+    expect(activeOption()).toHaveTextContent('/spawn')
     await user.keyboard('{Backspace}')
     expect(activeOption()).toHaveTextContent('/goal')
     // Hovering highlights an option; closing and reopening the same query forgets it.
@@ -217,8 +217,8 @@ describe('ChatComposer slash-command suggestions', () => {
     const onSend = vi.fn()
     render(<Harness commands={threadCommands} onSend={onSend} />)
     const user = await typeInto('/')
-    // goal, status, team, jobs, triggers, compact, btw
-    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{Tab}')
+    // goal, status, team, spawn, start, stop, channels, jobs, triggers, compact, btw
+    await user.keyboard('{ArrowDown}'.repeat(10) + '{Tab}')
     expect(input().value).toBe('/btw ')
     expect(input().selectionStart).toBe(5)
     expect(document.activeElement).toBe(input())
@@ -246,15 +246,16 @@ describe('ChatComposer slash-command suggestions', () => {
   it('closes on Escape without clearing the text, restores plain Enter, and reopens on the next edit', async () => {
     const onSend = vi.fn()
     render(<Harness commands={threadCommands} onSend={onSend} />)
-    const user = await typeInto('/st')
-    expect(optionLabels()).toHaveLength(1)
+    // status and start
+    const user = await typeInto('/sta')
+    expect(optionLabels()).toHaveLength(2)
     await user.keyboard('{Escape}')
     expect(list()).toBeNull()
-    expect(input().value).toBe('/st')
+    expect(input().value).toBe('/sta')
     await user.keyboard('{Enter}')
     expect(onSend).toHaveBeenCalledTimes(1)
-    expect(input().value).toBe('/st')
-    await user.keyboard('a')
+    expect(input().value).toBe('/sta')
+    await user.keyboard('t')
     expect(optionLabels()).toEqual(['/statusShow conversation status'])
   })
 

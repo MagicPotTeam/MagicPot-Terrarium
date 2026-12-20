@@ -53,6 +53,32 @@ export const COMPOSER_COMMANDS: readonly ComposerCommand[] = [
     descriptionKey: key('command_team'),
     available: localThread
   },
+  {
+    name: 'spawn',
+    argumentHintKey: key('hint_spawn'),
+    argumentsRequired: true,
+    descriptionKey: key('command_spawn'),
+    available: (context) => localThread(context) && !context.teamMember
+  },
+  {
+    name: 'start',
+    argumentHintKey: key('hint_member'),
+    descriptionKey: key('command_start'),
+    available: localThread
+  },
+  {
+    name: 'stop',
+    argumentHintKey: key('hint_member'),
+    descriptionKey: key('command_stop'),
+    available: localThread
+  },
+  {
+    name: 'channels',
+    aliases: ['channel'],
+    argumentHintKey: key('hint_member'),
+    descriptionKey: key('command_channels'),
+    available: localThread
+  },
   { name: 'jobs', descriptionKey: key('command_jobs'), available: localThread },
   {
     name: 'triggers',
@@ -60,11 +86,7 @@ export const COMPOSER_COMMANDS: readonly ComposerCommand[] = [
     descriptionKey: key('command_triggers'),
     available: localThread
   },
-  {
-    name: 'compact',
-    descriptionKey: key('command_compact'),
-    available: (context) => !context.teamMember
-  },
+  { name: 'compact', descriptionKey: key('command_compact'), available: always },
   {
     name: 'btw',
     argumentHintKey: key('hint_btw'),
@@ -114,6 +136,31 @@ export const COMPOSER_COMMANDS: readonly ComposerCommand[] = [
     argumentsRequired: true,
     descriptionKey: key('command_tool'),
     available: (context) => context.boundTools && !context.teamMember
+  },
+  {
+    name: 'help',
+    aliases: ['h', '?'],
+    argumentHintKey: key('hint_help'),
+    descriptionKey: key('command_help'),
+    available: always
+  },
+  {
+    name: 'fork',
+    argumentHintKey: key('hint_fork'),
+    descriptionKey: key('command_fork'),
+    available: local
+  },
+  {
+    name: 'plugin',
+    aliases: ['plugins'],
+    descriptionKey: key('command_plugin'),
+    available: always
+  },
+  {
+    name: 'drives',
+    argumentHintKey: key('hint_drives'),
+    descriptionKey: key('command_drives'),
+    available: localThread
   }
 ]
 

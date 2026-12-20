@@ -49,7 +49,7 @@ const call = () => prepared.admission!.run('search_memory', undefined, () => run
 const answer = async () => {
   await vi.waitFor(() => expect(agentThreadArchive.list(scope, invoke('listAgentArchiveQueries'))).toHaveLength(1))
   const [query] = agentThreadArchive.list(scope, invoke('listAgentArchiveQueries'))
-  const result = await searchAgentSessionArchive(original, query.search, undefined, query.expiresAt)
+  const result = await searchAgentSessionArchive(original, query.search!, undefined, query.expiresAt)
   agentThreadArchive.resolve({ ...scope, queryId: query.id, result }, invoke('resolveAgentArchiveQuery'))
 }
 

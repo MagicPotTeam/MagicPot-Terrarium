@@ -1,5 +1,13 @@
+import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { LLMChatReq } from '@shared/api/svcLLMProxy'
+import { createHash, randomUUID } from 'node:crypto'
+import type { LLMChatReq, LLMTeamIdentity } from '@shared/api/svcLLMProxy'
+import { buildCanvasThreadStorageScope } from '@shared/agent'
+import { agentTeamRosterFromLegacy, type AgentTeamRoster } from '@shared/api/agentTeam'
+import { DEFAULT_CONFIG } from '@shared/config/config'
+import { MagicAgentEventStore } from '../magicAgentPlatform2/persistence/eventStore'
+import { AgentTeamStore } from './agentTeamStore'
+import { AgentTeamRuntime } from './agentTeamRuntime'
 import {
   prepareCanvasAgentTools,
   isCanvasApprovalToolInvocation,
@@ -12,14 +20,126 @@ import {
   clearMagicAgentTrustedRouteBindingsForTest
 } from '../magicAgentRuntime/trustedRouteBinding'
 import { authorizeMagicPotMcpToolInvocation } from '../mcp/platform/runtime'
+const electron = vi.hoisted(() => ({ fromId: vi.fn(), parent: vi.fn() }))
 vi.mock('electron', () => ({
-  webContents: { fromId: () => undefined },
-  BrowserWindow: { fromWebContents: () => undefined }
+  webContents: { fromId: electron.fromId },
+  BrowserWindow: { fromWebContents: electron.parent },
+  app: {
+    isPackaged: false,
+    getPath: () => process.cwd(),
+    getAppPath: () => process.cwd(),
+    isReady: () => true
+  }
 }))
 vi.mock('../config/config', () => ({ getConfig: () => ({}) }))
 vi.mock('../mcp/platform/managedHttpBridge', () => ({
   handleManagedMagicPotMcpHttpBridgeRequest: vi.fn()
 }))
+// Record the autoApprove each canvas tool group gets (the approval-free decision of the turn).
+const factoryOptions = vi.hoisted(() => [] as Array<{ group: string; autoApprove: unknown }>)
+const memoryFiles = vi.hoisted(() => ({
+  openSession: undefined as undefined | ((input: unknown) => Promise<unknown>),
+  approve: undefined as undefined | ((payload: unknown, signal: AbortSignal) => Promise<unknown>)
+}))
+vi.mock('./agentThreadScratchpadTools', async (orig) => {
+  const actual = await orig<typeof import('./agentThreadScratchpadTools')>()
+  return {
+    ...actual,
+    createAgentThreadScratchpadTools: (options: { autoApprove?: boolean }) => {
+      factoryOptions.push({ group: 'scratchpad', autoApprove: options.autoApprove })
+      return actual.createAgentThreadScratchpadTools(options as never)
+    }
+  }
+})
+vi.mock('./agentThreadProcessTools', async (orig) => {
+  const actual = await orig<typeof import('./agentThreadProcessTools')>()
+  return {
+    ...actual,
+    createAgentThreadProcessTools: (options: { autoApprove?: boolean }) => {
+      factoryOptions.push({ group: 'processes', autoApprove: options.autoApprove })
+      return actual.createAgentThreadProcessTools(options as never)
+    }
+  }
+})
+vi.mock('./agentThreadShellTools', async (orig) => {
+  const actual = await orig<typeof import('./agentThreadShellTools')>()
+  return {
+    ...actual,
+    createAgentThreadShellTools: (options: { autoApprove?: boolean }) => {
+      factoryOptions.push({ group: 'shell', autoApprove: options.autoApprove })
+      return actual.createAgentThreadShellTools(options as never)
+    }
+  }
+})
+vi.mock('./agentThreadScriptTools', async (orig) => {
+  const actual = await orig<typeof import('./agentThreadScriptTools')>()
+  return {
+    ...actual,
+    createAgentThreadScriptTools: (options: { autoApprove?: boolean }) => {
+      factoryOptions.push({ group: 'script', autoApprove: options.autoApprove })
+      return actual.createAgentThreadScriptTools(options as never)
+    }
+  }
+})
+vi.mock('./agentThreadMcpTools', async (orig) => {
+  const actual = await orig<typeof import('./agentThreadMcpTools')>()
+  return {
+    ...actual,
+    createAgentThreadMcpTools: (options: { autoApprove?: boolean }) => {
+      factoryOptions.push({ group: 'mcpTools', autoApprove: options.autoApprove })
+      return actual.createAgentThreadMcpTools(options as never)
+    }
+  }
+})
+vi.mock('./agentThreadMcpConnections', async (orig) => {
+  const actual = await orig<typeof import('./agentThreadMcpConnections')>()
+  return {
+    ...actual,
+    createAgentThreadMcpConnectionTools: (options: { autoApprove?: boolean }) => {
+      factoryOptions.push({ group: 'mcpConnections', autoApprove: options.autoApprove })
+      return actual.createAgentThreadMcpConnectionTools(options as never)
+    }
+  }
+})
+vi.mock('./agentThreadMemoryFiles', async (orig) => {
+  const actual = await orig<typeof import('./agentThreadMemoryFiles')>()
+  return {
+    ...actual,
+    createAgentThreadMemoryFiles: (options: {
+      openSession: (input: unknown) => Promise<unknown>
+    }) => {
+      memoryFiles.openSession = options.openSession
+      return actual.createAgentThreadMemoryFiles(options as never)
+    }
+  }
+})
+vi.mock('./agentThreadMemoryFileHost', async (orig) => {
+  const actual = await orig<typeof import('./agentThreadMemoryFileHost')>()
+  return {
+    ...actual,
+    createMemoryFileSession: (options: {
+      approve: (payload: unknown, signal: AbortSignal) => Promise<unknown>
+    }) => {
+      memoryFiles.approve = options.approve
+      return { listTools: () => [], callTool: vi.fn(), close: vi.fn() }
+    }
+  }
+})
+vi.mock('./agentThreadMemoryFileApproval', async (orig) => {
+  const actual = await orig<typeof import('./agentThreadMemoryFileApproval')>()
+  return {
+    ...actual,
+    approveMemoryFileWrite: async (
+      _route: unknown,
+      _payload: unknown,
+      _signal: unknown,
+      options?: { autoApprove?: boolean }
+    ) => {
+      factoryOptions.push({ group: 'memoryFiles', autoApprove: options?.autoApprove })
+      return { authorizationId: 'a', grantId: 'g', expectedGrantUseCount: 0 }
+    }
+  }
+})
 const url = 'file:///D:/owned/app/out/renderer/index.html#/canvas?id=owned-project'
 const route = {
   channel: 'canvas',
@@ -53,7 +173,13 @@ const decision = (tool = 'files.write', r: typeof route = route) =>
     target: 'chat.tool.' + tool,
     metadata: { route: r }
   })
-afterEach(clearMagicAgentTrustedRouteBindingsForTest)
+const openedStores: AgentTeamStore[] = []
+afterEach(() => {
+  for (const store of openedStores.splice(0)) store.close()
+  electron.fromId.mockReset()
+  electron.parent.mockReset()
+  clearMagicAgentTrustedRouteBindingsForTest()
+})
 describe('main-owned canvas approval admission', () => {
   it('exposes approval-backed tools only on an eligible local canvas request without mutating its input', () => {
     trust()
@@ -230,5 +356,257 @@ describe('main-owned canvas approval admission', () => {
     const fn = vi.fn(async () => 1)
     await expect(p.admission!.run('files.write', undefined, fn)).rejects.toThrow('not trusted')
     expect(fn).not.toHaveBeenCalled()
+  })
+})
+
+describe('paid generation failures end the turn', () => {
+  it('names image_gen and the offered creative-provider tools, nothing else', () => {
+    trust()
+    const prepared = prepareCanvasAgentTools(request(), invocation(), settings)
+    const endsTurn = prepared.toolFailureEndsTurn!
+    expect(endsTurn('image_gen')).toBe(true)
+    const offered = prepared.toolProvider!.listTools().map((tool) => tool.name)
+    const creativeOffered = offered.filter((name) =>
+      (CANVAS_CREATIVE_TOOL_NAMES as readonly string[]).includes(name)
+    )
+    expect(creativeOffered).toEqual([...CANVAS_CREATIVE_TOOL_NAMES])
+    for (const name of CANVAS_CREATIVE_TOOL_NAMES) expect(endsTurn(name)).toBe(true)
+    for (const name of [
+      'files.read',
+      'files.edit',
+      'files.write',
+      'shell.execute',
+      'mcp_call',
+      'web_search'
+    ])
+      expect(endsTurn(name)).toBe(false)
+    expect(endsTurn('canvas_image')).toBe(false)
+  })
+})
+
+describe('canvas_image is offered without an image backend', () => {
+  const liveSender = () => {
+    const live = Object.assign(new EventEmitter(), {
+      id: 83,
+      isDestroyed: () => false,
+      getURL: () => url
+    })
+    electron.fromId.mockReturnValue(live)
+    electron.parent.mockReturnValue({ isDestroyed: () => false, webContents: live })
+  }
+  const generalSettings = {
+    ...settings,
+    shellToolsEnabled: () => false,
+    scriptToolsEnabled: () => false,
+    mcpConfig: () => structuredClone(DEFAULT_CONFIG),
+    general: () => {},
+    createMemoryClient: async () => ({}),
+    commitMemoryFile: async () => ({})
+  }
+  it('offers canvas_image in general turns without any image generator and keeps failure non-paid', () => {
+    trust()
+    liveSender()
+    const prepared = prepareCanvasAgentTools(
+      { ...request(), assistantPreset: 'general' },
+      invocation(),
+      generalSettings as never
+    )
+    const canvas = prepared.toolProvider!.listTools().find((tool) => tool.name === 'canvas_image')
+    expect(canvas).toBeTruthy()
+    expect(canvas!.description).toContain('display-only')
+    expect(prepared.toolFailureEndsTurn!('image_gen')).toBe(true)
+    expect(prepared.toolFailureEndsTurn!('canvas_image')).toBe(false)
+    expect(prepared.imageAttachments).toBeTypeOf('function')
+    prepared.dispose?.()
+  })
+  it('offers canvas_image on a non-general turn only when a workspace resolver exists', () => {
+    trust()
+    liveSender()
+    const withResolver = prepareCanvasAgentTools(request(), invocation(), {
+      ...settings,
+      resolveSkillWorkspace: async () => process.cwd()
+    })
+    expect(withResolver.toolProvider!.listTools().map((tool) => tool.name)).toContain(
+      'canvas_image'
+    )
+    withResolver.dispose?.()
+    const withoutResolver = prepareCanvasAgentTools(request(), invocation(), settings)
+    expect(withoutResolver.toolProvider!.listTools().map((tool) => tool.name)).not.toContain(
+      'canvas_image'
+    )
+    withoutResolver.dispose?.()
+  })
+})
+
+describe('a general turn that leads a live team asks for approval', () => {
+  const general = (team?: AgentTeamRuntime) => ({
+    ...settings,
+    shellToolsEnabled: () => true,
+    scriptToolsEnabled: () => true,
+    mcpConfig: () => structuredClone(DEFAULT_CONFIG),
+    general: () => {},
+    createMemoryClient: async () => ({}),
+    commitMemoryFile: async () => ({}),
+    ...(team ? { team } : {})
+  })
+  const generalRequest = (): LLMChatReq => ({ ...request(), assistantPreset: 'general' })
+  const teamOf = (): LLMTeamIdentity => ({
+    scope: buildCanvasThreadStorageScope(route.scopeId, route.threadId),
+    thread: route.threadId,
+    lead: 'owned-chat'
+  })
+  const runtimeWith = (
+    members: Array<{ id: string; state?: 'live' | 'removed' }>,
+    ended = false
+  ): AgentTeamRuntime => {
+    const db = new MagicAgentEventStore(':memory:')
+    const store = new AgentTeamStore(db)
+    openedStores.push(store)
+    const team = teamOf()
+    const id = createHash('sha256')
+      .update(JSON.stringify([team.scope, team.thread, team.lead]))
+      .digest('hex')
+    const roster: AgentTeamRoster = {
+      ...agentTeamRosterFromLegacy(team, { lead: { id: team.lead }, members: [] }, 1),
+      origin: 'main',
+      ended,
+      members: members.map((member) => ({
+        id: member.id,
+        name: member.id,
+        role: 'fixture',
+        state: member.state ?? 'live',
+        profileId: null,
+        createdAt: 1
+      }))
+    }
+    db.mutateResource({
+      operation: 'create',
+      kind: 'llm-team-roster-v1',
+      id,
+      state: roster,
+      createdAt: 1,
+      idempotencyKey: `fixture:${id}`,
+      event: {
+        protocolVersion: '2.0.0',
+        id: randomUUID(),
+        type: 'fixture-team-live',
+        createdAt: 1,
+        payload: {},
+        envelopeKind: 'event',
+        streamId: `fixture:${id}`,
+        sequence: 0
+      }
+    })
+    return new AgentTeamRuntime({
+      store: () => store,
+      inbox: {
+        enqueue: () => ({ id: 'event' }),
+        discardSession: () => undefined,
+        isSessionHeld: () => false
+      },
+      isBusy: () => false,
+      abort: () => undefined,
+      profiles: () => [],
+      assertActive: () => undefined
+    } as never)
+  }
+  const decisions = async (team: AgentTeamRuntime): Promise<Record<string, unknown>> => {
+    trust()
+    const live = Object.assign(new EventEmitter(), {
+      id: 83,
+      isDestroyed: () => false,
+      getURL: () => url
+    })
+    electron.fromId.mockReturnValue(live)
+    electron.parent.mockReturnValue({ isDestroyed: () => false, webContents: live })
+    factoryOptions.length = 0
+    memoryFiles.openSession = undefined
+    memoryFiles.approve = undefined
+    const prepared = prepareCanvasAgentTools(generalRequest(), invocation(), general(team) as never)
+    const result: Record<string, unknown> = {
+      generalApprovalFree: prepared.generalApprovalFree === true
+    }
+    for (const entry of factoryOptions) result[entry.group] = entry.autoApprove
+    await memoryFiles.openSession!({
+      writable: true,
+      childRunId: 'child',
+      parentRunId: 'parent',
+      parentToolCallId: 'call',
+      signal: new AbortController().signal,
+      assertLive: () => {}
+    })
+    await memoryFiles.approve!({}, new AbortController().signal)
+    result.memoryFiles = factoryOptions.find((entry) => entry.group === 'memoryFiles')?.autoApprove
+    prepared.dispose?.()
+    return result
+  }
+
+  it('is not approval-free for a lead with a present member, in every tool group', async () => {
+    expect(await decisions(runtimeWith([{ id: 'member-1' }]))).toEqual({
+      generalApprovalFree: false,
+      scratchpad: false,
+      memoryFiles: false,
+      processes: false,
+      shell: false,
+      script: false,
+      mcpTools: false,
+      mcpConnections: false
+    })
+  })
+
+  it.each([
+    ['no roster yet', () => runtimeWith([])],
+    ['an ended roster', () => runtimeWith([{ id: 'member-1' }], true)],
+    ['only removed rows', () => runtimeWith([{ id: 'member-1', state: 'removed' }])]
+  ] as const)('stays approval-free with %s', async (_name, make) => {
+    expect(await decisions(make())).toEqual({
+      generalApprovalFree: true,
+      scratchpad: true,
+      memoryFiles: true,
+      processes: true,
+      shell: true,
+      script: true,
+      mcpTools: true,
+      mcpConnections: true
+    })
+  })
+
+  it('stays approval-free when the roster cannot be read (team store not ready)', async () => {
+    const team = new AgentTeamRuntime({
+      store: () => {
+        throw new Error('Team runtime is not ready.')
+      },
+      inbox: {
+        enqueue: () => ({ id: 'event' }),
+        discardSession: () => undefined,
+        isSessionHeld: () => false
+      },
+      isBusy: () => false,
+      abort: () => undefined,
+      profiles: () => [],
+      assertActive: () => undefined
+    } as never)
+    expect(await decisions(team)).toMatchObject({ generalApprovalFree: true })
+  })
+})
+
+describe('non-general search_memory note', () => {
+  it('tells the model about query or anchor, the anchor window and per-asker anchors', () => {
+    trust()
+    const live = Object.assign(new EventEmitter(), {
+      id: 83,
+      isDestroyed: () => false,
+      getURL: () => url
+    })
+    electron.fromId.mockReturnValue(live)
+    electron.parent.mockReturnValue({ isDestroyed: () => false, webContents: live })
+    const prepared = prepareCanvasAgentTools(request(), invocation(), settings)
+    expect(prepared.request.systemPrompt).toContain('Give exactly one of query or anchor.')
+    expect(prepared.request.systemPrompt).toContain('Every hit carries an opaque anchor')
+    expect(prepared.request.systemPrompt).toContain('before/after/offset/scope require anchor')
+    expect(prepared.request.systemPrompt).toContain(
+      'Anchors belong to the asking conversation and fail as unknown-or-expired when dropped or used by another asker.'
+    )
+    prepared.dispose?.()
   })
 })

@@ -12,6 +12,13 @@ fn main() {
         println!("magicpot-command-job:atomic-job-list-empty-v2");
         return;
     }
+    if std::env::args_os().len() == 3
+        && std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--supports"))
+        && std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("child-stdio-nul"))
+    {
+        println!("magicpot-command-job:child-stdio-nul");
+        return;
+    }
     if let Err(message) = windows::run() {
         eprintln!("{message}");
         std::process::exit(1);
@@ -47,6 +54,12 @@ mod windows {
     const STD_OUTPUT_HANDLE: Dword = -11i32 as Dword;
     const STD_ERROR_HANDLE: Dword = -12i32 as Dword;
     const WAIT_FAILED: Dword = Dword::MAX;
+    const GENERIC_READ: Dword = 0x80000000;
+    const GENERIC_WRITE: Dword = 0x40000000;
+    const FILE_SHARE_READ: Dword = 0x00000001;
+    const FILE_SHARE_WRITE: Dword = 0x00000002;
+    const OPEN_EXISTING: Dword = 3;
+    const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
 
     #[repr(C)]
     struct SecurityAttributes {
@@ -79,6 +92,14 @@ mod windows {
     struct StartupInfoExW {
         startup: StartupInfoW,
         attributes: *mut c_void,
+    }
+    struct NulHandle(Handle);
+    impl Drop for NulHandle {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
     }
     #[repr(C)]
     struct ProcessInformation {
@@ -136,6 +157,15 @@ mod windows {
 
     #[link(name = "kernel32")]
     extern "system" {
+        fn CreateFileW(
+            name: *const u16,
+            access: Dword,
+            share: Dword,
+            attributes: *const SecurityAttributes,
+            disposition: Dword,
+            flags: Dword,
+            template: Handle,
+        ) -> Handle;
         fn CreateJobObjectW(attributes: *const SecurityAttributes, name: *const u16) -> Handle;
         fn SetInformationJobObject(
             job: Handle,
@@ -144,7 +174,13 @@ mod windows {
             length: Dword,
         ) -> Bool;
         fn TerminateJobObject(job: Handle, exit_code: Dword) -> Bool;
-        fn QueryInformationJobObject(job: Handle, class: i32, info: *mut c_void, length: Dword, returned: *mut Dword) -> Bool;
+        fn QueryInformationJobObject(
+            job: Handle,
+            class: i32,
+            info: *mut c_void,
+            length: Dword,
+            returned: *mut Dword,
+        ) -> Bool;
         fn CreateProcessW(
             app: *const u16,
             command: *mut u16,
@@ -186,7 +222,14 @@ mod windows {
         let completion_nonce = env::var("MAGICPOT_JOB_COMPLETION_NONCE").ok();
         // Keep the supervisor receipt secret out of the native child environment.
         env::remove_var("MAGICPOT_JOB_COMPLETION_NONCE");
-        let mut args = env::args_os().skip(1);
+        let mut args = env::args_os().skip(1).peekable();
+        let child_stdio_nul = args
+            .peek()
+            .map(|arg| arg.as_os_str() == OsStr::new("--child-stdio=nul"))
+            .unwrap_or(false);
+        if child_stdio_nul {
+            args.next();
+        }
         let memory = parse_optional(&mut args, "--memory-bytes")?;
         let cpu_ms = parse_optional(&mut args, "--cpu-ms")?;
         let processes = parse_optional(&mut args, "--max-processes")?;
@@ -235,11 +278,43 @@ mod windows {
                 return Err(last_error("SetInformationJobObject"));
             }
 
-            let handles = [
-                GetStdHandle(STD_INPUT_HANDLE),
-                GetStdHandle(STD_OUTPUT_HANDLE),
-                GetStdHandle(STD_ERROR_HANDLE),
-            ];
+            let nul_guard = if child_stdio_nul {
+                let security = SecurityAttributes {
+                    length: size_of::<SecurityAttributes>() as Dword,
+                    descriptor: null_mut(),
+                    inherit: 1,
+                };
+                let name = wide(OsStr::new("NUL"));
+                let handle = CreateFileW(
+                    name.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    &security,
+                    OPEN_EXISTING,
+                    0,
+                    null_mut(),
+                );
+                if handle == INVALID_HANDLE_VALUE {
+                    CloseHandle(job);
+                    return Err(last_error("CreateFileW NUL"));
+                }
+                Some(NulHandle(handle))
+            } else {
+                None
+            };
+            let handles: [Handle; 3];
+            let inherited_len: usize;
+            if let Some(nul) = &nul_guard {
+                handles = [nul.0, nul.0, nul.0];
+                inherited_len = 1;
+            } else {
+                handles = [
+                    GetStdHandle(STD_INPUT_HANDLE),
+                    GetStdHandle(STD_OUTPUT_HANDLE),
+                    GetStdHandle(STD_ERROR_HANDLE),
+                ];
+                inherited_len = 3;
+            }
             let mut attribute_size = 0usize;
             InitializeProcThreadAttributeList(null_mut(), 2, 0, &mut attribute_size);
             let mut attribute_storage = vec![0u8; attribute_size];
@@ -253,7 +328,7 @@ mod windows {
                 0,
                 PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                 handles.as_ptr() as *const c_void,
-                size_of_val(&handles),
+                inherited_len * size_of::<Handle>(),
                 null_mut(),
                 null_mut(),
             ) == 0
@@ -309,6 +384,7 @@ mod windows {
                 CloseHandle(job);
                 return Err(last_error("CreateProcessW"));
             }
+            drop(nul_guard);
             DeleteProcThreadAttributeList(attributes);
             if ResumeThread(info.thread) == Dword::MAX {
                 let resume_error = last_error("ResumeThread");
@@ -346,7 +422,14 @@ mod windows {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             loop {
                 let mut accounting = BasicAccounting::default();
-                if QueryInformationJobObject(job, 1, &mut accounting as *mut _ as *mut c_void, size_of::<BasicAccounting>() as Dword, null_mut()) == 0 {
+                if QueryInformationJobObject(
+                    job,
+                    1,
+                    &mut accounting as *mut _ as *mut c_void,
+                    size_of::<BasicAccounting>() as Dword,
+                    null_mut(),
+                ) == 0
+                {
                     let error = last_error("QueryInformationJobObject");
                     CloseHandle(job);
                     return Err(error);

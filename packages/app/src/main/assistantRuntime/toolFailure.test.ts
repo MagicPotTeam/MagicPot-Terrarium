@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { AssistantToolResultError, createReportedFileEditFailure, forwardReportedFileEditFailure, settleFileEditFailureFeedback, takeFileEditFailureFeedback, toAssistantToolIpcError } from './toolFailure'
+import {
+  AssistantToolResultError,
+  isEffectUncertain,
+  markEffectUncertain,
+  settleToolFailure,
+  takeSettledToolFailure,
+  toAssistantToolIpcError
+} from './toolFailure'
 import { IpcServiceError } from '@shared/api/apiUtils/unaryIpcResult'
 
 describe('MAIN typed tool receipt projection', () => {
@@ -25,47 +32,56 @@ describe('MAIN typed tool receipt projection', () => {
   })
 })
 
-describe('MAIN file edit failure explanation identity, never serialized authority', () => {
+describe('a settled tool failure: MAIN identity, never serialized authority', () => {
   const identity = { routeKey: 'canvas:thread:owned', runId: 'run', toolCallId: 'run:tool:0' }
-  const details = { message: 'Exact replacement failed.', code: 'MAGIC_AGENT_FILES_EDIT_FAILED' }
-  const receipt = { content: '{"error":"failed"}', metadata: { report: { failed: 1, writeStatus: 'committed' } } }
+  const receipt = { content: '{"error":"failed"}', metadata: { report: { failed: 1 } } }
+  const failure = (code = 'MAGIC_AGENT_FILES_EDIT_FAILED') =>
+    new AssistantToolResultError({ message: 'Exact replacement failed.', code }, receipt)
 
-  it('requires producer provenance plus completed publication and consumes only once', () => {
-    const original = createReportedFileEditFailure(details, receipt)
-    expect(takeFileEditFailureFeedback(original, identity)).toBe(false)
-    const kernelResult = { ok: false, ...receipt, error: details }, normalized = { ...kernelResult }
-    forwardReportedFileEditFailure(original, kernelResult)
-    forwardReportedFileEditFailure(kernelResult, normalized)
-    const gatewayError = new AssistantToolResultError(details, receipt)
-    forwardReportedFileEditFailure(normalized, gatewayError)
-    expect(takeFileEditFailureFeedback(gatewayError, identity)).toBe(false)
-    settleFileEditFailureFeedback(gatewayError, identity)
-    expect(takeFileEditFailureFeedback(gatewayError, identity)).toBe(true)
-    expect(takeFileEditFailureFeedback(gatewayError, identity)).toBe(false)
-    expect(Object.getOwnPropertySymbols(original)).toEqual([])
-    expect(gatewayError.toolResult).toBe(receipt)
-    expect(toAssistantToolIpcError(gatewayError).payload).toEqual({ kind: 'agent-tool-failure/v1', toolResult: receipt, toolHistory: [] })
+  it.each([
+    ['a tool report', () => failure()],
+    ['a plain error', () => new Error('no such file')]
+  ] as const)('is answered once, for %s', (_name, make) => {
+    const error = make()
+    expect(takeSettledToolFailure(error, identity)).toBe(false)
+    settleToolFailure(error, identity)
+    expect(takeSettledToolFailure(error, identity)).toBe(true)
+    expect(takeSettledToolFailure(error, identity)).toBe(false)
+    expect(Object.getOwnPropertySymbols(error)).toEqual([])
   })
 
-  it.each(['routeKey', 'runId', 'toolCallId'] as const)('different %s burns rather than reuses the single explanation witness', field => {
-    const failure = createReportedFileEditFailure(details, receipt)
-    settleFileEditFailureFeedback(failure, identity)
-    expect(takeFileEditFailureFeedback(failure, { ...identity, [field]: 'other' })).toBe(false)
-    expect(takeFileEditFailureFeedback(failure, identity)).toBe(false)
+  it.each(['routeKey', 'runId', 'toolCallId'] as const)('belongs to one call: another %s uses it up', field => {
+    const error = failure()
+    settleToolFailure(error, identity)
+    expect(takeSettledToolFailure(error, { ...identity, [field]: 'other' })).toBe(false)
+    expect(takeSettledToolFailure(error, identity)).toBe(false)
   })
 
-  it.each(['generic', 'shape', 'serialized', 'unknown-code', 'settled-replay'] as const)('never grants feedback from %s data', kind => {
-    const source = createReportedFileEditFailure(details, receipt)
-    const fake = kind === 'generic' ? new AssistantToolResultError(details, receipt)
-      : kind === 'shape' ? Object.assign(new Error(details.message), { code: details.code, toolResult: receipt, feedback: true })
-      : kind === 'serialized' ? Object.assign(new AssistantToolResultError(details, receipt), JSON.parse(JSON.stringify(source)))
-      : createReportedFileEditFailure({ ...details, code: kind === 'unknown-code' ? 'TOOL_EXECUTION_OUTCOME_UNKNOWN' : 'TOOL_EXECUTION_ALREADY_SETTLED' }, receipt)
-    settleFileEditFailureFeedback(fake, identity)
-    expect(takeFileEditFailureFeedback(fake, identity)).toBe(false)
-    if (kind === 'unknown-code' || kind === 'settled-replay') return
-    const target = new AssistantToolResultError(details, receipt)
-    forwardReportedFileEditFailure(fake, target)
-    settleFileEditFailureFeedback(target, identity)
-    expect(takeFileEditFailureFeedback(target, identity)).toBe(false)
+  it.each(['TOOL_EXECUTION_OUTCOME_UNKNOWN', 'COMFY_SUBMISSION_OUTCOME_UNKNOWN', 'UNKNOWN_OUTCOME_REQUIRES_REVIEW', 'TOOL_REPLAY_REQUIRES_REVIEW', 'TOOL_EXECUTION_ALREADY_SETTLED', 'QUARANTINED'])('never covers %s', code => {
+    const error = failure(code)
+    settleToolFailure(error, identity)
+    expect(takeSettledToolFailure(error, identity)).toBe(false)
+  })
+
+  it('is not carried by a copy or by a value that is no object', () => {
+    const error = failure()
+    settleToolFailure(error, identity)
+    expect(takeSettledToolFailure(Object.assign(failure(), JSON.parse(JSON.stringify(error))), identity)).toBe(false)
+    settleToolFailure('text', identity)
+    expect(takeSettledToolFailure('text', identity)).toBe(false)
+  })
+})
+
+describe('an uncertain effect: MAIN identity, never serialized', () => {
+  it('is marked on the error itself and not on a copy or a serialized value', () => {
+    const error = markEffectUncertain(new Error('MCP call failed or was cancelled'))
+    expect(isEffectUncertain(error)).toBe(true)
+    expect(isEffectUncertain(new Error('MCP call failed or was cancelled'))).toBe(false)
+    expect(isEffectUncertain(JSON.parse(JSON.stringify(error)))).toBe(false)
+    expect(isEffectUncertain('text')).toBe(false)
+    expect(isEffectUncertain(undefined)).toBe(false)
+    expect(Object.getOwnPropertySymbols(error)).toEqual([])
+    expect(Object.keys(error)).toEqual([])
+    expect(markEffectUncertain(error)).toBe(error)
   })
 })

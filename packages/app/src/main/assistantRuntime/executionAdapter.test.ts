@@ -1,7 +1,7 @@
 import { beforeEach } from 'vitest'
 import { describe, expect, it, vi } from 'vitest'
 import { ASSISTANT_TOOL_OUTCOME_UNKNOWN } from './toolRecovery'
-import { AssistantToolResultError, createReportedFileEditFailure, takeFileEditFailureFeedback } from './toolFailure'
+import { AssistantToolResultError, takeSettledToolFailure } from './toolFailure'
 import { createToolResultAction, ToolInvokeAction, ToolResultAction } from '@shared/agent'
 
 const bridge = vi.hoisted(() => ({
@@ -715,13 +715,13 @@ describe('replay identity and concurrent admission', () => {
     return { journal, request, options }
   }
 
-  it.each(['complete', 'persist-failed', 'observer-failed', 'aborted', 'unknown', 'generic', 'provider', 'missing-journal'] as const)(
-    'grants a failed files.edit explanation witness only after known built-in settlement and both publications: %s', async kind => {
+  it.each(['complete', 'persist-failed', 'observer-failed', 'aborted', 'unknown', 'plain', 'provider', 'missing-journal'] as const)(
+    'settles a tool failure only after its outcome is known and both publications succeeded: %s', async kind => {
       const { journal, request } = fixture()
       const controller = new AbortController()
       const details = { message: 'Exact step failed.', code: kind === 'unknown' ? ASSISTANT_TOOL_OUTCOME_UNKNOWN : 'MAGIC_AGENT_FILES_EDIT_FAILED' }
       const receipt = { content: '{"error":"step failed"}', metadata: { report: { failed: 1 } } }
-      const failure = kind === 'generic' ? new AssistantToolResultError(details, receipt) : createReportedFileEditFailure(details, receipt)
+      const failure = kind === 'plain' ? Object.assign(new Error(details.message), { code: details.code }) : new AssistantToolResultError(details, receipt)
       const invoke = vi.fn(async () => { if (kind === 'aborted') controller.abort(new Error('Stop after settlement')); throw failure })
       bridge.invoke.mockReset().mockImplementation(invoke)
       const publications: string[] = []
@@ -736,7 +736,7 @@ describe('replay identity and concurrent admission', () => {
       }
       const observe = vi.fn(async (action: ToolInvokeAction | ToolResultAction) => {
         if (action.type === 'tool.result') {
-          expect(takeFileEditFailureFeedback(failure, { routeKey: 'test:dm:replay-owned', runId: 'feedback-run', toolCallId: 'feedback-call' })).toBe(false)
+          expect(takeSettledToolFailure(failure, { routeKey: 'test:dm:replay-owned', runId: 'feedback-run', toolCallId: 'feedback-call' })).toBe(false)
           if (kind === 'observer-failed') throw Error('injected observer failure')
         }
       })
@@ -748,14 +748,14 @@ describe('replay identity and concurrent admission', () => {
       if (kind === 'aborted') await expect(call).rejects.toMatchObject({ name: 'AbortError', message: 'Stop after settlement' })
       else await expect(call).rejects.toBe(failure)
       expect(invoke).toHaveBeenCalledOnce()
-      expect(takeFileEditFailureFeedback(failure, { routeKey: 'test:dm:replay-owned', runId: options.runId, toolCallId: options.toolCallId })).toBe(kind === 'complete')
-      expect(takeFileEditFailureFeedback(failure, { routeKey: 'test:dm:replay-owned', runId: options.runId, toolCallId: options.toolCallId })).toBe(false)
+      expect(takeSettledToolFailure(failure, { routeKey: 'test:dm:replay-owned', runId: options.runId, toolCallId: options.toolCallId })).toBe(['complete', 'plain', 'provider'].includes(kind))
+      expect(takeSettledToolFailure(failure, { routeKey: 'test:dm:replay-owned', runId: options.runId, toolCallId: options.toolCallId })).toBe(false)
       if (kind !== 'missing-journal' && kind !== 'persist-failed') {
         const result = journal.map(event => event.metadata?.agentAction as ToolResultAction).find(action => action.type === 'tool.result')!
         if (kind === 'aborted') expect(result.payload).toMatchObject({ ok: false, error: { code: ASSISTANT_TOOL_OUTCOME_UNKNOWN } })
-        else expect(result.payload).toMatchObject({ ok: false, ...receipt, error: details })
+        else expect(result.payload).toMatchObject({ ok: false, ...(kind === 'plain' ? {} : receipt), error: details })
         const replay = await adapter.callTool('files.edit', {}, req, options).catch((error: unknown) => error)
-        expect(takeFileEditFailureFeedback(replay, { routeKey: 'test:dm:replay-owned', runId: options.runId, toolCallId: options.toolCallId })).toBe(false)
+        expect(takeSettledToolFailure(replay, { routeKey: 'test:dm:replay-owned', runId: options.runId, toolCallId: options.toolCallId })).toBe(false)
         expect(invoke).toHaveBeenCalledOnce()
       }
     }
