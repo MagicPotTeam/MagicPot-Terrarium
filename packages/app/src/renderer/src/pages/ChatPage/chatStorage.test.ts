@@ -407,6 +407,29 @@ describe('chatStorage', () => {
     expect(final?.teamSettings).toEqual(teamSettings)
   })
 
+  it('round-trips display-only canvas_image attachment metadata through IndexedDB', async () => {
+    const fakeIndexedDb = createFakeIndexedDb()
+    fakeIndexedDb.state.failGetAllOnce = false
+    vi.stubGlobal('indexedDB', fakeIndexedDb.api)
+    const storage = await import('./chatStorage')
+    const scope = 'fixture-attachment-metadata'
+    const attachment = {
+      type: 'image' as const,
+      url: 'local-media://canvas-image.png',
+      mimeType: 'image/png',
+      fileName: 'canvas-image.png',
+      metadata: { source: 'canvas_image', displayOnly: true }
+    }
+    const original = {
+      id: 'fixture-canvas-image',
+      title: 'canvas image',
+      messages: [{ role: 'assistant' as const, content: 'Here it is', attachments: [attachment] }]
+    }
+    await storage.saveSessionToDB(original, scope, { expectedSession: null })
+    const loaded = await storage.loadSessionFromDB(original.id, scope)
+    expect(loaded?.messages[0].attachments).toEqual([attachment])
+  })
+
   it('marks queued channel receipts unknown and persists recovery on load', async () => {
     const fakeIndexedDb = createFakeIndexedDb()
     fakeIndexedDb.state.failGetAllOnce = false
@@ -853,12 +876,21 @@ describe('chatStorage', () => {
       storage.createTeamMemberInDB({
         scope: 'team-scope',
         expectedLead: lead,
-        member: { ...member, id: 'member-2', teamMemberName: 'other' }
+        member: { ...member, id: 'member-2' }
       })
-    ).rejects.toThrow('full')
+    ).rejects.toThrow('name is already used')
+    const add = (n: number) =>
+      storage.createTeamMemberInDB({
+        scope: 'team-scope',
+        expectedLead: lead,
+        member: { ...member, id: `member-${n}`, teamMemberName: `writer-${n}` }
+      })
+    for (let n = 2; n <= 6; n += 1) await add(n)
+    await expect(add(7)).rejects.toThrow('full')
     const ended = await storage.endTeamInDB({ scope: 'team-scope', expectedLead: lead })
     expect(ended.lead).toMatchObject({ teamGeneration: 1, teamEnded: true })
-    expect(ended.members).toEqual([expect.objectContaining({ id: 'member', archived: true })])
+    expect(ended.members).toHaveLength(6)
+    expect(ended.members[0]).toMatchObject({ id: 'member', archived: true })
     expect(await storage.loadSessionFromDB('member', 'team-scope')).toMatchObject({
       archived: true
     })
@@ -881,6 +913,55 @@ describe('chatStorage', () => {
       })
     ).rejects.toThrow('changed')
     expect(await storage.loadSessionFromDB('lead', 'team-scope')).toMatchObject({ teamEnded: true })
+  })
+
+  it('creates a member with the model of the roster and archives it alone, once', async () => {
+    const fakeIndexedDb = createFakeIndexedDb()
+    fakeIndexedDb.state.failGetAllOnce = false
+    vi.stubGlobal('indexedDB', fakeIndexedDb.api)
+    const storage = await import('./chatStorage')
+    const lead = { id: 'lead', title: 'Lead', messages: [] }
+    const member = (id: string) => ({
+      id,
+      title: id,
+      messages: [],
+      teamLeadId: 'lead',
+      teamMemberName: id
+    })
+    await storage.saveSessionToDB(lead, 'scope')
+    const { member: one } = await storage.createTeamMemberInDB({
+      scope: 'scope',
+      expectedLead: lead,
+      member: member('one'),
+      profileId: 'own-model'
+    })
+    expect(one.memberModelChoice).toEqual({ version: 1, profileId: 'own-model' })
+    const { member: two } = await storage.createTeamMemberInDB({
+      scope: 'scope',
+      expectedLead: lead,
+      member: member('two'),
+      profileId: null
+    })
+    expect(two).not.toHaveProperty('memberModelChoice')
+    const archive = (memberId: string, leadId = 'lead') =>
+      storage.archiveTeamMemberInDB({ scope: 'scope', leadId, memberId })
+    expect(await archive('one', 'someone-else')).toBeNull()
+    expect(await archive('one')).toMatchObject({
+      id: 'one',
+      archived: true,
+      teamLifecycleRevision: 1
+    })
+    expect(await archive('one')).toBeNull()
+    expect(await storage.loadSessionFromDB('one', 'scope')).toMatchObject({ archived: true })
+    expect(await storage.loadSessionFromDB('two', 'scope')).not.toHaveProperty('archived', true)
+    // Its name and its place are free again.
+    await expect(
+      storage.createTeamMemberInDB({
+        scope: 'scope',
+        expectedLead: lead,
+        member: { ...member('three'), teamMemberName: 'one' }
+      })
+    ).resolves.toBeTruthy()
   })
 
   it('keeps retained members but advances their lifecycle revision when cleanup is disabled', async () => {

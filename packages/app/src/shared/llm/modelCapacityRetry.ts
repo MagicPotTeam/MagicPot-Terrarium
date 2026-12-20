@@ -167,16 +167,26 @@ async function waitForRetry(delay: number, signal?: AbortSignal): Promise<void> 
   checkCancelled(signal)
 }
 
+export type ModelCapacityRetryOptions = {
+  /** Upper bound on retries; absent retries until success, a non-capacity error or abort. */
+  maxRetries?: number
+}
+
 /** Retry ONE model sampling operation, never the Agent turn or its already executed tools.
- * No attempt cap for transient model connection, timeout, overload, rate-limit or server errors.
+ * No attempt cap unless options.maxRetries is set (automatic turns pass a bound).
  * Connection retries remain opt-in at the model transport boundary.
  * Partial output or observed hosted tool execution is not replay-safe.
  * The caller owns a stable request body/idempotency key and any temporary remote resources.
  */
 export async function retryModelCapacity<T>(
   params: Pick<LLMChatParams, 'signal' | 'onDelta'>,
-  operation: (onDelta: LLMChatParams['onDelta']) => Promise<T>
+  operation: (onDelta: LLMChatParams['onDelta']) => Promise<T>,
+  options?: ModelCapacityRetryOptions
 ): Promise<T> {
+  const maxRetries =
+    typeof options?.maxRetries === 'number' && Number.isFinite(options.maxRetries)
+      ? Math.max(0, Math.floor(options.maxRetries))
+      : undefined
   let attempt = 0
   for (;;) {
     checkCancelled(params.signal)
@@ -219,6 +229,9 @@ export async function retryModelCapacity<T>(
       if (params.signal?.aborted) checkCancelled(params.signal)
       const reason = modelCapacityReason(error)
       if (!reason || outputStarted || callbackFailed) throw error
+      // A bounded caller stops after maxRetries retries: the failure of the next attempt is
+      // final and is rethrown as it is (the original error object).
+      if (maxRetries !== undefined && attempt >= maxRetries) throw error
       // A session reference is only valid for the attempt that produced it.
       // If that attempt fails before any replay-unsafe output, do not leak the
       // pending reference into a later successful attempt that emits no session.

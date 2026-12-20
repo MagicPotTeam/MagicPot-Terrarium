@@ -1,7 +1,4 @@
-import {
-  AssistantToolResultError,
-  forwardReportedFileEditFailure
-} from '../assistantRuntime/toolFailure'
+import { AssistantToolResultError } from '../assistantRuntime/toolFailure'
 import { isCanvasApprovalToolInvocation } from '../api/canvasAgentTools'
 import type { AssistantSessionStore } from '../assistantRuntime/sessionStore'
 import type {
@@ -190,7 +187,7 @@ export const syncAssistantToolsWithAgentKernel = (toolRegistry: AssistantToolReg
           if (!(error instanceof AssistantToolResultError)) throw error
           // A reported result may accompany failure. Keep ok:false for kernel
           // consumers; a receipt is data, never permission to retry the effect.
-          const failed = {
+          return {
             ok: false,
             content: error.toolResult.content,
             metadata: error.toolResult.metadata,
@@ -199,8 +196,6 @@ export const syncAssistantToolsWithAgentKernel = (toolRegistry: AssistantToolReg
               ...(error.code === undefined ? {} : { code: error.code })
             }
           }
-          forwardReportedFileEditFailure(error, failed)
-          return failed
         }
       }
     })
@@ -364,12 +359,10 @@ export const invokeAssistantToolViaKernel = async (options: {
         ...(result.error?.code === undefined ? {} : { code: result.error.code })
       }
       if (result.content !== undefined || result.metadata !== undefined) {
-        const error = new AssistantToolResultError(failure, {
+        throw new AssistantToolResultError(failure, {
           content: result.content ?? '',
           metadata: result.metadata
         })
-        forwardReportedFileEditFailure(result, error)
-        throw error
       }
       throw Object.assign(
         new Error(failure.message),

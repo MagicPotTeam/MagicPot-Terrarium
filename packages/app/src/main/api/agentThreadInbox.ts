@@ -5,6 +5,7 @@ import { webContents } from 'electron'
 import { getAgentSessionKey, normalizeAgentRoute, type AgentRouteLike } from '@shared/agent'
 import {
   AGENT_THREAD_INBOX_LIMITS as LIMITS,
+  agentThreadEventTextLimit,
   type AgentThreadEventClaim,
   type AgentThreadEventExpire,
   type AgentThreadEventHold,
@@ -35,13 +36,15 @@ const BOOT_STARTED_AT = Date.now()
 export const THREAD_EVENT_UNAVAILABLE = 'Thread event is no longer available.'
 export const THREAD_EVENT_BUSY = 'Thread event waits: its session has a running turn.'
 /** Event types whose queued events of one session join a single turn (KT stacked completions). */
-const STACKABLE: ReadonlySet<AgentThreadEventType> = new Set(['job_done'])
+const STACKABLE: ReadonlySet<AgentThreadEventType> = new Set(['job_done', 'team_message'])
 const STACK_SEPARATOR = '\n\n'
 const STACKED_SOURCE = 'background jobs'
+const STACKED_TEAM_SOURCE = 'team'
 const PRODUCER_TYPES: ReadonlySet<AgentThreadEventType> = new Set([
   'trigger_fire',
   'drive_ready',
-  'job_done'
+  'job_done',
+  'team_message'
 ])
 const valid = (x: unknown): x is string =>
   typeof x === 'string' &&
@@ -52,9 +55,12 @@ const valid = (x: unknown): x is string =>
 const safeId = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)
 const EXPIRE_REASONS: ReadonlySet<unknown> = new Set(['session-removed', 'session-unavailable'])
-/** Request fields that stand for the user's own act; an event turn may carry none of them. */
+/**
+ * Request fields that stand for the user's own act; an event turn may carry none of them.
+ * teamMember is not one: it names the member whose turn this is, and admitAgentTeamMember has
+ * already checked it against MAIN's roster before any event is admitted.
+ */
 const USER_AUTHORITY_FIELDS = [
-  'teamMember',
   'teamMessageHop',
   'teamMessageDelivery',
   'goalProgressToken',
@@ -192,6 +198,8 @@ export class AgentThreadInbox {
   private readonly seen = new Map<string, number>()
   /** MAIN wiring: a pane's pump started listing again (its project opened). */
   onOpen?: () => void
+  /** MAIN wiring: this conversation is a team member that is paused or stopped; its events wait. */
+  isDormant?: (storageScope: string, route: AgentRouteLike, conversationId: string) => boolean
   /** Admitted request -> the event it started (MAIN only; never a request field). */
   private readonly admitted = new WeakMap<
     object,
@@ -309,7 +317,12 @@ export class AgentThreadInbox {
       id: event.id,
       conversationId: event.conversationId,
       type: event.type,
-      source: sources.size === 1 ? event.source : STACKED_SOURCE,
+      source:
+        sources.size === 1
+          ? event.source
+          : event.type === 'team_message'
+            ? STACKED_TEAM_SOURCE
+            : STACKED_SOURCE,
       text: all.map((item) => item.event.text).join(STACK_SEPARATOR),
       createdAt: event.createdAt,
       expiresAt: event.expiresAt,
@@ -342,7 +355,7 @@ export class AgentThreadInbox {
       input.source.length > LIMITS.sourceCharacters ||
       typeof input.text !== 'string' ||
       !input.text.trim() ||
-      input.text.length > LIMITS.textCharacters ||
+      input.text.length > agentThreadEventTextLimit(input.type) ||
       (input.idempotencyKey !== undefined &&
         (!valid(input.idempotencyKey) ||
           input.idempotencyKey.length > LIMITS.idempotencyKeyCharacters))
@@ -422,7 +435,8 @@ export class AgentThreadInbox {
           entry.event.routeKey === routeKey &&
           entry.event.storageScope === scope.storageScope &&
           // A stopped (dormant) session's events wait until the user resumes it.
-          !store.isHeld(entry.event)
+          !store.isHeld(entry.event) &&
+          !this.isDormant?.(scope.storageScope, route, entry.event.conversationId)
       )
       .map((entry) => this.view(entry))
   }
@@ -447,7 +461,8 @@ export class AgentThreadInbox {
       entry.state.status !== 'queued' ||
       entry.event.storageScope !== session.storageScope ||
       entry.event.routeKey !== session.routeKey ||
-      entry.event.conversationId !== session.conversationId
+      entry.event.conversationId !== session.conversationId ||
+      this.isDormant?.(session.storageScope, threadRoute(req.route), session.conversationId)
     )
       return undefined
     const owner = this.owner(senderId, invocation)
@@ -499,7 +514,7 @@ export class AgentThreadInbox {
       )
         continue
       const next = length + STACK_SEPARATOR.length + event.text.length
-      if (next > LIMITS.textCharacters) break
+      if (next > agentThreadEventTextLimit(first.event.type)) break
       const claimed = store.claim(event.id)
       if (!claimed) continue
       stacked.push(claimed)
@@ -581,6 +596,15 @@ export class AgentThreadInbox {
         this.dropLease(id)
     }
     return { expired: store.expireSession(session, req.reason) }
+  }
+
+  /** MAIN-only: the member left its team; whatever still waits for it is never delivered. */
+  discardSession(
+    input: Pick<AgentThreadEventInput, 'route' | 'storageScope' | 'conversationId'>,
+    reason = 'member-removed'
+  ): void {
+    const session = this.session(input, input.conversationId)
+    this.opener.open(false)?.expireSession(session, reason)
   }
 
   /**

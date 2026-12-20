@@ -169,6 +169,8 @@ export interface LLMChatParams {
   toolTurns?: LLMToolTurn[]
   /** Main-owned interactive Agent policy, not a permission or remote retry directive. */
   retryCapacity?: boolean
+  /** MAIN-only cap on capacity retries (automatic turns); absent means unlimited. */
+  retryCapacityMaxRetries?: number
   /** MAIN-only review of a selected image: no discovery, auth refresh, tools or replay. */
   readOnlyImageReview?: true
   /** Main-owned isolated helper mode: forbid provider-hosted tools/uploads/media. */

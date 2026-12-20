@@ -77,19 +77,28 @@ describe('composerCommandCatalog', () => {
     expect(Object.keys(parserModules).sort()).toEqual([
       './agentBasicCommand.ts',
       './agentConfigurationCommand.ts',
+      './agentDrivesCommand.ts',
+      './agentForkCommand.ts',
       './agentGoalCommand.ts',
+      './agentHelpCommand.ts',
       './agentInspectionCommand.ts',
+      './agentPluginCommand.ts',
       './agentScratchpadCommand.ts',
       './agentSideCommand.ts',
       './agentSkillCommand.ts',
+      './agentTeamCommand.ts',
       './repairImagesCommand.ts',
       './replayUserCommand.ts'
     ])
-    expect(recognizers).toHaveLength(10)
+    expect(recognizers).toHaveLength(15)
   })
 
   it('lists exactly the commands the parsers understand', () => {
-    expect([...catalogueNames].sort()).toEqual(namesUnderstoodByParsers())
+    // Probes only yield word-shaped names; a symbolic alias such as "?" is covered by the
+    // name/alias mapping test below instead.
+    const probed = namesUnderstoodByParsers()
+    expect([...catalogueNames].filter((name) => /^[a-z0-9_-]+$/.test(name)).sort()).toEqual(probed)
+    expect([...catalogueNames].filter((name) => !/^[a-z0-9_-]+$/.test(name))).toEqual(['?'])
   })
 
   it('maps every name and alias to exactly one parser, with or without arguments', () => {
@@ -104,7 +113,7 @@ describe('composerCommandCatalog', () => {
 
   it('requires arguments exactly for the commands whose hint starts with a mandatory "<...>"', () => {
     const required = COMPOSER_COMMANDS.filter((command) => command.argumentsRequired)
-    expect(required.map((command) => command.name)).toEqual(['btw', 'edit', 'tool'])
+    expect(required.map((command) => command.name)).toEqual(['spawn', 'btw', 'edit', 'tool'])
     for (const command of COMPOSER_COMMANDS) {
       const hint = command.argumentHintKey
         ? (enLocale.chat.composer_suggestions as Record<string, string>)[
@@ -149,7 +158,10 @@ describe('composerCommandCatalog', () => {
       'env',
       'system_prompt',
       'module',
-      'tool'
+      'tool',
+      'help',
+      'fork',
+      'plugin'
     ])
     // The remote service only keeps the commands that never need the local model or files.
     expect(names({ ...everything, remote: true })).toEqual([
@@ -158,15 +170,17 @@ describe('composerCommandCatalog', () => {
       'env',
       'system_prompt',
       'module',
-      'tool'
+      'tool',
+      'help',
+      'plugin'
     ])
     expect(names(everything)[0]).toBe('goal')
     expect(names({ ...everything, scratchpad: false })).not.toContain('scratchpad')
     expect(names({ ...everything, boundTools: false })).not.toContain('tool')
-    // Member conversations reject compaction and direct tool calls.
+    // Member conversations reject direct tool calls; only the lead adds teammates.
     expect(names({ ...everything, teamMember: true })).toEqual(
       COMPOSER_COMMANDS.map((command) => command.name).filter(
-        (name) => name !== 'compact' && name !== 'tool'
+        (name) => name !== 'spawn' && name !== 'tool'
       )
     )
   })

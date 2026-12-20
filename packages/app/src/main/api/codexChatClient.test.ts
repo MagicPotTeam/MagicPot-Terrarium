@@ -1616,6 +1616,27 @@ describe('Codex interactive persistent capacity retry', () => {
     expect(events.filter((e) => e.type === 'retry' && e.retry!.delayMs > 0)).toHaveLength(6)
     expect(messages).toEqual(before)
   })
+  it('stops after retryCapacityMaxRetries overloads and rethrows the last failure', async () => {
+    mocks.fetch.mockImplementation(async () => createSseResponse([failed]))
+    const events: Array<{ type: string; retry?: { attempt: number; delayMs: number } }> = []
+    const pending = new CodexChatGPTCli('owned-model').chat({
+      messages: [{ role: 'user', content: 'question' }],
+      retryCapacity: true,
+      retryCapacityMaxRetries: 2,
+      onDelta: (e) => events.push(e)
+    })
+    const outcome = pending.then(
+      () => 'resolved' as const,
+      (error: unknown) => error
+    )
+    for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(60000)
+    const thrown = await outcome
+    expect(thrown).toBeInstanceOf(Error)
+    expect((thrown as Error).message).toContain('overloaded')
+    expect(mocks.fetch).toHaveBeenCalledTimes(3)
+    expect(events.filter((e) => e.type === 'retry' && e.retry!.delayMs > 0)).toHaveLength(2)
+    expect(vi.getTimerCount()).toBe(0)
+  })
   it('handles HTTP overload advice and cancellation without a late retry', async () => {
     mocks.fetch.mockImplementation(
       async () =>

@@ -10,6 +10,7 @@ import { activeInstanceLeasePids } from '../magicAgentPlatform2/persistence/writ
 import {
   AGENT_THREAD_EVENT_TYPES,
   AGENT_THREAD_INBOX_LIMITS as LIMITS,
+  agentThreadEventTextLimit,
   type AgentThreadEventType
 } from '@shared/api/agentThreadInbox'
 
@@ -144,7 +145,11 @@ function validRecord(record: unknown, id: string): record is ThreadEventRecord {
   const r = record as unknown as Record<string, unknown>
   if (!(AGENT_THREAD_EVENT_TYPES as readonly unknown[]).includes(r.type)) return false
   if (!str(r.source, LIMITS.sourceCharacters)) return false
-  if (typeof r.text !== 'string' || !r.text.trim() || r.text.length > LIMITS.textCharacters)
+  if (
+    typeof r.text !== 'string' ||
+    !r.text.trim() ||
+    r.text.length > agentThreadEventTextLimit(r.type as AgentThreadEventType)
+  )
     return false
   if (r.idempotencyKey !== undefined && !str(r.idempotencyKey, LIMITS.idempotencyKeyCharacters))
     return false

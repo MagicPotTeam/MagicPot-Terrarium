@@ -57,6 +57,12 @@ function isAutoSaveRewrite(previous: ChatAttachment, next: ChatAttachment): bool
   return JSON.stringify(oldFields) === JSON.stringify(newFields)
 }
 
+/** Display-only local image attachments (canvas_image) are never placed automatically; the
+ * user's own Place buttons still work. Generated images keep their existing auto placement. */
+function isDisplayOnlyImage(attachment: ChatAttachment): boolean {
+  return attachment.metadata?.displayOnly === true || attachment.metadata?.source === 'canvas_image'
+}
+
 // Existing history is a baseline, not a queue: reopening a team must not replay it.
 export function useTeamImagePlacement(
   projectId: string,
@@ -181,6 +187,7 @@ export function useTeamImagePlacement(
       if (!current.aliases.has(imageKey)) current.aliases.set(imageKey, imageKey)
       if (current.seen.has(imageKey)) continue
       current.seen.add(imageKey)
+      if (isDisplayOnlyImage(attachment)) continue
       if (!newMembers.has(memberId) || current.registered.has(memberId))
         place(memberId, attachment, imageKey, label)
     }

@@ -1080,6 +1080,7 @@ export class OpenAIAPICli implements LLMCli {
         params.tools?.length ||
         params.toolTurns?.length ||
         params.retryCapacity ||
+        params.retryCapacityMaxRetries !== undefined ||
         params.sessionUrl ||
         params.imageRequest ||
         params.imageGenerationOptions?.enabled)
@@ -1090,6 +1091,7 @@ export class OpenAIAPICli implements LLMCli {
     if (
       this.options?.requireSingleTextResponse &&
       (params.retryCapacity ||
+        params.retryCapacityMaxRetries !== undefined ||
         params.onDelta ||
         params.tools?.length ||
         params.toolTurns?.length ||
@@ -1103,8 +1105,10 @@ export class OpenAIAPICli implements LLMCli {
     if (!params.retryCapacity) return this.chatOnce(params)
     const retryContext: OpenAICapacityRetryContext = { requestId: globalThis.crypto.randomUUID() }
     try {
-      return await retryModelCapacity(params, (onDelta) =>
-        this.chatOnce({ ...params, onDelta }, retryContext)
+      return await retryModelCapacity(
+        params,
+        (onDelta) => this.chatOnce({ ...params, onDelta }, retryContext),
+        { maxRetries: params.retryCapacityMaxRetries }
       )
     } finally {
       await retryContext.fileSearchSession?.cleanup()
@@ -2112,8 +2116,10 @@ export class GeminiAPICli implements LLMCli {
 
   async chat(params: LLMChatParams): Promise<LLMChatResult> {
     if (params.retryCapacity) {
-      return retryModelCapacity(params, (onDelta) =>
-        this.chat({ ...params, retryCapacity: false, onDelta })
+      return retryModelCapacity(
+        params,
+        (onDelta) => this.chat({ ...params, retryCapacity: false, onDelta }),
+        { maxRetries: params.retryCapacityMaxRetries }
       )
     }
     const { messages, systemPrompt, signal } = params
@@ -2327,8 +2333,10 @@ export class ClaudeAPICli implements LLMCli {
 
   async chat(params: LLMChatParams): Promise<LLMChatResult> {
     if (params.retryCapacity) {
-      return retryModelCapacity(params, (onDelta) =>
-        this.chat({ ...params, retryCapacity: false, onDelta })
+      return retryModelCapacity(
+        params,
+        (onDelta) => this.chat({ ...params, retryCapacity: false, onDelta }),
+        { maxRetries: params.retryCapacityMaxRetries }
       )
     }
     const { messages, systemPrompt, signal } = params
@@ -2605,8 +2613,10 @@ export class OllamaAPICli implements LLMCli {
 
   async chat(params: LLMChatParams): Promise<LLMChatResult> {
     if (params.retryCapacity) {
-      return retryModelCapacity(params, (onDelta) =>
-        this.chat({ ...params, retryCapacity: false, onDelta })
+      return retryModelCapacity(
+        params,
+        (onDelta) => this.chat({ ...params, retryCapacity: false, onDelta }),
+        { maxRetries: params.retryCapacityMaxRetries }
       )
     }
     const { messages, systemPrompt, signal } = params

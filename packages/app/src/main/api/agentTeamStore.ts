@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  AGENT_TEAM_MAX_MEMBERS,
+  AGENT_TEAM_ROSTER_VERSION,
   agentTeamRosterFromLegacy,
   validateAgentTeamIdentity,
   validateAgentTeamRoster,
@@ -40,6 +42,85 @@ export class AgentTeamStore {
     private readonly pageSize = 200
   ) {}
 
+  private readonly boot = randomUUID()
+  private writes = 0
+  /** Changes with every roster write of this process: a reader with the same version is up to date. */
+  get version(): string {
+    return `${this.boot}:${this.writes}`
+  }
+  private panes?: { version: string; byPane: Map<string, AgentTeamRosterView[]> }
+
+  /** Every valid roster of one pane (storage scope and thread). Treat the result as read-only. */
+  listPane(scope: string, thread: string): readonly AgentTeamRosterView[] {
+    if (this.panes?.version !== this.version) {
+      const byPane = new Map<string, AgentTeamRosterView[]>()
+      for (let offset = 0; ; offset += this.pageSize) {
+        const rows = this.store.listResources({ kind: KIND, limit: this.pageSize, offset })
+        for (const row of rows) {
+          try {
+            validateAgentTeamRoster(row.state)
+            if (key(row.state.team) !== row.id) continue
+          } catch {
+            continue // Left as it is, and never shown or run.
+          }
+          const pane = JSON.stringify([row.state.team.scope, row.state.team.thread])
+          byPane.set(pane, [
+            ...(byPane.get(pane) ?? []),
+            { roster: row.state, revision: row.revision }
+          ])
+        }
+        if (rows.length < this.pageSize) break
+      }
+      this.panes = { version: this.version, byPane }
+    }
+    return this.panes.byPane.get(JSON.stringify([scope, thread])) ?? []
+  }
+
+  /** The team's roster, created empty when the lead builds its first team. */
+  ensure(team: unknown, now = Date.now()): AgentTeamRosterView {
+    validateAgentTeamIdentity(team)
+    const existing = this.get(team)
+    if (existing) return existing
+    const roster: AgentTeamRoster = {
+      version: AGENT_TEAM_ROSTER_VERSION,
+      team: { scope: team.scope, thread: team.thread, lead: team.lead },
+      generation: 0,
+      ended: false,
+      members: [],
+      channels: [],
+      wires: [],
+      origin: 'main'
+    }
+    const id = key(team)
+    try {
+      this.store.mutateResource<AgentTeamRoster>({
+        operation: 'create',
+        kind: KIND,
+        id,
+        state: roster,
+        createdAt: now,
+        idempotencyKey: `team-roster-created:${id}`,
+        event: this.event(id, 'team-roster-created', 0, now)
+      })
+    } catch (error) {
+      if (!this.read(team)) throw error // Otherwise another create won: its roster stands.
+    }
+    this.writes += 1
+    return this.get(team)!
+  }
+
+  /** One validated, revisioned change of an existing roster. `change` throws to change nothing. */
+  mutate<T>(team: unknown, type: string, change: (roster: AgentTeamRoster) => T, now = Date.now()): T {
+    validateAgentTeamIdentity(team)
+    let result!: T
+    const wrote = this.update(team, now, type, (roster) => {
+      result = change(roster)
+      return true
+    })
+    if (!wrote) throw new Error('Team roster is unavailable.')
+    return result
+  }
+
   private read(team: LLMTeamIdentity): Row | undefined {
     const row = this.store.getResource<unknown>(KIND, key(team), { includeDeleted: true })
     if (!row) return undefined
@@ -73,10 +154,34 @@ export class AgentTeamStore {
    * Idempotent and non-destructive: the first import of a team creates its roster from the
    * renderer's legacy fields; once a roster exists, any later import (same or different snapshot)
    * changes nothing and returns the roster as it is. An invalid snapshot creates nothing.
+   * One exception: a roster the lead started in MAIN before the import ran takes in the stored
+   * members it does not know yet (stopped, like every imported member), so none of them is lost.
    */
   importLegacy(team: unknown, snapshot: unknown, now = Date.now()): AgentTeamImportResp {
     validateAgentTeamIdentity(team)
-    const existing = this.read(team)
+    let existing = this.read(team)
+    if (existing?.roster.origin === 'main' && !existing.roster.ended) {
+      const known = existing.roster
+      const legacy = agentTeamRosterFromLegacy(team, snapshot, now)
+      const missing = legacy.members.filter(
+        (member) =>
+          legacy.generation === known.generation &&
+          !known.members.some(
+            (row) => row.id === member.id || (row.state !== 'removed' && row.name === member.name)
+          )
+      )
+      const room =
+        AGENT_TEAM_MAX_MEMBERS - known.members.filter((row) => row.state !== 'removed').length
+      if (missing.length && room > 0) {
+        this.mutate(
+          team,
+          'team-roster-legacy-joined',
+          (roster) => void roster.members.push(...missing.slice(0, room)),
+          now
+        )
+        existing = this.read(team)
+      }
+    }
     if (existing)
       return {
         roster: structuredClone(existing.roster),
@@ -95,6 +200,7 @@ export class AgentTeamStore {
         idempotencyKey: `team-roster-import:${id}`,
         event: this.event(id, 'team-roster-imported', 0, now)
       })
+      this.writes += 1
       return {
         roster: structuredClone(result.resource.state),
         revision: result.resource.revision,
@@ -203,6 +309,7 @@ export class AgentTeamStore {
               this.store.mutateResourcesBatch(mutations)
             }
             changed += mutations.length
+            this.writes += 1
             break
           } catch (error) {
             if (!(error instanceof ResourceRevisionConflictError) || attempt >= 2) throw error
@@ -253,6 +360,7 @@ export class AgentTeamStore {
           idempotencyKey: `${type}:${id}:${row.revision}`,
           event: this.event(id, type, row.revision + 1, now)
         })
+        this.writes += 1
         return true
       } catch (error) {
         if (!(error instanceof ResourceRevisionConflictError)) throw error

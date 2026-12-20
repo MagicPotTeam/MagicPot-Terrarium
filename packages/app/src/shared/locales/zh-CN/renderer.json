@@ -1227,6 +1227,10 @@
       "command_goal": "设置、查看或清除当前目标",
       "command_status": "查看当前对话状态",
       "command_team": "查看团队关系拓扑与任务依赖图",
+      "command_spawn": "新建一个团队成员，如 general、swe、researcher、reviewer、critic",
+      "command_start": "启动一个成员；不写名字就是当前对话",
+      "command_stop": "停止一个成员；不写名字就是当前对话",
+      "command_channels": "查看成员连着哪些频道",
       "command_jobs": "查看本线程的辅助任务",
       "command_triggers": "查看本对话的定时器和日程",
       "command_compact": "压缩对话上下文",
@@ -1241,11 +1245,20 @@
       "command_system_prompt": "查看系统提示词",
       "command_module": "打开工具环境与 MCP 设置",
       "command_tool": "直接调用技能绑定的工具",
+      "hint_spawn": "<成员类型>",
+      "hint_member": "[成员名]",
       "hint_btw": "<问题>",
       "hint_skill": "[操作] [名称]",
       "hint_edit": "<序号> <新内容>",
       "hint_configure": "[configure]",
-      "hint_tool": "<工具名> [JSON]"
+      "hint_tool": "<工具名> [JSON]",
+      "command_help": "列出输入框命令，或查看一个命令",
+      "command_fork": "把本对话截至某条消息复制成一个新对话（不切换）",
+      "command_plugin": "列出可选能力及其当前状态（只读）",
+      "command_drives": "列出本对话的线程目标（只读）",
+      "hint_help": "[命令]",
+      "hint_fork": "[消息序号] [--name <标题>]",
+      "hint_drives": "[list | show <id>]"
     },
     "composer_column": {
       "placeholder": "发送给当前对话",
@@ -1401,6 +1414,44 @@
       "steps_wait_for_decision": "在你确认或拒绝该提议前，步骤会暂停。",
       "settings_for": "{{label}} 的设置",
       "save_settings_for": "保存 {{label}} 的设置"
+    },
+    "agent_help": {
+      "list_title": "可用命令",
+      "aliases": "别名",
+      "empty": "当前对话没有可用命令。",
+      "unknown": "未知命令：{{name}}。用 /help 查看命令列表。",
+      "usage": "用法：/help 或 /help <命令>。"
+    },
+    "agent_fork": {
+      "forked": "已创建 {{title}}。",
+      "busy": "当前对话正在运行，等本轮结束后再 /fork。",
+      "approval_pending": "当前对话有待处理的批准，请先处理再 /fork。",
+      "failed": "无法复制本对话，原对话保持不变。",
+      "invalid_message": "请选择一条已有的消息编号（1-{{count}}）。",
+      "usage": "用法：/fork [消息序号] [--name <标题>]。"
+    },
+    "agent_plugin": {
+      "title": "可选能力（只读）",
+      "shell": "Shell 执行",
+      "python": "Python 笔记本",
+      "mcp": "MCP 服务",
+      "skills": "技能",
+      "on": "开",
+      "off": "关",
+      "mcp_state": "已配置 {{configured}} 个，已启用 {{enabled}} 个",
+      "skills_state": "共 {{count}} 个",
+      "module_hint": "这些在 /module（设置）里修改。",
+      "module_only": "可选能力在 /module（设置）里修改；这里没有改动任何设置。"
+    },
+    "agent_drives": {
+      "list_title": "线程目标",
+      "list_item": "{{title}} · {{status}} · {{id}}",
+      "objective": "目标：{{objective}}",
+      "empty": "本对话还没有目标。",
+      "not_found": "本对话里没有目标 {{id}}。用 /drives 查看目标列表。",
+      "use_goal": "目标在 /goal 面板里修改：运行 /goal 打开本对话的目标。",
+      "unavailable": "目标暂时不可用。",
+      "usage": "用法：/drives、/drives list 或 /drives show <目标 id>。"
     },
     "agent_memory": {
       "search_notice": "Agent 可显式检索当前会话已保存的消息和工具结果正文，只返回摘录；不搜索参数、metadata、隐藏上下文或附件。关键词匹配不是语义搜索；BM25只对明确有界的扫描窗口排名，报告未扫完／结果省略，不是持久FTS索引或向量嵌入。历史状态不证明当前任务成功。不要在工具输出中放置秘密。",
@@ -1774,12 +1825,20 @@
     "team_status_live": "可接任务",
     "team_status_paused": "已暂停",
     "team_status_stopped": "已停止",
+    "team_command": {
+      "spawned": "已新建成员 {{name}}",
+      "started": "已启动 {{name}}",
+      "started_already": "{{name}} 已经在运行",
+      "stopped": "已停止 {{name}}",
+      "stopped_already": "{{name}} 已经停止",
+      "unknown": "没有这个成员：{{name}}",
+      "lead_only": "只有组长对话可以新建成员。"
+    },
     "team_notice": {
       "result_unknown": "团队消息的处理结果未确认。消息可能已经处理，不会自动重发。",
       "dismiss_unknown": "知道了",
       "state_conflict_detail": "团队状态冲突：本地更改未覆盖已保存的会话，请保留并检查。",
       "state_conflict_kept": "团队状态冲突，已保留本地更改",
-      "member_no_compression": "成员会话暂不支持压缩",
       "state_conflict_unsaved": "团队状态冲突，请先处理未保存的会话",
       "member_no_remote_model": "团队成员暂不支持远程模型",
       "member_canvas_thread_only": "团队成员只支持当前画布线程",

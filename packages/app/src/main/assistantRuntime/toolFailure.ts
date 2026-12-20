@@ -17,34 +17,39 @@ export class AssistantToolResultError extends Error {
 
 // MAIN identity-only provenance, deliberately absent from errors/results/IPC/JSON.
 // Reported data alone is never proof of successful journal/observer publication.
-const reportedFileEditFailures = new WeakSet<object>()
-type FileEditFeedbackIdentity = Readonly<{ routeKey: string; runId: string; toolCallId: string }>
-const settledFileEditFeedback = new WeakMap<AssistantToolResultError, FileEditFeedbackIdentity>()
-
-/** Called only by the built-in files.edit host-error branch, not generic providers. */
-export function createReportedFileEditFailure(error: { message: string; code: string }, result: AssistantToolCallResult): AssistantToolResultError {
-  const failure = new AssistantToolResultError(error, result)
-  reportedFileEditFailures.add(failure)
-  return failure
-}
-
-/** Carry identity through MAIN kernel normalization, never a persisted field. */
-export function forwardReportedFileEditFailure(source: object, target: object): void {
-  if (reportedFileEditFailures.has(source)) reportedFileEditFailures.add(target)
-}
+type ToolFailureIdentity = Readonly<{ routeKey: string; runId: string; toolCallId: string }>
+const settledFailures = new WeakMap<object, ToolFailureIdentity>()
+/** The effect of these failures is not known: a person reviews them, the model never goes on from them. */
+const UNKNOWN_OUTCOME = /OUTCOME_UNKNOWN|UNKNOWN_OUTCOME|UNKNOWN_RESULT|REQUIRES_REVIEW|ALREADY_SETTLED|QUARANTINED/
 
 /** Adapter calls only after the known failure's journal AND observer fulfilled. */
-export function settleFileEditFailureFeedback(error: unknown, identity: FileEditFeedbackIdentity): void {
-  if (error instanceof AssistantToolResultError && reportedFileEditFailures.has(error) && error.code === 'MAGIC_AGENT_FILES_EDIT_FAILED')
-    settledFileEditFeedback.set(error, { ...identity })
+export function settleToolFailure(error: unknown, identity: ToolFailureIdentity): void {
+  if (!error || typeof error !== 'object') return
+  const code = (error as { code?: unknown }).code
+  if (typeof code === 'string' && UNKNOWN_OUTCOME.test(code)) return
+  settledFailures.set(error, { ...identity })
 }
 
-/** One same-request explanation only; not tool, retry, resume or rollback authority. */
-export function takeFileEditFailureFeedback(error: unknown, identity: FileEditFeedbackIdentity): error is AssistantToolResultError {
-  if (!(error instanceof AssistantToolResultError)) return false
-  const settled = settledFileEditFeedback.get(error)
-  settledFileEditFeedback.delete(error)
+/** Whether this exact call is known to have failed. Answered once; not retry, resume or rollback authority. */
+export function takeSettledToolFailure(error: unknown, identity: ToolFailureIdentity): boolean {
+  if (!error || typeof error !== 'object') return false
+  const settled = settledFailures.get(error)
+  settledFailures.delete(error)
   return Boolean(settled && settled.routeKey === identity.routeKey && settled.runId === identity.runId && settled.toolCallId === identity.toolCallId)
+}
+
+// MAIN identity-only marker: these failures carry no unknown-outcome code but their effect may
+// have happened. Never serialised; it only tells the tool loop not to hand the call back blindly.
+const uncertainEffects = new WeakSet<object>()
+
+/** The effect of this failure is not known: it may have happened, or may still be happening. */
+export function markEffectUncertain<T extends object>(error: T): T {
+  if (error && typeof error === 'object') uncertainEffects.add(error)
+  return error
+}
+
+export function isEffectUncertain(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && uncertainEffects.has(error))
 }
 
 /** Project only the existing receipt/history fields at the final unary IPC exit.

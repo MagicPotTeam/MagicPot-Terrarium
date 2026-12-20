@@ -14,7 +14,7 @@ import {
   type ManagedRuntimeExecution
 } from '../magicAgentPlatform2/agents/managedRuntimeRecording'
 import { captureManagedData } from '../magicAgentPlatform2/agents/managedRuntimeSnapshot'
-import { AssistantToolResultError, settleFileEditFailureFeedback } from './toolFailure'
+import { AssistantToolResultError, settleToolFailure } from './toolFailure'
 import { ASSISTANT_TOOL_OUTCOME_UNKNOWN, resolveAssistantToolReplayRunId } from './toolRecovery'
 import { createHash } from 'node:crypto'
 import { ChatAttachment, ChatMessage, LLMChatResp, LLMProxySvc } from '@shared/api/svcLLMProxy'
@@ -803,7 +803,6 @@ export class AssistantExecutionAdapter {
     }
     let executionCompleted = false
     let outcomeAttempted = false
-    let builtInFileEdit = false
     const publishManagedOutcome = (
       receipt: Parameters<ManagedRuntimeRecording['completeTool']>[3]
     ): 'reported-result' | 'unknown' => {
@@ -827,7 +826,6 @@ export class AssistantExecutionAdapter {
       const usesProvider =
         provider?.listTools().some((tool) => tool.name === toolName) &&
         !this.toolRegistry.listTools().some((tool) => tool.name === toolName)
-      builtInFileEdit = !managed && !usesProvider && toolName === 'files.edit'
       let resolveInvocation!: (result: AssistantToolCallResult) => void
       let rejectInvocation!: (error: unknown) => void
       const invocationResult = new Promise<AssistantToolCallResult>((resolve, reject) => {
@@ -969,15 +967,16 @@ export class AssistantExecutionAdapter {
       try {
         await this.recordToolAction(request, resultAction)
         await this.onAgentAction(resultAction)
+        // The tool ended, or was refused before it started: what it did is known and recorded.
         if (
-          builtInFileEdit &&
-          invocation.settled &&
+          !managed &&
+          (invocation.settled || !invocation.started) &&
           !invocation.outcomeUnknown &&
           !request.signal?.aborted &&
           typeof request.sessionStore?.appendEvents === 'function' &&
           action.payload.toolCallId
         )
-          settleFileEditFailureFeedback(error, {
+          settleToolFailure(error, {
             routeKey: getAssistantSessionKey(request.route),
             runId: descriptor.runId,
             toolCallId: action.payload.toolCallId

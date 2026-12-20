@@ -82,7 +82,7 @@ export const TRIGGER_TOOL_DEFINITIONS = [
         trigger_id: {
           type: 'string',
           description:
-            'Trigger id returned by add_timer / add_schedule, or any id the user saw in the /triggers listing.'
+            'Trigger id returned by add_timer / add_schedule / watch_channel, or any id the user saw in the /triggers listing.'
         }
       },
       required: ['trigger_id']
@@ -105,7 +105,6 @@ export function mayInstallTriggers(
   return (
     request.threadEventOrigin === undefined &&
     request.threadEvent === undefined &&
-    request.teamMember === undefined &&
     request.teamMessageHop === undefined &&
     request.teamMessageDelivery === undefined &&
     request.goalProgressToken === undefined &&
@@ -132,6 +131,8 @@ export function createAgentThreadTriggerTools(options: {
   assertInvocation(name: string): void
   /** False for any turn that is not the user's own send (see mayInstallTriggers). */
   installAllowed: boolean
+  /** Removes this conversation's own channel watch (watch_channel); false when the id is not one. */
+  removeWatch?(id: string): boolean
 }): AssistantRunToolProvider {
   const route = options.request.route!
   const conversationId = options.request.conversationId!
@@ -151,7 +152,10 @@ export function createAgentThreadTriggerTools(options: {
       if (name === 'delete_trigger') {
         const triggerId = String(args.trigger_id ?? '').trim()
         if (!triggerId) throw new Error('trigger_id is required')
-        if (!options.triggers.remove(route, conversationId, triggerId))
+        if (
+          !options.removeWatch?.(triggerId) &&
+          !options.triggers.remove(route, conversationId, triggerId)
+        )
           throw new Error(`Trigger not found: ${triggerId}`)
         return {
           content: `Removed trigger: ${triggerId}`,

@@ -1,7 +1,11 @@
 import type { AgentThreadTriggerListScope, AgentThreadTriggerView } from './agentThreadTrigger'
 import type {
+  AgentTeamActionReq,
+  AgentTeamActionResp,
   AgentTeamImportReq,
   AgentTeamImportResp,
+  AgentTeamListReq,
+  AgentTeamListResp,
   AgentTeamRosterView,
   AgentTeamScope
 } from './agentTeam'
@@ -544,6 +548,10 @@ export type LLMProxySvc = {
   getAgentTeam(req: AgentTeamScope): Promise<{ team?: AgentTeamRosterView }>
   /** One-time, idempotent import of the renderer's legacy team fields; the fields are not changed. */
   importAgentTeam(req: AgentTeamImportReq): Promise<AgentTeamImportResp>
+  /** Trusted local desktop only. Every team of the sender's own canvas thread, for showing and running members. */
+  listAgentTeams(req: AgentTeamListReq): Promise<AgentTeamListResp>
+  /** The user's own team commands; never called for a model or an event. */
+  agentTeamAction(req: AgentTeamActionReq): Promise<AgentTeamActionResp>
   /** Trusted local desktop only. Queued thread events of the sender's own canvas thread route. */
   listAgentThreadEvents(req: AgentThreadEventListScope): Promise<{ events: AgentThreadEventView[] }>
   /** A claim is a lease on a durable event (given out once), not a delivery. */
@@ -580,6 +588,8 @@ export type LLMProxySvc = {
   agentGoalScopeRevision(req: AgentThreadInteractionScope): Promise<{ revision: number }>
   setAgentGoalScope(req: AgentGoalScopeReq): Promise<{ documentToken?: string }>
   listAgentGoals(req: AgentGoalScope): Promise<AgentGoalView>
+  /** Read-only thread goals snapshot authorized by the calling pane alone; never touches the /goal document binding. */
+  agentGoalSnapshot(req: AgentThreadInteractionScope): Promise<AgentGoalView>
   mutateAgentGoal(req: AgentGoalMutationReq): Promise<AgentGoalMutationResult>
   /** Original-pane identity DATA only; no managed execution/approval entry is exposed. */
   managedFirstRunPaneRevision(req: AgentThreadInteractionScope): Promise<{ revision: number }>
@@ -647,6 +657,7 @@ export const llmProxySvcDef: ServiceDefSheet<LLMProxySvc> = {
   agentGoalScopeRevision: { type: 'unary' },
   setAgentGoalScope: { type: 'unary' },
   listAgentGoals: { type: 'unary' },
+  agentGoalSnapshot: { type: 'unary' },
   mutateAgentGoal: { type: 'unary' },
   managedFirstRunPaneRevision: { type: 'unary' },
   setManagedFirstRunPaneScope: { type: 'unary' },
@@ -681,6 +692,8 @@ export const llmProxySvcDef: ServiceDefSheet<LLMProxySvc> = {
   claimAgentTeamMessage: { type: 'unary' },
   getAgentTeam: { type: 'unary' },
   importAgentTeam: { type: 'unary' },
+  listAgentTeams: { type: 'unary' },
+  agentTeamAction: { type: 'unary' },
   listAgentThreadEvents: { type: 'unary' },
   claimAgentThreadEvent: { type: 'unary' },
   releaseAgentThreadEvent: { type: 'unary' },

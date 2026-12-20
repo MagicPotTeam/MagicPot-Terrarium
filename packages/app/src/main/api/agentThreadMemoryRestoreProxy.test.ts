@@ -67,7 +67,7 @@ describe('restored current-conversation original archive retrieval, not request-
       const query = queries[0]
       expect(query.search).toMatchObject({ query: 'ARCHIVE_ONLY_VALUE', mode: 'literal' })
       expect(agentThreadArchive.list({ ...scope, conversationId: 'sibling' }, invoke('listAgentArchiveQueries'))).toEqual([])
-      const result = await searchAgentSessionArchive(original, query.search, options.signal, query.expiresAt)
+      const result = await searchAgentSessionArchive(original, query.search!, options.signal, query.expiresAt)
       expect(result.matches).toEqual([{ messageIndex: 1, role: 'user', excerpt: original[1].content }])
       await service.resolveAgentArchiveQuery({ ...scope, queryId: query.id, result }, invoke('resolveAgentArchiveQuery'))
       return pending

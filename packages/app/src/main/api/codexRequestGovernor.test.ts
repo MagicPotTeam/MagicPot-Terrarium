@@ -3,6 +3,7 @@ import type { LLMCli, LLMChatParams } from '@shared/llm'
 import {
   CODEX_REQUEST_GOVERNOR_ERROR_CODES,
   __resetCodexRequestGovernorForTests,
+  assertCodexReviewParams,
   createCLIProxyGovernorIdentity,
   createCodexOAuthGovernorIdentity,
   createGuardedCodexCli,
@@ -302,5 +303,20 @@ describe('native tool governor identity', () => {
       createGuardedCodexCli(delegate, { identity: 'owned', endpoint: 'https://owned.test' })
         .supportsNativeTools
     ).toBe(true)
+  })
+
+  it('refuses a retry cap on a read-only image review', () => {
+    expect(() =>
+      assertCodexReviewParams(
+        {
+          messages: [],
+          readOnlyImageReview: true,
+          disableProviderTools: true,
+          disableAutomaticImageGeneration: true,
+          retryCapacityMaxRetries: 1
+        },
+        'owned-model'
+      )
+    ).toThrow('Image review requires')
   })
 })

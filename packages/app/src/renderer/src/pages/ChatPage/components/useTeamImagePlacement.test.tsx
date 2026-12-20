@@ -367,4 +367,31 @@ describe('team image placement', () => {
     })
     expect(dispatch).toHaveBeenLastCalledWith(image, 'b', 'member', { teamImageLabel: '成员·图1' })
   })
+  it('never auto-places display-only canvas_image attachments, but manual placement still works', async () => {
+    const { rerender, result } = renderHook(
+      ({ members }) => useTeamImagePlacement('project', members),
+      { initialProps: { members: [member()] } }
+    )
+    const displayOnly = {
+      type: 'image' as const,
+      url: 'data:image/png;base64,Ag==',
+      metadata: { source: 'canvas_image', displayOnly: true }
+    }
+    const generated = { type: 'image' as const, url: 'data:image/png;base64,Aw==' }
+    rerender({ members: [member([image, displayOnly, generated])] })
+    await waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1))
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining(generated), 'project', 'member', {
+      teamImageLabel: '成员·图3'
+    })
+    expect(
+      dispatch.mock.calls.some(
+        ([attachment]) => (attachment as { url?: string }).url === displayOnly.url
+      )
+    ).toBe(false)
+    act(() => result.current.place('member', displayOnly))
+    await waitFor(() => expect(dispatch).toHaveBeenCalledTimes(2))
+    expect(dispatch).toHaveBeenLastCalledWith(displayOnly, 'project', 'member', {
+      teamImageLabel: '成员·图2'
+    })
+  })
 })

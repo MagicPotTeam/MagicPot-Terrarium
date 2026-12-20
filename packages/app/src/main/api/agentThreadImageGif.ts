@@ -16,11 +16,16 @@ export type ThreadImageGifInfo = {
   frameCount: number
   totalFramePixels: number
 }
-export function inspectThreadImageGif(bytes: Buffer): ThreadImageGifInfo {
+export function inspectThreadImageGif(
+  bytes: Buffer,
+  options: { minFrames?: 1 | 2 } = {}
+): ThreadImageGifInfo {
   const fail = (): never => {
     throw new Error('GIF output is malformed or exceeds the bounded animation limits.')
   }
   const limits = THREAD_IMAGE_GIF_LIMITS
+  const minFrames = options?.minFrames ?? limits.minFrames
+  if (minFrames !== 1 && minFrames !== 2) throw new Error('GIF minFrames option must be 1 or 2.')
   if (
     bytes.length < 14 ||
     bytes.length > limits.maxBytes ||
@@ -67,7 +72,7 @@ export function inspectThreadImageGif(bytes: Buffer): ThreadImageGifInfo {
     block()
     const marker = bytes[take(1)]
     if (marker === 0x3b) {
-      if (offset !== bytes.length || frameCount < limits.minFrames) return fail()
+      if (offset !== bytes.length || frameCount < minFrames) return fail()
       return { width, height, frameCount, totalFramePixels: pixels * frameCount }
     }
     if (marker === 0x21) {

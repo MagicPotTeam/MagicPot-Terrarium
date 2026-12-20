@@ -1320,6 +1320,10 @@
       "command_goal": "Set, show or clear the current goal",
       "command_status": "Show conversation status",
       "command_team": "View team topology and task dependency graph",
+      "command_spawn": "Add a teammate: general, swe, researcher, reviewer or critic",
+      "command_start": "Start a teammate; without a name, this conversation",
+      "command_stop": "Stop a teammate; without a name, this conversation",
+      "command_channels": "Show the channels a teammate is wired to",
       "command_jobs": "List thread helper jobs",
       "command_triggers": "List this conversation's timers and schedules",
       "command_compact": "Compress the context",
@@ -1334,11 +1338,20 @@
       "command_system_prompt": "Show the system prompt",
       "command_module": "Open tool and MCP settings",
       "command_tool": "Call a bound tool directly",
+      "hint_spawn": "<member type>",
+      "hint_member": "[member name]",
       "hint_btw": "<question>",
       "hint_skill": "[action] [name]",
       "hint_edit": "<number> <text>",
       "hint_configure": "[configure]",
-      "hint_tool": "<name> [JSON]"
+      "hint_tool": "<name> [JSON]",
+      "command_help": "List the composer commands, or show one command",
+      "command_fork": "Copy this conversation up to a message into a new conversation (no switch)",
+      "command_plugin": "List the optional capabilities and their state (read-only)",
+      "command_drives": "List this conversation's thread goals (read-only)",
+      "hint_help": "[command]",
+      "hint_fork": "[message number] [--name <title>]",
+      "hint_drives": "[list | show <id>]"
     },
     "composer_column": {
       "placeholder": "Message this conversation",
@@ -1494,6 +1507,44 @@
       "steps_wait_for_decision": "Steps wait until you confirm or reject the proposal.",
       "settings_for": "Settings for {{label}}",
       "save_settings_for": "Save settings for {{label}}"
+    },
+    "agent_help": {
+      "list_title": "Commands",
+      "aliases": "aliases",
+      "empty": "No commands are available in this conversation.",
+      "unknown": "Unknown command: {{name}}. Use /help to list commands.",
+      "usage": "Use /help or /help <command>."
+    },
+    "agent_fork": {
+      "forked": "Created {{title}}.",
+      "busy": "This conversation is running a turn. Wait for it to finish before /fork.",
+      "approval_pending": "An approval is pending for this conversation. Resolve it before /fork.",
+      "failed": "Could not fork this conversation. The original conversation is unchanged.",
+      "invalid_message": "Choose an existing message number (1-{{count}}).",
+      "usage": "Use /fork [message number] [--name <title>]."
+    },
+    "agent_plugin": {
+      "title": "Optional capabilities (read-only)",
+      "shell": "Shell execution",
+      "python": "Python notebook",
+      "mcp": "MCP servers",
+      "skills": "Skills",
+      "on": "on",
+      "off": "off",
+      "mcp_state": "{{configured}} configured, {{enabled}} enabled",
+      "skills_state": "{{count}} configured",
+      "module_hint": "Change these in /module (settings).",
+      "module_only": "Optional capabilities are changed in /module (settings); nothing changed here."
+    },
+    "agent_drives": {
+      "list_title": "Thread goals",
+      "list_item": "{{title}} · {{status}} · {{id}}",
+      "objective": "Objective: {{objective}}",
+      "empty": "No goals in this conversation.",
+      "not_found": "No goal {{id}} in this conversation. Use /drives to list goals.",
+      "use_goal": "Goals are changed in the /goal panel: run /goal to open this conversation's goals.",
+      "unavailable": "Goals unavailable.",
+      "usage": "Use /drives, /drives list, or /drives show <goal id>."
     },
     "agent_memory": {
       "search_notice": "The Agent can explicitly search this conversation's saved message and tool-result text. Only excerpts are returned; arguments, metadata, hidden context and attachments are excluded. Keyword matching is not semantic search. BM25 ranks only an explicitly bounded scan window, with partial/omission metadata; it is not a persistent FTS index or embeddings. Historical status is not proof of current success. Do not put secrets in tool output.",
@@ -1867,12 +1918,20 @@
     "team_status_live": "Available for turns",
     "team_status_paused": "Paused",
     "team_status_stopped": "Stopped",
+    "team_command": {
+      "spawned": "Spawned {{name}}",
+      "started": "Started {{name}}",
+      "started_already": "{{name}} is already running",
+      "stopped": "Stopped {{name}}",
+      "stopped_already": "{{name}} is already stopped",
+      "unknown": "Unknown member: {{name}}",
+      "lead_only": "Only the lead conversation can add teammates."
+    },
     "team_notice": {
       "result_unknown": "A team message may already have been processed. Its outcome is unknown and it won’t be resent automatically.",
       "dismiss_unknown": "Got it",
       "state_conflict_detail": "Team state conflict: your local changes did not overwrite the saved conversation. Keep them and check.",
       "state_conflict_kept": "Team state conflict; your local changes were kept",
-      "member_no_compression": "Member conversations cannot be compressed yet",
       "state_conflict_unsaved": "Team state conflict; handle the unsaved conversation first",
       "member_no_remote_model": "Team members cannot use remote models yet",
       "member_canvas_thread_only": "Team members only work in the current canvas thread",

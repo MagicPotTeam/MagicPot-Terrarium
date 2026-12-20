@@ -76,6 +76,22 @@ if (command === 'dev') {
   }
   if (build.status !== 0) process.exit(build.status ?? 1)
 
+  // CPU offload worker: independent self-contained bundle used by development sessions.
+  const cpuWorkerBuild = spawnSync(
+    process.execPath,
+    [path.join(process.cwd(), 'scripts/build-cpu-worker.mjs')],
+    { cwd: process.cwd(), env, shell: false, stdio: 'inherit' }
+  )
+  if (cpuWorkerBuild.error) {
+    console.error(cpuWorkerBuild.error)
+    process.exit(1)
+  }
+  if (cpuWorkerBuild.signal) {
+    process.kill(process.pid, cpuWorkerBuild.signal)
+    process.exit(1)
+  }
+  if (cpuWorkerBuild.status !== 0) process.exit(cpuWorkerBuild.status ?? 1)
+
   // Thumbnail image worker for dev: skipped when up to date, offline-only, and
   // never fatal (it warns and thumbnails fall back to the original image).
   ensureDevImageWorker({ repoRoot: process.cwd(), env })

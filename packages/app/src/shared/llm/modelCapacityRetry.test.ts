@@ -5,7 +5,7 @@ import {
   parseModelRetryAfter,
   retryModelCapacity
 } from './modelCapacityRetry'
-import type { LLMDeltaEvent } from './types'
+import type { LLMDeltaEvent, LLMChatParams } from './types'
 
 const overloaded = () =>
   Object.assign(new Error('Our servers are currently overloaded. Please try again later.'), {
@@ -318,5 +318,110 @@ describe('persistent provider processing-error retry', () => {
       reason: 'server-error'
     }
     expect(normalizeModelRetryStatus(status)).toEqual(status)
+  })
+})
+
+describe('bounded capacity retry for automatic turns', () => {
+  it('stops after maxRetries and rethrows the last attempt failure as it is', async () => {
+    const events: LLMDeltaEvent[] = []
+    const failures = Array.from({ length: 7 }, (_, i) =>
+      Object.assign(new Error(`overloaded ${i + 1}`), { code: 'server_overloaded' })
+    )
+    let calls = 0
+    const pending = retryModelCapacity(
+      { onDelta: (event) => events.push(event) },
+      async () => {
+        throw failures[calls++]
+      },
+      { maxRetries: 5 }
+    )
+    const outcome = pending.then(
+      () => 'resolved' as const,
+      (error: unknown) => error
+    )
+    for (let i = 0; i < 8; i++) await vi.advanceTimersByTimeAsync(60_000)
+    expect(calls).toBe(6)
+    expect(await outcome).toBe(failures[5])
+    const waits = events.filter((e) => e.type === 'retry' && e.retry!.delayMs > 0)
+    expect(waits.map((e) => e.retry!.attempt)).toEqual([1, 2, 3, 4, 5])
+    expect(
+      events.filter((e) => e.type === 'retry').every((e) => e.retry!.attempt <= 5)
+    ).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('resolves when an attempt succeeds inside the cap', async () => {
+    const events: LLMDeltaEvent[] = []
+    let calls = 0
+    const pending = retryModelCapacity(
+      { onDelta: (event) => events.push(event) },
+      async () => {
+        if (++calls < 3) throw overloaded()
+        return 'resumed'
+      },
+      { maxRetries: 5 }
+    )
+    for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(60_000)
+    await expect(pending).resolves.toBe('resumed')
+    expect(calls).toBe(3)
+    expect(
+      events.filter((e) => e.type === 'retry' && e.retry!.delayMs > 0).map((e) => e.retry!.attempt)
+    ).toEqual([1, 2])
+  })
+
+  it('without maxRetries keeps retrying past six failures, then aborts cleanly', async () => {
+    let calls = 0
+    const pending = retryModelCapacity({}, async () => {
+      if (++calls <= 7) throw overloaded()
+      return 'late'
+    })
+    for (let i = 0; i < 8; i++) await vi.advanceTimersByTimeAsync(60_000)
+    await expect(pending).resolves.toBe('late')
+    expect(calls).toBe(8)
+    const controller = new AbortController()
+    const cause = new DOMException('User stopped', 'AbortError')
+    const op = vi.fn().mockRejectedValue(overloaded())
+    const boundedless = retryModelCapacity({ signal: controller.signal }, op)
+    const rejected = expect(boundedless).rejects.toBe(cause)
+    await vi.advanceTimersByTimeAsync(1)
+    controller.abort(cause)
+    await rejected
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(op).toHaveBeenCalledOnce()
+  })
+
+  it('abort during a bounded wait rejects at once and makes no further call', async () => {
+    const controller = new AbortController()
+    const cause = new DOMException('User stopped', 'AbortError')
+    const op = vi.fn().mockRejectedValue(overloaded())
+    const pending = retryModelCapacity({ signal: controller.signal }, op, { maxRetries: 5 })
+    const rejected = expect(pending).rejects.toBe(cause)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(op).toHaveBeenCalledOnce()
+    controller.abort(cause)
+    await rejected
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(op).toHaveBeenCalledOnce()
+  })
+
+  it('never retries after output started, with or without a cap', async () => {
+    for (const options of [undefined, { maxRetries: 5 }]) {
+      const op = vi.fn(async (emit: LLMChatParams['onDelta']) => {
+        emit?.({ type: 'text-delta', delta: 'partial' })
+        throw overloaded()
+      })
+      await expect(retryModelCapacity({ onDelta: () => {} }, op, options)).rejects.toBeInstanceOf(
+        Error
+      )
+      expect(op).toHaveBeenCalledOnce()
+    }
+  })
+
+  it('never retries a non-capacity error when a cap is set', async () => {
+    const op = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error('unauthorized'), { statusCode: 401 }))
+    await expect(retryModelCapacity({}, op, { maxRetries: 5 })).rejects.toThrow('unauthorized')
+    expect(op).toHaveBeenCalledOnce()
   })
 })

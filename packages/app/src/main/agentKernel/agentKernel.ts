@@ -1,5 +1,4 @@
 import { AssistantRoute } from '../assistantRuntime/types'
-import { forwardReportedFileEditFailure } from '../assistantRuntime/toolFailure'
 import {
   AgentAction,
   AgentActionHandler,
@@ -524,7 +523,6 @@ export class AgentKernel {
       result
     )
 
-    forwardReportedFileEditFailure(result, normalized)
     normalized.startedAt = startedAt
     normalized.finishedAt = finishedAt
     normalized.durationMs = Math.max(0, finishedAt - startedAt)

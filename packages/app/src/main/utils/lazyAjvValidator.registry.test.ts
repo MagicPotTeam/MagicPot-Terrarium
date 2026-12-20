@@ -22,8 +22,7 @@ describe('module-scope Ajv validators', () => {
   it('compile nothing at import and all compile without schema errors', async () => {
     const compile = vi.spyOn(Ajv.prototype, 'compile')
     // Every module that owns a lazy validator, imported explicitly so a bad strict schema still fails CI.
-    await import('../api/agentTeamMessageTools')
-    await import('../api/agentTeamStatusTools')
+    await import('../api/agentTeamTools')
     await import('../api/agentThreadArchive')
     await import('../api/agentThreadGoalPolicy')
     await import('../api/agentThreadGoalProgress')

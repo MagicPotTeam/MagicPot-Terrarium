@@ -14,13 +14,16 @@ import {
   ensureAssistantWorkspaceBinding,
   ensureAssistantWorkspaceState,
   getAssistantWorkspaceState,
-  persistAssistantContextSnapshot
+  persistAssistantContextSnapshot,
+  readAssistantWorkspaceAuthorityState,
+  subscribeAssistantWorkspaceAuthority
 } from './workspace'
 
 export type GeneralWorkspaceLease = Readonly<{
   workspaceId: string
   root: string
   assertCurrent(signal: AbortSignal): Promise<void>
+  dispose(): void
 }>
 
 const unavailable = () =>
@@ -108,6 +111,8 @@ export async function captureGeneralWorkspaceLease(
     )
       throw unavailable()
     const workspace = getAssistantWorkspaceState(route, id)
+    const authorityStart = readAssistantWorkspaceAuthorityState(workspace.workspaceMetaFile)
+    if (authorityStart.publishing) throw unavailable()
     const meta = await readSkillWorkspaceRecord(workspace.workspaceMetaFile, 65536, current)
     if (
       !meta ||
@@ -134,9 +139,14 @@ export async function captureGeneralWorkspaceLease(
     )
       throw unavailable()
     current.throwIfAborted()
+    const authorityEnd = readAssistantWorkspaceAuthorityState(workspace.workspaceMetaFile)
+    if (authorityEnd.publishing || authorityEnd.generation !== authorityStart.generation)
+      throw unavailable()
     return {
       id,
+      metaFile: workspace.workspaceMetaFile,
       root: workspace.workspaceRootDir,
+      generation: authorityStart.generation,
       token: JSON.stringify([
         id,
         generation.revision,
@@ -160,11 +170,36 @@ export async function captureGeneralWorkspaceLease(
     initial = await inspect(signal)
   }
   if (!initial) return undefined
+  let revoked = false
+  // Subscribe before returning the lease: if the generation already changed or a write is
+  // publishing, this invokes revoke synchronously right here.
+  const unsubscribe = subscribeAssistantWorkspaceAuthority(
+    initial.metaFile,
+    initial.generation,
+    () => {
+      revoked = true
+    }
+  )
+  let disposed = false
+  const dispose = () => {
+    if (disposed) return
+    disposed = true
+    unsubscribe()
+  }
   return Object.freeze({
     workspaceId: initial.id,
     root: initial.root,
+    dispose,
     async assertCurrent(current: AbortSignal) {
-      if ((await inspect(current))?.token !== initial.token) throw unavailable()
+      if (revoked) throw unavailable()
+      const inspected = await inspect(current)
+      if (
+        revoked ||
+        !inspected ||
+        inspected.token !== initial.token ||
+        inspected.generation !== initial.generation
+      )
+        throw unavailable()
     }
   })
 }

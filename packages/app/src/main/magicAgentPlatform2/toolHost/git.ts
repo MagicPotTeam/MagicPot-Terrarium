@@ -28,6 +28,7 @@ import type {
 } from '../../../shared/magicAgentPlatform2'
 import type { MagicAgentPolicyAuthorizationService } from '../policy'
 import { redactSecretCredentialText } from '../policy/redaction'
+import { markEffectUncertain } from '../../assistantRuntime/toolFailure'
 
 const LIMITS = {
   timeoutMs: 10_000,
@@ -97,6 +98,8 @@ export class GitToolProcessError extends Error {
   ) {
     super(message)
     this.name = 'GitToolProcessError'
+    // A git write that may have touched the repository is an uncertain effect, not a clean failure.
+    if (mutationMayHaveOccurred) markEffectUncertain(this)
   }
 }
 

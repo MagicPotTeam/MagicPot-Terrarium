@@ -130,9 +130,39 @@ describe('thread event inbox', () => {
     expect(() => q.list(scope, invoke(1, 'claimAgentThreadEvent'))).toThrow('unauthorized')
   })
 
-  it('accepts only MAIN producer types and bounded fields; team_message stays reserved', () => {
+  it('delivers team messages with their own size limit, several to one turn', () => {
+    sender(1)
     const { q } = inbox()
-    expect(() => q.enqueue(input({ type: 'team_message' }))).toThrow('Invalid thread event type.')
+    const limit = AGENT_THREAD_INBOX_LIMITS.teamTextCharacters
+    const first = q.enqueue(input({ type: 'team_message', source: 'writer', text: 'one' })).id
+    q.enqueue(input({ type: 'team_message', source: 'critic', text: 'two' }))
+    q.enqueue(input({ type: 'team_message', source: 'critic', text: 'x'.repeat(limit) }))
+    expect(() => q.enqueue(input({ type: 'team_message', text: 'x'.repeat(limit + 1) }))).toThrow(
+      'Invalid thread event.'
+    )
+    // The long one does not fit beside the others: it waits for the next turn.
+    expect(claim(q, first)).toMatchObject({ source: 'team', text: 'one\n\ntwo' })
+    expect(list(q)).toHaveLength(1)
+  })
+
+  it('hides and never hands out the events of a member that is not running', () => {
+    sender(1)
+    const { q } = inbox()
+    let dormant = true
+    q.isDormant = (_scope, _route, conversationId) => dormant && conversationId === 'session-a'
+    const id = q.enqueue(input({ type: 'team_message' })).id
+    q.enqueue(input({ conversationId: 'session-b' }))
+    expect(list(q).map((event) => event.conversationId)).toEqual(['session-b'])
+    expect(claim(q, id)).toBeUndefined()
+    dormant = false
+    expect(claim(q, id)?.lease).toBeTruthy()
+  })
+
+  it('accepts only MAIN producer types and bounded fields', () => {
+    const { q } = inbox()
+    expect(() => q.enqueue(input({ type: 'made_up' as never }))).toThrow(
+      'Invalid thread event type.'
+    )
     expect(() => q.enqueue(input({ text: '' }))).toThrow('Invalid thread event.')
     expect(() => q.enqueue(input({ source: 'x'.repeat(121) }))).toThrow('Invalid thread event.')
     expect(() => q.enqueue(input({ conversationId: '../escape' }))).toThrow(
@@ -247,14 +277,6 @@ describe('thread event inbox', () => {
         1
       ],
       ['a goal progress share', request({ id, lease }, { goalProgressToken: 'token' }), 1],
-      [
-        'a team member turn',
-        request(
-          { id, lease },
-          { teamMember: { scope: 's', thread: 'pane', lead: 'l', member: 'm' } }
-        ),
-        1
-      ],
       ['a team hop', request({ id, lease }, { teamMessageHop: 1 }), 1],
       ['an image review', request({ id, lease }, { threadImageReview: 'last-output' }), 1],
       ['a comparison route', request({ id, lease }, { comparisonRouting: 'local' }), 1]

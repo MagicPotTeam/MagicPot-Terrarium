@@ -82,6 +82,10 @@ import {
 import { createNodeTestArtifactDir } from '../testSupport/nodeTestArtifacts'
 import { MagicAgentEventStore } from '../magicAgentPlatform2/persistence/eventStore'
 import { AgentTeamStore } from './agentTeamStore'
+import { prepareCanvasAgentTools } from './canvasAgentTools'
+import { AGENT_TEAM_PRESETS, agentTeamPresetRef } from './agentTeamPresets'
+import { AGENT_TEAM_TOOL_NAMES } from './agentTeamTools'
+import type { AgentTeamRuntime } from './agentTeamRuntime'
 
 const route = {
   channel: 'canvas',
@@ -577,44 +581,113 @@ describe('KohakuTerrarium alignment for default general & team status', () => {
     expect(routeKey).toBeTruthy()
   })
 
-  it('exposes group_status to team lead and team member turns and omits it on non-team chats', async () => {
+  it('offers the group tools by tier and returns the new group_status shape', async () => {
     const db = new MagicAgentEventStore(':memory:')
     initializeAgentTeamStore(() => new AgentTeamStore(db))
     const storageScope = `${route.scopeId}.${route.threadId}`
     const team = { scope: storageScope, thread: route.threadId, lead: scope.conversationId }
     seedLiveTeam(db, team, ['member-1'])
+    const groupTools = (content: string) =>
+      content
+        .split('\n')
+        .filter((line) => line.startsWith('- '))
+        .map((line) => line.slice(2).split(':', 1)[0])
+        .filter((name) => AGENT_TEAM_TOOL_NAMES.includes(name))
+    const leadTier = [
+      'group_status',
+      'group_spawn_child',
+      'group_add_node',
+      'group_remove_node',
+      'group_start_node',
+      'group_stop_node',
+      'group_pause_node',
+      'group_resume_node',
+      'group_kill_node',
+      'group_channel',
+      'group_wire',
+      'group_send',
+      'send_channel',
+      'watch_channel'
+    ]
+    const memberTier = [
+      'group_spawn_child',
+      'group_remove_node',
+      'group_start_node',
+      'group_stop_node',
+      'group_channel',
+      'group_send',
+      'send_channel',
+      'watch_channel'
+    ]
 
+    // The lead holds the whole group surface.
+    const leadTools = await service.chat(
+      request({ messages: [{ role: 'user', content: '/tools' }] }),
+      invoke('chat')
+    )
+    expect(groupTools(leadTools.content)).toEqual(leadTier)
     const leadRes = await service.chat(
       request({ messages: [{ role: 'user', content: '/tool group_status {}' }] }),
       invoke('chat')
     )
-    const leadStatus = JSON.parse(leadRes.content)
-    expect(leadStatus).toEqual({
-      status: 'ok',
-      revision: 0,
-      generation: 0,
+    expect(JSON.parse(leadRes.content)).toEqual({
+      graph_id: scope.conversationId,
       ended: false,
-      caller: { role: 'lead', id: scope.conversationId },
-      members: [{ id: 'member-1', name: 'member-1', state: 'live' }]
+      self: { creature_id: scope.conversationId, name: 'lead', is_privileged: true },
+      creatures: [
+        {
+          creature_id: scope.conversationId,
+          name: 'lead',
+          status: 'busy',
+          paused: false,
+          killed: false,
+          is_privileged: true,
+          parent_id: null,
+          is_my_child: false,
+          graph_id: scope.conversationId,
+          listen_channels: [],
+          send_channels: []
+        },
+        {
+          creature_id: 'member-1',
+          name: 'member-1',
+          status: 'idle',
+          paused: false,
+          killed: false,
+          is_privileged: false,
+          parent_id: null,
+          is_my_child: false,
+          role: 'fixture',
+          graph_id: scope.conversationId,
+          listen_channels: [],
+          send_channels: []
+        }
+      ],
+      channels: [],
+      output_edges: [],
+      spawnable: AGENT_TEAM_PRESETS.map((preset) => ({
+        ref: agentTeamPresetRef(preset),
+        name: preset.name,
+        description: preset.description
+      })),
+      max_members: 6
     })
-    expect(JSON.stringify(leadStatus)).not.toContain('fixture')
 
-    const memberRes = await service.chat(
-      {
-        route,
-        conversationId: 'member-1',
-        profileId: 'agent-profile',
-        teamMember: { ...team, member: 'member-1' },
-        messages: [{ role: 'user', content: '/tool group_status {}' }]
-      },
-      invoke('chat')
-    )
-    expect(JSON.parse(memberRes.content)).toMatchObject({
-      status: 'ok',
-      caller: { role: 'member', id: 'member-1' },
-      members: [{ id: 'member-1', name: 'member-1', state: 'live' }]
+    // A member builds and retires its own team and exchanges messages; it has no status tool.
+    const memberRequest = (content: string): LLMChatReq => ({
+      route,
+      conversationId: 'member-1',
+      profileId: 'agent-profile',
+      teamMember: { ...team, member: 'member-1' },
+      messages: [{ role: 'user', content }]
     })
+    const memberTools = await service.chat(memberRequest('/tools'), invoke('chat'))
+    expect(groupTools(memberTools.content)).toEqual(memberTier)
+    await expect(
+      service.chat(memberRequest('/tool group_status {}'), invoke('chat'))
+    ).rejects.toThrow(/not allowed/)
 
+    // A chat without a team is its own lead: the same tier, with an empty group to start from.
     const plainTools = await service.chat(
       request({
         conversationId: 'plain-thread-no-team',
@@ -622,6 +695,57 @@ describe('KohakuTerrarium alignment for default general & team status', () => {
       }),
       invoke('chat')
     )
-    expect(plainTools.content).not.toContain('- group_status:')
+    expect(groupTools(plainTools.content)).toEqual(leadTier)
+    const plainStatus = JSON.parse(
+      (
+        await service.chat(
+          request({
+            conversationId: 'plain-thread-no-team',
+            messages: [{ role: 'user', content: '/tool group_status {}' }]
+          }),
+          invoke('chat')
+        )
+      ).content
+    )
+    expect(plainStatus).toMatchObject({
+      graph_id: 'plain-thread-no-team',
+      ended: false,
+      self: { creature_id: 'plain-thread-no-team', name: 'lead', is_privileged: true },
+      creatures: [
+        expect.objectContaining({
+          creature_id: 'plain-thread-no-team',
+          name: 'lead',
+          is_privileged: true,
+          status: 'busy'
+        })
+      ],
+      channels: [],
+      output_edges: []
+    })
+
+    // A goal step reads the group only: the read-only status tool and nothing that starts work.
+    const teamRuntime = (service as unknown as { teamRuntime: AgentTeamRuntime }).teamRuntime
+    const goalStep = prepareCanvasAgentTools(
+      { ...request(), threadEventOrigin: 'drive_ready' },
+      invoke('chat'),
+      {
+        local: true,
+        terminalEnabled: false,
+        listTools: () => [],
+        team: teamRuntime,
+        goalStep: { provider: { listTools: () => [], callTool: vi.fn() }, chargeToolCall: vi.fn() }
+      }
+    )
+    try {
+      const goalTools = goalStep.toolProvider!.listTools()
+      expect(goalTools.map((tool) => tool.name).filter((name) => AGENT_TEAM_TOOL_NAMES.includes(name))).toEqual([
+        'group_status'
+      ])
+      expect(goalTools.find((tool) => tool.name === 'group_status')?.description).toBe(
+        'Read your group: its members, channels, output wires and their state.'
+      )
+    } finally {
+      goalStep.dispose?.(true)
+    }
   })
 })

@@ -7,6 +7,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { assertPolicyRequest } from '../../../shared/magicAgentPlatform2'
 import { GitToolHost, GitToolProcessError, GitToolValidationError } from '.'
+import { isEffectUncertain } from '../../assistantRuntime/toolFailure'
 
 const HEAD = '1'.repeat(40),
   NEXT = '2'.repeat(40),
@@ -314,15 +315,17 @@ describe('GitToolHost', () => {
             audits.push(e)
           }
         })
-      await expect(
-        host.add(
+      const cleanFailure = await host
+        .add(
           call('git.add', {
             pathspecs: ['file.txt'],
             expectedHead: HEAD,
             expectedStatusDigest: EMPTY
           })
         )
-      ).rejects.toMatchObject({ mutationMayHaveOccurred: false })
+        .catch((e) => e)
+      expect(cleanFailure).toMatchObject({ mutationMayHaveOccurred: false })
+      expect(isEffectUncertain(cleanFailure)).toBe(false)
       const index = path.join(root, '.git', 'index')
       expect(
         original === undefined
@@ -399,15 +402,17 @@ describe('GitToolHost', () => {
         allowedRoots: [root],
         spawn: process.spawn
       })
-    await expect(
-      host.commit(
+    const uncertain = await host
+      .commit(
         call('git.commit', {
           message: 'm',
           expectedHead: HEAD,
           expectedStagedDiffDigest: createHash('sha256').update(staged).digest('hex')
         })
       )
-    ).rejects.toMatchObject({ mutationMayHaveOccurred: true })
+      .catch((e) => e)
+    expect(uncertain).toMatchObject({ mutationMayHaveOccurred: true })
+    expect(isEffectUncertain(uncertain)).toBe(true)
   })
 
   it('kills the child on abort and timeout and audits without content or commit messages', async () => {

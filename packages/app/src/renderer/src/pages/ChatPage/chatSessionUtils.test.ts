@@ -32,15 +32,10 @@ describe('createChatSession', () => {
       ...local,
       recoveredId: 'saved-id'
     })
-    expect(ordinarySessionPreset(fresh, null, [fresh])).toBe('general')
-    expect(ordinarySessionPreset(fresh, 'explicit', [fresh])).toBeUndefined()
-    expect(ordinarySessionPreset({ ...fresh, teamGeneration: 0 }, null, [])).toBeUndefined()
-    expect(
-      ordinarySessionPreset(fresh, null, [
-        fresh,
-        { id: 'member', title: 'M', messages: [], teamLeadId: fresh.id }
-      ])
-    ).toBeUndefined()
+    expect(ordinarySessionPreset(fresh, null)).toBe('general')
+    expect(ordinarySessionPreset(fresh, 'explicit')).toBeUndefined()
+    expect(ordinarySessionPreset({ ...fresh, teamGeneration: 0 }, null)).toBeUndefined()
+    expect(ordinarySessionPreset({ ...fresh, teamLeadId: 'lead' }, null)).toBeUndefined()
     expect(recovered.id).toBe('saved-id')
     expect(recovered).not.toHaveProperty('assistantPreset')
   })

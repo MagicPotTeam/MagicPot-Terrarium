@@ -1,13 +1,13 @@
 import React from 'react'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentArchiveQuery, AgentArchiveSearchResult } from '@shared/api/agentThreadMemory'
+import type { AgentArchiveContextResult, AgentArchiveQuery, AgentArchiveSearchResult } from '@shared/api/agentThreadMemory'
 import type { ChatSession } from './chatStorage'
 import { useAgentArchiveResponder } from './useAgentArchiveResponder'
 
-const h = vi.hoisted(() => ({ list: vi.fn(), resolve: vi.fn(), scan: vi.fn() }))
+const h = vi.hoisted(() => ({ list: vi.fn(), resolve: vi.fn(), scan: vi.fn(), window: vi.fn() }))
 vi.mock('@renderer/utils/windowUtils', () => ({ api: () => ({ svcLLMProxy: { listAgentArchiveQueries: h.list, resolveAgentArchiveQuery: h.resolve } }) }))
-vi.mock('./agentArchiveSearch', () => ({ searchAgentSessionArchive: h.scan }))
+vi.mock('./agentArchiveSearch', () => ({ searchAgentSessionArchive: h.scan, readAgentArchiveContextWindow: h.window }))
 const route = { channel: 'canvas', scopeType: 'thread', scopeId: 'project', threadId: 'pane' } as const
 const session: ChatSession = { id: 'conversation', title: 'Owned', messages: [{ role: 'user', content: 'live text' }], compactedMessages: [{ role: 'assistant', content: 'older retained text' }] }
 const query = (): AgentArchiveQuery => ({ id: 'owned-query', expiresAt: Date.now() + 10000, search: { query: 'retained', mode: 'literal' } })
@@ -17,7 +17,7 @@ const props = (): Props => ({ route, session: structuredClone(session), storageS
 function View(input: Props) { useAgentArchiveResponder(input); return <output>Archive responder</output> }
 const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(accept => { resolve = accept }); return { promise, resolve } }
 beforeEach(() => {
-  vi.clearAllMocks(); h.list.mockReset().mockResolvedValue({ queries: [query()] }); h.resolve.mockReset().mockResolvedValue({ ok: true }); h.scan.mockReset().mockResolvedValue(result())
+  vi.clearAllMocks(); h.list.mockReset().mockResolvedValue({ queries: [query()] }); h.resolve.mockReset().mockResolvedValue({ ok: true }); h.scan.mockReset().mockResolvedValue(result()); h.window.mockReset()
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
 
@@ -93,5 +93,103 @@ describe('selected current-conversation original archive responder', () => {
     h.list.mockRejectedValueOnce(Error('Denied'))
     render(<View {...props()} />); await act(async () => {})
     expect(h.scan).not.toHaveBeenCalled(); expect(h.resolve).not.toHaveBeenCalled()
+  })
+  it('answers a MAIN-resolved target session loaded in this pane and labels matches with its agent name', async () => {
+    const other: ChatSession = { id: 'member-session', title: 'helper', messages: [{ role: 'user', content: 'helper secret 7319' }], teamLeadId: 'conversation' }
+    const targetQuery: AgentArchiveQuery = { ...query(), target: { conversationId: 'member-session', agent: 'helper' } }
+    h.list.mockReset().mockResolvedValue({ queries: [targetQuery] })
+    h.scan.mockReset().mockResolvedValue({ ...result(), agent: 'helper', matches: [{ messageIndex: 0, role: 'user', excerpt: 'helper secret 7319', agent: 'helper' }] })
+    render(<View {...props()} sessions={[structuredClone(session), other]} />)
+    await waitFor(() => expect(h.resolve).toHaveBeenCalledOnce())
+    expect(h.scan).toHaveBeenCalledWith(other.messages, targetQuery.search, expect.any(AbortSignal), expect.any(Number), 'helper')
+    expect(h.resolve).toHaveBeenCalledWith({ route, conversationId: session.id, queryId: 'owned-query', result: expect.objectContaining({ agent: 'helper', matches: [expect.objectContaining({ agent: 'helper' })] }) })
+  })
+  it('answers unavailable when the target conversation is not loaded in this pane or storage scope', async () => {
+    const targetQuery: AgentArchiveQuery = { ...query(), target: { conversationId: 'other-pane-session', agent: 'helper' } }
+    h.list.mockReset().mockResolvedValue({ queries: [targetQuery] })
+    render(<View {...props()} sessions={[structuredClone(session)]} />)
+    await waitFor(() => expect(h.resolve).toHaveBeenCalledWith({ route, conversationId: session.id, queryId: 'owned-query', unavailable: true }))
+    expect(h.scan).not.toHaveBeenCalled()
+  })
+  it('refuses an unsafe target conversation id without scanning', async () => {
+    const targetQuery: AgentArchiveQuery = { ...query(), target: { conversationId: '../escape', agent: 'helper' } }
+    h.list.mockReset().mockResolvedValue({ queries: [targetQuery] })
+    render(<View {...props()} sessions={[structuredClone(session)]} />)
+    await waitFor(() => expect(h.resolve).toHaveBeenCalledWith({ route, conversationId: session.id, queryId: 'owned-query', unavailable: true }))
+    expect(h.scan).not.toHaveBeenCalled()
+  })
+  it('answers a running conversation that is not the displayed one, under its own scope', async () => {
+    const other: ChatSession = { id: 'member-session', title: 'helper', messages: [{ role: 'user', content: 'helper secret 7319' }], teamLeadId: 'conversation' }
+    const otherQuery: AgentArchiveQuery = { id: 'other-query', expiresAt: Date.now() + 10000, search: { query: '7319', mode: 'literal' }, target: { conversationId: 'member-session', agent: 'helper' } }
+    h.list.mockReset().mockImplementation(async (scope: { conversationId: string }) => ({ queries: scope.conversationId === 'member-session' ? [otherQuery] : [] }))
+    h.scan.mockReset().mockResolvedValue({ ...result(), agent: 'helper', matches: [{ messageIndex: 0, role: 'user', excerpt: 'helper secret 7319', agent: 'helper' }] })
+    render(<View {...props()} sessions={[structuredClone(session), other]} runningSessionIds={new Set(['member-session'])} />)
+    await waitFor(() => expect(h.resolve).toHaveBeenCalledOnce())
+    expect(h.list).toHaveBeenCalledWith({ route, conversationId: 'conversation' })
+    expect(h.list).toHaveBeenCalledWith({ route, conversationId: 'member-session' })
+    expect(h.scan).toHaveBeenCalledWith(other.messages, otherQuery.search, expect.any(AbortSignal), expect.any(Number), 'helper')
+    expect(h.resolve).toHaveBeenCalledWith({ route, conversationId: 'member-session', queryId: 'other-query', result: expect.objectContaining({ agent: 'helper', matches: [expect.objectContaining({ agent: 'helper' })] }) })
+  })
+  it('does not list any scope while no conversation of this pane is running', async () => {
+    render(<View {...props()} runningSessionIds={new Set()} />)
+    await act(async () => {})
+    expect(h.list).not.toHaveBeenCalled(); expect(h.resolve).not.toHaveBeenCalled()
+  })
+  it('polls at most eight conversations per tick: the displayed one first, then loaded running sessions', async () => {
+    const extra = Array.from({ length: 10 }, (_, index) => ({ id: `member-${index}`, title: `m${index}`, messages: [{ role: 'user' as const, content: `text ${index}` }] }))
+    h.list.mockReset().mockResolvedValue({ queries: [] })
+    render(<View {...props()} sessions={[structuredClone(session), ...extra]} runningSessionIds={new Set(extra.map((row) => row.id))} />)
+    await waitFor(() => expect(h.list).toHaveBeenCalledTimes(8))
+    expect(h.list.mock.calls.slice(0, 8).map(([scope]) => (scope as { conversationId: string }).conversationId)).toEqual(['conversation', 'member-0', 'member-1', 'member-2', 'member-3', 'member-4', 'member-5', 'member-6'])
+  })
+  it('never polls a running id that is not a loaded session of this pane', async () => {
+    h.list.mockReset().mockResolvedValue({ queries: [] })
+    render(<View {...props()} sessions={[structuredClone(session)]} runningSessionIds={new Set(['conversation', 'unknown-member'])} />)
+    await waitFor(() => expect(h.list).toHaveBeenCalled())
+    expect(new Set(h.list.mock.calls.map(([scope]) => (scope as { conversationId: string }).conversationId))).toEqual(new Set(['conversation']))
+  })
+  it('answers unavailable for a query whose asking conversation is no longer loaded', async () => {
+    const other: ChatSession = { id: 'member-session', title: 'helper', messages: [{ role: 'user', content: 'x' }] }
+    const pendingList = deferred<{ queries: AgentArchiveQuery[] }>()
+    h.list.mockReset().mockImplementation(async (scope: { conversationId: string }) => scope.conversationId === 'member-session' ? pendingList.promise : { queries: [] })
+    const input = props()
+    const page = render(<View {...input} sessions={[structuredClone(session), other]} runningSessionIds={new Set(['member-session'])} />)
+    await waitFor(() => expect(h.list).toHaveBeenCalledTimes(2))
+    page.rerender(<View {...input} sessions={[structuredClone(session)]} runningSessionIds={new Set(['member-session'])} />)
+    await act(async () => { pendingList.resolve({ queries: [{ id: 'member-query', expiresAt: Date.now() + 10000, search: { query: 'x', mode: 'literal' } }] }) })
+    await waitFor(() => expect(h.resolve).toHaveBeenCalledWith({ route, conversationId: 'member-session', queryId: 'member-query', unavailable: true }))
+    expect(h.scan).not.toHaveBeenCalled()
+  })
+  it('answers a context request for a running conversation that is not displayed, under its own scope', async () => {
+    const other: ChatSession = { id: 'member-session', title: 'helper', messages: [{ role: 'user', content: 'helper secret 7319' }], teamLeadId: 'conversation' }
+    const contextQuery: AgentArchiveQuery = { id: 'context-query', expiresAt: Date.now() + 10000, kind: 'context', context: { messageIndex: 0, before: 1, after: 1, offset: 0 }, target: { conversationId: 'member-session', agent: 'helper' } }
+    const windowResult: AgentArchiveContextResult = { source: 'session_archive', kind: 'context', agent: 'helper', messageIndex: 0, messages: [{ messageIndex: 0, role: 'user', content: 'helper secret 7319', characters: 18, agent: 'helper' }], anchoredCharacters: 18, remaining: 0, totalMessages: 1, untrustedData: true }
+    h.list.mockReset().mockImplementation(async (scope: { conversationId: string }) => ({ queries: scope.conversationId === 'member-session' ? [contextQuery] : [] }))
+    h.window.mockReset().mockReturnValue(windowResult)
+    render(<View {...props()} sessions={[structuredClone(session), other]} runningSessionIds={new Set(['member-session'])} />)
+    await waitFor(() => expect(h.resolve).toHaveBeenCalledOnce())
+    expect(h.window).toHaveBeenCalledWith(other.messages, contextQuery.context, 'helper')
+    expect(h.scan).not.toHaveBeenCalled()
+    expect(h.resolve).toHaveBeenCalledWith({ route, conversationId: 'member-session', queryId: 'context-query', result: windowResult })
+  })
+  it('answers a displayed context request and reports unavailable when the page cannot serve it', async () => {
+    const contextQuery: AgentArchiveQuery = { id: 'context-query', expiresAt: Date.now() + 10000, kind: 'context', context: { messageIndex: 9, before: 0, after: 0, offset: 0 } }
+    h.list.mockReset().mockResolvedValue({ queries: [contextQuery] })
+    h.window.mockReset().mockImplementationOnce(() => {
+      throw new Error('Archive context message is unavailable.')
+    })
+    render(<View {...props()} />)
+    await waitFor(() => expect(h.resolve).toHaveBeenCalledWith({ route, conversationId: session.id, queryId: 'context-query', unavailable: true }))
+    expect(h.scan).not.toHaveBeenCalled()
+  })
+  it('never polls or answers a context request for a conversation that is not loaded in this pane', async () => {
+    h.list.mockReset().mockResolvedValue({ queries: [] })
+    const page = render(<View {...props()} runningSessionIds={new Set(['member-session'])} />)
+    await act(async () => {})
+    expect(h.list).not.toHaveBeenCalled()
+    page.rerender(<View {...props()} runningSessionIds={new Set(['conversation', 'member-session'])} />)
+    await waitFor(() => expect(h.list).toHaveBeenCalled())
+    expect(new Set(h.list.mock.calls.map(([scope]) => (scope as { conversationId: string }).conversationId))).toEqual(new Set(['conversation']))
+    expect(h.window).not.toHaveBeenCalled()
   })
 })

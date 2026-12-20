@@ -18,7 +18,17 @@ export const createMagicAgentToolAuditSink = (
   return async (evidence) => {
     const state = states.get(store) ?? { tail: Promise.resolve() }
     states.set(store, state)
-    const operation = state.tail.then(() => appendEvidence(store, callIdentity, evidence))
+    const operation = state.tail.then(() => {
+      try {
+        appendEvidence(store, callIdentity, evidence)
+      } catch (error) {
+        // The tool's own effect may be complete: this error must not read as "it did not happen".
+        throw Object.assign(new Error(error instanceof Error ? error.message : String(error)), {
+          code: 'TOOL_AUDIT_OUTCOME_UNKNOWN',
+          cause: error
+        })
+      }
+    })
     state.tail = operation.catch(() => undefined)
     await operation
   }

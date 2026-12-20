@@ -437,6 +437,22 @@ describe('ChatMessageList place-on-canvas action', () => {
     expect(onPlace).toHaveBeenCalledWith([video])
   })
 
+  it('still offers the manual place-on-canvas action for a display-only canvas_image attachment', () => {
+    const onPlace = vi.fn()
+    const displayOnly: ChatAttachment = {
+      type: 'image',
+      url: 'local-media://pic.png',
+      fileName: 'canvas-image.png',
+      metadata: { source: 'canvas_image', displayOnly: true }
+    }
+    renderList(
+      sessionOf({ role: 'assistant', content: 'Here is the picture', attachments: [displayOnly] }),
+      { onPlaceAttachmentOnCanvas: onPlace }
+    )
+    fireEvent.click(placeButton())
+    expect(onPlace).toHaveBeenCalledWith([displayOnly])
+  })
+
   it.each([
     ['a text-only reply', { role: 'assistant', content: 'Only words' }],
     ['a file-only reply', { role: 'assistant', content: 'See file', attachments: [file] }],

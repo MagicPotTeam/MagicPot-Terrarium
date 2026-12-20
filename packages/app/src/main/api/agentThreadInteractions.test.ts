@@ -1513,8 +1513,14 @@ describe('local Agent thread interactions', () => {
       ordinary.dispose!()
     }
   })
-  it('exposes team message tools only to matching local member turns and requires their live admission', async () => {
+  it('gives the lead every group tool and a member only its own, behind live admission', async () => {
     const { prepareCanvasAgentTools } = await import('./canvasAgentTools')
+    const runtime = {
+      isLead: (caller: { self: string; team: { lead: string } }) => caller.self === caller.team.lead,
+      section: vi.fn(() => '## Your group\nlive wiring'),
+      send: vi.fn(() => ({ delivered: true }))
+    }
+    const settings = { local: true, terminalEnabled: false, team: runtime as never }
     const source = {
       scope: 'team-scope',
       thread: route.threadId,
@@ -1522,112 +1528,60 @@ describe('local Agent thread interactions', () => {
       member: scope.conversationId
     }
     const req: LLMChatReq = { ...scope, messages: [], teamMember: source }
-    const enqueue = vi.fn(async () => ({ requestId: 'request-1' }))
-    const assertNotEnded = vi.fn()
-    const settings = {
-      local: true,
-      terminalEnabled: false,
-      teamMessages: { enqueue, assertNotEnded }
-    }
-    const first = prepareCanvasAgentTools(req, invocation(), settings)
-    const other = prepareCanvasAgentTools(req, invocation(), settings)
+    const names = (prepared: ReturnType<typeof prepareCanvasAgentTools>) =>
+      prepared.toolProvider!.listTools().map((tool) => tool.name)
+    const prepare = (over: Partial<LLMChatReq> = {}, more: object = {}) =>
+      prepareCanvasAgentTools({ ...req, ...over }, invocation(), { ...settings, ...more })
+    const member = prepare()
+    const other = prepare()
+    const lead = prepare({ teamMember: undefined })
+    const wrongMember = prepare({ teamMember: { ...source, member: 'another' } })
+    const goalStep = prepare(
+      { teamMember: undefined },
+      { goalStep: { provider: { listTools: () => [], callTool: vi.fn() }, chargeToolCall: vi.fn() } }
+    )
     try {
-      expect(first.toolProvider!.listTools().map((tool) => tool.name)).toEqual(
-        expect.arrayContaining(['send_message', 'send_channel'])
+      expect(names(member)).toEqual(
+        expect.arrayContaining(['group_spawn_child', 'group_channel', 'group_send', 'send_channel'])
       )
-      expect(first.request.skillRuntime?.bindings?.[0]?.toolNames).toContain('send_message')
-      const args = { recipient: 'other', text: 'hello' },
-        context = { route, runId: 'test' }
-      const invoke = (prepared: typeof first, name: string, input: Record<string, unknown>) =>
-        prepared.toolProvider!.callTool(name, input, context)
-      await expect(invoke(first, 'send_message', args)).rejects.toThrow(
+      for (const name of ['group_status', 'group_wire', 'group_kill_node', 'send_message'])
+        expect(names(member)).not.toContain(name)
+      expect(names(lead)).toEqual(
+        expect.arrayContaining(['group_status', 'group_spawn_child', 'group_wire', 'group_send'])
+      )
+      expect(names(wrongMember)).not.toContain('group_send')
+      // Who it is in its team is part of its instructions; a stranger's claim gets none.
+      expect(member.request.systemPrompt).toContain('## Your group')
+      expect(wrongMember.request.systemPrompt ?? '').not.toContain('## Your group')
+      // A goal step may look at the team, but starts no other conversation around its own budget.
+      expect(names(goalStep)).toContain('group_status')
+      expect(names(goalStep)).not.toContain('group_spawn_child')
+      const call = () =>
+        member.toolProvider!.callTool(
+          'group_send',
+          { to: 'lead', message: 'done' },
+          { route, runId: 'test' }
+        )
+      await expect(call()).rejects.toThrow('live Agent thread invocation')
+      await expect(other.admission!.run('group_send', undefined, call)).rejects.toThrow(
         'live Agent thread invocation'
       )
-      await expect(
-        other.admission!.run('send_message', undefined, () => invoke(first, 'send_message', args))
-      ).rejects.toThrow('live Agent thread invocation')
-      const result = await first.admission!.run('send_message', undefined, () =>
-        invoke(first, 'send_message', args)
+      expect(runtime.send).not.toHaveBeenCalled()
+      await member.admission!.run('group_send', undefined, call)
+      expect(runtime.send).toHaveBeenCalledWith(
+        {
+          team: { scope: 'team-scope', thread: route.threadId, lead: 'leader' },
+          route: expect.objectContaining(route),
+          self: scope.conversationId
+        },
+        'lead',
+        'done'
       )
-      expect(JSON.parse(result.content)).toEqual({ status: 'queued', requestId: 'request-1' })
-      expect(enqueue).toHaveBeenCalledWith(
-        { source, kind: 'message', hop: 1, recipient: 'other', text: 'hello' },
-        expect.objectContaining({ assertLive: expect.any(Function) }),
-        undefined
-      )
-      expect(assertNotEnded).toHaveBeenCalledWith(source)
-      assertNotEnded.mockImplementationOnce(() => {
-        throw Error('ended')
-      })
-      await expect(
-        first.admission!.run('send_channel', undefined, () =>
-          first.toolProvider!.callTool('send_channel', { text: 'hi' }, context)
-        )
-      ).rejects.toThrow('ended')
-      expect(enqueue).toHaveBeenCalledTimes(1)
-      const wrongMember = prepareCanvasAgentTools(
-        { ...req, teamMember: { ...source, member: 'another' } },
-        invocation(),
-        settings
-      )
-      const noMember = prepareCanvasAgentTools({ ...scope, messages: [] }, invocation(), settings)
-      const relayed = prepareCanvasAgentTools({ ...req, teamMessageHop: 1 }, invocation(), settings)
-      const lastHop = prepareCanvasAgentTools({ ...req, teamMessageHop: 2 }, invocation(), settings)
-      const invalidHop = prepareCanvasAgentTools(
-        { ...req, teamMessageHop: 3 as 1 },
-        invocation(),
-        settings
-      )
-      try {
-        expect(wrongMember.toolProvider!.listTools().map((tool) => tool.name)).not.toContain(
-          'send_message'
-        )
-        expect(noMember.toolProvider!.listTools().map((tool) => tool.name)).not.toContain(
-          'send_message'
-        )
-        expect(relayed.toolProvider!.listTools().map((tool) => tool.name)).toEqual(
-          expect.arrayContaining(['send_message', 'send_channel'])
-        )
-        await relayed.admission!.run('send_message', undefined, () =>
-          invoke(relayed, 'send_message', args)
-        )
-        expect(enqueue).toHaveBeenLastCalledWith(
-          { source, kind: 'message', hop: 2, recipient: 'other', text: 'hello' },
-          expect.objectContaining({ assertLive: expect.any(Function) }),
-          undefined
-        )
-        expect(lastHop.toolProvider!.listTools().map((tool) => tool.name)).not.toContain(
-          'send_message'
-        )
-        expect(lastHop.toolProvider!.listTools().map((tool) => tool.name)).not.toContain(
-          'send_channel'
-        )
-        expect(invalidHop.toolProvider!.listTools().map((tool) => tool.name)).not.toContain(
-          'send_message'
-        )
-      } finally {
-        wrongMember.dispose!()
-        noMember.dispose!()
-        relayed.dispose!()
-        lastHop.dispose!()
-        invalidHop.dispose!()
-      }
-      expect(
-        prepareCanvasAgentTools(req, invocation(), { ...settings, local: false }).toolProvider
-      ).toBeUndefined()
-      expect(
-        prepareCanvasAgentTools(
-          { ...req, skillRuntime: { skillId: 'restricted' } },
-          invocation(),
-          settings
-        ).toolProvider
-      ).toBeUndefined()
+      expect(prepare({}, { local: false }).toolProvider).toBeUndefined()
     } finally {
-      first.dispose!()
-      other.dispose!()
+      for (const prepared of [member, other, lead, wrongMember, goalStep]) prepared.dispose!()
     }
   })
-
   it('adds image_gen only to an eligible document and rejects inherited, cross-thread or model-supplied authority', async () => {
     const { prepareCanvasAgentTools } = await import('./canvasAgentTools')
     const generator = {

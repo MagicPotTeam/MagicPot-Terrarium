@@ -22,12 +22,20 @@ describe('resolveComposerSuggestions', () => {
   it('lists every available command for a lone slash and filters by prefix without regard to case', () => {
     expect(labels('/')).toEqual(commands.map((command) => `/${command.name}`))
     expect(labels('/co')).toEqual(['/compact'])
-    expect(labels('/S')).toEqual(['/status', '/skill', '/scratchpad', '/system_prompt'])
+    expect(labels('/S')).toEqual([
+      '/status',
+      '/spawn',
+      '/start',
+      '/stop',
+      '/skill',
+      '/scratchpad',
+      '/system_prompt'
+    ])
     expect(labels('/zzz')).toBeNull()
   })
 
   it('suggests an alias only when the typed prefix asks for it', () => {
-    expect(labels('/p')).toEqual(['/pad'])
+    expect(labels('/p')).toEqual(['/pad', '/plugin'])
     expect(labels('/skills')).toEqual(['/skills'])
     expect(labels('/repair_')).toEqual(['/repair_images'])
     expect(labels('/r')).toEqual(['/regen', '/repair-images'])

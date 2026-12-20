@@ -18,7 +18,7 @@ import {
   CHAT_ATTACHMENT_STORAGE,
   withIncomingChatImageImportTimeout
 } from './chatManagedMediaAttachments'
-import { readMemberModelChoice, resolveMemberModelSelection } from './agentTeam'
+import { readMemberModelChoice, resolveMemberModelSelection, TEAM_MAX_MEMBERS } from './agentTeam'
 import { markTeamMessageReceiptsUnknown } from './teamMessageReceipt'
 import type { ChatDraftQueuedSend } from '@renderer/features/chat/chatDraftUtils'
 import { normalizeStoredQueuedSends } from './chatQueuedSendPersistence'
@@ -2375,11 +2375,19 @@ export async function setTeamMemberModelChoiceInDB(
 
 /** Atomically admit a new member against the stored lead, limits and all stored team members. */
 export async function createTeamMemberInDB(
-  input: TeamMutationInput & { member: ChatSession }
+  input: TeamMutationInput & {
+    member: ChatSession
+    /** The model MAIN's roster gives this member; without one it follows the lead's. */
+    profileId?: string | null
+  }
 ): Promise<{ lead: ChatSession; member: ChatSession }> {
-  const { scope, expectedLead, member } = input
-  if (Object.hasOwn(member, 'memberModelChoice'))
+  const { scope, expectedLead } = input
+  if (Object.hasOwn(input.member, 'memberModelChoice'))
     throw new Error('Member model choice requires explicit selection')
+  const member: ChatSession = input.profileId
+    ? { ...input.member, memberModelChoice: { version: 1, profileId: input.profileId } }
+    : input.member
+  readMemberModelChoice(member)
   const targetScope = normalizeScope(scope)
   if (
     !member.id ||
@@ -2421,9 +2429,6 @@ export async function createTeamMemberInDB(
           throw new Error('Team changed')
         if (records.some((record) => record.id === member.id))
           throw new Error('Member already exists')
-        const limit = rawLead.teamSettings?.maxMembers ?? 6
-        if (!Number.isInteger(limit) || limit < 1 || limit > 6)
-          throw new Error('Invalid team member limit')
         const members = records.filter(
           (record) =>
             record.teamLeadId === expectedLead.id &&
@@ -2431,7 +2436,8 @@ export async function createTeamMemberInDB(
             (record.teamMemberGeneration ?? 0) === (rawLead.teamGeneration ?? 0)
         )
         if (
-          members.length >= limit ||
+          // MAIN's cap. A lower one stored with an older team setting can no longer be changed.
+          members.length >= TEAM_MAX_MEMBERS ||
           members.some((record) => record.teamMemberName === member.teamMemberName)
         )
           throw new Error('Team is full or name is already used')
@@ -2458,6 +2464,60 @@ export async function createTeamMemberInDB(
     }
     tx.onerror = () => reject(failure ?? createStorageError(tx.error, 'Team creation failed'))
     tx.onabort = () => reject(failure ?? createStorageError(tx.error, 'Team creation aborted'))
+  })
+}
+
+/**
+ * A member left the team: archives its stored conversation (history stays) as one lifecycle step.
+ * Null when the stored record is not a current member of this lead any more.
+ */
+export async function archiveTeamMemberInDB(input: {
+  scope: string
+  leadId: string
+  memberId: string
+}): Promise<ChatSession | null> {
+  const targetScope = normalizeScope(input.scope)
+  return queueSessionMutation(input.memberId, targetScope, async () => {
+    const db = await openDB()
+    return new Promise<ChatSession | null>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite')
+      const store = tx.objectStore(STORE_NAME)
+      const request = store.get(createSessionStorageKey(input.memberId, targetScope))
+      let archived: ChatSession | null = null
+      let written: StoredChatSession | undefined
+      request.onsuccess = () => {
+        const stored = request.result as StoredChatSession | undefined
+        if (
+          !stored ||
+          normalizeScope(stored.storageScope) !== targetScope ||
+          stored.teamLeadId !== input.leadId ||
+          stored.archived
+        )
+          return
+        const revision = stored.teamLifecycleRevision ?? 0
+        if (
+          !Number.isSafeInteger(revision) ||
+          revision < 0 ||
+          revision === Number.MAX_SAFE_INTEGER
+        ) {
+          tx.abort()
+          return
+        }
+        archived = {
+          ...normalizeSession(stored, targetScope),
+          archived: true,
+          teamLifecycleRevision: revision + 1
+        }
+        written = createStoredSession(archived, targetScope)
+        store.put(written)
+      }
+      tx.oncomplete = () => {
+        if (written) noteScopeWritten(targetScope, { put: [written] })
+        resolve(archived)
+      }
+      tx.onerror = () => reject(createStorageError(tx.error, 'Member archive failed'))
+      tx.onabort = () => reject(createStorageError(tx.error, 'Member archive aborted'))
+    })
   })
 }
 

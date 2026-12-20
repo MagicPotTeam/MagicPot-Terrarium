@@ -71,7 +71,7 @@ import {
   buildProjectTraceVerificationBundle,
   normalizeProjectTraceVerificationEvents
 } from './projectTraceTools'
-import { AssistantToolResultError, createReportedFileEditFailure } from './toolFailure'
+import { AssistantToolResultError } from './toolFailure'
 import {
   WEB_FETCH_MAX_TEXT_CHARS,
   WEB_SEARCH_DEFAULT_RESULTS,
@@ -3691,7 +3691,7 @@ export class AssistantToolRegistry {
         } catch (error) {
           if (!(error instanceof FilesToolEditError)) throw error
           const failure = { message: error.message, code: error.code }
-          throw createReportedFileEditFailure(
+          throw new AssistantToolResultError(
             failure,
             jsonToolResult({
               error: failure,

@@ -147,6 +147,7 @@ const config = {
   extraFiles: bundledContentExtraFiles,
   asar: true,
   asarUnpack: [
+    'out/cpu-worker/cpuWorker.js',
     '**/node_modules/@img/**/*',
     '**/node_modules/sharp/**/*',
     '**/*.safetensors',
