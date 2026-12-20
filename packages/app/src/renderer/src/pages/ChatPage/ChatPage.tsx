@@ -265,7 +265,8 @@ import {
   type DroppedLocalImage,
   isImageOnlyInternalDragPayload,
   materializeInternalImageDragAttachment,
-  parseInternalImageDragPayload
+  parseInternalImageDragPayload,
+  CANVAS_IMAGE_CROP_SOURCE_METADATA_KEY
 } from '@renderer/utils/droppedImageUtils'
 import {
   collectDroppedDirectoryFilesBounded,
@@ -283,6 +284,7 @@ import {
   ChatImageTooLargeError,
   ChatPathlessAttachmentTooLargeError,
   describeChatAttachmentImportFailure,
+  describeIncomingChatImageBlobProblem,
   importChatImageFromGrantedPath,
   importChatAttachment,
   importChatAttachmentUrl,
@@ -568,6 +570,11 @@ type ExternalSendToAgentDetail = {
   requestId?: string
   eventId?: string
   runId?: string
+  /**
+   * Transient image bytes handed off by this window in the same event (the canvas sender).
+   * Memory only: never part of a ChatAttachment, a message or a draft.
+   */
+  attachmentBlob?: Blob
 }
 
 type SendMessageOverrides = {
@@ -898,10 +905,14 @@ const boundIncomingChatImage = (attachment: ChatAttachment): Promise<BoundedChat
 
 /** Import an incoming image into managed media, then apply the per-image limit to it. */
 const importAndBoundIncomingChatImage = async (
-  attachment: ChatAttachment
+  attachment: ChatAttachment,
+  blob?: Blob
 ): Promise<BoundedChatImageAttachment> =>
   boundIncomingChatImage(
-    await importIncomingChatImageAttachment(attachment, { service: api().svcManagedMedia })
+    await importIncomingChatImageAttachment(attachment, {
+      service: api().svcManagedMedia,
+      ...(blob ? { blob } : {})
+    })
   )
 
 /** First managed import of each source URL in one hand-off batch. */
@@ -912,12 +923,16 @@ type IncomingChatImageBatch = Map<string, BoundedChatImageAttachment>
  * managed form. Crops are still rendered first; blob: URLs are imported, not inlined.
  * A second occurrence of the same source in `batch` reuses the first import instead of
  * reading and importing the bytes again. An import that does not settle is refused.
+ * When the event carries a transient `attachmentBlob` (one canvas image), its bytes are
+ * imported directly: no materialization and no URL-keyed batch sharing for it.
  */
 const prepareIncomingChatAttachment = async (
   attachment: ChatAttachment,
-  batch?: IncomingChatImageBatch
+  batch?: IncomingChatImageBatch,
+  attachmentBlob?: Blob
 ): Promise<BoundedChatImageAttachment | null> => {
   const prepare = async (): Promise<BoundedChatImageAttachment | null> => {
+    if (attachmentBlob) return importAndBoundIncomingChatImage(attachment, attachmentBlob)
     const materialized = await materializeInternalImageDragAttachment(attachment, {
       keepBlobImageUrl: true
     })
@@ -950,6 +965,29 @@ const prepareIncomingChatAttachment = async (
     return prepared
   }
   return withIncomingChatImageImportTimeout(prepare(), INCOMING_CHAT_IMAGE_IMPORT_TIMEOUT_MS)
+}
+
+/**
+ * A transient `attachmentBlob` belongs to one canvas image hand-off only: the event carries
+ * exactly one image attachment, no inline image, no queued send (autoSend) and no canvas crop.
+ * Returns a reason when the Blob cannot be accepted for this detail, null when it can.
+ */
+const describeExternalAttachmentBlobProblem = (
+  detail: ExternalSendToAgentDetail,
+  rawAttachments: readonly ChatAttachment[]
+): string | null => {
+  if (detail.attachmentBlob === undefined) return null
+  if (detail.autoSend) return 'attachmentBlob cannot be queued with autoSend'
+  if (typeof detail.image === 'string' && detail.image.trim()) {
+    return 'attachmentBlob cannot be combined with an inline image'
+  }
+  if (rawAttachments.length !== 1 || rawAttachments[0].type !== 'image') {
+    return 'attachmentBlob needs exactly one image attachment'
+  }
+  if (rawAttachments[0].metadata?.[CANVAS_IMAGE_CROP_SOURCE_METADATA_KEY] !== undefined) {
+    return 'attachmentBlob cannot carry a canvas crop'
+  }
+  return describeIncomingChatImageBlobProblem(detail.attachmentBlob, rawAttachments[0])
 }
 
 /** Notice for an incoming image that was attached as a smaller copy. */
@@ -2896,14 +2934,24 @@ const ChatPage: React.FC<ChatPageProps> = ({
         console.log('[ChatPage] 检测到后台生成任务:', pendingIds)
         // The scope revision at which this poller last merged a read into the list.
         let mergedScopeRevision: number | null = null
-        intervalId = setInterval(async () => {
+        // One tick at a time: a tick still reading or merging the scope is not overtaken.
+        let tickInFlight = false
+        const runTick = async (): Promise<void> => {
           const pollingScope = storageScope
           const pollingEpoch = sessionLoadEpochRef.current
           const pollingMutationEpoch = sessionMutationEpochRef.current
           beginSessionRead()
-          const currentLoadingIds = JSON.parse(
-            localStorage.getItem(loadingIdsStorageKey) || '[]'
-          ) as string[]
+          // Malformed persisted loading state counts as empty: the validating effect rewrites
+          // it, and this tick then does the final reload below instead of failing.
+          let currentLoadingIds: string[] = []
+          try {
+            const parsed: unknown = JSON.parse(localStorage.getItem(loadingIdsStorageKey) || '[]')
+            if (Array.isArray(parsed)) {
+              currentLoadingIds = parsed.filter((id): id is string => typeof id === 'string')
+            }
+          } catch {
+            /* treated as no pending loading ids */
+          }
           if (currentLoadingIds.length === 0) {
             console.log('[ChatPage] 后台任务完成，重新加载 sessions')
             const stored = await loadAllSessions(pollingScope)
@@ -2937,6 +2985,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
             // scope revision; when it has not moved since the read this poller merged last,
             // storage holds nothing new and only the loading ids are synchronised.
             const pollingScopeRevision = getChatScopeRevision(pollingScope)
+            // Only a moved revision is read this way. It cannot attribute a write to this page
+            // (another window never moves it; another writer of this window moves it before our
+            // next save), so a moved revision is always read; skipping this page's own saves
+            // is left to a design that can attribute writes.
             if (pollingScopeRevision !== mergedScopeRevision) {
               const stored = await loadAllSessions(pollingScope)
               if (
@@ -2969,6 +3021,17 @@ const ChatPage: React.FC<ChatPageProps> = ({
               return prevIds === newIds ? prev : new Set(currentLoadingIds)
             })
           }
+        }
+        intervalId = setInterval(() => {
+          if (tickInFlight) return
+          tickInFlight = true
+          void runTick()
+            .catch((error: unknown) => {
+              console.error('[ChatPage] Background loading poll failed:', error)
+            })
+            .finally(() => {
+              tickInFlight = false
+            })
         }, 2000)
       }
     } catch (_e) {
@@ -3293,8 +3356,14 @@ const ChatPage: React.FC<ChatPageProps> = ({
 
   const applyExternalSendToAgentInput = useCallback(
     (detail: ExternalSendToAgentDetail) => {
-      const { image, text, hiddenText, attachment, attachments, autoSend } = detail
+      const { image, text, hiddenText, attachment, attachments, autoSend, attachmentBlob } = detail
       const rawAttachments = [...(attachments ?? []), ...(attachment ? [attachment] : [])]
+      const attachmentBlobProblem = describeExternalAttachmentBlobProblem(detail, rawAttachments)
+      if (attachmentBlobProblem) {
+        console.warn('[ChatPage] Refused a transient attachmentBlob:', attachmentBlobProblem)
+        notifyError(t('canvas.send_to_agent_failed'))
+        return
+      }
       // Count occurrences in this incoming batch before materializing anything
       // or deduplicating its URLs. A nonempty inline image is another image.
       try {
@@ -3325,7 +3394,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
         const batch: IncomingChatImageBatch = new Map()
         for (const item of rawAttachments) {
           if (!isDestinationCurrent()) throw new Error('External attachment destination changed')
-          const next = await prepareIncomingChatAttachment(item, batch)
+          const next = await prepareIncomingChatAttachment(item, batch, attachmentBlob)
           if (!isDestinationCurrent()) throw new Error('External attachment destination changed')
           if (!next) throw new Error('External attachment could not be materialized')
           resolved.push(next)
@@ -5582,6 +5651,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
         requestId?: string
         eventId?: string
         runId?: string
+        attachmentBlob?: Blob
       }>
       const detail = customEvent.detail
       const targetScope = detail.targetScope ?? detail.scope
@@ -10578,6 +10648,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
             clearLoadingSessionTracking(targetSessionId, !wasCancelled, runId)
             emitPreviewRefresh('preview-only')
 
+            // Kept as a whole-scope read: it merges every writer that stored sessions while this
+            // run was going, including other windows (which never move this window's in-memory
+            // scope revision) and another writer of this window that stored before this page's
+            // next save. Skipping it needs a design that can attribute writes; not done here.
             if (!wasCancelled && !sessionSnapshotSaveFailed) {
               try {
                 const requestScope = storageScope

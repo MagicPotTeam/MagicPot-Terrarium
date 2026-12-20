@@ -6,9 +6,16 @@ const data = (bytes: string, mime = 'png') => `data:image/${mime};base64,${Buffe
 const projection = (...urls: string[]): OpenAIResponsesInputMessage[] => [{
   role: 'user', content: [{ type: 'input_text', text: 'text' }, ...urls.map(url => ({ type: 'input_image' as const, image_url: url }))]
 }]
-const batch = () => vi.fn<ResponsesProjectionBatch>(async sources => sources.map(() => ({
-  bytes: Uint8Array.from([7, 8, 9]), mimeType: 'image/jpeg' as const
-})))
+const batch = () => {
+  const sources: string[] = []
+  const fn = vi.fn<ResponsesProjectionBatch>(async source => {
+    for (let index = 0; index < source.count; index++) sources.push(Buffer.from(source.read(index)).toString())
+    return Array.from({ length: source.count }, () => ({
+      bytes: Uint8Array.from([7, 8, 9]), mimeType: 'image/jpeg' as const
+    }))
+  })
+  return Object.assign(fn, { sources })
+}
 
 describe('Responses provider projection image preparation', () => {
   it('preserves projected assistant history, text, detail, repeated occurrences, HTTP and source objects', async () => {
@@ -22,7 +29,7 @@ describe('Responses provider projection image preparation', () => {
     const output = await prepareResponsesImageProjection(input, prepare)
     expect(input).toEqual(original)
     expect(prepare).toHaveBeenCalledOnce()
-    expect(prepare.mock.calls[0][0].map(bytes => Buffer.from(bytes).toString())).toEqual(['early', 'assistant', 'now', 'now'])
+    expect(prepare.sources).toEqual(['early', 'assistant', 'now', 'now'])
     expect(output).toEqual([
       { role: 'user', content: [{ type: 'input_text', text: 'early' }, { type: 'input_image', image_url: data('\x07\x08\t', 'jpeg') }] },
       { role: 'assistant', content: [{ type: 'output_text', text: 'answer' }] },
@@ -47,7 +54,8 @@ describe('Responses provider projection image preparation', () => {
   it('accepts exactly 50 inline occurrences and rejects a 20 MiB per-image or 32 MiB aggregate overage before preparation', async () => {
     const valid = batch()
     await expect(prepareResponsesImageProjection(projection(...Array.from({ length: 50 }, () => data('a'))), valid)).resolves.toHaveLength(1)
-    expect(valid.mock.calls[0][0]).toHaveLength(50)
+    expect(valid.mock.calls[0][0]).toMatchObject({ count: 50 })
+    expect(valid.sources).toHaveLength(50)
     for (const urls of [
       [`data:image/png;base64,${Buffer.alloc(20 * 1024 * 1024 + 1).toString('base64')}`],
       Array.from({ length: 2 }, () => `data:image/png;base64,${Buffer.alloc(17 * 1024 * 1024).toString('base64')}`)
@@ -64,7 +72,7 @@ describe('Responses provider projection image preparation', () => {
     const input = projection(gif, data('png'))
     const output = await prepareResponsesImageProjection(input, prepare)
     expect(output[0].content[1]).toEqual({ type: 'input_image', image_url: gif })
-    expect(prepare.mock.calls[0][0].map(bytes => Buffer.from(bytes).toString())).toEqual(['png'])
+    expect(prepare.sources).toEqual(['png'])
     const never = batch()
     await expect(prepareResponsesImageProjection(projection(gif), never)).resolves.toEqual(projection(gif))
     expect(never).not.toHaveBeenCalled()
@@ -76,6 +84,31 @@ describe('Responses provider projection image preparation', () => {
       expect(never).not.toHaveBeenCalled()
     }
   }, 30_000)
+
+  it('hands the batch a lazy source descriptor and decodes inline payloads only when read() is called', async () => {
+    const gif = data('GIF89a', 'gif')
+    const first = data('alpha'), second = data('beta'), external = 'https://fixture.invalid/image'
+    const prepare = vi.fn<ResponsesProjectionBatch>(async source => {
+      expect(source.count).toBe(2)
+      expect(source.sourceBytes).toBe(5 + 4)
+      expect(() => source.read(-1)).toThrow()
+      expect(() => source.read(2)).toThrow()
+      expect(Buffer.from(source.read(0)).toString()).toBe('alpha')
+      expect(Buffer.from(source.read(1)).toString()).toBe('beta')
+      return [
+        { bytes: Uint8Array.from([7]), mimeType: 'image/jpeg' },
+        { bytes: Uint8Array.from([8]), mimeType: 'image/jpeg' }
+      ]
+    })
+    const output = await prepareResponsesImageProjection(projection(gif, first, external, second), prepare)
+    expect(output[0].content).toEqual([
+      { type: 'input_text', text: 'text' },
+      { type: 'input_image', image_url: gif },
+      { type: 'input_image', image_url: data('\x07', 'jpeg') },
+      { type: 'input_image', image_url: external },
+      { type: 'input_image', image_url: data('\x08', 'jpeg') }
+    ])
+  })
 
   it('fails closed on abort, rejected/malformed/missing/over-budget encoder results; never returns original image as fallback', async () => {
     const input = projection(data('abc'))

@@ -659,6 +659,277 @@ describe('chatStorage', () => {
     expect(Object.hasOwn(persistedMarker.future, 'guarded')).toBe(true)
   })
 
+  it('compare-and-update refuses a stale snapshot and writes a matching one, with a predicate copy that cannot leak', async () => {
+    const fakeIndexedDb = createFakeIndexedDb()
+    fakeIndexedDb.state.failGetAllOnce = false
+    vi.stubGlobal('indexedDB', fakeIndexedDb.api)
+    const storage = await import('./chatStorage')
+    const scope = 'fixture-compare-update-conflict'
+    const longText = 'x'.repeat(40000)
+    const lead: import('./chatStorage').ChatSession = {
+      id: 'compare-update-lead',
+      title: 'Lead',
+      messages: [{ role: 'user', content: longText }]
+    }
+    await storage.saveSessionToDB(lead, scope, { expectedSession: null })
+    const snapshot = (await storage.loadSessionFromDB(lead.id, scope))!
+
+    // A snapshot that no longer matches the record is refused and nothing is written.
+    const stale: import('./chatStorage').ChatSession = { ...snapshot, title: 'stale' }
+    const refused = await storage.compareAndUpdateSessionInDB(lead.id, scope, {
+      expectedSession: stale,
+      update: (current) => ({ ...current, title: 'stale write' })
+    })
+    expect(refused).toBeNull()
+    expect((await storage.loadSessionFromDB(lead.id, scope))?.title).toBe('Lead')
+
+    // A matching snapshot is written; the predicate gets its own containers (mutating them,
+    // nested message included, must not reach the record) and sees the stored values.
+    let predicateSawLongText: string | undefined
+    const accepted = await storage.compareAndUpdateSessionInDB(lead.id, scope, {
+      expectedSession: snapshot,
+      shouldUpdate: (current) => {
+        predicateSawLongText = current.messages[0]?.content
+        current.title = 'mutated by predicate'
+        current.messages[0].content = 'forged by predicate'
+        return true
+      },
+      update: (current) => ({ ...current, title: 'Updated' })
+    })
+    expect(predicateSawLongText).toBe(longText)
+    expect(accepted?.title).toBe('Updated')
+    const after = (await storage.loadSessionFromDB(lead.id, scope))!
+    expect(after.title).toBe('Updated')
+    expect(after.messages[0].content).toBe(longText)
+  })
+
+  it('gives the compare-and-update predicate container copies that keep shared references and own __proto__ keys', async () => {
+    const fakeIndexedDb = createFakeIndexedDb()
+    fakeIndexedDb.state.failGetAllOnce = false
+    vi.stubGlobal('indexedDB', fakeIndexedDb.api)
+    const storage = await import('./chatStorage')
+    const scope = 'fixture-compare-update-graph'
+    const shared = { note: 'shared child' }
+    // JSON.parse makes __proto__ an own data property (not a prototype).
+    const protoKeyed = JSON.parse('{"__proto__":{"polluted":true},"plain":1}') as Record<
+      string,
+      unknown
+    >
+    const withMetadata = (message: Record<string, unknown>) => message as never
+    const lead: import('./chatStorage').ChatSession = {
+      id: 'compare-update-graph-lead',
+      title: 'Graph',
+      messages: [
+        withMetadata({
+          role: 'user',
+          content: 'with metadata',
+          extra: { first: shared, second: shared, protoKeyed }
+        })
+      ]
+    }
+    await storage.saveSessionToDB(lead, scope, { expectedSession: null })
+    const snapshot = (await storage.loadSessionFromDB(lead.id, scope))!
+    let predicateSaw: {
+      sameShared: boolean
+      ownProto: boolean
+      protoIsObjectPrototype: boolean
+    } | null = null
+    const accepted = await storage.compareAndUpdateSessionInDB(lead.id, scope, {
+      expectedSession: snapshot,
+      shouldUpdate: (current) => {
+        const extra = (current.messages[0] as unknown as { extra: Record<string, unknown> }).extra
+        const protoCopy = extra.protoKeyed as Record<string, unknown>
+        predicateSaw = {
+          sameShared: extra.first === extra.second,
+          ownProto: Object.hasOwn(protoCopy, '__proto__'),
+          protoIsObjectPrototype: Object.getPrototypeOf(protoCopy) === Object.prototype
+        }
+        // Mutating the copy (nested shared object, own __proto__ key's object) stays on the copy.
+        ;(extra.first as { note: string }).note = 'mutated by predicate'
+        ;(protoCopy as Record<string, unknown>)['plain'] = 2
+        return true
+      },
+      update: (current) => ({ ...current, title: 'Graph updated' })
+    })
+    expect(predicateSaw).toEqual({
+      sameShared: true,
+      ownProto: true,
+      protoIsObjectPrototype: true
+    })
+    expect(accepted?.title).toBe('Graph updated')
+    const after = (await storage.loadSessionFromDB(lead.id, scope))!
+    const extra = (after.messages[0] as unknown as { extra: Record<string, unknown> }).extra
+    expect((extra.first as { note: string }).note).toBe('shared child')
+    expect((extra.protoKeyed as Record<string, unknown>).plain).toBe(1)
+    expect(Object.hasOwn(extra.protoKeyed as object, '__proto__')).toBe(true)
+    expect((extra.protoKeyed as Record<string, Record<string, unknown>>)['__proto__']).toEqual({
+      polluted: true
+    })
+  })
+
+  it('keeps compare-and-update working when a stored record has teamSettings: null, and still fences markers', async () => {
+    const fakeIndexedDb = createFakeIndexedDb()
+    fakeIndexedDb.state.failGetAllOnce = false
+    vi.stubGlobal('indexedDB', fakeIndexedDb.api)
+    const storage = await import('./chatStorage')
+    const scope = 'fixture-compare-update-null-team-settings'
+    const lead = {
+      id: 'compare-update-null-settings-lead',
+      title: 'Null settings',
+      messages: [{ role: 'user', content: 'hello' }],
+      teamSettings: null
+    } as unknown as import('./chatStorage').ChatSession
+    await storage.saveSessionToDB(lead, scope, { expectedSession: null })
+    const snapshot = (await storage.loadSessionFromDB(lead.id, scope))!
+    expect(Object.hasOwn(snapshot, 'teamSettings')).toBe(true)
+    expect(snapshot.teamSettings).toBeNull()
+
+    // Adding a member-model marker to a record whose null teamSettings means "no marker" is refused.
+    const withChoice = await storage.compareAndUpdateSessionInDB(lead.id, scope, {
+      expectedSession: snapshot,
+      update: (current) => ({
+        ...current,
+        memberModelChoice: { version: 1, profileId: 'fixture' }
+      })
+    })
+    expect(withChoice).toBeNull()
+    const withSelection = await storage.compareAndUpdateSessionInDB(lead.id, scope, {
+      expectedSession: snapshot,
+      update: (current) => ({
+        ...current,
+        teamSettings: {
+          maxMembers: 4,
+          defaultModel: null,
+          autoCleanup: false,
+          memberModelSelection: { version: 1, profileId: 'fixture' }
+        }
+      })
+    })
+    expect(withSelection).toBeNull()
+
+    // The matched ordinary update succeeds (no Object.hasOwn(null, ...) throw) and leaves null alone.
+    const accepted = await storage.compareAndUpdateSessionInDB(lead.id, scope, {
+      expectedSession: snapshot,
+      shouldUpdate: (current) =>
+        Object.hasOwn(current, 'teamSettings') && current.teamSettings === null,
+      update: (current) => ({ ...current, title: 'Null settings updated' })
+    })
+    expect(accepted?.title).toBe('Null settings updated')
+    const after = (await storage.loadSessionFromDB(lead.id, scope))!
+    expect(after.title).toBe('Null settings updated')
+    expect(Object.hasOwn(after, 'teamSettings')).toBe(true)
+    expect(after.teamSettings).toBeNull()
+  })
+
+  it('falls back to structuredClone when the predicate copy meets a Map and a Set sharing a plain value', async () => {
+    const fakeIndexedDb = createFakeIndexedDb()
+    fakeIndexedDb.state.failGetAllOnce = false
+    vi.stubGlobal('indexedDB', fakeIndexedDb.api)
+    const storage = await import('./chatStorage')
+    const scope = 'fixture-compare-update-mixed-graph'
+    const shared = { note: 'shared across containers' }
+    type MixedExtra = {
+      plain: { note: string }
+      map: Map<string, { note: string }>
+      set: Set<{ note: string }>
+    }
+    const withExtra = (message: Record<string, unknown>) => message as never
+    const lead: import('./chatStorage').ChatSession = {
+      id: 'compare-update-mixed-graph-lead',
+      title: 'Mixed graph',
+      messages: [
+        withExtra({
+          role: 'user',
+          content: 'with a map and a set',
+          extra: { plain: shared, map: new Map([['key', shared]]), set: new Set([shared]) }
+        })
+      ]
+    }
+    await storage.saveSessionToDB(lead, scope, { expectedSession: null })
+    const snapshot = (await storage.loadSessionFromDB(lead.id, scope))!
+    let saw: { sameInMap: boolean; inSet: boolean } | null = null
+    const accepted = await storage.compareAndUpdateSessionInDB(lead.id, scope, {
+      expectedSession: snapshot,
+      shouldUpdate: (current) => {
+        const extra = (current.messages[0] as unknown as { extra: MixedExtra }).extra
+        const inMap = extra.map.get('key')
+        saw = { sameInMap: inMap === extra.plain, inSet: extra.set.has(extra.plain) }
+        // Mutating a value shared inside the copy must not reach the record.
+        ;(inMap as { note: string }).note = 'mutated by predicate'
+        return true
+      },
+      update: (current) => ({ ...current, title: 'Mixed graph updated' })
+    })
+    expect(saw).toEqual({ sameInMap: true, inSet: true })
+    expect(accepted?.title).toBe('Mixed graph updated')
+    const after = (await storage.loadSessionFromDB(lead.id, scope))!
+    const extra = (after.messages[0] as unknown as { extra: MixedExtra }).extra
+    expect(extra.plain.note).toBe('shared across containers')
+    expect(extra.map.get('key')).toBe(extra.plain)
+    expect(extra.set.has(extra.plain)).toBe(true)
+  })
+
+  it('keeps array holes, extra keys and an own __proto__ key in the predicate copy', async () => {
+    const fakeIndexedDb = createFakeIndexedDb()
+    fakeIndexedDb.state.failGetAllOnce = false
+    vi.stubGlobal('indexedDB', fakeIndexedDb.api)
+    const storage = await import('./chatStorage')
+    const scope = 'fixture-compare-update-array-graph'
+    const list: unknown[] = new Array(3)
+    list[0] = 'a'
+    list[2] = 'c'
+    Object.defineProperty(list, 'extra', {
+      value: { n: 1 },
+      enumerable: true,
+      writable: true,
+      configurable: true
+    })
+    Object.defineProperty(list, '__proto__', {
+      value: { polluted: true },
+      enumerable: true,
+      writable: true,
+      configurable: true
+    })
+    const withExtra = (message: Record<string, unknown>) => message as never
+    const lead: import('./chatStorage').ChatSession = {
+      id: 'compare-update-array-graph-lead',
+      title: 'Array graph',
+      messages: [withExtra({ role: 'user', content: 'with a sparse array', extra: { list } })]
+    }
+    await storage.saveSessionToDB(lead, scope, { expectedSession: null })
+    const snapshot = (await storage.loadSessionFromDB(lead.id, scope))!
+    let saw: { hole: boolean; extraN: number; ownProto: boolean; arrayPrototype: boolean } | null =
+      null
+    const accepted = await storage.compareAndUpdateSessionInDB(lead.id, scope, {
+      expectedSession: snapshot,
+      shouldUpdate: (current) => {
+        const copy = (current.messages[0] as unknown as { extra: { list: unknown[] } }).extra.list
+        saw = {
+          hole: !(1 in copy),
+          extraN: (copy as unknown as { extra: { n: number } }).extra.n,
+          ownProto: Object.hasOwn(copy, '__proto__'),
+          arrayPrototype: Object.getPrototypeOf(copy) === Array.prototype
+        }
+        ;(copy as unknown as { extra: { n: number } }).extra.n = 99
+        return true
+      },
+      update: (current) => ({ ...current, title: 'Array graph updated' })
+    })
+    expect(saw).toEqual({
+      hole: true,
+      extraN: 1,
+      ownProto: true,
+      arrayPrototype: true
+    })
+    expect(accepted?.title).toBe('Array graph updated')
+    const after = (await storage.loadSessionFromDB(lead.id, scope))!
+    const afterList = (after.messages[0] as unknown as { extra: { list: unknown[] } }).extra.list
+    expect(afterList.length).toBe(3)
+    expect(1 in afterList).toBe(false)
+    expect((afterList as unknown as { extra: { n: number } }).extra.n).toBe(1)
+    expect(Object.hasOwn(afterList, '__proto__')).toBe(true)
+  })
+
   it('rejects a whole-session save that removes a stored marker even with a matched baseline', async () => {
     const fakeIndexedDb = createFakeIndexedDb()
     fakeIndexedDb.state.failGetAllOnce = false

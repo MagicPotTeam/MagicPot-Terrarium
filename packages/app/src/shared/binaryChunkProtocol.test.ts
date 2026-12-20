@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   BINARY_CHUNK_PROTOCOL_VERSION,
   assembleBinaryChunks,
   createBinaryChunkTransport,
   validateBinaryChunkFrame,
+  validateBinaryChunkFrameSet,
   validateBinaryChunkReference
 } from './binaryChunkProtocol'
 
@@ -99,5 +100,74 @@ describe('content-addressed binary chunk protocol', () => {
     await expect(
       createBinaryChunkTransport(new Uint8Array(0), { mimeType: 'application/octet-stream' })
     ).rejects.toThrow('outside protocol limits')
+  })
+
+  it('decodes each chunk exactly once through the browser atob path', async () => {
+    const transport = await createBinaryChunkTransport(bytes, {
+      mimeType: 'image/png',
+      chunkSize: 8
+    })
+    expect(transport.chunks).toHaveLength(4)
+    const atobSpy = vi.spyOn(globalThis, 'atob')
+    const btoaSpy = vi.spyOn(globalThis, 'btoa')
+    try {
+      atobSpy.mockClear()
+      btoaSpy.mockClear()
+      await expect(
+        assembleBinaryChunks(transport.reference, transport.chunks)
+      ).resolves.toEqual(bytes)
+      expect(atobSpy).toHaveBeenCalledTimes(transport.chunks.length)
+      expect(btoaSpy).toHaveBeenCalledTimes(transport.chunks.length)
+
+      atobSpy.mockClear()
+      btoaSpy.mockClear()
+      const validated = validateBinaryChunkFrameSet(transport.reference, transport.chunks)
+      expect(validated).toHaveLength(transport.chunks.length)
+      expect(validated.every((frame) => Object.isFrozen(frame))).toBe(true)
+      expect(atobSpy).toHaveBeenCalledTimes(transport.chunks.length)
+      expect(btoaSpy).toHaveBeenCalledTimes(transport.chunks.length)
+
+      atobSpy.mockClear()
+      btoaSpy.mockClear()
+      const frame = validateBinaryChunkFrame(transport.chunks[1])
+      expect(Object.isFrozen(frame)).toBe(true)
+      expect(atobSpy).toHaveBeenCalledTimes(1)
+      expect(btoaSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      atobSpy.mockRestore()
+      btoaSpy.mockRestore()
+    }
+  })
+
+  it('rejects a short tail frame, a tampered reference hash and non-canonical pad bits', async () => {
+    const transport = await createBinaryChunkTransport(bytes, {
+      mimeType: 'image/png',
+      chunkSize: 7
+    })
+    expect(transport.chunks).toHaveLength(5)
+    // The last chunk is 4 bytes (32 - 4 * 7); a 1-byte canonical frame is a short tail.
+    const shortTail = transport.chunks.map((chunk, index) =>
+      index === 4 ? { ...chunk, bytesBase64: 'AQ==' } : chunk
+    )
+    await expect(assembleBinaryChunks(transport.reference, shortTail)).rejects.toThrow(
+      'invalid length'
+    )
+    expect(() => validateBinaryChunkFrameSet(transport.reference, shortTail)).toThrow(
+      'invalid length'
+    )
+    await expect(
+      assembleBinaryChunks(transport.reference, transport.chunks, {
+        sha256: () => 'f'.repeat(64)
+      })
+    ).rejects.toThrow('integrity validation')
+    const nonCanonical = transport.chunks.map((chunk, index) =>
+      index === 0 ? { ...chunk, bytesBase64: 'AB==' } : chunk
+    )
+    await expect(assembleBinaryChunks(transport.reference, nonCanonical)).rejects.toThrow(
+      'canonical'
+    )
+    expect(() => validateBinaryChunkFrameSet(transport.reference, nonCanonical)).toThrow(
+      'canonical'
+    )
   })
 })

@@ -67,6 +67,17 @@ describe('Responses hosted file-search budget fences', () => {
     await expect(f.client.chat(params)).rejects.toBeInstanceOf(budget.ProviderJsonBudgetError)
     expect(f.calls).toEqual([])
   })
+  it.each([
+    ['escaped', '"'.repeat(15 * 1024 * 1024)],
+    ['multibyte', '中'.repeat(10 * 1024 * 1024)]
+  ])('rejects %s input over the real UTF-8 budget before hosted setup or any fetch', async (_kind, content) => {
+    const spy = vi.spyOn(budget, 'serializeProviderJsonWithBudget')
+    const f = fixture(false)
+    const oversized: LLMChatParams = { ...params, messages: [{ role: 'user', content }] }
+    await expect(f.client.chat(oversized)).rejects.toBeInstanceOf(budget.ProviderJsonBudgetError)
+    expect(spy).toHaveBeenCalled()
+    expect(f.calls).toEqual([])
+  })
   it.each([false, true])('cleans after final budget rejection; fake DELETE fails=%s', async deleteFails => {
     const real = budget.serializeProviderJsonWithBudget
     const sizes: number[] = []
@@ -89,6 +100,46 @@ describe('Responses hosted file-search budget fences', () => {
     expect(f.calls.filter(call => call.method === 'POST' && call.url.endsWith('/v1/files'))).toHaveLength(1)
     expect(f.calls.filter(call => call.method === 'POST' && call.url.endsWith('/v1/vector_stores'))).toHaveLength(1)
     expect(f.calls.filter(call => call.method === 'DELETE').map(call => call.url).sort()).toEqual(['https://budget-fixture.invalid/v1/files/file-budget-fixture', 'https://budget-fixture.invalid/v1/vector_stores/vs-budget-fixture'])
+  })
+})
+
+describe('ordinary Responses serialization count', () => {
+  const okReply = () => new Response(JSON.stringify({ output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] }] }), { headers: { 'content-type': 'application/json' } })
+  const plainClient = () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => okReply())
+    const client = new OpenAIAPICli('key', 'https://provider.invalid/v1', 'fixture-model', { apiMode: 'responses', enableHostedTools: false, enableHostedWebSearch: false, fetchImpl })
+    return { fetchImpl, client }
+  }
+  it('serializes a body that will not change only once and reuses that string for the POST', async () => {
+    const { fetchImpl, client } = plainClient()
+    const real = budget.serializeProviderJsonWithBudget
+    let returned: string | undefined
+    const spy = vi.spyOn(budget, 'serializeProviderJsonWithBudget').mockImplementation(value => { returned = real(value); return returned })
+    await client.chat({ messages: [{ role: 'user', content: 'plain prompt' }] })
+    expect(spy).toHaveBeenCalledOnce()
+    expect(fetchImpl).toHaveBeenCalledOnce()
+    expect(fetchImpl.mock.calls[0][1]?.body).toBe(returned)
+  })
+  it('serializes before and after native tools extend the body and posts the final verified string', async () => {
+    const { fetchImpl, client } = plainClient()
+    const real = budget.serializeProviderJsonWithBudget
+    const bodies: string[] = []
+    const spy = vi.spyOn(budget, 'serializeProviderJsonWithBudget').mockImplementation(value => { const body = real(value); bodies.push(body); return body })
+    await client.chat({ messages: [{ role: 'user', content: 'prompt' }], tools: [{ name: 'files.read', description: 'Read', inputSchema: { type: 'object' } }] })
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(bodies[1].length).toBeGreaterThan(bodies[0].length)
+    expect(bodies[1]).toContain('mp_tool_0')
+    expect(fetchImpl.mock.calls[0][1]?.body).toBe(bodies[1])
+  })
+  it('does not reject tool schemas whose undefined-valued fields JSON omits', async () => {
+    const { fetchImpl, client } = plainClient()
+    await client.chat({
+      messages: [{ role: 'user', content: 'prompt' }],
+      tools: [{ name: 'files.read', description: 'Read', inputSchema: { type: 'object', properties: { path: { type: 'string', description: undefined } }, required: undefined } }]
+    })
+    expect(fetchImpl).toHaveBeenCalledOnce()
+    const body = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body)) as { tools: unknown[] }
+    expect(body.tools).toHaveLength(1)
   })
 })
 

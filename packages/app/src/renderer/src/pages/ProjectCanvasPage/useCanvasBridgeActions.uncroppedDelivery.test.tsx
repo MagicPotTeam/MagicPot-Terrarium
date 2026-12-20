@@ -109,7 +109,9 @@ describe('uncropped agent delivery lifecycle', () => {
     expect(hook.renderSnapshot).toHaveBeenCalledOnce()
     expect(hook.renderSnapshot.mock.calls[0][0]).toEqual(selected)
     expect(mocks.materialize).toHaveBeenCalledTimes(1)
-    expect(mocks.materialize).toHaveBeenCalledWith(expect.objectContaining({ url: image.src }))
+    expect(mocks.materialize).toHaveBeenCalledWith(expect.objectContaining({ url: image.src }), {
+      keepBlobImageUrl: true
+    })
     if (action === 'unmount') hook.unmount(); else hook.rerender({ canvasId: 'canvas-b' })
     await act(async () => { overview.resolve('data:image/png;base64,c25hcA=='); await send; await vi.runAllTimersAsync() })
     // Explicit images now materialize before the overview; after invalidation,

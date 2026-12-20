@@ -1520,22 +1520,35 @@ export class OpenAIAPICli implements LLMCli {
     if (this.options?.serviceTier) {
       requestBody.service_tier = this.options.serviceTier
     }
+    // Hosted setup (file search / web search) and native tool definitions extend
+    // requestBody below; detect them before the preflight so a request that cannot fit
+    // is rejected before any remote file-search resource is created.
+    const hostedFileSearch =
+      !params.disableProviderTools &&
+      (this.options?.enableHostedTools ?? isOfficialOpenAIBaseUrl(base))
+    const hostedWebSearch =
+      !params.disableProviderTools && (this.options?.enableHostedWebSearch ?? hostedFileSearch)
+    const hostedSetup = !useImageGeneration && (hostedFileSearch || hostedWebSearch)
+    const nativeToolSetup = !useImageGeneration && Boolean(params.tools?.length)
     // Reject input that cannot fit before hosted file-search creates remote resources.
-    // Recheck the final body below after server-issued vector-store IDs are included.
-    {
-      const preliminaryBody = useImageGeneration
-        ? JSON.stringify(requestBody)
-        : serializeProviderJsonWithBudget(requestBody)
+    // When the body will be extended below, this preliminary copy is strictly serialized
+    // and rechecked on the final body after those fields are included. Otherwise the
+    // single verified string is reused for the POST. Hosted image generation keeps its
+    // separate existing policy.
+    let serializedBody: string | undefined
+    if (useImageGeneration) {
+      const preliminaryBody = JSON.stringify(requestBody)
       assertOpenAIResponsesRequestBodySize(preliminaryBody, DEFAULT_OPENAI_RESPONSES_IMAGE_POLICY)
+    } else if (hostedSetup || nativeToolSetup) {
+      const preliminaryBody = serializeProviderJsonWithBudget(requestBody)
+      assertOpenAIResponsesRequestBodySize(preliminaryBody, DEFAULT_OPENAI_RESPONSES_IMAGE_POLICY)
+    } else {
+      serializedBody = serializeProviderJsonWithBudget(requestBody)
+      assertOpenAIResponsesRequestBodySize(serializedBody, DEFAULT_OPENAI_RESPONSES_IMAGE_POLICY)
     }
 
     try {
-      const hostedFileSearch =
-        !params.disableProviderTools &&
-        (this.options?.enableHostedTools ?? isOfficialOpenAIBaseUrl(base))
-      const hostedWebSearch =
-        !params.disableProviderTools && (this.options?.enableHostedWebSearch ?? hostedFileSearch)
-      if (!useImageGeneration && (hostedFileSearch || hostedWebSearch)) {
+      if (hostedSetup) {
         if (hostedFileSearch) {
           try {
             fileSearchSession =
@@ -1571,7 +1584,7 @@ export class OpenAIAPICli implements LLMCli {
         })
       }
 
-      if (params.tools?.length && !useImageGeneration) {
+      if (nativeToolSetup && params.tools) {
         requestBody.tools = [
           ...(Array.isArray(requestBody.tools) ? requestBody.tools : []),
           ...buildNativeToolDefinitions(params.tools, 'responses')
@@ -1592,9 +1605,11 @@ export class OpenAIAPICli implements LLMCli {
         headers.Authorization = `Bearer ${this.apiKey}`
       }
 
-      const serializedBody = useImageGeneration
-        ? JSON.stringify(requestBody)
-        : serializeProviderJsonWithBudget(requestBody)
+      if (serializedBody === undefined) {
+        serializedBody = useImageGeneration
+          ? JSON.stringify(requestBody)
+          : serializeProviderJsonWithBudget(requestBody)
+      }
       assertOpenAIResponsesRequestBodySize(serializedBody, DEFAULT_OPENAI_RESPONSES_IMAGE_POLICY)
       let resp: Response
       try {

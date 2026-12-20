@@ -27,6 +27,10 @@ import { AdobeBridgeTarget } from '@shared/api/svcAdobeBridge'
 import { DccBridgeTarget } from '@shared/api/svcDccBridge'
 import type { ChatAttachment } from '@shared/api/svcLLMProxy'
 import { assertExplicitUserImageCount } from '../ChatPage/chatExplicitImageCount'
+import {
+  CHAT_PATHLESS_ATTACHMENT_MAX_BYTES,
+  describeIncomingChatImageBlobProblem
+} from '../ChatPage/chatManagedMediaAttachments'
 
 import { AGENT_SELECTION_RASTER_LIMITS, type CanvasRasterLimits } from './canvasExportRasterUtils'
 import type { CanvasExportBounds } from './groupPlaybackUtils'
@@ -65,6 +69,44 @@ function getAgentTargetAppPrompt(targetApp: AgentTargetApp): string {
       return 'Target app: After Effects. Prefer After Effects-friendly instructions, expressions, and effect-building steps.'
     case 'premiere':
       return 'Target app: Premiere Pro. Prefer Premiere Pro-friendly instructions, timeline steps, and edit guidance.'
+  }
+}
+
+/**
+ * Read a blob: image attachment now, while the item still holds its URL, into a self-owned
+ * Blob snapshot for the same-window hand-off. The attachment keeps an empty (non-displayable)
+ * url: the receiver imports the Blob bytes, so no base64 data URL is built and no object URL
+ * is created. `fallback` means the Blob is not a managed image type or disagrees with the
+ * attachment's declared type / file name (the compatible old path is then taken); a read that
+ * failed is `failed` and must not fall back to the old path.
+ */
+type BlobImageHandoffResult =
+  | { kind: 'ready'; attachment: ChatAttachment; blob: Blob }
+  | { kind: 'fallback' }
+  | { kind: 'failed' }
+
+const readBlobImageHandoff = async (
+  attachment: ChatAttachment
+): Promise<BlobImageHandoffResult> => {
+  const sourceUrl = attachment.url.trim()
+  try {
+    const response = await fetch(sourceUrl)
+    if (!response.ok) return { kind: 'failed' }
+    const blob = await response.blob()
+    if (blob.size <= 0) return { kind: 'failed' }
+    const snapshot: ChatAttachment = {
+      ...attachment,
+      url: '',
+      fileName: attachment.fileName || 'image.png',
+      mimeType: attachment.mimeType || blob.type || 'image/png',
+      sizeBytes: blob.size
+    }
+    if (blob.size > CHAT_PATHLESS_ATTACHMENT_MAX_BYTES) return { kind: 'failed' }
+    if (describeIncomingChatImageBlobProblem(blob, snapshot) !== null) return { kind: 'fallback' }
+    return { kind: 'ready', attachment: snapshot, blob }
+  } catch (error) {
+    console.warn('[SendToAgent] failed to read a blob image attachment:', error)
+    return { kind: 'failed' }
   }
 }
 
@@ -198,12 +240,39 @@ export function useCanvasBridgeActions({
         // loading video frames. Materialization may read an explicit blob, so a
         // failed preparation is not a promise of zero source-side I/O.
         const materializedAttachments: ChatAttachment[] = []
+        // Blob images travel as transient Blobs in the event detail (never as URLs or base64).
+        const handoffBlobs = new Map<ChatAttachment, Blob>()
         for (const attachment of baseAttachments) {
-          const materialized = await materializeInternalImageDragAttachment(attachment)
+          const materialized = await materializeInternalImageDragAttachment(attachment, {
+            keepBlobImageUrl: true
+          })
           if (!isCurrentDelivery()) return false
           if (!materialized) {
             notifyError(t('canvas.send_to_agent_failed'))
             return false
+          }
+          if (materialized.type === 'image' && materialized.url.trim().startsWith('blob:')) {
+            const handoff = await readBlobImageHandoff(materialized)
+            if (!isCurrentDelivery()) return false
+            if (handoff.kind === 'failed') {
+              notifyError(t('canvas.send_to_agent_failed'))
+              return false
+            }
+            if (handoff.kind === 'ready') {
+              materializedAttachments.push(handoff.attachment)
+              handoffBlobs.set(handoff.attachment, handoff.blob)
+              continue
+            }
+            // Only a Blob that is not a managed image type (or its metadata disagrees) takes
+            // the compatible old path (base64 data URL); a failed read never does.
+            const legacyMaterialized = await materializeInternalImageDragAttachment(attachment)
+            if (!isCurrentDelivery()) return false
+            if (!legacyMaterialized) {
+              notifyError(t('canvas.send_to_agent_failed'))
+              return false
+            }
+            materializedAttachments.push(legacyMaterialized)
+            continue
           }
           materializedAttachments.push(materialized)
         }
@@ -330,9 +399,15 @@ export function useCanvasBridgeActions({
           try {
             for (const attachment of materializedAttachments) {
               if (!isCurrentDelivery()) return
+              const attachmentBlob = handoffBlobs.get(attachment)
               window.dispatchEvent(
                 new CustomEvent('send-to-agent', {
-                  detail: { attachment, text: '', targetScope: resolvedScope }
+                  detail: {
+                    attachment,
+                    ...(attachmentBlob ? { attachmentBlob } : {}),
+                    text: '',
+                    targetScope: resolvedScope
+                  }
                 })
               )
             }

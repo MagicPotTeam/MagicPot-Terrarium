@@ -10,6 +10,7 @@ import type { ChatSession } from './chatStorage'
 import { scopedStorageKey, STORAGE_KEY_CURRENT_SESSION_ID } from './chatPageShared'
 import ChatPage from './ChatPage'
 import { ChatPathlessAttachmentTooLargeError } from './chatManagedMediaAttachments'
+import { CANVAS_IMAGE_CROP_SOURCE_METADATA_KEY } from '@renderer/utils/droppedImageUtils'
 
 // Canvas -> Agent hand-off: every incoming image must reach composer, draft and
 // session state as a managed attachment (local-media URL + media reference).
@@ -19,6 +20,7 @@ const f = vi.hoisted(() => ({
   saved: [] as unknown[],
   edited: [] as ChatAttachment[],
   importTimeoutMs: 60_000,
+  loadAllSessionsImpl: null as null | (() => Promise<ChatSession[]>),
   importFile: vi.fn(),
   importDataUrl: vi.fn(),
   importBytes: vi.fn(),
@@ -86,7 +88,7 @@ vi.mock('./chatManagedMediaAttachments', async (original) => {
 })
 vi.mock('./chatStorage', async (original) => ({
   ...(await original<typeof import('./chatStorage')>()),
-  loadAllSessions: async () => f.sessions,
+  loadAllSessions: async () => (f.loadAllSessionsImpl ? f.loadAllSessionsImpl() : f.sessions),
   saveSessionToDB: async (session: unknown) => {
     f.saved.push(structuredClone(session))
   },
@@ -200,7 +202,7 @@ const collectUrls = (value: unknown, out: string[] = []): string[] => {
 }
 
 async function renderPage() {
-  render(
+  const view = render(
     <ThemeProvider theme={createTheme()}>
       <MemoryRouter>
         <ChatPage storageScope={scope} />
@@ -211,6 +213,7 @@ async function renderPage() {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 260))
   })
+  return view
 }
 
 beforeEach(() => {
@@ -220,6 +223,7 @@ beforeEach(() => {
   f.saved = []
   f.edited = []
   f.importTimeoutMs = 60_000
+  f.loadAllSessionsImpl = null
   f.config = structuredClone(DEFAULT_CONFIG)
   f.sessions = [
     {
@@ -723,5 +727,266 @@ describe('canvas hand-off into managed media', () => {
     expect(f.error).not.toHaveBeenCalledWith('canvas.send_to_agent_failed')
     expect(f.info).not.toHaveBeenCalled()
     expect(pending()).toEqual([])
+  })
+
+  const pngBlob = (bytes: number[], type = 'image/png'): Blob => {
+    const blob = new Blob([new Uint8Array(bytes)], { type })
+    return Object.assign(blob, { arrayBuffer: async () => new Uint8Array(bytes).buffer })
+  }
+  const blobAttachment = (fileName: string) => ({
+    type: 'image' as const,
+    url: '',
+    mimeType: 'image/png',
+    fileName
+  })
+  const pendingFor = (index: number): ChatAttachment[] =>
+    JSON.parse(screen.getAllByTestId('pending')[index]?.textContent || '[]') as ChatAttachment[]
+
+  it('imports a transient attachmentBlob as managed media without reading a URL or keeping the Blob', async () => {
+    await renderPage()
+    const blob = pngBlob([11, 12, 13])
+    await dispatch({ attachment: blobAttachment('shot.png'), attachmentBlob: blob })
+    await waitFor(() => expect(pending()).toHaveLength(1))
+    const [attachment] = pending()
+    expect(attachment).toMatchObject({
+      fileName: 'shot.png',
+      url: `local-media:///fixture-media/${sha('c')}.png`,
+      media: expect.objectContaining({ kind: 'managed' })
+    })
+    expect(f.importBytes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bytes: new Uint8Array([11, 12, 13]),
+        mimeType: 'image/png',
+        originalFileName: 'shot.png'
+      })
+    )
+    expect(f.fetch).not.toHaveBeenCalled()
+    expect(f.importDataUrl).not.toHaveBeenCalled()
+    expect(f.importFile).not.toHaveBeenCalled()
+    expect(Object.hasOwn(attachment, 'attachmentBlob')).toBe(false)
+    expect(JSON.stringify(attachment)).not.toContain('attachmentBlob')
+    expect(f.error).not.toHaveBeenCalled()
+  })
+
+  it('imports eight transient attachmentBlob events in order and saves no Blob field or empty URL', async () => {
+    await renderPage()
+    for (let index = 1; index <= 8; index += 1) {
+      await dispatch({
+        attachment: blobAttachment(`shot-${index}.png`),
+        attachmentBlob: pngBlob([index, index + 10])
+      })
+    }
+    await waitFor(() => expect(pending()).toHaveLength(8))
+    expect(pending().map((item) => item.fileName)).toEqual(
+      Array.from({ length: 8 }, (_, index) => `shot-${index + 1}.png`)
+    )
+    expect(f.importBytes).toHaveBeenCalledTimes(8)
+    for (let index = 0; index < 8; index += 1) {
+      expect(f.importBytes.mock.calls[index][0].bytes).toEqual(
+        new Uint8Array([index + 1, index + 11])
+      )
+    }
+    expect(pending().every((item) => item.url.startsWith('local-media:///fixture-media/'))).toBe(true)
+    expect(pending().every((item) => !Object.hasOwn(item, 'attachmentBlob'))).toBe(true)
+    expect(f.fetch).not.toHaveBeenCalled()
+    expect(f.importDataUrl).not.toHaveBeenCalled()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 700))
+    })
+    const saved = JSON.stringify(f.saved)
+    expect(saved).toContain('shot-8.png')
+    expect(saved).not.toContain('attachmentBlob')
+    expect(saved).not.toContain('"url":""')
+    expect(saved).not.toMatch(/"url":"(?:data|blob):/)
+    expect(f.error).not.toHaveBeenCalled()
+  })
+
+  it('refuses an attachmentBlob on anything but one plain image attachment', async () => {
+    await renderPage()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL')
+    const ok = blobAttachment('shot.png')
+    const blob = pngBlob([1, 2, 3])
+    const huge = pngBlob([1])
+    Object.defineProperty(huge, 'size', { value: 64 * 1024 * 1024 + 1 })
+    const cases: Array<[string, object]> = [
+      ['two attachments', { attachments: [ok, blobAttachment('second.png')], attachmentBlob: blob }],
+      ['inline image', { attachment: ok, image: 'data:image/png;base64,AQID', attachmentBlob: blob }],
+      ['no attachment', { text: 'only text', attachmentBlob: blob }],
+      ['autoSend', { attachment: ok, attachmentBlob: blob, autoSend: true }],
+      [
+        'canvas crop',
+        {
+          attachment: {
+            ...ok,
+            metadata: { [CANVAS_IMAGE_CROP_SOURCE_METADATA_KEY]: { width: 1 } }
+          },
+          attachmentBlob: blob
+        }
+      ],
+      ['empty Blob', { attachment: ok, attachmentBlob: pngBlob([]) }],
+      ['oversized Blob', { attachment: ok, attachmentBlob: huge }],
+      [
+        'unsupported MIME',
+        {
+          attachment: { ...ok, mimeType: 'image/svg+xml', fileName: 'vector.svg' },
+          attachmentBlob: pngBlob([1], 'image/svg+xml')
+        }
+      ],
+      ['MIME mismatch', { attachment: ok, attachmentBlob: pngBlob([1], 'image/jpeg') }],
+      ['non-Blob value', { attachment: ok, attachmentBlob: 'AQID' }]
+    ]
+    for (const [name, detail] of cases) {
+      f.error.mockClear()
+      f.importBytes.mockClear()
+      await dispatch(detail)
+      expect(f.error, name).toHaveBeenCalledWith('canvas.send_to_agent_failed')
+      expect(f.importBytes, name).not.toHaveBeenCalled()
+      expect(pending(), name).toEqual([])
+    }
+    expect(f.fetch).not.toHaveBeenCalled()
+    expect(createObjectURL).not.toHaveBeenCalled()
+  })
+
+  it('imports a queued transient Blob after sessions load even when its source URL was revoked', async () => {
+    const gate = deferred<ChatSession[]>()
+    f.loadAllSessionsImpl = () => gate.promise
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <MemoryRouter>
+          <ChatPage storageScope={scope} />
+        </MemoryRouter>
+      </ThemeProvider>
+    )
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const blob = pngBlob([21, 22, 23])
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('send-to-agent', {
+          detail: {
+            targetScope: scope,
+            attachment: blobAttachment('queued.png'),
+            attachmentBlob: blob
+          }
+        })
+      )
+    })
+    // The event waits in ChatPage's queue (sessions are not loaded yet).
+    expect(f.importBytes).not.toHaveBeenCalled()
+    // The source URL owner releases its URL while the event is queued.
+    URL.revokeObjectURL('blob:owned-source')
+    await act(async () => {
+      gate.resolve(f.sessions)
+    })
+    await waitFor(() => expect(pending()).toHaveLength(1))
+    expect(pending()[0]).toMatchObject({ fileName: 'queued.png' })
+    expect(f.importBytes).toHaveBeenCalledWith(
+      expect.objectContaining({ bytes: new Uint8Array([21, 22, 23]) })
+    )
+    expect(f.fetch).not.toHaveBeenCalled()
+    expect(f.error).not.toHaveBeenCalled()
+    expect(revoke).toHaveBeenCalledWith('blob:owned-source')
+  })
+
+  it('keeps queued hand-off Blobs alive while earlier imports hold the queue past a minute', async () => {
+    await renderPage()
+    vi.useFakeTimers()
+    try {
+      const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+      f.importBytes.mockImplementation(async ({ originalFileName }: { originalFileName: string }) => {
+        if (originalFileName === 'first.png' || originalFileName === 'second.png') {
+          await delay(35_000)
+        }
+        return managed('c', originalFileName)
+      })
+      const names = ['first.png', 'second.png', 'third.png']
+      for (let index = 0; index < 3; index += 1) {
+        await dispatch({
+          attachment: blobAttachment(names[index]),
+          attachmentBlob: pngBlob([index + 1])
+        })
+      }
+      // first: 0-35 s; second: queued 35 s, 35-70 s; third starts at 70 s (> 60 s after dispatch).
+      await act(async () => { await vi.advanceTimersByTimeAsync(35_000) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(35_000) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+      expect(f.error).not.toHaveBeenCalled()
+      expect(pending().map((item) => item.fileName)).toEqual(names)
+      expect(f.importBytes).toHaveBeenCalledTimes(3)
+      expect(f.importBytes.mock.calls[2][0].bytes).toEqual(new Uint8Array([3]))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('routes a transient Blob event only to the pane of its target scope', async () => {
+    const otherScope = 'canvas-handoff-other'
+    localStorage.setItem(scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, otherScope), 'session-b')
+    f.sessions = [
+      ...f.sessions,
+      {
+        id: 'session-b',
+        title: 'fixture-b',
+        storageScope: otherScope,
+        profileId: 'fixture',
+        messages: [],
+        draft: {
+          inputValue: 'draft-b',
+          pendingAttachments: [],
+          pendingHiddenContext: '',
+          updatedAt: Date.now()
+        }
+      }
+    ]
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <MemoryRouter>
+          <ChatPage key="pane-a" storageScope={scope} />
+          <ChatPage key="pane-b" storageScope={otherScope} />
+        </MemoryRouter>
+      </ThemeProvider>
+    )
+    await waitFor(() => expect(screen.getAllByTestId('composer')).toHaveLength(2))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 260))
+    })
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('send-to-agent', {
+          detail: {
+            targetScope: otherScope,
+            attachment: blobAttachment('pane-b.png'),
+            attachmentBlob: pngBlob([51])
+          }
+        })
+      )
+    })
+    await waitFor(() => expect(pendingFor(1)).toHaveLength(1))
+    expect(pendingFor(0)).toEqual([])
+    expect(pendingFor(1)[0].fileName).toBe('pane-b.png')
+    expect(f.importBytes).toHaveBeenCalledTimes(1)
+    expect(f.fetch).not.toHaveBeenCalled()
+    expect(f.error).not.toHaveBeenCalled()
+  })
+
+  it('drops a staged transient Blob import when its pane unmounts before the import finishes', async () => {
+    const view = await renderPage()
+    const stuck = deferred<ReturnType<typeof managed>>()
+    f.importBytes.mockImplementationOnce(async () => stuck.promise)
+    await dispatch({ attachment: blobAttachment('gone.png'), attachmentBlob: pngBlob([61, 62]) })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    })
+    expect(f.importBytes).toHaveBeenCalledTimes(1)
+    view.unmount()
+    await act(async () => {
+      stuck.resolve(managed('c', 'gone.png'))
+      await stuck.promise
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    })
+    expect(f.error).not.toHaveBeenCalled()
+    expect(f.fetch).not.toHaveBeenCalled()
   })
 })
