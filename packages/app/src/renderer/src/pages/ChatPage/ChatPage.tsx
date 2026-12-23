@@ -5521,7 +5521,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
   const speechRecognition = useSpeechRecognition(setInputValue, t, active)
 
   // Session sync owns member selections and legacy image-only selections (including skill
-  // defaults). In those cases null means "unavailable", not "pick the first item".
+  // defaults), and external agent skill conversations. In those cases null means
+  // "unavailable", not "pick the first item".
   const currentIsTeamMember = Boolean(currentSession?.teamLeadId)
   const hasLegacyImageSelection =
     isImageOnlySelection(currentSession?.profileId ?? selectedProfileId) ||
@@ -5529,7 +5530,15 @@ const ChatPage: React.FC<ChatPageProps> = ({
       Boolean(getImageOnlySkillDefault(currentSession ? currentSession.skillId : selectedSkillId)))
   const keepComposerForImageSetup = hasLocalImageOnlyProfiles || hasLegacyImageSelection
   useEffect(() => {
-    if (currentIsTeamMember || hasLegacyImageSelection || chatProfilesUnavailableForRestore) return
+    // An external agent skill conversation keeps null here: its requests go to the skill's
+    // endpoint, and session sync re-clears any model this effect would pick, looping.
+    if (
+      currentIsTeamMember ||
+      hasLegacyImageSelection ||
+      isAgentSkillSelected ||
+      chatProfilesUnavailableForRestore
+    )
+      return
     const normalizedProfileId = resolveAvailableProfileId(selectedProfileId)
     if (normalizedProfileId !== selectedProfileId) {
       setSelectedProfileId(normalizedProfileId)
@@ -5537,6 +5546,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
   }, [
     currentIsTeamMember,
     hasLegacyImageSelection,
+    isAgentSkillSelected,
     chatProfilesUnavailableForRestore,
     resolveAvailableProfileId,
     selectedProfileId
