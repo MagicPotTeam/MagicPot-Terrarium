@@ -1,3 +1,10 @@
+/**
+ * Parts of this file are adapted from KohakuTerrarium v2.2.7
+ * `src/kohakuterrarium/builtins/tools/ask_user.py` and
+ * `src/kohakuterrarium/builtins/tools/show_card.py` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0: the description,
+ * parameters and waiting rules of the ask_user and show_card tools. Modified for MagicPot.
+ */
 import { describeThreadFileRead } from './agentThreadFileReadCatalog'
 import { describeThreadApp } from './agentThreadAppCatalog'
 import { describeThreadNotebookRun } from './agentThreadNotebookRunCatalog'

@@ -1,3 +1,10 @@
+/**
+ * Parts of this file are adapted from KohakuTerrarium v2.2.7
+ * `src/kohakuterrarium/modules/trigger/timer.py` and
+ * `src/kohakuterrarium/modules/trigger/scheduler.py` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0: the timer and schedule
+ * rules and one error text. Modified for MagicPot.
+ */
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'

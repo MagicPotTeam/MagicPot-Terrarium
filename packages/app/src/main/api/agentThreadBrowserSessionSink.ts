@@ -1,3 +1,8 @@
+/**
+ * Ported from KohakuTerrarium v2.2.7 `src/kohakuterrarium/browser/session/sink.py` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0; modified for MagicPot
+ * (TypeScript port).
+ */
 /** Ported from KT v2.2.7 session/sink.py. */
 import type { DialogDriver, DownloadDriver, LaunchedProcesses, PageDriver } from './agentThreadBrowserProtocol'
 import { LAUNCHING, LOST_CRASH, READY, type Stack } from './agentThreadBrowserSessionTypes'

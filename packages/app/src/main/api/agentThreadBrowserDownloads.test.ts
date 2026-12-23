@@ -1,3 +1,8 @@
+/**
+ * Ported from KohakuTerrarium v2.2.7 `tests/unit/browser/test_downloads.py` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0; modified for MagicPot
+ * (TypeScript port).
+ */
 import { describe, expect, it } from 'vitest'
 import * as fs from 'node:fs'
 import * as os from 'node:os'

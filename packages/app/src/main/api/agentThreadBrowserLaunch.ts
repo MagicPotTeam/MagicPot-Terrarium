@@ -1,4 +1,9 @@
 /**
+ * Ported from KohakuTerrarium v2.2.7 `src/kohakuterrarium/browser/launch.py` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0; modified for MagicPot
+ * (TypeScript port).
+ */
+/**
  * Ported from KT v2.2.7 browser/launch.py (B3h-2). Pure planning/kwargs/event-loop check.
  * I/O seams: executable discovery/Playwright launch are implemented by B4/B6b launcher;
  * MagicPot first version uses throwaway profiles only (profile_dir stays null unless caller

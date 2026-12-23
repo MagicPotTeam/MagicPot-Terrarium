@@ -1,3 +1,10 @@
+/**
+ * Parts of this file are adapted from KohakuTerrarium v2.2.7
+ * `src/kohakuterrarium/terrarium/tools/channel.py` and
+ * `src/kohakuterrarium/prompt/framework_hints.py` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0: several message and hint
+ * texts. Modified for MagicPot.
+ */
 import { randomUUID } from 'node:crypto'
 import { canvasThreadStorageScopeOfRoute, type AgentRouteLike } from '@shared/agent'
 import {

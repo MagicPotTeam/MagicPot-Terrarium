@@ -1,3 +1,11 @@
+/**
+ * Parts of this file are adapted from KohakuTerrarium v2.2.7
+ * `src/kohakuterrarium/modules/trigger/timer.py`,
+ * `src/kohakuterrarium/modules/trigger/scheduler.py` and
+ * `src/kohakuterrarium/builtins/tools/delete_trigger.py` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0: the names, parameters,
+ * defaults and texts of the trigger tools. Modified for MagicPot.
+ */
 import { getLooseAjv, lazyValidator } from '../utils/lazyAjvValidator'
 import { getAgentSessionKey } from '@shared/agent'
 import type { LLMChatReq } from '@shared/api/svcLLMProxy'

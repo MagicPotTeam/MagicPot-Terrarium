@@ -1,3 +1,9 @@
+/**
+ * Parts of this file are adapted from kt-biome v4.1.1 `creatures/general/prompts/system.md` and
+ * `kt_biome/plugins/family_guidance.py` (commit 86b8417894648e945636c6c7c3d99a9fbf68561d),
+ * KohakuTerrarium License 1.0: the system prompt and the model-family hints. Modified for
+ * MagicPot.
+ */
 import type { LLMChatReq } from '@shared/api/svcLLMProxy'
 import { MAX_AGENT_TOOL_CALLS, type LLMFunctionTool } from '@shared/llm/nativeTools'
 

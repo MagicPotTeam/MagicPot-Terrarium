@@ -1,3 +1,9 @@
+/**
+ * Ported from KohakuTerrarium v2.2.7 `tests/unit/browser/test_observe.py` and
+ * `tests/unit/browser/test_hidden.py` (commit 3bd6d3ae9db980d57e481ed0de11d73f64c7eace),
+ * KohakuTerrarium License 1.0; modified for MagicPot (TypeScript port). The snapshot fixture texts
+ * come from `tests/fixtures/browser/snapshots/`.
+ */
 const testCpuOffload: CpuOffload = {
   async run<T>(task: Parameters<CpuOffload['run']>[0]): Promise<T> {
     const wire = structuredClone(encodeValue(task.payload))

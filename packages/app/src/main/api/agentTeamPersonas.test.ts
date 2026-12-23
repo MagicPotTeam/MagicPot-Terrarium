@@ -1,3 +1,8 @@
+/**
+ * Parts of this file are adapted from kt-biome v4.1.1 `creatures/swe/prompts/system.md` and
+ * `creatures/researcher/prompts/system.md` (commit 86b8417894648e945636c6c7c3d99a9fbf68561d),
+ * KohakuTerrarium License 1.0: the expected persona texts. Modified for MagicPot.
+ */
 import { describe, expect, it } from 'vitest'
 import { AGENT_TEAM_PRESET_NAMES } from '@shared/api/agentTeam'
 import {

@@ -1,3 +1,10 @@
+/**
+ * Parts of this file are adapted from KohakuTerrarium v2.2.7
+ * `src/kohakuterrarium/builtins/plugins/browser/plugin.py` and
+ * `src/kohakuterrarium/builtins/plugins/browser/retired.py` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0: the session option names
+ * and the handling and log texts of retired sessions. Modified for MagicPot.
+ */
 import type { BrowserOptions } from './agentThreadBrowserOptions'
 import type { Directory, WriteCheck } from './agentThreadBrowserDownloads'
 import type { ExternalCheck } from './agentThreadBrowserPolicy'

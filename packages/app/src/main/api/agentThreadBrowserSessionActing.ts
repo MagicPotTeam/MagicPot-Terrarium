@@ -1,4 +1,9 @@
 /**
+ * Ported from KohakuTerrarium v2.2.7 `src/kohakuterrarium/browser/session/acting.py` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0; modified for MagicPot
+ * (TypeScript port).
+ */
+/**
  * B3h-5a: port of KT v2.2.7 session/acting.py (complete). Installed on BrowserSession.prototype.
  * Action batches use B3d parseActions/runBatch, dialogs B3f DialogManager, downloads B3f
  * Downloads, secrets B3b SecretStore; wait_for/sleep via pyWaitFor / runtime.waitFor.

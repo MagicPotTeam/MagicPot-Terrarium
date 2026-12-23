@@ -1,3 +1,10 @@
+/**
+ * Parts of this file are adapted from kt-biome v4.1.1 `creatures/general/prompts/system.md`,
+ * `creatures/swe/prompts/system.md`, `creatures/researcher/prompts/system.md`,
+ * `terrariums/swe_team/prompts/reviewer.md` and `terrariums/deep_research/prompts/critic.md`
+ * (commit 86b8417894648e945636c6c7c3d99a9fbf68561d), KohakuTerrarium License 1.0: the persona
+ * prose. Modified for MagicPot.
+ */
 import { isAgentTeamPresetName, type AgentTeamPresetName } from '@shared/api/agentTeam'
 
 /**

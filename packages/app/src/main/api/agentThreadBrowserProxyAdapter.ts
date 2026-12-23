@@ -1,3 +1,9 @@
+/**
+ * Parts of this file are adapted from KohakuTerrarium v2.2.7
+ * `src/kohakuterrarium/browser/proxy.py` and `src/kohakuterrarium/browser/policy.py` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0: the error texts, status
+ * handling and start/close rules of the filtering proxy. Modified for MagicPot.
+ */
 import type { Socket } from 'node:net'
 import { RuntimeError } from './agentThreadBrowserErrors'
 import { EgressRecord } from './agentThreadBrowserEgress'

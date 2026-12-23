@@ -39,6 +39,8 @@ MagicPot 是一个基于 Electron 的 AI 工作台。它把 AI 对话、ComfyUI 
 
 `pure` 模式需要用户自行准备可运行的 Python 与 ComfyUI。`embedded` 模式会把 Python 与 ComfyUI 一并打包，但目前 Windows embedded Python 的准备脚本只支持 Windows。
 
+embedded 模式还会把 KohakuTerrarium（`vendor/kohakuterrarium` 子仓的 `src`）和它专用的 Python 运行时（`scripts/prepare-embedded-kt.mjs` 下载并安装依赖到 `kt_python`）打进安装包。pure 模式不包含 KT 的程序和运行环境（共享资源里的 KT 许可全文除外）。KT 的依赖清单见 `scripts/kt-python/requirements.lock`。
+
 ## 初始化
 
 ```bash
@@ -355,7 +357,7 @@ embedded 包包含大量 Python 文件，NSIS 对大体积和大量文件的安�
 
 ## 致谢
 
-感谢 [KohakuTerrarium](https://github.com/Kohaku-Lab/KohakuTerrarium)，本项目的部分设计思路受其启发。
+感谢 [KohakuTerrarium](https://github.com/Kohaku-Lab/KohakuTerrarium)。本项目包含改写自 KohakuTerrarium 的代码，版权 2024-2026 Shih-Ying Yeh (KohakuBlueLeaf) 及贡献者，按 KohakuTerrarium License 1.0 授权，许可全文见 [LICENSE.KohakuTerrarium](packages/runtime-assets/resources/licenses/LICENSE.KohakuTerrarium)。
 
 ## 许可证
 
