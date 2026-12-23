@@ -291,9 +291,8 @@ export async function executeAgentThreadScript(
       directory(root, '.magicpot/notebook-snapshots')
       const operation = mutations[name as keyof typeof mutations]
       const request = notebookRequest('notebook.write', true)
-      const reference = call.autoApprove
-        ? { ...runtime.createTrustedApproval(request), authorizationId: randomUUID() }
-        : await runtime.requestTerminalApproval(request, signal)
+      // Every run asks: there is no auto-approval path for this execution.
+      const reference = await runtime.requestTerminalApproval(request, signal)
       check()
       const common = {
         ...reference,
@@ -347,9 +346,8 @@ export async function executeAgentThreadScript(
           ...(call.background ? { background: true, survivesSuccessfulParentOnly: true } : {})
         }
       })
-      const reference = call.autoApprove
-        ? { ...runtime.createTrustedApproval(request), authorizationId: randomUUID() }
-        : await runtime.requestTerminalApproval(request, signal)
+      // Every run asks: there is no auto-approval path for this execution.
+      const reference = await runtime.requestTerminalApproval(request, signal)
       check()
       const validateCurrent = (availability = true) => {
         check(availability)
@@ -431,9 +429,8 @@ export async function executeAgentThreadScript(
           'Local Python can access host files and network; OS resource limits are not a security sandbox.'
       }
     })
-    const reference = call.autoApprove
-      ? { ...runtime.createTrustedApproval(request), authorizationId: randomUUID() }
-      : await runtime.requestTerminalApproval(request, signal)
+    // Every run asks: there is no auto-approval path for this execution.
+    const reference = await runtime.requestTerminalApproval(request, signal)
     check()
     // Re-probe interpreter identity after the user approves and before the coordinator writes payload/spawns.
     const current = await PythonToolHost.create({

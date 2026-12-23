@@ -133,4 +133,55 @@ describe('thread general shell production host', () => {
     await expect(t.invoke({ code: 'echo no' })).rejects.toThrow('disabled')
     await expect(t.invoke({ code: 'echo no', cwd: '../escape' })).rejects.toThrow('relative')
   })
+
+  it('asks before a background run, refuses on denial, and asks again for the next identical run', async () => {
+    const t = setup()
+    const approval = vi.spyOn(t.runtime, 'requestTerminalApproval')
+    // A present executable file passes provenance realpath checks; it is never executed here.
+    const executable = path.join(t.root, 'bash.exe')
+    writeFileSync(executable, 'fake shell for approval flow')
+    t.config.project_trace_config.agent_shell_executable = executable
+    t.config.project_trace_config.agent_shell_kind = 'bash'
+    // Background starts need a confinement with the full capability set; its spawn is never
+    // reached in this test because both approvals are denied.
+    const adapter: CommandJobsConfinementAdapter = {
+      platform: 'test',
+      capabilities: { memory: true, cpu: true, processCount: true, networkDeny: true, networkHosts: true },
+      prepare: () => (() => {
+        throw new Error('must not spawn before approval')
+      }) as never
+    }
+    const run = () =>
+      executeAgentThreadShell(
+        { ...t.call, input: { code: 'echo background' }, background: true },
+        { runtime: t.runtime, config: () => t.config, confinement: adapter }
+      )
+
+    // The background start waits on a pending approval; nothing is spawned while it waits.
+    const first = run()
+    await vi.waitFor(() => expect(t.runtime.listPendingTerminalApprovals()).toHaveLength(1))
+    expect(approval).toHaveBeenCalledTimes(1)
+    const pending = t.runtime.listPendingTerminalApprovals()[0]!
+    expect(pending.request.request.input).toMatchObject({ code: 'echo background', background: true })
+
+    // Denied: the run is refused and no background job was started.
+    t.runtime.resolvePendingTerminalApproval({
+      approvalId: pending.approvalId,
+      expectedRevision: pending.revision,
+      approved: false
+    })
+    await expect(first).rejects.toThrow()
+
+    // The same background run asks again: the refusal is not remembered.
+    const second = run()
+    await vi.waitFor(() => expect(t.runtime.listPendingTerminalApprovals()).toHaveLength(1))
+    expect(approval).toHaveBeenCalledTimes(2)
+    const secondPending = t.runtime.listPendingTerminalApprovals()[0]!
+    t.runtime.resolvePendingTerminalApproval({
+      approvalId: secondPending.approvalId,
+      expectedRevision: secondPending.revision,
+      approved: false
+    })
+    await expect(second).rejects.toThrow()
+  })
 })

@@ -190,6 +190,11 @@ type AssistantToolHandler = (
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
+// The direct approval below exists for unit tests only. NODE_ENV comes from the environment the
+// app was started in, so on its own it must never be enough inside the real app.
+const isUnitTestProcess = (): boolean =>
+  process.env.NODE_ENV === 'test' && !process.versions.electron
+
 const jsonToolResult = (
   value: unknown,
   metadata: Record<string, unknown> | undefined = isPlainRecord(value) ? value : undefined
@@ -2125,12 +2130,13 @@ const runPythonTool = async (
     route: { ...context.route }
   })
   const runtime = context.terminalPolicyRuntime ?? getAssistantTerminalPolicyRuntime()
-  const approval =
-    context.autoApproveWorkspaceFileWrites || process.env.NODE_ENV === 'test'
-      ? { ...runtime.createTrustedApproval(request), authorizationId: randomUUID() }
-      : context.terminalApproval
-        ? { ...context.terminalApproval(request), authorizationId: randomUUID() }
-        : await runtime.requestTerminalApproval(request, context.signal)
+  // python.run / python.background ask every time: the file-write approval-free marker never
+  // covers code execution (the test environment keeps its direct branch).
+  const approval = isUnitTestProcess()
+    ? { ...runtime.createTrustedApproval(request), authorizationId: randomUUID() }
+    : context.terminalApproval
+      ? { ...context.terminalApproval(request), authorizationId: randomUUID() }
+      : await runtime.requestTerminalApproval(request, context.signal)
   const input = {
     ...common,
     request,
@@ -2267,12 +2273,13 @@ const toolHandlers: Record<string, AssistantToolHandler> = {
       cwd: prepared.cwd,
       allowedRoots: prepared.allowedRoots
     })
-    const approval =
-      context.autoApproveWorkspaceFileWrites || process.env.NODE_ENV === 'test'
-        ? { ...policyRuntime.createTrustedApproval(request), authorizationId: randomUUID() }
-        : context.terminalApproval
-          ? { ...context.terminalApproval(request), authorizationId: randomUUID() }
-          : await policyRuntime.requestTerminalApproval(request, context.signal)
+    // agent.terminal.run asks every time: the file-write approval-free marker never covers
+    // code execution (the test environment keeps its direct branch).
+    const approval = isUnitTestProcess()
+      ? { ...policyRuntime.createTrustedApproval(request), authorizationId: randomUUID() }
+      : context.terminalApproval
+        ? { ...context.terminalApproval(request), authorizationId: randomUUID() }
+        : await policyRuntime.requestTerminalApproval(request, context.signal)
     context.signal?.throwIfAborted()
     const result = await policyRuntime.run({
       signal: context.signal,
@@ -2313,12 +2320,13 @@ const toolHandlers: Record<string, AssistantToolHandler> = {
       cwd: prepared.cwd,
       filesystem: { cwd: prepared.cwd, allowedRoots: [context.workspaceRootDir] }
     })
-    const approval =
-      context.autoApproveWorkspaceFileWrites || process.env.NODE_ENV === 'test'
-        ? { ...runtime.createTrustedApproval(request), authorizationId: randomUUID() }
-        : context.terminalApproval
-          ? { ...context.terminalApproval(request), authorizationId: randomUUID() }
-          : await runtime.requestTerminalApproval(request, context.signal)
+    // commands.background asks every time: the file-write approval-free marker never covers
+    // code execution (the test environment keeps its direct branch).
+    const approval = isUnitTestProcess()
+      ? { ...runtime.createTrustedApproval(request), authorizationId: randomUUID() }
+      : context.terminalApproval
+        ? { ...context.terminalApproval(request), authorizationId: randomUUID() }
+        : await runtime.requestTerminalApproval(request, context.signal)
     context.signal?.throwIfAborted()
     const result = await getCommandJobHost(context).background({
       authorizationId: approval.authorizationId ?? randomUUID(),
@@ -3317,7 +3325,7 @@ export class AssistantToolRegistry {
       const approval = writeTool
         ? context.terminalApproval
           ? context.terminalApproval(request)
-          : process.env.NODE_ENV === 'test'
+          : isUnitTestProcess()
             ? runtime.createTrustedApproval(request)
             : await runtime.requestTerminalApproval(request, context.signal)
         : undefined
@@ -3387,12 +3395,11 @@ export class AssistantToolRegistry {
         cellIds: Array.isArray(args.cellIds) ? args.cellIds.map(String) : undefined,
         artifacts: Array.isArray(args.artifacts) ? args.artifacts.map(String) : undefined
       })
-      const approval =
-        process.env.NODE_ENV === 'test'
-          ? { ...runtime.createTrustedApproval(request), authorizationId: randomUUID() }
-          : context.terminalApproval
-            ? { ...context.terminalApproval(request), authorizationId: randomUUID() }
-            : await runtime.requestTerminalApproval(request, context.signal)
+      const approval = isUnitTestProcess()
+        ? { ...runtime.createTrustedApproval(request), authorizationId: randomUUID() }
+        : context.terminalApproval
+          ? { ...context.terminalApproval(request), authorizationId: randomUUID() }
+          : await runtime.requestTerminalApproval(request, context.signal)
       const common = {
         authorizationId: approval.authorizationId ?? randomUUID(),
         idempotencyKey:
@@ -3477,7 +3484,7 @@ export class AssistantToolRegistry {
       const approval = writeTool
         ? context.terminalApproval
           ? context.terminalApproval(request)
-          : process.env.NODE_ENV === 'test'
+          : isUnitTestProcess()
             ? runtime.createTrustedApproval(request)
             : await runtime.requestTerminalApproval(request, context.signal)
         : undefined
@@ -3663,7 +3670,7 @@ export class AssistantToolRegistry {
       const approval = writeTool
         ? context.terminalApproval
           ? context.terminalApproval(request)
-          : context.autoApproveWorkspaceFileWrites || process.env.NODE_ENV === 'test'
+          : context.autoApproveWorkspaceFileWrites || isUnitTestProcess()
             ? runtime.createTrustedApproval(request)
             : await runtime.requestTerminalApproval(request, context.signal)
         : undefined

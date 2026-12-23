@@ -29,7 +29,6 @@ export function createAgentThreadShellTools(options: {
   enabled(): boolean
   assertInvocation(name: string): void
   assertLive(): void
-  autoApprove?: boolean
   execute?: (call: ThreadScriptInvocation) => Promise<unknown>
 }): AssistantRunToolProvider {
   const route = Object.freeze(normalizeAgentRoute(options.route)),
@@ -74,8 +73,7 @@ export function createAgentThreadShellTools(options: {
         namespace: threadNotebookNamespace(key, options.conversationId),
         workspaceRoot: context.workspaceRootDir,
         signal,
-        assertLive,
-        autoApprove: options.autoApprove
+        assertLive
       })
       assertLive()
       return { content: JSON.stringify(result), metadata: { source: 'agent-thread-shell' } }
