@@ -1,0 +1,126 @@
+name: Installer Update Check
+
+# Builds the real pure setup.exe from the change, updates installations of an already released one
+# with it on a disposable Windows runner, and fails if files in the installation directory are lost.
+# A control scenario first checks that the released installer on its own, without the guard, does
+# lose them. See scripts/installer-update-check/check.py for the scenarios. Nothing is signed or
+# published.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - '**'
+    paths:
+      - packages/runtime-assets/build/**
+      # The check starts the installer the way the in-app updater does.
+      - packages/app/src/main/appUpdate/**
+      - config/electron/electron-builder.config.js
+      - scripts/installer-update-check/**
+      - .github/workflows/installer-update-check.yml
+
+permissions:
+  contents: read
+
+# New commits supersede only this PR's checks, never a release or manual run.
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The released installer whose installations are updated: it has no guard of its own.
+  OLD_RELEASE_TAG: release/nightly-20260919-1.0.118
+  OLD_SETUP: magicpot-1.0.118-20260919T232509Z-setup.exe
+  OLD_SETUP_SHA256: b4a13c8148364ec6a0ad961f06d5adfbbe68b14ec0afd7d1be0db9c0a2791729
+  OLD_VERSION: 1.0.118
+
+jobs:
+  installer-update-check:
+    name: Update a released installation with this build
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout event commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
+
+      - name: Verify trusted checkout identity before executing repository code
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+
+      # Before the build, so that a missing or changed asset fails the job early.
+      - name: Download the released installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          gh release download $env:OLD_RELEASE_TAG --repo $env:GITHUB_REPOSITORY --pattern $env:OLD_SETUP --dir old-installer
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "old-installer/$env:OLD_SETUP").Hash.ToLowerInvariant()
+          if ($hash -ne $env:OLD_SETUP_SHA256) { throw "Unexpected released installer hash: $hash" }
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+          cache: 'npm'
+
+      - name: Cache Electron
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/electron/
+            ~/AppData/Local/electron-builder/
+          key: ${{ runner.os }}-electron-cache-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-electron-cache-
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      # The same commands as the "Build pure package" step of call-release.yml.
+      - name: Build the pure installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          npm run build:pure
+          npm run build:image-worker
+          $env:PACKAGE_MODE = 'pure'
+          # Keep electron-builder in package-only mode even when Actions exposes repository tokens.
+          Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+          Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
+          # Build bridge/worker assets through the shared local/CI packaging entrypoint.
+          npm run package:win -- --publish never
+
+      - name: Update installations and check that their files survive
+        # Its own limit: a hung installer then fails this step and the results are still uploaded.
+        timeout-minutes: 75
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $version = (Get-Content -Raw -LiteralPath package.json | ConvertFrom-Json).version
+          $setup = "dist/pure/magicpot-$version-setup.exe"
+          if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Missing built installer: $setup" }
+
+          python scripts/installer-update-check/check.py `
+            --old "old-installer/$env:OLD_SETUP" --old-version $env:OLD_VERSION `
+            --new $setup --new-version $version `
+            --results installer-update-results
+
+      - name: Upload results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-update-results
+          path: installer-update-results
+          if-no-files-found: warn
+          retention-days: 14
