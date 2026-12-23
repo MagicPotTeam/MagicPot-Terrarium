@@ -1,6 +1,8 @@
 !include "LogicLib.nsh"
+!include "${BUILD_RESOURCES_DIR}\keep-install-directory.nsh"
 
 !macro customUnInstall
+  !insertmacro keepInstallDirectoryLeaveWhenUpdating
   ${ifNot} ${isUpdated}
     MessageBox MB_YESNO "Delete MagicPot user configuration and cache?$\n$\nThis removes local settings, chat records, login state, runtime cache, and other user data.$\n$\nDirectory:$\n  $APPDATA\MagicPot\aiengineelectron$\n$\nChoose No if you plan to reinstall or update and want to keep API settings and Agent skills." IDYES deleteConfig IDNO skipDelete
 
