@@ -177,6 +177,11 @@ export type ChatMessage = {
   threadEvent?: AgentThreadEventOrigin
   /** Structured tool-loop records persisted with assistant messages. */
   toolHistory?: ToolHistoryEntry[]
+  /** Local-only marker: this user message was sent through KohakuTerrarium in this conversation.
+   * Stored on disk for history comparison; never sent to a model. */
+  ktUserKey?: string
+  /** Local-only marker: this assistant reply came from KohakuTerrarium. Never sent to a model. */
+  ktReply?: true
 }
 
 export type OCRBoundingBox = {
@@ -287,6 +292,11 @@ export type LLMChatReq = {
   threadImageHistory?: (ThreadImageHistoryEntry | null)[]
   /** Local canvas review intent only, not permission to read an image. Never provider-facing. */
   threadImageReview?: 'last-output'
+  /**
+   * Run this turn in KohakuTerrarium. One stable key per user message, in order and ending with the
+   * new one, only for comparing histories. Never forward to a model, extension or remote proxy.
+   */
+  kohakuTerrarium?: { userKeys: (string | null)[] }
   skillRuntime?: LLMChatSkillRuntime
   route?: AgentRouteLike
   /** 指定使用的模型配置 ID，如果不指定则使用服务端默认配置 */

@@ -167,6 +167,9 @@ export async function stopRuntimeServices(): Promise<void> {
     await (await import('./api/agentThreadRemoteShellHost')).closeAgentDockerSessions()
   })
   await step('LLM server stopped', () => stopLLMProxyServer())
+  await step('KohakuTerrarium stopped', async () => {
+    await (await import('./kt/ktService')).stopKtAgent()
+  })
   await step('MCP legacy SSE sessions stopped', () => closeMagicPotMcpLegacySseSessions())
   await step('MCP clients stopped', () => stopMcpClientManager())
   await step('MCP platform stopped', () => stopMagicPotMcpPlatformRuntime())

@@ -1,0 +1,25 @@
+# The MagicPot agent as KohakuTerrarium runs it. MagicPot copies this folder to its own
+# data directory before use, because saved conversations remember where it was.
+# Addresses and tokens never belong here: KT saves this file's values with every conversation.
+name: magicpot
+controller:
+  llm: magicpot/agent
+  tool_format: native
+system_prompt: >-
+  You are the MagicPot agent. You help with the user's saved canvases through the
+  magicpot MCP server. Some calls ask the user first; when one is denied, say so and
+  do not repeat it.
+tools:
+  - name: read
+    type: builtin
+  - name: mcp_list
+    type: builtin
+  - name: mcp_call
+    type: builtin
+# KT v2.2.7 lists only server names by default; the model needs the tool names.
+mcp_tool_listing: full
+plugins:
+  - name: magicpot_gate
+    type: custom
+    module: ./magicpot_gate.py
+    class: MagicPotGate

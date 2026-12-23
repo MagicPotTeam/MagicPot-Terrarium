@@ -9,11 +9,13 @@ type StartupPolicyLike = {
 
 const afterShowMock = vi.hoisted(() => vi.fn(async () => {}))
 const ownerShutdown = vi.hoisted(() => vi.fn<() => Promise<void>>(async () => undefined))
+const ktAgentStop = vi.hoisted(() => vi.fn<() => Promise<void>>(async () => undefined))
 const confirmQuit = vi.hoisted(() => vi.fn(async () => true))
 vi.mock('./winControls', () => ({ winController: { confirmAppQuit: confirmQuit } }))
 vi.mock('./llmProxy/providerDispatchOwner', () => ({
   shutdownProviderDispatchOwner: ownerShutdown
 }))
+vi.mock('./kt/ktService', () => ({ stopKtAgent: ktAgentStop }))
 
 const {
   appMock,
@@ -184,10 +186,19 @@ async function loadModule() {
   await Promise.resolve()
 }
 
+function beforeQuitHandler(): (event: { preventDefault(): void }) => Promise<void> {
+  const handler = appMock.on.mock.calls.find(([event]) => event === 'before-quit')?.[1]
+  if (typeof handler !== 'function') throw new Error('missing before-quit handler')
+  return async (event) => {
+    await handler(event)
+  }
+}
+
 describe('main process startup window opening', () => {
   beforeEach(async () => {
     await settle()
     ownerShutdown.mockReset().mockResolvedValue(undefined)
+    ktAgentStop.mockReset().mockResolvedValue(undefined)
     confirmQuit.mockReset().mockResolvedValue(true)
     createMainWindowMock.mockReset()
     createMainWindowMock
@@ -542,6 +553,57 @@ describe('main process startup window opening', () => {
     expect(cleanupSubProcessesMock).toHaveBeenCalledOnce()
     expect(appMock.quit).toHaveBeenCalledOnce()
   })
+  it('stops KohakuTerrarium between dispatch owner retirement and update subprocess cleanup', async () => {
+    isAppUpdateInstallInProgressMock.mockReturnValue(true)
+    const order: string[] = []
+    ownerShutdown.mockImplementationOnce(async () => {
+      order.push('owner')
+    })
+    ktAgentStop.mockImplementationOnce(async () => {
+      order.push('kt')
+    })
+    cleanupSubProcessesMock.mockImplementationOnce(async () => {
+      order.push('cleanup')
+    })
+    await loadModule()
+    const handler = beforeQuitHandler()
+    await handler({ preventDefault: vi.fn() })
+    expect(order).toEqual(['owner', 'kt', 'cleanup'])
+    expect(appMock.quit).toHaveBeenCalledOnce()
+  })
+
+  it('continues update cleanup when KohakuTerrarium shutdown fails', async () => {
+    isAppUpdateInstallInProgressMock.mockReturnValue(true)
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    ktAgentStop.mockImplementationOnce(() => Promise.reject(new Error('kt close failed')))
+    await loadModule()
+    const handler = beforeQuitHandler()
+    await handler({ preventDefault: vi.fn() })
+    expect(cleanupSubProcessesMock).toHaveBeenCalledOnce()
+    expect(appMock.quit).toHaveBeenCalledOnce()
+    expect(error).toHaveBeenCalled()
+    error.mockRestore()
+  })
+
+  it('bounds a slow KohakuTerrarium shutdown during update quit and still continues cleanup', async () => {
+    isAppUpdateInstallInProgressMock.mockReturnValue(true)
+    ktAgentStop.mockImplementationOnce(() => new Promise<void>(() => undefined))
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    await loadModule()
+    const handler = beforeQuitHandler()
+    vi.useFakeTimers()
+    const pending = handler({ preventDefault: vi.fn() })
+    await Promise.resolve()
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await pending
+    vi.useRealTimers()
+    expect(cleanupSubProcessesMock).toHaveBeenCalledOnce()
+    expect(appMock.quit).toHaveBeenCalledOnce()
+    expect(error).toHaveBeenCalled()
+    error.mockRestore()
+  })
+
   it('intercepts update quit until subprocess cleanup completes', async () => {
     isAppUpdateInstallInProgressMock.mockReturnValue(true)
     await loadModule()

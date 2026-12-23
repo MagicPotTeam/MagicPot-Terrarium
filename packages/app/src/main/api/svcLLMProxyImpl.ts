@@ -124,6 +124,13 @@ import {
   generalUsageInstructions,
   isOrdinaryGeneralTurn
 } from './generalAssistant'
+import {
+  assertKtTurn,
+  KT_NEEDS_AGENT_PANEL,
+  KT_NEEDS_STREAM,
+  KT_NOT_REMOTE,
+  resolveKtWorkDir
+} from '../kt/ktDispatch'
 import { generalProfileModel, supportsGeneralChat } from '@shared/llm/generalChatProfile'
 import { extractSkillRuntimeAllowedToolNames } from './skillRuntimeToolPolicy'
 import { captureAgentHtmlScope, setAgentHtmlScope } from './agentThreadHtmlScope'
@@ -1693,6 +1700,34 @@ const getDefaultScopedApiProfile = (
   }
 
   return profiles.find(isGenericQAppTextProfile) || profiles[0]
+}
+
+const pickRunnableProfile = (
+  validProfiles: LLMAPIProfile[],
+  requestedProfileId: string | undefined,
+  req: LLMChatReq
+): LLMAPIProfile => {
+  if (validProfiles.length === 0) {
+    throw new Error('No LLM profile available. Add one in Settings -> Agent API.')
+  }
+
+  let profile: LLMAPIProfile | undefined
+  if (requestedProfileId) {
+    profile = validProfiles.find((p) => p.id === requestedProfileId)
+    if (!profile) {
+      throw new Error(
+        `Requested LLM profile "${req.profileId}" not found. Available profiles: ${validProfiles.map((p) => p.id).join(', ')}`
+      )
+    }
+  } else {
+    profile = getDefaultScopedApiProfile(validProfiles, req.profileScope)
+  }
+
+  if (!profile) {
+    throw new Error('No suitable LLM profile available. Add one in Settings -> Agent API.')
+  }
+
+  return profile
 }
 
 const isCanvasTargetSelectionSnapshotAttachment = (attachment: ChatAttachment): boolean => {
@@ -3283,6 +3318,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     req: LLMChatReq,
     options?: ChatExecutionOptions & Partial<ServiceInvocationContext>
   ): Promise<LLMChatResp> => {
+    if (req.kohakuTerrarium !== undefined) throw new Error(KT_NEEDS_STREAM)
     const invocation = options?.methodName ? (options as ServiceInvocationContext) : undefined
     admitAgentTeamMember(req, invocation, 'chat')
     req = this.threadInbox.admitEvent(req, invocation, this.isConversationBusy)
@@ -3835,25 +3871,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       return taggerResponse
     }
 
-    if (validProfiles.length === 0) {
-      throw new Error('No LLM profile available. Add one in Settings -> Agent API.')
-    }
-
-    let profile: LLMAPIProfile | undefined
-    if (requestedProfileId) {
-      profile = validProfiles.find((p) => p.id === requestedProfileId)
-      if (!profile) {
-        throw new Error(
-          `Requested LLM profile "${req.profileId}" not found. Available profiles: ${validProfiles.map((p) => p.id).join(', ')}`
-        )
-      }
-    } else {
-      profile = getDefaultScopedApiProfile(validProfiles, req.profileScope)
-    }
-
-    if (!profile) {
-      throw new Error('No suitable LLM profile available. Add one in Settings -> Agent API.')
-    }
+    let profile = pickRunnableProfile(validProfiles, requestedProfileId, req)
 
     if (options?.goalProgress && profile.id !== req.profileId)
       throw new Error('Goal progress profile does not match the user-consented exact profile.')
@@ -4820,6 +4838,61 @@ export class LLMProxySvcImpl implements LLMProxySvc {
     return response
   }
 
+  /** The profile chatViaAPI would use. KohakuTerrarium has no OCR or tagging route. */
+  private selectKtProfile(req: LLMChatReq): LLMAPIProfile {
+    const config =
+      req.expectedProfileRevision === undefined ? getConfig() : structuredClone(getConfig())
+    if (req.expectedProfileRevision !== undefined)
+      this.profileRevisions.verify(config, req.profileId, req.expectedProfileRevision, false)
+    const requestedProfileId = this.normalizeRequestedProfileId(req.profileId)
+    const profiles = getScopedApiProfiles(config, req.profileScope)
+    const requestedProfile =
+      requestedProfileId && profiles.find((profile) => profile.id === requestedProfileId)
+    if (requestedProfile) assertProfileNotRetired(requestedProfile)
+    const profile = pickRunnableProfile(profiles.filter(isRunnableProfile), requestedProfileId, req)
+    if (isBigModelOcrProfile(profile) || resolveTaggerRuntimeDescriptor(profile))
+      throw new Error('OCR and tagging models are not supported with KohakuTerrarium.')
+    return profile
+  }
+
+  /** Takes the place of chatViaAPI for one turn. Nothing of it loads before the first such turn. */
+  private async chatViaKohakuTerrarium(
+    req: LLMChatReq,
+    options: {
+      userKeys: unknown
+      route: ReturnType<typeof buildSkillRuntimeRoute>
+      canvas: ReturnType<typeof prepareCanvasAgentTools>
+      signal: AbortSignal | undefined
+      onDelta: (event: LLMDeltaEvent) => void
+    }
+  ): Promise<LLMChatResp> {
+    const { admission, toolProvider, imageAttachments } = options.canvas
+    if (!admission || !toolProvider || !options.signal) throw new Error(KT_NEEDS_AGENT_PANEL)
+    const profile = this.selectKtProfile(req)
+    const [{ runKtCanvasChat }, { getKtAgent }, { requestCreativeToolApproval }] =
+      await Promise.all([
+        import('../kt/ktCanvasChat'),
+        import('../kt/ktService'),
+        import('../magicAgentRuntime/creativeToolApproval')
+      ])
+    return runKtCanvasChat({
+      req,
+      userKeys: options.userKeys,
+      profile,
+      route: options.route,
+      canvas: { admission, toolProvider, imageAttachments },
+      signal: options.signal,
+      onDelta: options.onDelta,
+      deps: {
+        materializeAttachments: materializeChunkedBinaryAttachments,
+        resolveWorkDir: resolveKtWorkDir,
+        getRuntime: getAssistantRuntime,
+        getAgent: getKtAgent,
+        requestApproval: requestCreativeToolApproval
+      }
+    })
+  }
+
   chatStream = async (
     req: LLMChatStreamReq,
     resp: ServerStreaming<LLMChatStreamResp>,
@@ -4836,6 +4909,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       assistantPreset,
       threadImageReview,
       threadImageHistory,
+      kohakuTerrarium,
       expectedStreamDestination,
       ...chatRequest
     } = req
@@ -5616,6 +5690,7 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       resp.abortReceiver?.onAbort(closeRenderer)
       if (resp.abortReceiver?.isAborted()) closeRenderer()
       if (streamClosed) return
+      if (kohakuTerrarium !== undefined) assertKtTurn(getConfig(), admittedRequest)
       // S5: a goal step is bound and its turn charged before anything else runs.
       localGoalStep = await this.bindGoalStep(admittedRequest)
       localGoalStep?.start((reason) => abortContext.abort(reason))
@@ -5639,8 +5714,13 @@ export class LLMProxySvcImpl implements LLMProxySvc {
       // A renderer may have sent a local ordinary turn just before transport settings changed.
       // Never hand that marked request to remote (including the streaming shortcut).
       const streamConfig = getConfig()
-      const general = this.bindGeneralChatProfile(req, assistantPreset)
+      // KohakuTerrarium brings its own agent. The general preset would hide the canvas tools from it.
+      const general =
+        kohakuTerrarium === undefined
+          ? this.bindGeneralChatProfile(req, assistantPreset)
+          : undefined
       if (streamConfig.use_remote_llm) {
+        if (kohakuTerrarium !== undefined) throw new Error(KT_NOT_REMOTE)
         if (general) throw new Error('The selected profile is unavailable for local general chat.')
         if (threadImageReview !== undefined)
           throw new Error('远程会话不能读取本地历史图片；请把图片作为本轮附件。')
@@ -5765,14 +5845,14 @@ export class LLMProxySvcImpl implements LLMProxySvc {
         if (documentSignal.aborted) onDocumentAbort()
       }
       canvas = await bindGeneralWorkspaceForTurn(canvas, req, abortContext.signal)
-      const skillContext = await canvas.prepareSkillContext?.(abortContext.signal)
+      const ktRequest = kohakuTerrarium === undefined ? undefined : req
+      const skillContext = ktRequest
+        ? undefined
+        : await canvas.prepareSkillContext?.(abortContext.signal)
       throwIfAborted(abortContext.signal)
-      const projectContext = await projectContextSectionForTurn(
-        req,
-        canvas,
-        threadImageReview,
-        abortContext.signal
-      )
+      const projectContext = ktRequest
+        ? undefined
+        : await projectContextSectionForTurn(req, canvas, threadImageReview, abortContext.signal)
       req =
         skillContext || projectContext
           ? {
@@ -5791,22 +5871,30 @@ export class LLMProxySvcImpl implements LLMProxySvc {
                 .join('\n\n')
             }
           : canvas.request
-      const result = await this.chatViaAPI(req, {
-        general: canvas.general,
-        generalApprovalFree: canvas.generalApprovalFree,
-        generalWorkspace: canvas.generalWorkspace,
-        canvasToolAdmission: canvas.admission,
-        canvasToolProvider: canvas.toolProvider,
-        toolFailureEndsTurn: canvas.toolFailureEndsTurn,
-        imageToolAttachments: canvas.imageAttachments,
-        reviewImage: canvas.reviewImage,
-        assertSkillContext: canvas.assertSkillContext,
-        readExternalFile,
-        goalProgress: localGoalProgress,
-        teamEndCheck: teamChecks?.check,
-        signal: localGoalProgress?.signal ?? abortContext.signal,
-        onDelta: emitEvent
-      })
+      const result = ktRequest
+        ? await this.chatViaKohakuTerrarium(ktRequest, {
+            userKeys: kohakuTerrarium?.userKeys,
+            route: parentRoute,
+            canvas,
+            signal: abortContext.signal,
+            onDelta: emitEvent
+          })
+        : await this.chatViaAPI(req, {
+            general: canvas.general,
+            generalApprovalFree: canvas.generalApprovalFree,
+            generalWorkspace: canvas.generalWorkspace,
+            canvasToolAdmission: canvas.admission,
+            canvasToolProvider: canvas.toolProvider,
+            toolFailureEndsTurn: canvas.toolFailureEndsTurn,
+            imageToolAttachments: canvas.imageAttachments,
+            reviewImage: canvas.reviewImage,
+            assertSkillContext: canvas.assertSkillContext,
+            readExternalFile,
+            goalProgress: localGoalProgress,
+            teamEndCheck: teamChecks?.check,
+            signal: localGoalProgress?.signal ?? abortContext.signal,
+            onDelta: emitEvent
+          })
 
       localGoalProgress?.assertLive()
       if (streamClosed) return
