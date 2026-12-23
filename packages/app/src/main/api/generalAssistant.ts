@@ -16,6 +16,9 @@ const GENERAL_SYSTEM_PROMPT = [
  * The one switch for whether a general turn that leads a live team may skip per-action approval.
  * STRICT (false) until the user decides: while false, such a turn asks for approval for every
  * action that asks in a non-general turn. Change only this constant when the user decides.
+ *
+ * This switch never covers shell commands, Python or Notebook execution: those ask the user every
+ * time, in every kind of turn (general, team and agent skill alike), regardless of this constant.
  */
 export const TEAM_TURNS_SKIP_APPROVAL = false
 
@@ -92,34 +95,34 @@ const usage: Readonly<Record<string, string>> = Object.freeze({
   stop_task:
     'Stop only a background read-only or helper job owned by this document/thread/conversation, using its actual job_id. Not Stop Turn, Team End, a process killer or a rollback.',
   'shell.execute':
-    'Run synchronous configured Bash/PowerShell code in this thread workspace when enabled in settings.',
+    'Run synchronous configured Bash/PowerShell code in this thread workspace when enabled in settings; every run asks the user for approval; a refused action must not be repeated or rerouted.',
   'shell.background':
-    'Start background configured Bash/PowerShell execution when enabled in settings; track with process.*.',
+    'Start background configured Bash/PowerShell execution when enabled in settings; track with process.*; every start asks the user for approval; a refused action must not be repeated or rerouted.',
   'python.execute':
-    'Run synchronous bounded Python using the configured local interpreter when enabled in settings.',
+    'Run synchronous bounded Python using the configured local interpreter when enabled in settings; every run asks the user for approval; a refused action must not be repeated or rerouted.',
   'python.background':
-    'Start background bounded Python execution when enabled in settings; track with process.*.',
+    'Start background bounded Python execution when enabled in settings; track with process.*; every start asks the user for approval; a refused action must not be repeated or rerouted.',
   'notebook.browse': 'List workspace .ipynb notebooks.',
   'notebook.inspect': 'Inspect cells and stored outputs of a workspace .ipynb notebook.',
   'notebook.cell.insert':
-    'Insert a cell into a workspace .ipynb notebook with expectedSha256 when enabled.',
+    'Insert a cell into a workspace .ipynb notebook with expectedSha256 when enabled; every change asks the user for approval; a refused action must not be repeated or rerouted.',
   'notebook.cell.replace':
-    'Replace a cell in a workspace .ipynb notebook with expectedSha256 when enabled.',
+    'Replace a cell in a workspace .ipynb notebook with expectedSha256 when enabled; every change asks the user for approval; a refused action must not be repeated or rerouted.',
   'notebook.cell.delete':
-    'Delete cells from a workspace .ipynb notebook with expectedSha256 when enabled.',
+    'Delete cells from a workspace .ipynb notebook with expectedSha256 when enabled; every change asks the user for approval; a refused action must not be repeated or rerouted.',
   'notebook.cell.convert':
-    'Convert cell types in a workspace .ipynb notebook with expectedSha256 when enabled.',
+    'Convert cell types in a workspace .ipynb notebook with expectedSha256 when enabled; every change asks the user for approval; a refused action must not be repeated or rerouted.',
   'notebook.cell.clear-outputs':
-    'Clear stored outputs in a workspace .ipynb notebook with expectedSha256 when enabled.',
+    'Clear stored outputs in a workspace .ipynb notebook with expectedSha256 when enabled; every change asks the user for approval; a refused action must not be repeated or rerouted.',
   'notebook.run':
-    'Run selected cells in a workspace .ipynb notebook when Python/Notebook execution is enabled.',
+    'Run selected cells in a workspace .ipynb notebook when Python/Notebook execution is enabled; every run asks the user for approval; a refused action must not be repeated or rerouted.',
   'process.list': 'List owned background Python/shell processes.',
   'process.status': 'Inspect status of an owned background Python/shell process.',
   'process.read': 'Read bounded stdout/stderr from an owned background process.',
   'process.wait': 'Wait up to 30 seconds for an owned background process.',
   'process.stop': 'Stop an owned background Python/shell process.',
   'agent.terminal.run':
-    'Run an allowlisted read-only command in this thread workspace when enabled in settings.',
+    'Run an allowlisted read-only command in this thread workspace when enabled in settings; every run asks the user for approval; a refused action must not be repeated or rerouted.',
   mcp_list: 'List enabled external MCP services, tools, and schema tokens.',
   mcp_call: 'Invoke an enabled external MCP tool discovered in this request.',
   mcp_connect: 'Connect a configured external MCP service when thread management is enabled.',

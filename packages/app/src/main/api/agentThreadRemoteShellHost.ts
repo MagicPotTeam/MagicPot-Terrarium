@@ -104,9 +104,8 @@ export async function executeApprovedDockerShell(
       throw new Error('Docker configuration changed during approval.')
   }
   check()
-  const reference = call.autoApprove
-    ? { ...runtime.createTrustedApproval(request), authorizationId: randomUUID() }
-    : await runtime.requestTerminalApproval(request, call.signal)
+  // Every execution asks: there is no auto-approval path for remote (SSH/Docker) shells.
+  const reference = await runtime.requestTerminalApproval(request, call.signal)
   check()
   const authorized = runtime.authorization.authorize({
     authorizationId: reference.authorizationId!,

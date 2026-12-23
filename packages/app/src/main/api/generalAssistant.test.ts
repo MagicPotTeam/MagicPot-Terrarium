@@ -161,6 +161,42 @@ describe('a general turn that leads a live team asks for approval', () => {
   })
 })
 
+describe('shell, Python and notebook actions ask every time', () => {
+  const ASKING = [
+    'shell.execute',
+    'shell.background',
+    'python.execute',
+    'python.background',
+    'notebook.cell.insert',
+    'notebook.cell.replace',
+    'notebook.cell.delete',
+    'notebook.cell.convert',
+    'notebook.cell.clear-outputs',
+    'notebook.run',
+    'agent.terminal.run'
+  ]
+  const NOT_ASKING = ['notebook.browse', 'notebook.inspect', 'process.list', 'process.read']
+  const lineOf = (name: string, approvalFree: boolean): string =>
+    generalUsageInstructions([{ name } as never], approvalFree).split('\n')[1]
+
+  it('says so in an ordinary turn and in a turn that leads a team alike', () => {
+    for (const name of ASKING) {
+      const line = lineOf(name, true)
+      expect(line).toMatch(
+        new RegExp(
+          `^${name.replaceAll('.', '\\.')}: [^;]+(; track with process\\.\\*)?; every (run|start|change) asks the user for approval; a refused action must not be repeated or rerouted\\.$`
+        )
+      )
+      expect(line).not.toContain('without approval')
+      expect(lineOf(name, false)).toBe(line)
+    }
+  })
+
+  it('does not claim approval for the tools that only read', () => {
+    for (const name of NOT_ASKING) expect(lineOf(name, true)).not.toContain('approval')
+  })
+})
+
 describe('search_memory usage', () => {
   it('describes query-or-anchor, the anchor window and the per-asker anchors', () => {
     const line = generalUsageInstructions([{ name: 'search_memory' } as never])

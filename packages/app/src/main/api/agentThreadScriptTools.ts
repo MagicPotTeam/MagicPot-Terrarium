@@ -26,7 +26,6 @@ export type ThreadScriptInvocation = {
   onOwned?(control: ThreadProcessControl): void
   onStarted?(control: ThreadProcessControl): void
   background?: boolean
-  autoApprove?: boolean
 }
 export function createAgentThreadScriptTools(options: {
   route: AgentRouteLike
@@ -35,7 +34,6 @@ export function createAgentThreadScriptTools(options: {
   enabled(): boolean
   assertInvocation(name: string): void
   assertLive(): void
-  autoApprove?: boolean
   execute?: (input: ThreadScriptInvocation) => Promise<unknown>
 }): AssistantRunToolProvider {
   const route = Object.freeze(normalizeAgentRoute(options.route))
@@ -85,8 +83,7 @@ export function createAgentThreadScriptTools(options: {
         namespace,
         workspaceRoot: context.workspaceRootDir,
         signal,
-        assertLive,
-        autoApprove: options.autoApprove
+        assertLive
       })
       assertLive()
       return { content: JSON.stringify(output) }

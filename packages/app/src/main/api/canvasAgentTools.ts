@@ -686,8 +686,7 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
             pythonEnabled: processesEnabled,
             shellEnabled,
             assertInvocation,
-            assertLive: assertActive,
-            autoApprove: generalApprovalFree
+            assertLive: assertActive
           })
         : undefined
     const processNames = new Set(processes?.listTools().map((tool) => tool.name) || [])
@@ -698,8 +697,7 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
           signal: interactions.signal,
           enabled: options.shellToolsEnabled ?? (() => false),
           assertInvocation,
-          assertLive: assertActive,
-          autoApprove: generalApprovalFree
+          assertLive: assertActive
         })
       : undefined
     const shellNames = new Set(shellTools?.listTools().map((tool) => tool.name) || [])
@@ -710,8 +708,7 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
           signal: interactions.signal,
           enabled: options.scriptToolsEnabled ?? (() => false),
           assertInvocation,
-          assertLive: assertActive,
-          autoApprove: generalApprovalFree
+          assertLive: assertActive
         })
       : undefined
     const mcpTools =
