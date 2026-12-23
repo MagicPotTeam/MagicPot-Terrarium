@@ -474,10 +474,13 @@ describe('KohakuTerrarium alignment for default general & team status', () => {
     expect(bgChild).toHaveBeenCalledOnce()
   })
 
-  it('bypasses terminal approval UI cleanly when autoApprove=true in shell and python hosts', async () => {
+  it('asks before every shell and python execution and never remembers an approval', async () => {
+    // Host level: this calls executeAgentThreadShell / executeAgentThreadScript directly. That an
+    // ordinary conversation reaches them without any approval-free option is covered by the
+    // 'stays approval-free with %s' cases in canvasAgentTools.test.ts (their shell, processes and
+    // script groups get no approval-free switch).
     const policy = getAssistantTerminalPolicyRuntime()
     const approval = vi.spyOn(policy, 'requestTerminalApproval')
-    const routeKey = JSON.stringify(normalizeAgentRoute(route))
     const ns = threadNotebookNamespace(
       getAgentSessionKey(normalizeAgentRoute(route)),
       scope.conversationId
@@ -500,6 +503,9 @@ describe('KohakuTerrarium alignment for default general & team status', () => {
       }
     }
 
+    // Counts the processes started. The conversation's job manager keeps the first adapter it
+    // was given, so the count, not the pid, tells the runs apart.
+    const spawned: number[] = []
     const fakeConfinement = (outText: string, pid: number) => ({
       platform: 'windows-job-object',
       capabilities: {
@@ -511,6 +517,7 @@ describe('KohakuTerrarium alignment for default general & team status', () => {
       },
       prepare: () =>
         ((_cmd: string, _args: readonly string[]) => {
+          spawned.push(pid)
           const stdout = new PassThrough()
           const stderr = new PassThrough()
           const child = Object.assign(new EventEmitter(), {
@@ -531,54 +538,103 @@ describe('KohakuTerrarium alignment for default general & team status', () => {
         }) as never
     })
 
-    const shellResult = await executeAgentThreadShell(
-      {
-        name: 'shell.execute',
-        input: { code: 'echo hello' },
-        route,
-        conversationId: scope.conversationId,
-        namespace: ns,
-        workspaceRoot: root,
-        signal: new AbortController().signal,
-        assertLive: () => undefined,
-        autoApprove: true
-      },
-      {
-        config: () => config,
-        runtime: policy,
-        confinement: fakeConfinement('hello\n', 99999) as never
-      }
-    )
-    expect(shellResult).toMatchObject({ state: 'completed', exitCode: 0 })
+    const callShell = (pid: number) =>
+      executeAgentThreadShell(
+        {
+          name: 'shell.execute',
+          input: { code: 'echo hello' },
+          route,
+          conversationId: scope.conversationId,
+          namespace: ns,
+          workspaceRoot: root,
+          signal: new AbortController().signal,
+          assertLive: () => undefined
+        },
+        {
+          config: () => config,
+          runtime: policy,
+          confinement: fakeConfinement('hello\n', pid) as never
+        }
+      )
+    const callPython = (pid: number) =>
+      executeAgentThreadScript(
+        {
+          name: 'python.execute',
+          input: { code: 'print(123)' },
+          route,
+          conversationId: scope.conversationId,
+          namespace: ns,
+          workspaceRoot: root,
+          signal: new AbortController().signal,
+          assertLive: () => undefined
+        },
+        {
+          config: () => config,
+          runtime: policy,
+          probe: (() => ({
+            executable: fakeExecutable,
+            sha256: hash('#!/bin/sh\necho ok\n'),
+            implementation: 'CPython',
+            version: '3.11.0',
+            platform: process.platform
+          })) as never,
+          confinement: fakeConfinement('123\n', pid) as never
+        }
+      )
 
-    const pyResult = await executeAgentThreadScript(
-      {
-        name: 'python.execute',
-        input: { code: 'print(123)' },
-        route,
-        conversationId: scope.conversationId,
-        namespace: ns,
-        workspaceRoot: root,
-        signal: new AbortController().signal,
-        assertLive: () => undefined,
-        autoApprove: true
-      },
-      {
-        config: () => config,
-        runtime: policy,
-        probe: (() => ({
-          executable: fakeExecutable,
-          sha256: hash('#!/bin/sh\necho ok\n'),
-          implementation: 'CPython',
-          version: '3.11.0',
-          platform: process.platform
-        })) as never,
-        confinement: fakeConfinement('123\n', 99998) as never
-      }
-    )
-    expect(pyResult).toMatchObject({ job: { state: 'completed', exitCode: 0 } })
-    expect(approval).not.toHaveBeenCalled()
-    expect(routeKey).toBeTruthy()
+    // A shell command asks first; refusing it executes nothing.
+    const shellResult = callShell(99999)
+    await vi.waitFor(() => expect(policy.listPendingTerminalApprovals()).toHaveLength(1))
+    const shellApproval = policy.listPendingTerminalApprovals()[0]!
+    expect(approval).toHaveBeenCalledTimes(1)
+    policy.resolvePendingTerminalApproval({
+      approvalId: shellApproval.approvalId,
+      expectedRevision: shellApproval.revision,
+      approved: false
+    })
+    await expect(shellResult).rejects.toThrow()
+    expect(approval).toHaveBeenCalledTimes(1)
+    expect(spawned).toEqual([])
+
+    // Python asks and only runs once approved.
+    const pyResult = callPython(99998)
+    await vi.waitFor(() => expect(policy.listPendingTerminalApprovals()).toHaveLength(1))
+    const pyApproval = policy.listPendingTerminalApprovals()[0]!
+    expect(approval).toHaveBeenCalledTimes(2)
+    policy.resolvePendingTerminalApproval({
+      approvalId: pyApproval.approvalId,
+      expectedRevision: pyApproval.revision,
+      approved: true
+    })
+    await expect(pyResult).resolves.toMatchObject({ job: { state: 'completed', exitCode: 0 } })
+    expect(spawned).toHaveLength(1)
+
+    // The shell command refused in the first step asks again: a refusal is not remembered either.
+    // This time it is approved and runs.
+    const shellAgain = callShell(99997)
+    await vi.waitFor(() => expect(policy.listPendingTerminalApprovals()).toHaveLength(1))
+    const againApproval = policy.listPendingTerminalApprovals()[0]!
+    expect(approval).toHaveBeenCalledTimes(3)
+    policy.resolvePendingTerminalApproval({
+      approvalId: againApproval.approvalId,
+      expectedRevision: againApproval.revision,
+      approved: true
+    })
+    await expect(shellAgain).resolves.toMatchObject({ state: 'completed', exitCode: 0 })
+    expect(spawned).toHaveLength(2)
+
+    // After being allowed, the same command still asks: an approval is never remembered.
+    const shellAfterApproval = callShell(99996)
+    await vi.waitFor(() => expect(policy.listPendingTerminalApprovals()).toHaveLength(1))
+    const afterApproval = policy.listPendingTerminalApprovals()[0]!
+    expect(approval).toHaveBeenCalledTimes(4)
+    policy.resolvePendingTerminalApproval({
+      approvalId: afterApproval.approvalId,
+      expectedRevision: afterApproval.revision,
+      approved: false
+    })
+    await expect(shellAfterApproval).rejects.toThrow()
+    expect(spawned).toHaveLength(2)
   })
 
   it('offers the group tools by tier and returns the new group_status shape', async () => {

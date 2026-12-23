@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
+import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.unmock('node:fs')
 vi.unmock('node:fs/promises')
@@ -14,6 +16,35 @@ import { closeAssistantTerminalPolicyRuntime, getAssistantTerminalPolicyRuntime 
 import { DEFAULT_CONFIG, type Config } from '@shared/config/config'
 const roots: string[] = []
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
+/** A confinement adapter stub whose prepare passes the host's capability check.
+ * Approval-flow tests must resolve or deny the pending approval before any spawn. */
+const fakeConfinement = () => ({
+  platform: 'windows-job-object',
+  capabilities: { memory: true, cpu: true, processCount: true, networkDeny: true, networkHosts: true },
+  prepare: () => {
+    // The capability check wants a spawn function; it is never called before approval resolves.
+    const spawnOnce = () => {
+      const stdout = new PassThrough()
+      const stderr = new PassThrough()
+      const child = Object.assign(new EventEmitter(), {
+        pid: 424242,
+        stdout,
+        stderr,
+        kill: () => true,
+        unref: () => undefined
+      })
+      setImmediate(() => {
+        child.emit('spawn')
+        stdout.end('')
+        stderr.end()
+        child.emit('exit', 0, null)
+        child.emit('close', 0, null)
+      })
+      return child
+    }
+    return spawnOnce
+  }
+}) as unknown as CommandJobsConfinementAdapter
 const route = { channel: 'canvas', scopeType: 'thread', scopeId: 'proj', threadId: 'pane' } as const
 const notebook = () => ({ nbformat: 4, nbformat_minor: 5, metadata: {}, cells: [{ id: 'code1', cell_type: 'code', source: ['print(2)'], metadata: {}, execution_count: 1, outputs: [{ output_type: 'display_data', data: { 'text/html': '<script>SECRET_OUTPUT</script>' }, metadata: {} }] }] })
 function setup() {
@@ -428,5 +459,133 @@ describe('thread script production host', () => {
     await expect(t.invoke('python.execute', { code: 'print(1)' })).rejects.toThrow(/absolute/)
     expect(approval).not.toHaveBeenCalled()
     expect(existsSync(path.join(t.root, '.magicpot/python/inline'))).toBe(false)
+  })
+
+  it('asks before a notebook cell mutation, refuses on denial, and asks again for the next identical mutation', async () => {
+    const t = setup(), file = path.join(t.root, 'a.ipynb')
+    const before = readFileSync(file)
+    const approval = vi.spyOn(t.runtime, 'requestTerminalApproval')
+    const mutate = () =>
+      t.invoke('notebook.cell.replace', {
+        path: 'a.ipynb',
+        cellId: 'code1',
+        source: 'changed source',
+        expectedSha256: hash(before)
+      })
+
+    // The call waits on a pending approval before anything is written.
+    const first = mutate()
+    await vi.waitFor(() => expect(t.runtime.listPendingTerminalApprovals()).toHaveLength(1))
+    expect(approval).toHaveBeenCalledTimes(1)
+    const pending = t.runtime.listPendingTerminalApprovals()[0]!
+    expect(pending.request.request.input).toMatchObject({
+      operation: 'notebook.cell.replace',
+      source: 'changed source'
+    })
+    expect(readFileSync(file)).toEqual(before)
+
+    // Denied: nothing is written.
+    t.runtime.resolvePendingTerminalApproval({
+      approvalId: pending.approvalId,
+      expectedRevision: pending.revision,
+      approved: false
+    })
+    await expect(first).rejects.toThrow()
+    expect(readFileSync(file)).toEqual(before)
+
+    // Approved: the mutation lands.
+    const second = mutate()
+    await vi.waitFor(() => expect(t.runtime.listPendingTerminalApprovals()).toHaveLength(1))
+    const secondPending = t.runtime.listPendingTerminalApprovals()[0]!
+    expect(approval).toHaveBeenCalledTimes(2)
+    t.runtime.resolvePendingTerminalApproval({
+      approvalId: secondPending.approvalId,
+      expectedRevision: secondPending.revision,
+      approved: true
+    })
+    await expect(second).resolves.toMatchObject({
+      beforeSha256: hash(before),
+      afterSha256: expect.stringMatching(/^[a-f0-9]{64}$/)
+    })
+    expect(JSON.parse(readFileSync(file, 'utf8')).cells[0].source).toEqual(['changed source'])
+
+    // A third identical mutation (against the new bytes) asks again: one approval is never remembered.
+    const third = t.invoke('notebook.cell.replace', {
+      path: 'a.ipynb',
+      cellId: 'code1',
+      source: 'changed again',
+      expectedSha256: hash(readFileSync(file))
+    })
+    await vi.waitFor(() => expect(t.runtime.listPendingTerminalApprovals()).toHaveLength(1))
+    expect(approval).toHaveBeenCalledTimes(3)
+    const thirdPending = t.runtime.listPendingTerminalApprovals()[0]!
+    t.runtime.resolvePendingTerminalApproval({
+      approvalId: thirdPending.approvalId,
+      expectedRevision: thirdPending.revision,
+      approved: false
+    })
+    await expect(third).rejects.toThrow()
+  })
+
+  it('asks before a notebook run and refuses on denial before any interpreter work', async () => {
+    const t = setup(), file = path.join(t.root, 'a.ipynb')
+    const before = readFileSync(file)
+    const approval = vi.spyOn(t.runtime, 'requestTerminalApproval')
+    t.settings.local_comfyui_config.python_cmd = process.execPath
+    const run = () =>
+      executeAgentThreadScript(
+        {
+          ...t.base,
+          name: 'notebook.run',
+          input: {
+            path: 'a.ipynb',
+            expectedSha256: hash(before),
+            expectedGeneration: 0
+          }
+        },
+        {
+          runtime: t.runtime,
+          config: () => t.settings,
+          confinement: fakeConfinement() as never,
+          probe: (() => ({
+            executable: process.execPath,
+            sha256: '0'.repeat(64),
+            implementation: 'CPython',
+            version: '3.11.0',
+            platform: process.platform
+          })) as never
+        }
+      )
+
+    // The run waits on a pending approval; the notebook is untouched while it waits.
+    const first = run()
+    await vi.waitFor(() => expect(t.runtime.listPendingTerminalApprovals()).toHaveLength(1))
+    expect(approval).toHaveBeenCalledTimes(1)
+    const pending = t.runtime.listPendingTerminalApprovals()[0]!
+    expect(pending.request.request.input).toMatchObject({
+      approvedCells: [{ id: 'code1', source: 'print(2)' }]
+    })
+    expect(readFileSync(file)).toEqual(before)
+
+    // Denied: no execution result, nothing applied.
+    t.runtime.resolvePendingTerminalApproval({
+      approvalId: pending.approvalId,
+      expectedRevision: pending.revision,
+      approved: false
+    })
+    await expect(first).rejects.toThrow()
+    expect(readFileSync(file)).toEqual(before)
+
+    // The same run asks again: the refusal is not remembered.
+    const second = run()
+    await vi.waitFor(() => expect(t.runtime.listPendingTerminalApprovals()).toHaveLength(1))
+    expect(approval).toHaveBeenCalledTimes(2)
+    const secondPending = t.runtime.listPendingTerminalApprovals()[0]!
+    t.runtime.resolvePendingTerminalApproval({
+      approvalId: secondPending.approvalId,
+      expectedRevision: secondPending.revision,
+      approved: false
+    })
+    await expect(second).rejects.toThrow()
   })
 })

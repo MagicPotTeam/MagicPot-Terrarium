@@ -42,4 +42,27 @@ describe('Docker exact formal approval host', () => {
     await expect(executeApprovedDockerShell(f.call, () => f.config, f.runtime, process.cwd(), { timeoutMs: 30000, maxOutputBytes: 1024 })).rejects.toThrow('permission consumed')
     expect(backend.execute).not.toHaveBeenCalled()
   })
+  it('asks every time: a denial dispatches nothing and a repeat call asks again', async () => {
+    const f = fixture()
+    // First ask: denied.
+    f.requestTerminalApproval.mockImplementationOnce(async () => {
+      throw new Error('User rejected')
+    })
+    await expect(
+      executeApprovedDockerShell(f.call, () => f.config, f.runtime, process.cwd(), {
+        timeoutMs: 30000,
+        maxOutputBytes: 1024
+      })
+    ).rejects.toThrow('User rejected')
+    expect(backend.execute).not.toHaveBeenCalled()
+    expect(f.authorization.consumeExecutionPermit).not.toHaveBeenCalled()
+
+    // The same call asks again (a denial is never remembered) and dispatches once approved.
+    await executeApprovedDockerShell(f.call, () => f.config, f.runtime, process.cwd(), {
+      timeoutMs: 30000,
+      maxOutputBytes: 1024
+    })
+    expect(f.requestTerminalApproval).toHaveBeenCalledTimes(2)
+    expect(backend.execute).toHaveBeenCalledOnce()
+  })
 })

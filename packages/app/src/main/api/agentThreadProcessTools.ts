@@ -67,7 +67,6 @@ export function createAgentThreadProcessTools(options: {
   shellEnabled(): boolean
   assertInvocation(name: string): void
   assertLive(): void
-  autoApprove?: boolean
   execute?: (call: ThreadScriptInvocation) => Promise<unknown>
 }): AssistantRunToolProvider & { release(success: boolean): void } {
   const route = Object.freeze(normalizeAgentRoute(options.request.route!)),
@@ -186,8 +185,7 @@ export function createAgentThreadProcessTools(options: {
                 assertLive: assertChildLive,
                 onStarted,
                 onOwned,
-                background: true,
-                autoApprove: options.autoApprove
+                background: true
               })
           })
           live()

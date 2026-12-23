@@ -205,9 +205,8 @@ export async function executeAgentThreadShell(
       )
         throw new Error('Shell cwd changed while awaiting approval.')
     }
-    const reference = call.autoApprove
-      ? { ...runtime.createTrustedApproval(request), authorizationId: randomUUID() }
-      : await runtime.requestTerminalApproval(request, call.signal)
+    // Every execution asks: there is no auto-approval path for shell commands.
+    const reference = await runtime.requestTerminalApproval(request, call.signal)
     check()
     const started = await manager.background({
       ...identity,

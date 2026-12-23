@@ -31,6 +31,30 @@ vi.mock('../config/buildEnv', () => ({
   })
 }))
 
+// The approval-flow tests below use a fake interpreter path; the probe itself never matters
+// there, because approval is denied before any execution. PythonToolHost is replaced wholesale
+// so no real interpreter is ever probed or spawned.
+vi.mock('../magicAgentPlatform2/toolHost', async (original) => ({
+  ...(await original<typeof import('../magicAgentPlatform2/toolHost')>()),
+  PythonToolHost: {
+    create: async () => ({
+      createPolicyRequest: (input: { target: string; route?: unknown }) =>
+        ({
+          requestId: 'python-request',
+          action: 'python.execute',
+          target: { kind: 'tool', id: input.target },
+          input: { target: input.target }
+        }) as never,
+      prepare: () => ({
+        args: ['-c'],
+        cwd: 'C:\\',
+        artifacts: [] as string[],
+        interpreter: 'C:\\fake\\python.exe'
+      })
+    })
+  }
+}))
+
 import { AssistantSessionStore } from './sessionStore'
 import { AssistantToolRegistry } from './toolRegistry'
 import { getAssistantSessionKey } from './types'
@@ -2212,4 +2236,132 @@ describe('AssistantToolRegistry', () => {
       }
     })
   })
+
+  it.each(['python.run', 'agent.terminal.run', 'commands.background'] as const)(
+    'asks for approval even when autoApproveWorkspaceFileWrites is set: %s',
+    async (name) => {
+      vi.stubEnv('NODE_ENV', 'production')
+      try {
+        const registry = new AssistantToolRegistry()
+        const route = {
+          channel: 'canvas',
+          scopeType: 'thread',
+          scopeId: 'approval-always',
+          threadId: 'pane'
+        } as const
+        const requestTerminalApproval = vi.fn(async () => {
+          throw new Error('User rejected')
+        })
+        const createTrustedApproval = vi.fn((request) => ({
+          grantId: 'trusted',
+          expectedGrantUseCount: 1,
+          request
+        }))
+        const policyRuntime = {
+          requestTerminalApproval,
+          createTrustedApproval,
+          createRequest: (input: Record<string, unknown>) => ({
+            requestId: 'fake-request',
+            ...input
+          }),
+          authorization: undefined,
+          eventStore: undefined
+        } as unknown as NonNullable<ToolCallContext['terminalPolicyRuntime']>
+        const config = {
+          ...DEFAULT_CONFIG,
+          project_trace_config: {
+            ...DEFAULT_CONFIG.project_trace_config,
+            enable_agent_terminal: true
+          },
+          local_comfyui_config: {
+            ...DEFAULT_CONFIG.local_comfyui_config,
+            python_cmd: 'C:\\fake\\python.exe'
+          }
+        } as typeof DEFAULT_CONFIG
+        const context = createToolContext(route, createTaskState(route), {
+          workspaceRootDir: tempDir,
+          autoApproveWorkspaceFileWrites: true,
+          terminalPolicyRuntime: policyRuntime,
+          config
+        })
+        const args =
+          name === 'python.run'
+            ? { code: 'print(1)' }
+            : name === 'commands.background'
+              ? { command: 'node', args: ['--version'] }
+              : { command: 'node', args: ['--version'], confirm: true }
+        await expect(registry.callTool(name, args, context)).rejects.toThrow('User rejected')
+        expect(requestTerminalApproval).toHaveBeenCalled()
+        expect(createTrustedApproval).not.toHaveBeenCalled()
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    }
+  )
+
+  it.each(['python.run', 'agent.terminal.run', 'commands.background'] as const)(
+    'asks for approval inside an Electron process even when NODE_ENV is test: %s',
+    async (name) => {
+      vi.stubEnv('NODE_ENV', 'test')
+      const electronVersion = Object.getOwnPropertyDescriptor(process.versions, 'electron')
+      Object.defineProperty(process.versions, 'electron', { value: '37.0.0', configurable: true })
+      try {
+        const registry = new AssistantToolRegistry()
+        const route = {
+          channel: 'canvas',
+          scopeType: 'thread',
+          scopeId: 'approval-electron',
+          threadId: 'pane'
+        } as const
+        const requestTerminalApproval = vi.fn(async () => {
+          throw new Error('User rejected')
+        })
+        const createTrustedApproval = vi.fn((request) => ({
+          grantId: 'trusted',
+          expectedGrantUseCount: 1,
+          request
+        }))
+        const policyRuntime = {
+          requestTerminalApproval,
+          createTrustedApproval,
+          createRequest: (input: Record<string, unknown>) => ({
+            requestId: 'fake-request',
+            ...input
+          }),
+          authorization: undefined,
+          eventStore: undefined
+        } as unknown as NonNullable<ToolCallContext['terminalPolicyRuntime']>
+        const config = {
+          ...DEFAULT_CONFIG,
+          project_trace_config: {
+            ...DEFAULT_CONFIG.project_trace_config,
+            enable_agent_terminal: true
+          },
+          local_comfyui_config: {
+            ...DEFAULT_CONFIG.local_comfyui_config,
+            python_cmd: 'C:\\fake\\python.exe'
+          }
+        } as typeof DEFAULT_CONFIG
+        const context = createToolContext(route, createTaskState(route), {
+          workspaceRootDir: tempDir,
+          autoApproveWorkspaceFileWrites: true,
+          terminalPolicyRuntime: policyRuntime,
+          config
+        })
+        const args =
+          name === 'python.run'
+            ? { code: 'print(1)' }
+            : name === 'commands.background'
+              ? { command: 'node', args: ['--version'] }
+              : { command: 'node', args: ['--version'], confirm: true }
+        await expect(registry.callTool(name, args, context)).rejects.toThrow('User rejected')
+        expect(requestTerminalApproval).toHaveBeenCalled()
+        expect(createTrustedApproval).not.toHaveBeenCalled()
+      } finally {
+        if (electronVersion) Object.defineProperty(process.versions, 'electron', electronVersion)
+        else Reflect.deleteProperty(process.versions, 'electron')
+        vi.unstubAllEnvs()
+      }
+    }
+  )
 })

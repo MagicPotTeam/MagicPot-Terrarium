@@ -35,7 +35,8 @@ vi.mock('../config/config', () => ({ getConfig: () => ({}) }))
 vi.mock('../mcp/platform/managedHttpBridge', () => ({
   handleManagedMagicPotMcpHttpBridgeRequest: vi.fn()
 }))
-// Record the autoApprove each canvas tool group gets (the approval-free decision of the turn).
+// Record the approval-free decision each canvas tool group still receives. The shell,
+// process and script groups no longer take one: they always ask, whatever the turn.
 const factoryOptions = vi.hoisted(() => [] as Array<{ group: string; autoApprove: unknown }>)
 const memoryFiles = vi.hoisted(() => ({
   openSession: undefined as undefined | ((input: unknown) => Promise<unknown>),
@@ -55,8 +56,8 @@ vi.mock('./agentThreadProcessTools', async (orig) => {
   const actual = await orig<typeof import('./agentThreadProcessTools')>()
   return {
     ...actual,
-    createAgentThreadProcessTools: (options: { autoApprove?: boolean }) => {
-      factoryOptions.push({ group: 'processes', autoApprove: options.autoApprove })
+    createAgentThreadProcessTools: (options: object) => {
+      factoryOptions.push({ group: 'processes', autoApprove: 'autoApprove' in options })
       return actual.createAgentThreadProcessTools(options as never)
     }
   }
@@ -65,8 +66,8 @@ vi.mock('./agentThreadShellTools', async (orig) => {
   const actual = await orig<typeof import('./agentThreadShellTools')>()
   return {
     ...actual,
-    createAgentThreadShellTools: (options: { autoApprove?: boolean }) => {
-      factoryOptions.push({ group: 'shell', autoApprove: options.autoApprove })
+    createAgentThreadShellTools: (options: object) => {
+      factoryOptions.push({ group: 'shell', autoApprove: 'autoApprove' in options })
       return actual.createAgentThreadShellTools(options as never)
     }
   }
@@ -75,8 +76,8 @@ vi.mock('./agentThreadScriptTools', async (orig) => {
   const actual = await orig<typeof import('./agentThreadScriptTools')>()
   return {
     ...actual,
-    createAgentThreadScriptTools: (options: { autoApprove?: boolean }) => {
-      factoryOptions.push({ group: 'script', autoApprove: options.autoApprove })
+    createAgentThreadScriptTools: (options: object) => {
+      factoryOptions.push({ group: 'script', autoApprove: 'autoApprove' in options })
       return actual.createAgentThreadScriptTools(options as never)
     }
   }
@@ -563,9 +564,11 @@ describe('a general turn that leads a live team asks for approval', () => {
       generalApprovalFree: true,
       scratchpad: true,
       memoryFiles: true,
-      processes: true,
-      shell: true,
-      script: true,
+      // The shell, process and script groups no longer take an approval-free switch at
+      // all: they ask the user every time, in every kind of turn.
+      processes: false,
+      shell: false,
+      script: false,
       mcpTools: true,
       mcpConnections: true
     })
