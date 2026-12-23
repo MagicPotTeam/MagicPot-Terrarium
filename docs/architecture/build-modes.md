@@ -35,14 +35,15 @@ Mode affects two stages:
 
 Embedded packaging uses `.staging/embedded` as a staging directory. The public source candidate does not include the required runtime data by default.
 
-| Script                                     | Purpose                                                                              |
-| ------------------------------------------ | ------------------------------------------------------------------------------------ |
-| `npm run prepare:embedded-sources`         | Prepare embedded ComfyUI sources.                                                    |
-| `npm run prepare:embedded-sources:dry-run` | Show source preparation actions without applying them.                               |
-| `npm run prepare:embedded-staging`         | Clone/copy ComfyUI source and custom nodes into `.staging/embedded`.                 |
-| `npm run prepare:embedded-python`          | Prepare Windows embedded Python, install dependencies, and run a ComfyUI quick test. |
-| `npm run prepare:embedded-python:dry-run`  | Inspect embedded Python preparation without performing it.                           |
-| `npm run prepare:embedded`                 | Run sources, staging, and Python preparation in sequence.                            |
+| Script                                     | Purpose                                                                               |
+| ------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `npm run prepare:embedded-sources`         | Prepare embedded ComfyUI sources.                                                     |
+| `npm run prepare:embedded-sources:dry-run` | Show source preparation actions without applying them.                                |
+| `npm run prepare:embedded-staging`         | Clone/copy ComfyUI source and custom nodes into `.staging/embedded`.                  |
+| `npm run prepare:embedded-python`          | Prepare Windows embedded Python, install dependencies, and run a ComfyUI quick test.  |
+| `npm run prepare:embedded-python:dry-run`  | Inspect embedded Python preparation without performing it.                            |
+| `npm run prepare:embedded`                 | Run sources, staging, Python, and KohakuTerrarium (`kt_python` + source) preparation. |
+| `node scripts/prepare-embedded-kt.mjs`     | Download and stage the KohakuTerrarium runtime (`kt_python`) and source tree.         |
 
 The README states that public candidates do not include embedded ComfyUI runtime, ComfyUI submodules, local runtime data, or `vendor/windows/VC_redist.x64.exe`. `release:embedded` is for maintainer workspaces or local environments that have prepared the required runtime inputs.
 
@@ -75,6 +76,8 @@ The private repository's updater contract intentionally has only these two Relea
 `latest.yml` and `.blockmap` files are not part of this contract. Packaged Windows builds query the GitHub Releases API directly for `MagicPotTeam/MagicPot-Terrarium` by default. A candidate must be a non-draft, non-prerelease `release/<name>` release containing both assets with the exact same SemVer and UTC timestamp, canonical HTTPS release URLs, positive sizes, and valid GitHub SHA-256 digests. The updater compares SemVer numerically, never downgrades, and chooses the latest timestamp deterministically for equal versions.
 
 Only the setup executable is downloaded. It is streamed into a unique private `.part` directory with partial-write/backpressure handling, verified by size and SHA-256, and reverified immediately before install. Failed downloads and failed pre-install checks remove the temporary directory. The installer receives `/D=<current executable directory>` as one raw argument (`shell: false`); the suffix is deliberately not quoted, including when the directory contains spaces. The app quits only after asynchronous process spawn succeeds. The installer targets the current app directory and leaves embedded `ComfyUI_windows_portable` and user data untouched.
+
+KohakuTerrarium (the bundled `kohakuterrarium` source tree and `kt_python` runtime) ships only in the full `win.7z` package. In-app updates never install or update KohakuTerrarium: after an in-app update the app is newer while KohakuTerrarium stays at the version that came with the full package. To get a newer KohakuTerrarium, download the full package again.
 
 The installer never clears the installation directory during an update (`packages/runtime-assets/build/keep-install-directory.nsh`): it does not start the previous version's uninstaller and extracts over the existing files, so `ComfyUI_windows_portable`, models and any other file in the directory stay. Files that only the previous app version shipped also stay. The guard is in the installer that performs the update, so updating to a guarded version is safe from any installed version; installers built before it cleared the whole directory whenever a previous installation was registered. When an update is installed into another directory, the previous directory stays as it is except for its uninstaller, which the installer deletes because it would remove the directory the registry now names. If the installation record in the registry cannot be changed, the update stops before it changes anything. Uninstalling still removes the whole installation directory.
 

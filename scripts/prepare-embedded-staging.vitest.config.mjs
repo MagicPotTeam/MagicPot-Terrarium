@@ -6,7 +6,8 @@ export default defineConfig({
     include: [
       'scripts/prepare-embedded-staging.test.js',
       'scripts/prepare-embedded-python.test.js',
-      'scripts/prepare-embedded-python-entry.test.js'
+      'scripts/prepare-embedded-python-entry.test.js',
+      'scripts/prepare-embedded-kt.test.js'
     ]
   }
 })
