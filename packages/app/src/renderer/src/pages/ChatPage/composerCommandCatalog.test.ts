@@ -67,7 +67,8 @@ const everything: ComposerCommandContext = {
   canvasThread: true,
   scratchpad: true,
   boundTools: true,
-  teamMember: false
+  teamMember: false,
+  kohakuTerrarium: false
 }
 const names = (context: ComposerCommandContext) =>
   listComposerCommands(context).map((command) => command.name)

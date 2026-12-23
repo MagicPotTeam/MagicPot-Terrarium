@@ -7,7 +7,8 @@ const commands = listComposerCommands({
   canvasThread: true,
   scratchpad: true,
   boundTools: false,
-  teamMember: false
+  teamMember: false,
+  kohakuTerrarium: false
 })
 const labels = (value: string) =>
   resolveComposerSuggestions(value, commands)?.items.map((item) => item.label) ?? null

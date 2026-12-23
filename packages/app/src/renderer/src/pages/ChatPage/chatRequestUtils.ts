@@ -133,6 +133,7 @@ type ChatRequestPayload = {
   sessionUrl?: string
   conversationId?: string
   isEdit?: boolean
+  kohakuTerrarium?: { userKeys: (string | null)[] }
 }
 
 type OpenAIRequestMode = Exclude<LLMOpenAIApiMode, 'auto'>
@@ -163,6 +164,8 @@ type RemoteRequestProfile = Pick<
 
 type RequestChatCompletionInput = {
   assistantPreset?: 'general'
+  /** Runs this turn in KohakuTerrarium; local MAIN only, never remote or external-agent. */
+  kohakuTerrarium?: { userKeys: (string | null)[] }
   teamMember?: LLMTeamMember
   teamMessageHop?: 1 | 2
   /** The claim of the member message this request delivers; sent to the local MAIN only, beside teamMessageHop. */
@@ -197,6 +200,26 @@ type RequestChatCompletionInput = {
   conversationId?: string
   isEdit?: boolean
   signal?: AbortSignal
+}
+
+const KT_PLAIN_REQUEST_ERROR = 'KohakuTerrarium requires one plain local request.'
+
+/** A KohakuTerrarium turn is exactly one plain local chatStream; anything else must never reach IPC. */
+const assertPlainKtRequest = (input: RequestChatCompletionInput): void => {
+  if (input.kohakuTerrarium === undefined) return
+  if (
+    input.config.use_remote_llm ||
+    input.externalAgentSkill ||
+    input.skillRuntime ||
+    input.teamMember ||
+    input.teamMessageHop ||
+    input.threadEvent ||
+    input.goalProgressToken ||
+    input.sessionUrl ||
+    input.isEdit
+  ) {
+    throw new Error(KT_PLAIN_REQUEST_ERROR)
+  }
 }
 
 export type RequestChatTokenUsage = {
@@ -1392,28 +1415,35 @@ const shouldSendLocalGeneralPreset = (input: RequestChatCompletionInput): boolea
 // Keep local admission hints out of external-agent/remote requests (including probes).
 const buildLocalChatRequestPayload = (input: RequestChatCompletionInput): ChatRequestPayload => ({
   ...buildChatRequestPayload(input, { localMainBoundary: true }),
-  ...(shouldSendLocalGeneralPreset(input) ? { assistantPreset: 'general' as const } : {}),
-  ...(!input.config.use_remote_llm &&
-  !input.externalAgentSkill &&
-  !input.skillRuntime &&
-  !input.goalProgressToken &&
-  input.route?.channel === 'canvas' &&
-  input.route.scopeType === 'thread' &&
-  input.threadImageHistory?.length
-    ? {
-        threadImageHistory: input.threadImageHistory,
-        ...(input.threadImageReview === 'last-output' &&
-        !input.teamMember &&
-        !input.teamMessageHop &&
-        !input.isEdit &&
-        !input.imageRequest &&
-        !input.imageGenerationOptions?.enabled &&
-        input.messages.at(-1)?.role === 'user' &&
-        !input.messages.at(-1)?.attachments?.length
-          ? { threadImageReview: 'last-output' as const }
-          : {})
-      }
-    : {})
+  ...(input.kohakuTerrarium ? { kohakuTerrarium: input.kohakuTerrarium } : {}),
+  ...(input.kohakuTerrarium
+    ? {}
+    : shouldSendLocalGeneralPreset(input)
+      ? { assistantPreset: 'general' as const }
+      : {}),
+  ...(input.kohakuTerrarium
+    ? {}
+    : !input.config.use_remote_llm &&
+        !input.externalAgentSkill &&
+        !input.skillRuntime &&
+        !input.goalProgressToken &&
+        input.route?.channel === 'canvas' &&
+        input.route.scopeType === 'thread' &&
+        input.threadImageHistory?.length
+      ? {
+          threadImageHistory: input.threadImageHistory,
+          ...(input.threadImageReview === 'last-output' &&
+          !input.teamMember &&
+          !input.teamMessageHop &&
+          !input.isEdit &&
+          !input.imageRequest &&
+          !input.imageGenerationOptions?.enabled &&
+          input.messages.at(-1)?.role === 'user' &&
+          !input.messages.at(-1)?.attachments?.length
+            ? { threadImageReview: 'last-output' as const }
+            : {})
+        }
+      : {})
 })
 
 const hasPrimaryReportBundleInMessages = (messages: ChatMessage[]): boolean =>
@@ -3667,6 +3697,9 @@ const requestChatCompletionInStages = async (
   input: RequestChatCompletionInput,
   reportChatSendStage: ReportChatSendStage
 ): Promise<RequestChatCompletionResult> => {
+  if (input.kohakuTerrarium !== undefined) {
+    throw new Error(KT_PLAIN_REQUEST_ERROR)
+  }
   if (
     input.teamMessageHop &&
     (input.config.use_remote_llm || input.externalAgentSkill?.type === 'agent')
@@ -3775,6 +3808,7 @@ const requestChatCompletionStreamInStages = async (
     (input.config.use_remote_llm || input.externalAgentSkill || input.goalProgressToken)
   )
     throw new Error('Thread events require local transport.')
+  assertPlainKtRequest(input)
   assertLocalProfileRevisionInput(input)
   assertGoalProgressInput(input)
   validateCustomSkillForSend(input.externalAgentSkill)
@@ -3826,6 +3860,7 @@ const requestChatCompletionStreamInStages = async (
     !verifiedInput.teamMember &&
     !verifiedInput.teamMessageHop &&
     verifiedInput.expectedProfileRevision === undefined &&
+    !verifiedInput.kohakuTerrarium &&
     hasPrimaryReportBundleInMessages(verifiedInput.messages)
       ? await ensureReportInlineCapability({
           ...verifiedInput,

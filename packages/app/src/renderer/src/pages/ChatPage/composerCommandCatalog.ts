@@ -15,6 +15,8 @@ export type ComposerCommandContext = {
   boundTools: boolean
   /** The conversation belongs to a team member rather than the lead. */
   teamMember: boolean
+  /** The conversation is answered by KohakuTerrarium; commands it cannot serve are hidden. */
+  kohakuTerrarium: boolean
 }
 
 type ComposerSuggestionText = keyof (typeof enLocale)['chat']['composer_suggestions']
@@ -43,6 +45,32 @@ const key = <Name extends ComposerSuggestionText>(name: Name) =>
 const always = () => true
 const local = (context: ComposerCommandContext) => !context.remote
 const localThread = (context: ComposerCommandContext) => !context.remote && context.canvasThread
+
+/**
+ * The one list of commands a KohakuTerrarium conversation does not offer: they start the current
+ * Agent or change/replicate the history it cannot serve. Aliases follow their command.
+ */
+export const KT_BLOCKED_COMPOSER_COMMAND_NAMES: readonly string[] = [
+  'goal',
+  'spawn',
+  'start',
+  'btw',
+  'tool',
+  'compact',
+  'branch',
+  'regen',
+  'edit',
+  'fork',
+  'repair-images',
+  'skill',
+  'scratchpad',
+  'system_prompt'
+]
+
+// A blocked command disappears from the suggestions only when the conversation is answered by
+// KohakuTerrarium; with the switch off the list is exactly what it is today.
+export const isComposerCommandKtBlocked = (name: string, context: ComposerCommandContext) =>
+  context.kohakuTerrarium && KT_BLOCKED_COMPOSER_COMMAND_NAMES.includes(name)
 
 export const COMPOSER_COMMANDS: readonly ComposerCommand[] = [
   { name: 'goal', descriptionKey: key('command_goal'), available: localThread },
@@ -165,4 +193,6 @@ export const COMPOSER_COMMANDS: readonly ComposerCommand[] = [
 ]
 
 export const listComposerCommands = (context: ComposerCommandContext): ComposerCommand[] =>
-  COMPOSER_COMMANDS.filter((command) => command.available(context))
+  COMPOSER_COMMANDS.filter(
+    (command) => command.available(context) && !isComposerCommandKtBlocked(command.name, context)
+  )

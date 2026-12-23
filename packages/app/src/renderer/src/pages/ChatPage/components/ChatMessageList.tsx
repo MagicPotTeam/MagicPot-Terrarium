@@ -187,6 +187,8 @@ interface ChatMessageListProps {
   onResolvePendingConfirmation?: (requestId: string, confirmed: boolean) => void
   onPlaceAttachmentOnCanvas?: (attachments: readonly ChatAttachment[]) => void
   onRegenerateLatestReply?: () => void
+  /** Why messages cannot be edited or answered again here; undefined when they can. */
+  historyChangeUnavailable?: string
   chatContainerRef: React.RefObject<HTMLDivElement | null>
   messagesEndRef: React.RefObject<HTMLDivElement | null>
 }
@@ -884,6 +886,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
   onResolvePendingConfirmation,
   onPlaceAttachmentOnCanvas,
   onRegenerateLatestReply,
+  historyChangeUnavailable,
   chatContainerRef,
   messagesEndRef
 }) => {
@@ -1387,6 +1390,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
                     active={active}
                     isLight={isLight}
                     onStartEditing={handleStartEditing}
+                    historyChangeUnavailable={historyChangeUnavailable}
                     onPreviewImage={onPreviewImage}
                     onImageContextMenu={onImageContextMenu}
                     onDownloadAttachment={onDownloadAttachment}
@@ -1428,6 +1432,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
                   onPlaceAttachmentOnCanvas={
                     message.role === 'assistant' ? onPlaceAttachmentOnCanvas : undefined
                   }
+                  historyChangeUnavailable={historyChangeUnavailable}
                   onRegenerate={
                     onRegenerateLatestReply && !isLoading && index === messages.length - 1
                       ? onRegenerateLatestReply
@@ -2730,6 +2735,17 @@ const ColumnUserCaption: React.FC<{ tokens: AgentColumnTokens; label: string }> 
   </Typography>
 )
 
+/** A disabled button gets no pointer events, so the tooltip with the reason needs a wrapper. */
+const HistoryChangeTooltip: React.FC<{
+  title: string
+  unavailable?: string
+  children: React.ReactElement
+}> = ({ title, unavailable, children }) => (
+  <Tooltip title={unavailable ?? title} placement="top">
+    {unavailable ? <span>{children}</span> : children}
+  </Tooltip>
+)
+
 // --- 用户消息气泡 ---
 // The message rows below are memoized: every prop they get must keep its identity between list
 // renders (no inline functions or objects, except on the last row), and messages and their
@@ -2740,6 +2756,7 @@ type UserMessageBubbleProps = {
   active: boolean
   isLight: boolean
   onStartEditing: (index: number, content: string) => void
+  historyChangeUnavailable?: string
   onPreviewImage: (url: string) => void
   onImageContextMenu: (event: React.MouseEvent, imageUrl: string) => void
   onDownloadAttachment: (attachment: ChatAttachment) => void
@@ -2754,6 +2771,7 @@ const UserMessageBubble = React.memo(function UserMessageBubble({
   active,
   isLight,
   onStartEditing,
+  historyChangeUnavailable,
   onPreviewImage,
   onImageContextMenu,
   onDownloadAttachment,
@@ -2941,9 +2959,12 @@ const UserMessageBubble = React.memo(function UserMessageBubble({
             }
           }
         />
-        <Tooltip title={t('chat.edit_message')} placement="top">
+        <HistoryChangeTooltip title={t('chat.edit_message')} unavailable={historyChangeUnavailable}>
           <IconButton
             size="small"
+            {...(historyChangeUnavailable
+              ? { disabled: true, 'aria-label': t('chat.edit_message') }
+              : {})}
             onClick={() => onStartEditing(index, message.content || '')}
             sx={
               columnActionSx ?? {
@@ -2956,7 +2977,7 @@ const UserMessageBubble = React.memo(function UserMessageBubble({
           >
             <EditIcon sx={{ fontSize: columnTokens ? COLUMN_ACTION_ICON_SIZE : 14 }} />
           </IconButton>
-        </Tooltip>
+        </HistoryChangeTooltip>
         {message.content ? (
           <TextDragHandle
             content={message.content}
@@ -2985,6 +3006,7 @@ type AssistantMessageBubbleProps = {
   onSendModelToDcc: (attachment: ChatAttachment, target: DccBridgeTarget) => void
   onPlaceAttachmentOnCanvas?: ChatMessageListProps['onPlaceAttachmentOnCanvas']
   onRegenerate?: () => void
+  historyChangeUnavailable?: string
   notifySuccess: (msg: string) => void
   t: TFunction<'translation'>
   theme: any
@@ -3011,6 +3033,7 @@ const AssistantMessageBubble = React.memo(function AssistantMessageBubble({
   onSendModelToDcc,
   onPlaceAttachmentOnCanvas,
   onRegenerate,
+  historyChangeUnavailable,
   notifySuccess,
   t,
   theme,
@@ -3182,6 +3205,7 @@ const AssistantMessageBubble = React.memo(function AssistantMessageBubble({
             onDownloadAttachment={onDownloadAttachment}
             onPlaceAttachmentOnCanvas={onPlaceAttachmentOnCanvas}
             onRegenerate={onRegenerate}
+            historyChangeUnavailable={historyChangeUnavailable}
             notifySuccess={notifySuccess}
             t={t}
             columnTokens={columnTokens}
@@ -3853,6 +3877,7 @@ const AssistantMarkdownContent: React.FC<{
   onDownloadAttachment: (attachment: ChatAttachment) => void
   onPlaceAttachmentOnCanvas?: ChatMessageListProps['onPlaceAttachmentOnCanvas']
   onRegenerate?: () => void
+  historyChangeUnavailable?: string
   notifySuccess: (msg: string) => void
   t: TFunction<'translation'>
   columnTokens?: AgentColumnTokens
@@ -3871,6 +3896,7 @@ const AssistantMarkdownContent: React.FC<{
   onDownloadAttachment,
   onPlaceAttachmentOnCanvas,
   onRegenerate,
+  historyChangeUnavailable,
   notifySuccess,
   t,
   columnTokens
@@ -4225,12 +4251,13 @@ const AssistantMarkdownContent: React.FC<{
             </Tooltip>
           ) : null}
           {onRegenerate ? (
-            <Tooltip
+            <HistoryChangeTooltip
               title={t('chat.regenerate_reply', { defaultValue: 'Regenerate reply' })}
-              placement="top"
+              unavailable={historyChangeUnavailable}
             >
               <IconButton
                 size="small"
+                disabled={Boolean(historyChangeUnavailable)}
                 aria-label={t('chat.regenerate_reply', { defaultValue: 'Regenerate reply' })}
                 data-testid="assistant-regenerate-btn"
                 onClick={onRegenerate}
@@ -4245,7 +4272,7 @@ const AssistantMarkdownContent: React.FC<{
               >
                 <AutorenewIcon sx={{ fontSize: columnTokens ? COLUMN_ACTION_ICON_SIZE : 17 }} />
               </IconButton>
-            </Tooltip>
+            </HistoryChangeTooltip>
           ) : null}
           <Tooltip title={downloadButtonLabel} placement="top">
             <IconButton
