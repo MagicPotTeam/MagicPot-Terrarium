@@ -357,6 +357,7 @@ vi.mock('./components/ColorWheelSquarePicker', () => ({
 }))
 
 import ProjectCanvasPage from './ProjectCanvasPage'
+import { importCanvasFile, isCanvasFile } from './canvasStorage'
 import ChatMessageList from '../ChatPage/components/ChatMessageList'
 
 const emptyFileList = {
@@ -769,6 +770,30 @@ describe('ProjectCanvasPage OCR agent drag/drop integration', () => {
     expect(revoke).toHaveBeenCalledWith(entry!.url)
     expect(registry!.entryCount).toBe(0)
     expect(registry!.totalBytes).toBe(0)
+  })
+
+  it('tells the user when a dropped canvas file cannot be opened', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.mocked(isCanvasFile).mockImplementation((name) => name.endsWith('.mpcanvas'))
+    vi.mocked(importCanvasFile).mockRejectedValueOnce(new Error('synthetic import failure'))
+    render(
+      <ThemeProvider theme={theme}>
+        <ProjectCanvasPage />
+      </ThemeProvider>
+    )
+    await waitFor(() => expect(mockLoadCanvasItems).toHaveBeenCalled())
+
+    const { target: dataTransfer } = createDataTransferMock()
+    Object.assign(dataTransfer, { files: [new File(['{'], 'scene.mpcanvas')], types: ['Files'] })
+    fireEvent.drop(screen.getByTestId('project-canvas-stage-root'), { dataTransfer })
+
+    // Late work of an earlier test may report something else, so count this message only.
+    await waitFor(() =>
+      expect(
+        notifyError.mock.calls.filter(([message]) => message === 'project.canvas_drop_failed')
+      ).toHaveLength(1)
+    )
+    vi.mocked(isCanvasFile).mockReturnValue(false)
   })
 
   it('drags a canvas 3d model back out as a model3d item', async () => {

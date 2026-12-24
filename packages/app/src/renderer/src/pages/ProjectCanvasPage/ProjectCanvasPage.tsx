@@ -783,6 +783,11 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
     canvasContainerRef.current?.focus({ preventScroll: true })
   }, [canvasActiveRef, canvasContainerRef])
 
+  const handleCanvasFileImportFailed = useCallback(
+    (fileName: string) => notifyError(t('project.canvas_drop_failed', { name: fileName })),
+    [notifyError, t]
+  )
+
   const { handleDrop, handleDragOver, handleImportFiles, handleFile, handleToolbarImportClick } =
     useCanvasFileIntake({
       canvasId,
@@ -790,6 +795,7 @@ const ProjectCanvasPageContent: React.FC<{ canvasId: string }> = ({ canvasId }) 
       canvasActiveRef,
       lastViewportPointRef,
       notifyWarning,
+      onCanvasFileImportFailed: handleCanvasFileImportFailed,
       addImageToCanvas,
       addImagesToCanvas,
       addModel3DToCanvas,

@@ -18,6 +18,7 @@ type TestAddFileToCanvas = Parameters<typeof useCanvasFileIntake>[0]['addFileToC
 type TestAddModel3DToCanvas = Parameters<typeof useCanvasFileIntake>[0]['addModel3DToCanvas']
 type TestAddVideoToCanvas = Parameters<typeof useCanvasFileIntake>[0]['addVideoToCanvas']
 type TestAddTextToCanvas = Parameters<typeof useCanvasFileIntake>[0]['addTextToCanvas']
+type TestIntakeOptions = Parameters<typeof useCanvasFileIntake>[0]
 type TestNotifyWarning = NonNullable<Parameters<typeof useCanvasFileIntake>[0]['notifyWarning']>
 type TestImageBatchImportProgress = NonNullable<
   Parameters<typeof useCanvasFileIntake>[0]['onImageBatchImportProgress']
@@ -63,11 +64,13 @@ function buildPngHeader(width: number, height: number, colorType = 6): ArrayBuff
 function buildClipboardPasteEvent({
   text = '',
   html = '',
+  uriList = '',
   includeItems = true,
   files = []
 }: {
   text?: string
   html?: string
+  uriList?: string
   includeItems?: boolean
   files?: File[]
 }): ClipboardEvent {
@@ -90,6 +93,10 @@ function buildClipboardPasteEvent({
 
         if (type === 'text/html') {
           return html
+        }
+
+        if (type === 'text/uri-list') {
+          return uriList
         }
 
         return ''
@@ -191,6 +198,8 @@ function FileIntakeHarness({
   addModel3DToCanvas = vi.fn<TestAddModel3DToCanvas>().mockResolvedValue(undefined),
   addVideoToCanvas = vi.fn<TestAddVideoToCanvas>().mockResolvedValue(undefined),
   notifyWarning = vi.fn<TestNotifyWarning>(),
+  handleImportCanvasSceneFile = vi.fn().mockResolvedValue(undefined),
+  onCanvasFileImportFailed,
   onImageBatchImportProgress = vi.fn<TestImageBatchImportProgress>(),
   quickAppTargetActive = false,
   withExternalInput = false,
@@ -204,6 +213,8 @@ function FileIntakeHarness({
   addModel3DToCanvas?: TestAddModel3DToCanvas
   addVideoToCanvas?: TestAddVideoToCanvas
   notifyWarning?: TestNotifyWarning
+  handleImportCanvasSceneFile?: TestIntakeOptions['handleImportCanvasSceneFile']
+  onCanvasFileImportFailed?: TestIntakeOptions['onCanvasFileImportFailed']
   onImageBatchImportProgress?: TestImageBatchImportProgress
   quickAppTargetActive?: boolean
   withExternalInput?: boolean
@@ -228,7 +239,8 @@ function FileIntakeHarness({
     addFileToCanvas,
     addOcrResultToCanvas: vi.fn().mockResolvedValue(undefined),
     addTextToCanvas,
-    handleImportCanvasSceneFile: vi.fn().mockResolvedValue(undefined),
+    handleImportCanvasSceneFile,
+    onCanvasFileImportFailed,
     handleImportPsdFile: vi.fn().mockResolvedValue(undefined),
     focusCanvasStage: () => {
       canvasActiveRef.current = true
@@ -728,6 +740,77 @@ describe('useCanvasFileIntake', () => {
       type: 'text/csv'
     })
     expect(addTextToCanvas).not.toHaveBeenCalled()
+  })
+
+  it('reports a dropped canvas file that cannot be opened', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const onCanvasFileImportFailed = vi.fn()
+    const originalElementsFromPoint = document.elementsFromPoint
+    Object.defineProperty(document, 'elementsFromPoint', {
+      configurable: true,
+      value: vi.fn(() => [])
+    })
+
+    try {
+      render(
+        <FileIntakeHarness
+          addTextToCanvas={vi.fn()}
+          handleImportCanvasSceneFile={vi.fn().mockRejectedValue(new Error('too large'))}
+          onCanvasFileImportFailed={onCanvasFileImportFailed}
+        />
+      )
+
+      fireEvent.drop(screen.getByTestId('canvas-paste-surface'), {
+        dataTransfer: {
+          files: [new File(['{}'], 'scene.mpcanvas')],
+          items: [],
+          getData: vi.fn(() => '')
+        }
+      })
+
+      await waitFor(() =>
+        expect(onCanvasFileImportFailed).toHaveBeenCalledExactlyOnceWith('scene.mpcanvas')
+      )
+    } finally {
+      Object.defineProperty(document, 'elementsFromPoint', {
+        configurable: true,
+        value: originalElementsFromPoint
+      })
+    }
+  })
+
+  it('reports a pasted canvas file URL that cannot be opened', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, blob: async () => new Blob(['{}']) }))
+    )
+    const onCanvasFileImportFailed = vi.fn()
+
+    try {
+      render(
+        <FileIntakeHarness
+          addTextToCanvas={vi.fn()}
+          handleImportCanvasSceneFile={vi.fn().mockRejectedValue(new Error('too large'))}
+          onCanvasFileImportFailed={onCanvasFileImportFailed}
+        />
+      )
+
+      const canvas = screen.getByTestId('canvas-paste-surface')
+      canvas.focus()
+      window.dispatchEvent(
+        buildClipboardPasteEvent({
+          includeItems: false,
+          uriList: 'https://files.example/scene.mpcanvas'
+        })
+      )
+
+      await waitFor(() =>
+        expect(onCanvasFileImportFailed).toHaveBeenCalledExactlyOnceWith('scene.mpcanvas')
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('explicitly rejects unsupported .pur drops', async () => {

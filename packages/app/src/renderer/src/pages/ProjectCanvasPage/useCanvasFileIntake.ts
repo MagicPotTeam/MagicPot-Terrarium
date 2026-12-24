@@ -458,6 +458,7 @@ type UseCanvasFileIntakeOptions = {
   canvasActiveRef: MutableRefObject<boolean>
   lastViewportPointRef: MutableRefObject<{ x: number; y: number } | null>
   notifyWarning?: (message: string) => unknown
+  onCanvasFileImportFailed?: (fileName: string) => unknown
   addImageToCanvas: AddImageToCanvasFn
   addImagesToCanvas: AddImagesToCanvasFn
   addModel3DToCanvas: AddModel3DToCanvasFn
@@ -795,6 +796,7 @@ export function useCanvasFileIntake({
   canvasActiveRef,
   lastViewportPointRef,
   notifyWarning,
+  onCanvasFileImportFailed,
   addImageToCanvas,
   addImagesToCanvas,
   addModel3DToCanvas,
@@ -1074,6 +1076,7 @@ export function useCanvasFileIntake({
           await handleImportCanvasSceneFile(file)
         } catch (error) {
           console.error('[Canvas] Canvas file import failed:', error)
+          onCanvasFileImportFailed?.(file.name)
         }
         return
       }
@@ -1131,6 +1134,7 @@ export function useCanvasFileIntake({
       addVideoToCanvas,
       handleImportPsdFile,
       notifyWarning,
+      onCanvasFileImportFailed,
       resolveImageFileSourceInput
     ]
   )
@@ -1141,9 +1145,10 @@ export function useCanvasFileIntake({
         await handleImportCanvasSceneFile(file)
       } catch (error) {
         console.error('[Canvas] Canvas file import failed:', error)
+        onCanvasFileImportFailed?.(file.name)
       }
     },
-    [handleImportCanvasSceneFile]
+    [handleImportCanvasSceneFile, onCanvasFileImportFailed]
   )
 
   const handleFiles = useCallback(
