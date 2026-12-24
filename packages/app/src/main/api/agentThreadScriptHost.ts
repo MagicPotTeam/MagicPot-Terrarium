@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { realPathSync } from '../utils/realPath'
 import path from 'node:path'
 import {
   assertPolicyRequest,
@@ -124,7 +125,7 @@ export async function executeAgentThreadScript(
 ): Promise<unknown> {
   call.assertLive()
   const { name, input, signal } = call
-  const root = path.resolve(realpathSync.native(call.workspaceRoot))
+  const root = path.resolve(realPathSync(call.workspaceRoot))
   const runtime =
     dependencies.runtime ??
     (await import('../magicAgentPlatform2/productionRuntime')).getAssistantTerminalPolicyRuntime()
@@ -272,7 +273,7 @@ export async function executeAgentThreadScript(
   }
   const filesystemKey = (value: string) =>
     process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
-  const lock = `${filesystemKey(root)}\0${call.namespace}`
+  const lock = `${filesystemKey(realpathSync.native(root))}\0${call.namespace}`
   const notebookLock = name.startsWith('notebook.')
     ? `notebook:${filesystemKey(realpathSync.native(path.resolve(root, requested)))}`
     : undefined

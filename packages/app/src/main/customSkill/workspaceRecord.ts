@@ -1,6 +1,7 @@
 import { constants } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { realPath } from '../utils/realPath'
 
 const samePath = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 
@@ -11,7 +12,7 @@ export async function readSkillWorkspaceRecord(file: string, maxBytes: number, s
   try {
     if (!path.isAbsolute(file) || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 65536) throw new Error('Procedural skill workspace record bounds are invalid.')
     const before = await fs.lstat(file)
-    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > maxBytes || !samePath(path.resolve(await fs.realpath(file)), path.resolve(file))) throw new Error('Procedural skill workspace record unavailable.')
+    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > maxBytes || !samePath(path.resolve(await realPath(file)), path.resolve(file))) throw new Error('Procedural skill workspace record unavailable.')
     handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
     const opened = await handle.stat()
     if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== before.dev || opened.ino !== before.ino) throw new Error('Procedural skill workspace record identity changed.')

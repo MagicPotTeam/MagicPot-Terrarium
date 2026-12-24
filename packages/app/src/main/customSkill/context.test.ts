@@ -47,3 +47,35 @@ describe('opt-in bounded metadata skill context', () => {
     await expect(scanSkillWorkspace(t.root, new AbortController().signal, () => { throw new Error('revoked') })).rejects.toThrow('revoked')
   })
 })
+
+// A mapped network drive: Windows reports the real path of C:\a as \\nas\Desktop\a.
+// An entry of `moved` stands for a link that leads that one path somewhere else.
+const actualRealpath = fs.realpath.bind(fs)
+const mapDrive = (moved: Record<string, string> = {}) =>
+  vi.spyOn(fs, 'realpath').mockImplementation(async (file) => {
+    const real = moved[String(file)] ?? String(await actualRealpath(file))
+    return real.replace(/^[a-z]:\\/i, '\\\\nas\\Desktop\\')
+  })
+
+describe.runIf(process.platform === 'win32')(
+  'skill workspace scan on a mapped network drive',
+  () => {
+    const scan = (root: string) =>
+      scanSkillWorkspace(root, new AbortController().signal, () => undefined)
+    it('scans an ordinary workspace', async () => {
+      const t = await fixture()
+      await t.put('src/main.ts')
+      mapDrive()
+      expect(await scan(t.root)).toEqual({ paths: ['src/main.ts'], truncated: false })
+    })
+    it('still skips an entry, and refuses a workspace, whose real path leads elsewhere', async () => {
+      const t = await fixture()
+      await t.put('src/main.ts')
+      await t.put('moved.ts')
+      mapDrive({ [path.join(t.root, 'moved.ts')]: path.join(t.root, 'src', 'moved.ts') })
+      expect(await scan(t.root)).toEqual({ paths: ['src/main.ts'], truncated: true })
+      mapDrive({ [t.root]: path.join(t.root, 'src') })
+      await expect(scan(t.root)).rejects.toThrow('linked or noncanonical')
+    })
+  }
+)

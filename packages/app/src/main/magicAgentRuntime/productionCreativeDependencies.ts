@@ -13,6 +13,7 @@ import type {
   MagicAgentCreativeToolContext,
   MagicAgentCreativeToolDependencies
 } from './tools/types'
+import { realPath } from '../utils/realPath'
 
 const MAX_JSON_BYTES = 4 * 1024 * 1024
 const MAX_HEADER_BYTES = 64 * 1024
@@ -161,7 +162,7 @@ async function roots(values: readonly string[]): Promise<string[]> {
   for (const value of [...new Set(values.filter(Boolean))]) {
     if (!path.isAbsolute(value)) continue
     try {
-      const resolved = await fs.realpath(value)
+      const resolved = await realPath(value)
       if ((await fs.stat(resolved)).isDirectory()) canonical.push(resolved)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
@@ -176,7 +177,7 @@ async function authorizedPath(
   directory = false
 ): Promise<string> {
   const requested = localPath(value)
-  const canonical = await fs.realpath(requested)
+  const canonical = await realPath(requested)
   const allowedRoots = await roots(allowed)
   if (!allowedRoots.some((root) => inside(root, canonical)))
     throw new Error('Path is outside the configured project, output, media or model directories.')
@@ -203,7 +204,7 @@ async function readSource(
       !stats.isFile() ||
       stats.dev !== initial.dev ||
       stats.ino !== initial.ino ||
-      (await fs.realpath(canonical)) !== canonical
+      (await realPath(canonical)) !== canonical
     )
       throw new Error('File changed while preparing the read; retry with a stable file.')
     if (!headerOnly && stats.size > maxBytes)
@@ -263,7 +264,7 @@ async function scan(
       break
     }
     const item = pending.shift()!
-    const canonical = await fs.realpath(item.directory)
+    const canonical = await realPath(item.directory)
     if (visited.has(canonical) || !allowed.some((root) => inside(root, canonical))) continue
     visited.add(canonical)
     const directory = await fs.opendir(canonical)

@@ -8,6 +8,7 @@ import type { LLMChatReq } from '@shared/api/svcLLMProxy'
 import type { ServiceInvocationContext } from '@shared/api/apiUtils/serviceInvocation'
 import { AGENT_LOCAL_FILE_LIMITS, AgentLocalFileError } from '@shared/api/svcAgentLocalFiles'
 import { LocalFileReadGrants } from '../agentLocalFiles/readGrants'
+import { isInChosenFolder } from '../agentLocalFiles/chosenFolders'
 import { createDocumentUtilityExtractor } from '../agentLocalFiles/documents/documentUtilityProcess'
 import { authorizeMagicAgentApprovalRenderer } from '../magicAgentRuntime/trustedRouteBinding'
 import { withCanvasFileTools } from './canvasFileTools'
@@ -223,7 +224,12 @@ export function createScopedCanvasPathReadHandler(
       // This main-owned instance is never shared with the grant-based chooser IPC.
       // Local canvas Agent tools can view ordinary local paths, including hidden
       // project/config directories, without a filename allowlist or a prompt.
-      grants = new LocalFileReadGrants(documents, { allLocalPaths: true })
+      // A mapped network drive only counts where the user keeps the data or the projects: the
+      // model names these paths, and must not make the app contact any other server.
+      grants = new LocalFileReadGrants(documents, {
+        allLocalPaths: true,
+        mappedDrives: isInChosenFolder
+      })
       const grant = await grants.authorize(senderId, scope, filePath, tree ? 'directory' : 'file', {
         maxBytes,
         checkCurrent: check

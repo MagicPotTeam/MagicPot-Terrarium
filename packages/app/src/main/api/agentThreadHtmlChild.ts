@@ -1,7 +1,8 @@
 import { HTML_BRIDGE_PROTOCOL } from './agentThreadHtmlDocument'
 import { connect } from 'node:net'
 import { app } from 'electron'
-import { lstatSync, realpathSync, mkdirSync } from 'node:fs'
+import { lstatSync, mkdirSync } from 'node:fs'
+import { realPathSync } from '../utils/realPath'
 import path from 'node:path'
 import { openIsolatedHtmlHost, validateHtmlHostDocument, type HtmlAppHost } from './agentThreadHtmlHost'
 
@@ -16,7 +17,7 @@ export function startHtmlChildRuntime(): void {
   if (!pipe?.startsWith(pipePrefix) || !/^[a-f0-9]{32}$/.test(pipe.slice(pipePrefix.length))) throw new Error('HTML child local pipe unavailable.')
   if (!nonce || !/^[a-f0-9]{64}$/.test(nonce) || !root || !path.isAbsolute(root)) throw new Error('HTML child launch contract unavailable.')
   const stat = lstatSync(root)
-  if (!stat.isDirectory() || stat.isSymbolicLink() || path.resolve(realpathSync.native(root)).toLowerCase() !== path.resolve(root).toLowerCase()) throw new Error('HTML child profile is not a canonical owned directory.')
+  if (!stat.isDirectory() || stat.isSymbolicLink() || path.resolve(realPathSync(root)).toLowerCase() !== path.resolve(root).toLowerCase()) throw new Error('HTML child profile is not a canonical owned directory.')
   app.setPath('userData', root)
   for (const name of ['sessionData', 'logs', 'crashDumps'] as const) { const dir = path.join(root, name); mkdirSync(dir); app.setPath(name, dir) }
   // Process-local Chromium switches: never applied to the normal application.

@@ -34,6 +34,7 @@ import { verifyNativePluginManifest } from '../figplugin/nativeManifest'
 import { FigPluginBridgeController } from '../figplugin/bridgeController'
 import { createFigPluginBridgeChildLauncher } from '../figplugin/bridgeChildLauncher'
 import { createParentOwnedFigPluginBridgeChildTransport } from '../figplugin/bridgeTransport'
+import { realPath } from '../utils/realPath'
 import {
   createFigPluginProductionHostAdapterSessions,
   type FigPluginProductionHostAdapterSessions,
@@ -336,7 +337,7 @@ async function readSelectedPublicKey(filename: string, check: () => void): Promi
         throw new FigPluginManagementError('INVALID_SIGNER')
       infos.push(info)
     }
-    const real = await fs.realpath(absolute)
+    const real = await realPath(absolute)
     check()
     if (
       (process.platform === 'win32' ? real.toLowerCase() : real) !==

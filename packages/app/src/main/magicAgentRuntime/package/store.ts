@@ -17,6 +17,7 @@ import {
 import { validateMagicAgentGraphDefinition } from '../graph/graphDefinition'
 import { packageAgentSpecToDefinition, validateMagicAgentPackageAgentSpec } from './agentSpec'
 import { validateMagicAgentPackageManifest } from './manifest'
+import { realPath } from '../../utils/realPath'
 
 const METADATA_FILE = 'magicpot-installed-package.json'
 const PACKAGE_CONTENT_DIR = 'package'
@@ -61,7 +62,7 @@ async function pathExists(targetPath: string): Promise<boolean> {
 
 async function realpathOrResolved(targetPath: string): Promise<string> {
   const resolved = path.resolve(targetPath)
-  return fs.realpath(resolved).catch(() => resolved)
+  return realPath(resolved).catch(() => resolved)
 }
 
 function assertSafePackageId(packageId: string): void {
@@ -317,7 +318,7 @@ async function copyDirectoryContents(
     throw new Error('Package copy source must be a directory.')
   }
 
-  const sourceRealPath = await fs.realpath(resolvedSourceDir)
+  const sourceRealPath = await realPath(resolvedSourceDir)
   assertWithinRoot(sourceRootRealPath, sourceRealPath)
 
   await fs.mkdir(targetDir, { recursive: true })
@@ -495,14 +496,14 @@ export class MagicAgentPackageStore {
 
   private async queuePackageMutation<T>(operation: () => Promise<T>): Promise<T> {
     await fs.mkdir(this.storeDir, { recursive: true })
-    const canonicalStoreDir = await fs.realpath(this.storeDir)
+    const canonicalStoreDir = await realPath(this.storeDir)
     const queueKey = path.normalize(canonicalStoreDir)
     const previous = storeMutationQueues.get(queueKey) ?? Promise.resolve()
     const result = previous
       .catch(() => undefined)
       .then(() =>
         this.withStoreLock(canonicalStoreDir, async () => {
-          const currentStoreDir = await fs.realpath(this.storeDir)
+          const currentStoreDir = await realPath(this.storeDir)
           if (path.normalize(currentStoreDir) !== queueKey) {
             throw new Error('MagicAgent package store path changed while waiting for its lock.')
           }

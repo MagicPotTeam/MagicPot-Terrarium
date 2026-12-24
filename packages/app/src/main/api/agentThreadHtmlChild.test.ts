@@ -61,3 +61,30 @@ describe('isolated child named-pipe admission', () => {
     vi.stubEnv('MAGICPOT_HTML_CHILD_NONCE', ''); expect(() => startHtmlChildRuntime()).toThrow('launch contract'); expect(h.path).not.toHaveBeenCalled()
   })
 })
+
+describe.runIf(process.platform === 'win32')('HTML child on a mapped network drive', () => {
+  // Windows reports the real path of C:\a as \\nas\Desktop\a.
+  // An entry of `moved` stands for a link that leads that one path somewhere else.
+  const actualNative = realpathSync.native
+  const mapDrive = (moved: Record<string, string> = {}) =>
+    vi
+      .spyOn(realpathSync, 'native')
+      .mockImplementation((file) =>
+        (moved[String(file)] ?? String(actualNative(file))).replace(
+          /^[a-z]:\\/i,
+          '\\\\nas\\Desktop\\'
+        )
+      )
+  afterEach(() => vi.restoreAllMocks())
+
+  it('accepts its own profile', () => {
+    mapDrive()
+    startHtmlChildRuntime()
+    expect(h.path).toHaveBeenCalledWith('userData', root)
+  })
+
+  it('still refuses a profile whose real path leads elsewhere', () => {
+    mapDrive({ [root]: path.join(root, 'other') })
+    expect(() => startHtmlChildRuntime()).toThrow('not a canonical owned directory')
+  })
+})

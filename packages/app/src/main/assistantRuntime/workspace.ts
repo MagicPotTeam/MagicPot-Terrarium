@@ -12,6 +12,7 @@ import {
   type MemoryFileBindingLease
 } from './memoryFileBinding'
 import { writeJsonFileAtomic } from '../magicAgentRuntime/graph/jsonPersistence'
+import { realPath } from '../utils/realPath'
 import {
   AssistantWorkspaceAccessMode,
   AssistantWorkspaceGovernanceAction,
@@ -1687,13 +1688,13 @@ export const clearAssistantReusableContext = async (
           !memoryStat.isDirectory() ||
           memoryStat.isSymbolicLink() ||
           (process.platform === 'win32'
-            ? path.resolve(await fs.realpath(workspace.memoryDir)).toLowerCase() !==
+            ? path.resolve(await realPath(workspace.memoryDir)).toLowerCase() !==
               path.resolve(workspace.memoryDir).toLowerCase()
-            : path.resolve(await fs.realpath(workspace.memoryDir)) !==
+            : path.resolve(await realPath(workspace.memoryDir)) !==
               path.resolve(workspace.memoryDir))
         )
           throw new Error(
-            `Refuse reusable-context cleanup through a replaced memory directory: ${workspace.memoryDir}, canonical=${await fs.realpath(workspace.memoryDir)}.`
+            `Refuse reusable-context cleanup through a replaced memory directory: ${workspace.memoryDir}, canonical=${await realPath(workspace.memoryDir)}.`
           )
         const directory = await fs.opendir(workspace.memoryDir)
         for await (const entry of directory) {

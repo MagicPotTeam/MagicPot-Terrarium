@@ -3,6 +3,7 @@ import path from 'node:path'
 import { getAgentSessionKey, type AgentRouteLike } from '@shared/agent'
 import { getConfig } from '../config/config'
 import { readSkillWorkspaceRecord } from '../customSkill/workspaceRecord'
+import { realPath } from '../utils/realPath'
 import {
   memoryFileBindingLockPath,
   memoryFileRouteIdentity,
@@ -133,7 +134,7 @@ export async function captureGeneralWorkspaceLease(
       !stat.isDirectory() ||
       stat.ino === 0n ||
       stat.birthtimeNs <= 0n ||
-      path.relative(workspace.workspaceRootDir, await fs.realpath(workspace.workspaceRootDir)) !==
+      path.relative(workspace.workspaceRootDir, await realPath(workspace.workspaceRootDir)) !==
         '' ||
       JSON.stringify(generation) !== JSON.stringify(await readGeneration())
     )

@@ -141,3 +141,20 @@ describe('explicit local kohaku.yaml procedural skill registration', () => {
     expect(await loadRegisteredSkillPackages(t.registry, 'project')).toEqual({ skills: [], truncated: true })
   })
 })
+
+// A mapped network drive: Windows reports the real path of C:\a as \\nas\Desktop\a.
+const actualRealpath = fs.realpath.bind(fs)
+
+describe.runIf(process.platform === 'win32')('manifest package on a mapped network drive', () => {
+  it('loads with the same ids, digests and base directories as on a local drive', async () => {
+    const t = await setup()
+    await t.put('skills/review/SKILL.md', '---\nname: review\ndescription: Review\n---\nBody.')
+    await t.put('kohaku.yaml', 'name: selected\nskills:\n - {name: review, path: skills/review}\n')
+    const local = await loadRegisteredSkillPackages(t.registry, 'project')
+    vi.spyOn(fs, 'realpath').mockImplementation(async (file) =>
+      String(await actualRealpath(file)).replace(/^[a-z]:\\/i, '\\\\nas\\Desktop\\')
+    )
+    expect(local.skills).toHaveLength(1)
+    expect(await loadRegisteredSkillPackages(t.registry, 'project')).toEqual(local)
+  })
+})

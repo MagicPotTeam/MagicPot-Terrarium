@@ -2,6 +2,7 @@ import fs, { type BigIntStats, type Dirent } from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { ManagementReadLease } from './managementReadAdmission'
+import { realPath } from '../utils/realPath'
 import { isInstalledCatalogDirectoryId, projectInstalledCatalogMetadata, INSTALLED_CATALOG_METADATA_MAX_BYTES, type InstalledCatalogEntry } from './installedCatalogMetadata'
 
 export type InstalledCatalogUnavailableReason = 'revoked' | 'deadline' | 'missing-root' | 'limit-exceeded' | 'unsafe-path' | 'stale' | 'invalid-metadata' | 'unavailable'
@@ -66,7 +67,7 @@ export async function readInstalledCatalogSnapshot(options: InstalledCatalogRead
       const stat = await checked(() => fsp.lstat(file, { bigint: true }))
       if (stat.isSymbolicLink() || (kind === 'directory' ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1n)) fail('unsafe-path')
       identity(stat)
-      if (!samePath(await checked(() => fsp.realpath(file)), file)) fail('unsafe-path')
+      if (!samePath(await checked(() => realPath(file)), file)) fail('unsafe-path')
       return { file, kind, stat }
     }
     const verify = async (pin: Pin, full = true): Promise<void> => {

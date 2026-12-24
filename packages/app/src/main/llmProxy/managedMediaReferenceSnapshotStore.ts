@@ -3,6 +3,7 @@ import { constants as fsConstants } from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { CompleteManagedMediaReferenceSnapshot } from './managedMediaCleanupScheduler'
+import { realPath } from '../utils/realPath'
 
 /**
  * Durable, content-free reference state used to bridge application restarts.
@@ -179,7 +180,7 @@ function parseSnapshot(value: unknown): PersistedManagedMediaReferenceSnapshot |
 
 async function ensureCanonicalRoot(root: string): Promise<string> {
   const resolved = normalizeRoot(root)
-  const [stat, real] = await Promise.all([fs.lstat(resolved), fs.realpath(resolved)])
+  const [stat, real] = await Promise.all([fs.lstat(resolved), realPath(resolved)])
   if (!stat.isDirectory() || stat.isSymbolicLink() || path.resolve(real) !== resolved)
     throw new Error('Chat media root must be a canonical directory')
   return resolved

@@ -717,3 +717,28 @@ describe('canvas_image provider', () => {
     ).toBe(false)
   })
 })
+
+// A mapped network drive: Windows reports the real path of C:\a as \\nas\Desktop\a.
+// An entry of `moved` stands for a link that leads that one path somewhere else.
+const actualRealpath = fs.realpath.bind(fs)
+const mapDrive = (moved: Record<string, string> = {}) =>
+  vi.spyOn(fs, 'realpath').mockImplementation(async (file) => {
+    const real = moved[String(file)] ?? String(await actualRealpath(file))
+    return real.replace(/^[a-z]:\\/i, '\\\\nas\\Desktop\\')
+  })
+
+describe.runIf(process.platform === 'win32')('canvas_image on a mapped network drive', () => {
+  it('publishes an ordinary workspace image', async () => {
+    await fs.writeFile(path.join(workspace, 'pic.png'), await png(1))
+    mapDrive()
+    const receipt = await call(makeProvider(), { path: 'pic.png' })
+    expect(receipt.content.startsWith('Canvas: pic.png')).toBe(true)
+  })
+
+  it('still refuses an image whose real path leads outside the workspace', async () => {
+    const file = path.join(workspace, 'pic.png')
+    await fs.writeFile(file, await png(1))
+    mapDrive({ [file]: path.join(outside, 'pic.png') })
+    await expect(call(makeProvider(), { path: 'pic.png' })).rejects.toThrow('must not be a link')
+  })
+})

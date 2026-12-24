@@ -1,4 +1,5 @@
 import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { realPathSync } from '../utils/realPath'
 import path from 'node:path'
 import { AgentThreadHtmlRunLedger } from './agentThreadHtmlRunLedger'
 import { AgentThreadHtmlStore } from './agentThreadHtmlStore'
@@ -15,7 +16,7 @@ export class AgentThreadHtmlRuntime {
   private store?: AgentThreadHtmlStore
   constructor(private readonly root: string, private readonly codec: HtmlCheckpointCodec, private readonly configuredEpoch: () => string | undefined) {}
   private directory(): string {
-    const root = realpathSync.native(this.root)
+    const root = realPathSync(this.root)
     if (!path.isAbsolute(this.root) || path.resolve(root).toLowerCase() !== path.resolve(this.root).toLowerCase() || lstatSync(root).isSymbolicLink()) throw new Error('Invalid HTML storage profile directory.')
     return path.join(root, 'agent-thread-html')
   }
@@ -93,7 +94,7 @@ let singleton: Promise<AgentThreadHtmlRuntime> | undefined
 export function getAgentThreadHtmlRuntime(): Promise<AgentThreadHtmlRuntime> {
   singleton ??= (async () => {
     const [{ checkpointCodec }, { createCheckpointBinaryCodec }, { getBuildEnv }, { getConfig }] = await Promise.all([import('../figplugin/checkpointEncryption'), import('../figplugin/checkpointBinaryCodec'), import('../config/buildEnv'), import('../config/config')])
-    return new AgentThreadHtmlRuntime(realpathSync.native(getBuildEnv().pathMap.data), { available: () => checkpointCodec.available(), ...createCheckpointBinaryCodec(checkpointCodec) }, () => getConfig().project_trace_config.agent_html_storage_epoch)
+    return new AgentThreadHtmlRuntime(realPathSync(getBuildEnv().pathMap.data), { available: () => checkpointCodec.available(), ...createCheckpointBinaryCodec(checkpointCodec) }, () => getConfig().project_trace_config.agent_html_storage_epoch)
   })().catch(error => { singleton = undefined; throw error })
   return singleton
 }

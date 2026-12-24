@@ -39,17 +39,21 @@ import {
   type EnsureManagedMediaDerivativeResult
 } from '../llmProxy/managedMediaDerivatives'
 import {
+  DEFAULT_IMPORT_SOURCE_GUARD,
   ManagedMediaImportError,
   ManagedMediaResolutionError,
   importManagedMedia,
   importManagedMediaFile,
+  importSourceRootKey,
   isManagedMediaMimeTypeSupported,
   type ImportSourceGuard,
   readManagedMediaBytes,
   isPathInsideRoot,
   type ImportedManagedMedia,
-  resolveManagedMediaReference
+  resolveManagedMediaReference,
+  runImportSourceOperation
 } from '../llmProxy/managedMediaStore'
+import { realPath, restoreMappedDrive } from '../utils/realPath'
 
 export type ImportSourceAuthorization = { canonicalPath: string; viaImportGrant: boolean }
 
@@ -232,12 +236,35 @@ function sameFilesystemPath(left: string, right: string): boolean {
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 }
 
+/**
+ * Whether an authorized form that is not the requested text only names the same file by the share
+ * of a mapped drive, as Windows does there. The real path now and the form that was authorized
+ * must both be the requested path once spelled on its drive, so a link is still refused. The
+ * calls run under the import-source gate and deadline, since the share may not answer.
+ */
+async function namesSameFileOnMappedDrive(
+  sourcePath: string,
+  canonicalPath: string,
+  timeoutMs: number
+): Promise<boolean> {
+  const drive = path.parse(sourcePath).root
+  if (!/^[a-z]:\\$/iu.test(drive) || !/^\\\\[^\\?.]/u.test(canonicalPath)) return false
+  const { real, share } = await runImportSourceOperation(
+    async () => ({ real: await realPath(sourcePath), share: await fs.realpath(drive) }),
+    { key: importSourceRootKey(sourcePath), file: sourcePath, timeoutMs }
+  )
+  return (
+    sameFilesystemPath(real, sourcePath) &&
+    sameFilesystemPath(restoreMappedDrive(drive, share, canonicalPath), sourcePath)
+  )
+}
+
 async function resolveImportRoots(
   storage: ManagedMediaStorage | undefined,
   dependencies: ManagedMediaSvcImplDependencies
 ): Promise<ManagedMediaImportRoots> {
   const getMediaDir = dependencies.getMediaDir ?? getChatMediaDir
-  const realpath = dependencies.realpath ?? fs.realpath
+  const realpath = dependencies.realpath ?? realPath
   const baseRoot = getMediaDir()
   const authorizedRoot = await realpath(baseRoot)
   // Do not turn a symlinked `.chat_media` directory into the authorization
@@ -336,7 +363,16 @@ export class ManagedMediaSvcImpl implements ManagedMediaSvc {
         // The authorized form must be the requested path itself: no symlink, alias or
         // case variant of an allowed path is followed to somewhere else.
         const authorized = await authorize(sourcePath)
-        if (!authorized || !sameFilesystemPath(authorized.canonicalPath, sourcePath)) {
+        if (
+          !authorized ||
+          (!sameFilesystemPath(authorized.canonicalPath, sourcePath) &&
+            !(await namesSameFileOnMappedDrive(
+              sourcePath,
+              authorized.canonicalPath,
+              (this.dependencies.importSourceGuard ?? DEFAULT_IMPORT_SOURCE_GUARD)
+                .operationTimeoutMs
+            )))
+        ) {
           throw forbidden()
         }
         // A one-use import grant is spent only now: after the checks above and only when the
@@ -432,7 +468,7 @@ export class ManagedMediaSvcImpl implements ManagedMediaSvc {
   ): Promise<ReclaimLegacyManagedMediaResp> {
     try {
       const mediaDir = this.dependencies.getMediaDir?.() ?? getChatMediaDir()
-      const authorizedRoot = await (this.dependencies.realpath ?? fs.realpath)(mediaDir)
+      const authorizedRoot = await (this.dependencies.realpath ?? realPath)(mediaDir)
       const reference = normalizeMediaReference(req.reclaim.reference)
       if (!reference || reference.kind !== 'managed') throw new Error('Invalid reclaim reference')
       // Publish one record atomically so a poison record cannot block later migrations.
@@ -448,7 +484,7 @@ export class ManagedMediaSvcImpl implements ManagedMediaSvc {
       if (
         !spoolStat.isDirectory() ||
         spoolStat.isSymbolicLink() ||
-        path.resolve(await fs.realpath(spoolDir)) !== path.resolve(spoolDir)
+        path.resolve(await realPath(spoolDir)) !== path.resolve(spoolDir)
       )
         throw new Error('Unsafe reclaim spool')
       const nonce = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`
@@ -559,7 +595,7 @@ export class ManagedMediaSvcImpl implements ManagedMediaSvc {
     req: EnsureManagedMediaDerivativeReq
   ): Promise<EnsureManagedMediaDerivativeResp> {
     const getMediaDir = this.dependencies.getMediaDir ?? getChatMediaDir
-    const realpath = this.dependencies.realpath ?? fs.realpath
+    const realpath = this.dependencies.realpath ?? realPath
     const derive = this.dependencies.ensureDerivative ?? ensureManagedMediaDerivative
 
     try {
@@ -621,7 +657,7 @@ export class ManagedMediaSvcImpl implements ManagedMediaSvc {
     reference: EnsureManagedMediaDerivativeReq['reference']
   ): Promise<string> {
     const getMediaDir = this.dependencies.getMediaDir ?? getChatMediaDir
-    const realpath = this.dependencies.realpath ?? fs.realpath
+    const realpath = this.dependencies.realpath ?? realPath
     const resolveReference = this.dependencies.resolveReference ?? resolveManagedMediaReference
     const mediaDir = getMediaDir()
     const authorizedRoot = await realpath(mediaDir)
@@ -651,7 +687,7 @@ export class ManagedMediaSvcImpl implements ManagedMediaSvc {
       })
     }
     const getMediaDir = this.dependencies.getMediaDir ?? getChatMediaDir
-    const realpath = this.dependencies.realpath ?? fs.realpath
+    const realpath = this.dependencies.realpath ?? realPath
     const readMediaBytes = this.dependencies.readMediaBytes ?? readManagedMediaBytes
     const resolveReference = this.dependencies.resolveReference ?? resolveManagedMediaReference
     try {

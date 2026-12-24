@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import type {
   PolicyConstraints,
@@ -22,6 +21,7 @@ import {
   type WindowsProcessSnapshotProvider,
   type WindowsProcessSpawn
 } from './windowsProcessTree'
+import { realPathSync } from '../../utils/realPath'
 
 const DEFAULT_TIMEOUT_MS = 30_000
 const DEFAULT_OUTPUT_CHARS = 64_000
@@ -486,7 +486,7 @@ async function executeProcess(
 export function canonicalTerminalDirectory(value: string): string {
   if (!value || value.includes('\0')) throw new TerminalRunValidationError('Invalid directory.')
   try {
-    return path.resolve(realpathSync.native(value))
+    return path.resolve(realPathSync(value))
   } catch {
     throw new TerminalRunValidationError(`Directory does not exist: ${value}`)
   }

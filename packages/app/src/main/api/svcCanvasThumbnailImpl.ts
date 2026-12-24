@@ -10,8 +10,10 @@ import {
   getUserDataMediaRoots,
   getVerifiedLocalMediaTempRoots
 } from '../localMediaAllowedRoots'
-import { authorizeRendererLocalPath } from '../rendererLocalPathAccess'
+import { DEFAULT_IMPORT_SOURCE_GUARD } from '../llmProxy/managedMediaStore'
+import { authorizeRendererLocalPath, perImageLocalPathBreaker } from '../rendererLocalPathAccess'
 import { CANVAS_THUMBNAIL_CACHE_DIRNAME } from '../userDataMediaFolders'
+import { realPath, restoreMappedDrive } from '../utils/realPath'
 import type {
   CanvasThumbnailManifest,
   CanvasThumbnailCacheRootReq,
@@ -98,7 +100,7 @@ function getDefaultCacheRoot(): string {
 
 async function realpathIfExists(fullPath: string): Promise<string | null> {
   try {
-    return await fs.realpath(fullPath)
+    return await realPath(fullPath)
   } catch {
     return null
   }
@@ -554,6 +556,37 @@ export class CanvasThumbnailSvcImpl implements CanvasThumbnailSvc {
   private authorizeSource: AuthorizeThumbnailSource = (fullPath) =>
     authorizeRendererLocalPath(fullPath, this.getSourceRoots(), { gate: null })
 
+  /**
+   * The source a cache manifest names: the same authorization and, for a name by the share of a
+   * mapped drive as Windows gives it, once more under the drive letter. That is tried only when
+   * the name lies in the share of an application root's drive, which is asked about that drive
+   * alone: the named path itself is not touched until it is authorized under the drive letter.
+   */
+  private authorizeManifestSource: AuthorizeThumbnailSource = async (canonicalPath) => {
+    const authorized = await this.authorizeSource(canonicalPath)
+    if (authorized || process.platform !== 'win32' || !/^[\\/]{2}/u.test(canonicalPath)) {
+      return authorized
+    }
+    const onShare = path.resolve(canonicalPath)
+    if (!/^\\\\[^\\?.]/u.test(onShare)) return null
+    const drives = this.getSourceRoots()
+      .map((root) => (typeof root === 'string' ? path.parse(root).root : ''))
+      .filter((drive) => /^[a-z]:\\$/iu.test(drive))
+    for (const drive of new Set(drives)) {
+      const share = await perImageLocalPathBreaker.run(
+        drive,
+        () => fs.realpath(drive),
+        DEFAULT_IMPORT_SOURCE_GUARD.operationTimeoutMs
+      )
+      if (!share) continue
+      const onDrive = restoreMappedDrive(drive, share.value, onShare)
+      if (onDrive === onShare) continue
+      const allowed = await this.authorizeSource(onDrive)
+      if (allowed) return allowed
+    }
+    return null
+  }
+
   /** Metadata of an authorized canonical source path. */
   private statAuthorizedSource = async (
     canonicalPath: string
@@ -614,7 +647,7 @@ export class CanvasThumbnailSvcImpl implements CanvasThumbnailSvc {
 
     let validated: CanvasThumbnailManifest
     try {
-      validated = await validateManifest(manifest, req.cacheKey, this.authorizeSource)
+      validated = await validateManifest(manifest, req.cacheKey, this.authorizeManifestSource)
     } catch {
       return { manifest: null }
     }
@@ -634,7 +667,11 @@ export class CanvasThumbnailSvcImpl implements CanvasThumbnailSvc {
     const { entryDir } = await resolveCacheEntryDir(req.cacheKey, req.cacheRootDir, {
       create: true
     })
-    const manifest = await validateManifest(req.manifest, req.cacheKey, this.authorizeSource)
+    const manifest = await validateManifest(
+      req.manifest,
+      req.cacheKey,
+      this.authorizeManifestSource
+    )
     const expectedFilenames = new Set(manifest.levels.map((level) => level.filename))
     const writtenFilenames = new Set<string>()
 
@@ -740,8 +777,12 @@ export class CanvasThumbnailSvcImpl implements CanvasThumbnailSvc {
       }
     }
 
+    // The sidecar names the folder as Windows does (a mapped drive's by its share), so its answer
+    // is checked against the name Windows gives the cache root.
+    const namedCacheRoot = await fs.realpath(cacheRoot).catch(() => cacheRoot)
     if (
-      normalizeIdentityPath(sidecarResult.response.cacheRoot) !== normalizeIdentityPath(cacheRoot)
+      normalizeIdentityPath(sidecarResult.response.cacheRoot) !==
+      normalizeIdentityPath(namedCacheRoot)
     ) {
       return {
         manifest: null,

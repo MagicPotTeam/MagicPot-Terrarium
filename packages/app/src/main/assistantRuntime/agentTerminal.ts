@@ -2,6 +2,7 @@ import fs from 'fs/promises'
 import path from 'path'
 import { spawn } from 'child_process'
 import type { Config } from '@shared/config/config'
+import { realPath } from '../utils/realPath'
 
 const DEFAULT_TIMEOUT_MS = 10_000
 const MAX_TIMEOUT_MS = 30_000
@@ -157,6 +158,17 @@ const uniqueResolvedPaths = (paths: string[]): string[] => {
 
 const safeRealpath = async (targetPath: string): Promise<string | undefined> => {
   try {
+    return await realPath(targetPath)
+  } catch {
+    return undefined
+  }
+}
+
+// The executable search keeps the file system's own answers (the share name on a mapped drive), on
+// both sides of its check: a PATH entry written with the share name or with another drive letter
+// must not slip past the blocked workspace.
+const safeCanonicalPath = async (targetPath: string): Promise<string | undefined> => {
+  try {
     return await fs.realpath(targetPath)
   } catch {
     return undefined
@@ -169,7 +181,7 @@ const resolveExistingDirectory = async (targetPath: string): Promise<string> => 
   if (!stats.isDirectory()) {
     throw new Error(`agent.terminal.run cwd is not a directory: ${resolved}`)
   }
-  return fs.realpath(resolved)
+  return realPath(resolved)
 }
 
 const collectAllowedRoots = async (
@@ -422,7 +434,7 @@ const resolveExecutableFromPath = async (
   const blockedRealRoots = uniqueResolvedPaths(
     (
       await Promise.all(
-        blockedRoots.map(async (root) => (await safeRealpath(root)) || path.resolve(root))
+        blockedRoots.map(async (root) => (await safeCanonicalPath(root)) || path.resolve(root))
       )
     ).filter(Boolean)
   )
@@ -436,13 +448,13 @@ const resolveExecutableFromPath = async (
     process.platform === 'win32' ? [`${executable}.exe`, executable] : [executable]
 
   for (const entry of pathEntries) {
-    const entryReal = await safeRealpath(entry)
+    const entryReal = await safeCanonicalPath(entry)
     if (!entryReal || blockedRealRoots.some((root) => isSameOrInside(root, entryReal))) {
       continue
     }
     for (const name of candidateNames) {
       const candidate = path.join(entryReal, name)
-      const candidateReal = await safeRealpath(candidate)
+      const candidateReal = await safeCanonicalPath(candidate)
       if (
         candidateReal &&
         !blockedRealRoots.some((root) => isSameOrInside(root, candidateReal)) &&

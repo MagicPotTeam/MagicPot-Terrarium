@@ -5,7 +5,8 @@ import { execFile } from 'node:child_process'
 import { createServer, type Socket } from 'node:net'
 import { app } from 'electron'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { realPathSync } from '../utils/realPath'
 import path from 'node:path'
 import { createWindowsJobObjectConfinementAdapter, resolveWindowsCommandJobHelper } from '../magicAgentPlatform2/toolHost/windowsJobObjectConfinement'
 import { validateHtmlHostDocument, type HtmlAppDocument, type HtmlAppEvent, type HtmlAppState } from './agentThreadHtmlHost'
@@ -58,10 +59,10 @@ export async function openHtmlProcess(document: HtmlAppDocument, options: {
     throw new Error('HTML process capacity exhausted or prior termination is unconfirmed.')
   const confinement = createWindowsJobObjectConfinementAdapter('win32', [helper])
   if (!confinement) throw new Error('Verified HTML process resource confinement is unavailable.')
-  const root = realpathSync.native(app.getAppPath())
+  const root = realPathSync(app.getAppPath())
   // Missing/stale pre-bootstrap builds must fail before starting a normal app instance.
   verifyHtmlBootstrap(root)
-  const profile = realpathSync.native(mkdtempSync(path.join(app.getPath('temp'), 'magicpot-html-child-')))
+  const profile = realPathSync(mkdtempSync(path.join(app.getPath('temp'), 'magicpot-html-child-')))
   const nonce = randomBytes(32).toString('hex'), pipe = String.raw`\\.\pipe\magicpot-html-` + randomBytes(16).toString('hex')
   const env: NodeJS.ProcessEnv = { MAGICPOT_HTML_CHILD_NONCE: nonce, MAGICPOT_HTML_CHILD_PROFILE: profile, MAGICPOT_HTML_CHILD_PIPE: pipe, MAGICPOT_JOB_COMPLETION_NONCE: randomBytes(32).toString('hex') }
   for (const key of ['SystemRoot', 'WINDIR', 'TEMP', 'TMP']) if (process.env[key]) env[key] = process.env[key]

@@ -589,3 +589,31 @@ describe('thread script production host', () => {
     await expect(second).rejects.toThrow()
   })
 })
+
+describe.runIf(process.platform === 'win32')('thread script host on a mapped network drive', () => {
+  it('asks with the workspace under its drive letter and applies the approved change', async () => {
+    // Windows reports the real path of C:\a as \\nas\Desktop\a.
+    const actualNative = realpathSync.native
+    const t = setup()
+    const root = String(actualNative(t.root))
+    const approval = vi
+      .spyOn(t.runtime, 'requestTerminalApproval')
+      .mockImplementation(async (request) => ({
+        authorizationId: randomUUID(),
+        ...t.runtime.createTrustedApproval(request)
+      }))
+    vi.spyOn(realpathSync, 'native').mockImplementation((file) =>
+      String(actualNative(file)).replace(/^[a-z]:\\/i, '\\\\nas\\Desktop\\')
+    )
+    const input = {
+      path: 'a.ipynb',
+      cellId: 'code1',
+      source: 'new source',
+      expectedSha256: hash(readFileSync(path.join(t.root, 'a.ipynb')))
+    }
+    expect(await t.invoke('notebook.cell.replace', input)).toMatchObject({
+      beforeSha256: input.expectedSha256
+    })
+    expect(approval.mock.calls[0][0].filesystem).toMatchObject({ allowedRoots: [root] })
+  })
+})

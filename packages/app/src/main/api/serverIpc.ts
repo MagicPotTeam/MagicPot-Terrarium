@@ -63,7 +63,9 @@ function createServerRegistry(
         import('../agentLocalFiles/documents/documentUtilityProcess')
       ])
       return new AgentLocalFilesSvcImpl(
-        new LocalFileReadGrants(createDocumentUtilityExtractor()),
+        // Every file read here was picked by the user in the native dialog, or is in a folder
+        // picked there, so a mapped network drive is as good as a local one.
+        new LocalFileReadGrants(createDocumentUtilityExtractor(), { mappedDrives: () => true }),
         getMainWindow
       )
     },

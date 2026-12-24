@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { promises as fs, type BigIntStats } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'
+import { realPath } from '../utils/realPath'
 import { getAgentSessionKey, normalizeAgentRoute, type AgentRouteLike } from '@shared/agent'
 import type { ChatAttachment } from '@shared/llm'
 import { normalizeMediaReference, type MediaReference } from '@shared/mediaReference'
@@ -330,7 +331,7 @@ export function createAgentThreadCanvasImageTools(
         throw new Error('canvas_image file exceeds the 20 MB limit.')
       let canonical: string
       try {
-        canonical = await fs.realpath(target)
+        canonical = await realPath(target)
       } catch {
         throw new Error('canvas_image path does not exist.')
       }

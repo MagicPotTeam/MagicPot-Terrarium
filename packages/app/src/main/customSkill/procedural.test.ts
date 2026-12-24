@@ -64,3 +64,30 @@ describe('passive procedural skill filesystem discovery', () => {
     await t.cli.saveSkill(skill); expect((await t.cli.listProceduralSkills()).skills).toHaveLength(1)
   })
 })
+
+// A mapped network drive: Windows reports the real path of C:\a as \\nas\Desktop\a.
+// This suite runs on the in-memory file system, so the answer is made from the requested path alone.
+// An entry of `moved` stands for a link that leads that one path somewhere else.
+const mapDrive = (moved: Record<string, string> = {}) =>
+  vi
+    .spyOn(fs, 'realpath')
+    .mockImplementation(async (file) =>
+      (moved[String(file)] ?? String(file)).replace(/^[a-z]:\\/i, '\\\\nas\\Desktop\\')
+    )
+
+describe.runIf(process.platform === 'win32')('procedural skills on a mapped network drive', () => {
+  it('lists a skill and keeps the drive letter in its base directory', async () => {
+    const t = await setup(),
+      file = await t.save('good')
+    mapDrive()
+    const result = await t.cli.listProceduralSkills()
+    expect(result.truncated).toBe(false)
+    expect(result.skills).toMatchObject([{ id: 'good', baseDirectory: path.dirname(file) }])
+  })
+  it('still refuses a skill file whose real path leads elsewhere', async () => {
+    const t = await setup(),
+      file = await t.save('good')
+    mapDrive({ [file]: path.join(t.root, 'other', 'good.skill.json') })
+    expect(await t.cli.listProceduralSkills()).toEqual({ skills: [], truncated: true })
+  })
+})

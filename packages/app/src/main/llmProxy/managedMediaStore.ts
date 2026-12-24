@@ -10,6 +10,7 @@ import {
   normalizeMediaReference,
   type MediaReference
 } from '../../shared/mediaReference'
+import { realPath } from '../utils/realPath'
 
 export const MANAGED_MEDIA_METADATA_VERSION = 1 as const
 /** Legacy compatibility limit for remote/derived callers; local selected-file imports omit it. */
@@ -616,12 +617,20 @@ function serializeProvenance(value: ManagedMediaProvenance): ManagedMediaProvena
   return JSON.parse(serialized) as ManagedMediaProvenance
 }
 
+/**
+ * The real path in the spelling of the request: a file on a mapped drive keeps its drive letter.
+ * An injected file system answers for itself.
+ */
+function realPathIn(fileSystem: typeof fs, target: string): Promise<string> {
+  return fileSystem === fs ? realPath(target) : fileSystem.realpath(target)
+}
+
 async function canonicalAuthorizedRoot(root: string, fileSystem: typeof fs): Promise<string> {
   const resolved = path.resolve(root)
   try {
     const [stat, canonical] = await Promise.all([
       fileSystem.lstat(resolved),
-      fileSystem.realpath(resolved)
+      realPathIn(fileSystem, resolved)
     ])
     if (
       stat.isSymbolicLink() ||
@@ -651,7 +660,7 @@ async function prepareContainedDirectory(
     }
     const [stat, canonical] = await Promise.all([
       fileSystem.lstat(current),
-      fileSystem.realpath(current)
+      realPathIn(fileSystem, current)
     ])
     if (
       stat.isSymbolicLink() ||
@@ -671,7 +680,7 @@ async function prepareStoreRoot(
   if (!isPathInsideRoot(authorizedRoot, resolved))
     throw new Error('Managed media root is not authorized')
   await prepareContainedDirectory(authorizedRoot, resolved, fileSystem)
-  return fileSystem.realpath(resolved)
+  return realPathIn(fileSystem, resolved)
 }
 async function existingStoreRoot(
   root: string,
@@ -687,7 +696,7 @@ async function existingStoreRoot(
   try {
     const [stat, canonical] = await Promise.all([
       fileSystem.lstat(resolved),
-      fileSystem.realpath(resolved)
+      realPathIn(fileSystem, resolved)
     ])
     if (
       stat.isSymbolicLink() ||
@@ -728,7 +737,7 @@ async function validateExistingPath(
     current = path.join(current, segments[index])
     const [stat, canonical] = await Promise.all([
       fileSystem.lstat(current),
-      fileSystem.realpath(current)
+      realPathIn(fileSystem, current)
     ])
     const isFinal = index === segments.length - 1
     if (
@@ -753,7 +762,7 @@ async function revalidateParent(
   const parent = path.dirname(destination)
   const [stat, canonical] = await Promise.all([
     fileSystem.lstat(parent),
-    fileSystem.realpath(parent)
+    realPathIn(fileSystem, parent)
   ])
   if (
     stat.isSymbolicLink() ||
@@ -1608,10 +1617,13 @@ export async function importManagedMediaFile(
   const sourceLstat = await onSource(() => fileSystem.lstat(resolvedSource))
   if (sourceLstat.isSymbolicLink() || !sourceLstat.isFile())
     throw new Error('Managed media source must be a regular non-symlink file')
-  const canonicalSource = await onSource(() => fileSystem.realpath(resolvedSource))
+  const canonicalSource = await onSource(() => realPathIn(fileSystem, resolvedSource))
   if (comparisonPath(canonicalSource) !== comparisonPath(resolvedSource))
     throw new Error('Managed media source must be canonical')
-  if (isPathInsideRoot(canonicalRoot, canonicalSource))
+  // This check forbids, so it compares the names Windows itself gives (a mapped drive's folder by
+  // its share): no other spelling of the store's folder gets past it.
+  const sharedSource = await onSource(() => fileSystem.realpath(resolvedSource))
+  if (isPathInsideRoot(await fileSystem.realpath(canonicalRoot), sharedSource))
     throw new Error('Managed media source cannot be a managed target or temporary file')
   const maxBytes = sizeLimit(input.maxBytes)
   if (!sourceLstat.size) throw new Error('Managed media cannot be empty')

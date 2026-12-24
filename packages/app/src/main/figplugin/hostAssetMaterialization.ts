@@ -16,6 +16,7 @@ import {
   resolveManagedMediaReference
 } from '../llmProxy/managedMediaStore'
 import { getChatMediaDir } from '../llmProxy/chatMediaDir'
+import { realPath } from '../utils/realPath'
 import { inspectSessionAssetImage } from './sessionAssetImage'
 
 export type MaterializedSessionAsset = {
@@ -75,7 +76,7 @@ export const materializeManagedSessionAsset: ManagedSessionAssetMaterializer = a
       if (!sameFilesystemPath(getChatMediaDir(), root))
         throw new FigPluginBridgeError('CONFIGURATION_CHANGED')
     }
-    const [rootStat, canonicalRoot] = await Promise.all([fs.lstat(root), fs.realpath(root)])
+    const [rootStat, canonicalRoot] = await Promise.all([fs.lstat(root), realPath(root)])
     checkCurrent()
     if (
       rootStat.isSymbolicLink() ||
@@ -92,7 +93,7 @@ export const materializeManagedSessionAsset: ManagedSessionAssetMaterializer = a
     })
     retained = bytes
     checkCurrent()
-    const [currentStat, currentRoot] = await Promise.all([fs.lstat(root), fs.realpath(root)])
+    const [currentStat, currentRoot] = await Promise.all([fs.lstat(root), realPath(root)])
     checkCurrent()
     if (
       currentStat.isSymbolicLink() ||
@@ -185,7 +186,7 @@ export const materializeSessionAsset: SessionAssetMaterializer = async (
     )
       throw new FigPluginBridgeError('INVALID_REQUEST')
     const mimeType = mimeForExtension(selectedPath)
-    temporaryParent = await fs.realpath(os.tmpdir())
+    temporaryParent = await realPath(os.tmpdir())
     check()
     temporaryRoot = await fs.mkdtemp(path.join(temporaryParent, 'figplugin-session-image-'))
     check()

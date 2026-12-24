@@ -6,6 +6,7 @@
 import { promises as fs, type BigIntStats } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'
+import { realPath } from '../utils/realPath'
 import {
   canonicalTerminalDirectory,
   isInsideTerminalRoot
@@ -115,7 +116,7 @@ const readContextFile = async (root: string, name: string): Promise<string | und
     if (info.isSymbolicLink() || !info.isFile()) return undefined
     // The files.* rule: the real path must be the resolved path inside the root, so a link,
     // junction or other reparse point anywhere in the path is refused.
-    const canonical = await fs.realpath(target)
+    const canonical = await realPath(target)
     if (canonical !== target || !isInsideTerminalRoot(root, canonical)) return undefined
     const handle = await fs.open(target, 'r')
     try {

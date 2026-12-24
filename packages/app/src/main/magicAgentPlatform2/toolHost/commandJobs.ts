@@ -11,7 +11,6 @@ import {
   existsSync,
   mkdirSync,
   opendirSync,
-  realpathSync,
   renameSync,
   writeFileSync
 } from 'node:fs'
@@ -38,6 +37,7 @@ import {
   type WindowsProcessSnapshotProvider,
   type WindowsProcessSpawn
 } from './windowsProcessTree'
+import { realPathSync } from '../../utils/realPath'
 
 const STORE_DIR = '.magicpot/command-jobs'
 const MAX_ARGS = 128
@@ -194,7 +194,7 @@ export class CommandJobsToolHost {
     if (options.namespace && !/^[a-z0-9-]{1,64}$/.test(options.namespace)) throw new TerminalRunValidationError('Invalid command storage namespace.')
     this.storeDir = path.join(this.root, STORE_DIR, ...(options.namespace ? [options.namespace] : []))
     mkdirSync(this.storeDir, { recursive: true })
-    const canonicalStore = path.resolve(realpathSync.native(this.storeDir))
+    const canonicalStore = path.resolve(realPathSync(this.storeDir))
     if (!isInsideTerminalRoot(this.root, canonicalStore))
       throw new TerminalRunValidationError('Command job metadata directory escapes the workspace.')
     this.storeIdentity = lstatSync(this.storeDir)
@@ -708,7 +708,7 @@ export class CommandJobsToolHost {
     for (const part of path.relative(this.root, this.storeDir).split(path.sep)) {
       current = path.join(current, part)
       const stat = lstatSync(current)
-      if (!stat.isDirectory() || stat.isSymbolicLink() || commandKey(path.resolve(realpathSync.native(current))) !== commandKey(path.resolve(current))) throw new TerminalRunValidationError('Command metadata directory identity changed or is linked.')
+      if (!stat.isDirectory() || stat.isSymbolicLink() || commandKey(path.resolve(realPathSync(current))) !== commandKey(path.resolve(current))) throw new TerminalRunValidationError('Command metadata directory identity changed or is linked.')
     }
     const stat = lstatSync(this.storeDir)
     if (stat.dev !== this.storeIdentity.dev || stat.ino !== this.storeIdentity.ino) throw new TerminalRunValidationError('Command metadata directory was replaced.')

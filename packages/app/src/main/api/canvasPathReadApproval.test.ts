@@ -30,6 +30,9 @@ const h = vi.hoisted(() => ({
     throw new Error('Local Agent reads must not prompt')
   })
 }))
+vi.mock('../agentLocalFiles/chosenFolders', () => ({
+  isInChosenFolder: async (file: string) => file.startsWith(path.join(h.dataRoot, 'chosen'))
+}))
 vi.mock('../config/buildEnv', () => ({ getBuildEnv: () => ({ pathMap: { data: h.dataRoot } }) }))
 vi.mock('electron', () => ({
   app: {
@@ -207,6 +210,19 @@ describe('any ordinary local path is read without a per-path prompt', () => {
     async (name) => {
       const file = await fixture(name, 'SYNTHETIC_TEST_ONLY')
       expect(JSON.parse((await handler()(file)).content).content).toBe('SYNTHETIC_TEST_ONLY')
+    }
+  )
+  it.runIf(process.platform === 'win32')(
+    'reads a mapped network drive only in the folders the user chose',
+    async () => {
+      const chosen = await fixture('chosen/a.txt', 'A')
+      const other = await fixture('other/b.txt', 'B')
+      vi.spyOn(fs, 'realpath').mockImplementation(
+        (async (file: string) =>
+          `\\\\nas\\Desktop\\${file.slice(3)}`) as unknown as typeof fs.realpath
+      )
+      expect(JSON.parse((await handler()(chosen)).content).content).toBe('A')
+      await expectCode(handler()(other), 'PATH_DENIED')
     }
   )
   it('still rejects non-local device syntax and traversal', async () => {

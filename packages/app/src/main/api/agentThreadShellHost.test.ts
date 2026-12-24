@@ -1,7 +1,17 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createWindowsJobObjectConfinementAdapter } from '../magicAgentPlatform2/toolHost/windowsJobObjectConfinement'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -183,5 +193,106 @@ describe('thread general shell production host', () => {
       approved: false
     })
     await expect(second).rejects.toThrow()
+  })
+})
+
+describe.runIf(process.platform === 'win32')('thread shell on a mapped network drive', () => {
+  // Windows reports the real path of C:\a as \\nas\Desktop\a; cmd.exe cannot work in such a folder.
+  // An entry of `moved` stands for a link that leads that one path somewhere else.
+  const actualNative = realpathSync.native
+  const mapDrive = (moved: Record<string, string> = {}) =>
+    vi
+      .spyOn(realpathSync, 'native')
+      .mockImplementation((file) =>
+        (moved[String(file)] ?? String(actualNative(file))).replace(
+          /^[a-z]:\\/i,
+          '\\\\nas\\Desktop\\'
+        )
+      )
+  // Nothing is executed: the child handed back here reports that it exited at once.
+  const confinement = {
+    platform: 'test',
+    capabilities: {
+      memory: true,
+      cpu: true,
+      processCount: true,
+      networkDeny: true,
+      networkHosts: true
+    },
+    prepare: () => () => {
+      const stdout = new PassThrough()
+      const stderr = new PassThrough()
+      const child = Object.assign(new EventEmitter(), {
+        pid: 424242,
+        stdout,
+        stderr,
+        kill: () => true,
+        unref: () => undefined
+      })
+      setImmediate(() => {
+        child.emit('spawn')
+        stdout.end('')
+        stderr.end()
+        child.emit('exit', 0, null)
+        child.emit('close', 0, null)
+      })
+      return child
+    }
+  } as unknown as CommandJobsConfinementAdapter
+  const prepare = () => {
+    const t = setup()
+    const root = String(actualNative(t.root))
+    mkdirSync(path.join(root, 'sub'))
+    writeFileSync(path.join(root, 'powershell.exe'), 'do not execute')
+    t.config.project_trace_config.agent_shell_executable = path.join(t.root, 'powershell.exe')
+    t.config.project_trace_config.agent_shell_kind = 'powershell'
+    const run = () =>
+      executeAgentThreadShell(
+        { ...t.call, input: { code: 'echo ok', cwd: 'sub' } },
+        { runtime: t.runtime, config: () => t.config, confinement }
+      )
+    return { t, root, run }
+  }
+
+  it('asks with the shell and the working directory under their drive letter', async () => {
+    const { t, root, run } = prepare()
+    const approval = vi
+      .spyOn(t.runtime, 'requestTerminalApproval')
+      .mockRejectedValue(new Error('denied'))
+    mapDrive()
+    await expect(run()).rejects.toThrow('denied')
+    expect(approval.mock.calls[0][0].input).toMatchObject({
+      command: path.join(root, 'powershell.exe'),
+      cwd: path.join(root, 'sub')
+    })
+    expect(approval.mock.calls[0][0].filesystem).toEqual({
+      cwd: path.join(root, 'sub'),
+      allowedRoots: [root]
+    })
+  })
+
+  it('runs once approved, after checking the shell and the directory again', async () => {
+    const { t, run } = prepare()
+    approve(t)
+    mapDrive()
+    expect(await run()).toMatchObject({ state: 'completed' })
+  })
+
+  it('still refuses a working directory whose real path leads outside the workspace', async () => {
+    const { t, root, run } = prepare()
+    const approval = vi.spyOn(t.runtime, 'requestTerminalApproval')
+    mapDrive({ [path.join(root, 'sub')]: path.dirname(root) })
+    await expect(run()).rejects.toThrow('escapes the workspace')
+    expect(approval).not.toHaveBeenCalled()
+  })
+
+  it('still refuses a directory that leads elsewhere once approval is given', async () => {
+    const { t, root, run } = prepare()
+    mapDrive()
+    vi.spyOn(t.runtime, 'requestTerminalApproval').mockImplementation(async (request) => {
+      mapDrive({ [path.join(root, 'sub')]: path.join(root, 'other') })
+      return { authorizationId: randomUUID(), ...t.runtime.createTrustedApproval(request) }
+    })
+    await expect(run()).rejects.toThrow('cwd changed')
   })
 })

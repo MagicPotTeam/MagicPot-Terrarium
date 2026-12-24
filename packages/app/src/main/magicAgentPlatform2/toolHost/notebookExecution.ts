@@ -4,7 +4,6 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
-  realpathSync,
   readdirSync,
   renameSync,
   statSync,
@@ -28,6 +27,7 @@ import type { CommandJobRecord } from './commandJobs'
 import type { PythonJobManager, PythonProvenance } from './python'
 import { NotebookToolAuthorizationError, NotebookToolValidationError } from './notebook'
 import { redactSecretCredentialText } from '../policy/redaction'
+import { realPathSync } from '../../utils/realPath'
 
 const STORE = '.magicpot/notebook-executions'
 const MAX_PROTOCOL_BYTES = 4 * 1024 * 1024
@@ -170,7 +170,7 @@ export class NotebookExecutionCoordinator {
       namespace?: string
     }>
   ) {
-    this.root = path.resolve(realpathSync.native(options.workspaceRoot))
+    this.root = path.resolve(realPathSync(options.workspaceRoot))
     if (options.namespace !== undefined && !/^[a-f0-9]{64}$/.test(options.namespace)) throw new NotebookToolValidationError('Invalid execution namespace.')
     this.storeDir = path.join(this.root, STORE, ...(options.namespace ? [options.namespace] : []))
     this.provenance = options.provenance
@@ -708,7 +708,7 @@ export class NotebookExecutionCoordinator {
       const stats = lstatSync(file)
       if (stats.isSymbolicLink() || !stats.isFile())
         throw new NotebookToolValidationError('Artifact size or type is not allowed.')
-      const real = path.resolve(realpathSync.native(file))
+      const real = path.resolve(realPathSync(file))
       if (!inside(this.root, real))
         throw new NotebookToolValidationError('Symlinks are not allowed.')
       if (stats.size > MAX_ARTIFACT_BYTES || (total += stats.size) > MAX_ARTIFACT_TOTAL_BYTES)
@@ -796,7 +796,7 @@ export class NotebookExecutionCoordinator {
     const info = lstatSync(target)
     if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1)
       throw new NotebookToolValidationError('Symlinks are not allowed.')
-    const real = path.resolve(realpathSync.native(target))
+    const real = path.resolve(realPathSync(target))
     if (!inside(this.root, real)) throw new NotebookToolValidationError('Symlinks are not allowed.')
     return real
   }

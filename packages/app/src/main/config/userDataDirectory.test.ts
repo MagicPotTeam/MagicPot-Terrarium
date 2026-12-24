@@ -563,6 +563,71 @@ describe('userDataDirectory', () => {
     ).toBe('default-autosave')
   })
 
+  it.runIf(process.platform === 'win32')(
+    'migrates into a folder on a mapped network drive, but not through a link there',
+    async () => {
+      const currentDataDir = path.join(tempRoot, 'current-data')
+      const targetDataDir = path.join(tempRoot, 'selected-data')
+      const linkedDir = path.join(tempRoot, 'linked')
+      for (const directory of [currentDataDir, targetDataDir, linkedDir]) {
+        await fs.mkdir(directory, { recursive: true })
+      }
+      await fs.writeFile(path.join(currentDataDir, 'config.json'), '{"ok":true}', 'utf8')
+      const onShare = (file: unknown): string =>
+        String(file) === linkedDir
+          ? '\\\\nas\\Desktop\\elsewhere'
+          : `\\\\nas\\Desktop\\${String(file).slice(3)}`
+      const native = vi.spyOn(fsSync.realpathSync, 'native').mockImplementation(onShare)
+      try {
+        const module = await loadModule()
+        await expect(
+          module.prepareUserDataDirectoryChange(linkedDir, currentDataDir)
+        ).rejects.toThrow('traverses a symbolic link')
+        await expect(
+          module.prepareUserDataDirectoryChange(targetDataDir, currentDataDir)
+        ).resolves.toBe(true)
+        const resolved = (await loadModule()).resolveStartupUserDataDirectory()
+        expect(resolved.path).toBe(path.join(targetDataDir, 'Data'))
+        expect(await fs.readFile(path.join(resolved.path, 'config.json'), 'utf8')).toBe(
+          '{"ok":true}'
+        )
+        expect(native).toHaveBeenCalled()
+      } finally {
+        native.mockRestore()
+      }
+    }
+  )
+
+  it.runIf(process.platform === 'win32').each(['inside', 'around'])(
+    'refuses a folder %s the current data when only one of them is spelled with the drive letter',
+    async (where) => {
+      const outer = path.join(tempRoot, 'outer')
+      const inner = path.join(outer, 'inner')
+      await fs.mkdir(inner, { recursive: true })
+      const share = (file: string): string => `\\\\nas\\Desktop\\${file.slice(3)}`
+      const local = (file: unknown): string =>
+        String(file).replace(/^\\\\nas\\Desktop(\\|$)/i, () => path.parse(tempRoot).root)
+      const lstat = fsSync.lstatSync
+      const spies = [
+        vi
+          .spyOn(fsSync.realpathSync, 'native')
+          .mockImplementation((file) => share(local(file)).replace(/\\$/, '')),
+        vi
+          .spyOn(fsSync, 'lstatSync')
+          .mockImplementation(((file: string) => lstat(local(file))) as typeof fsSync.lstatSync)
+      ]
+      try {
+        const module = await loadModule()
+        const [target, current] = where === 'inside' ? [inner, outer] : [outer, inner]
+        await expect(module.prepareUserDataDirectoryChange(target, share(current))).rejects.toThrow(
+          'outside the current storage directories'
+        )
+      } finally {
+        for (const spy of spies) spy.mockRestore()
+      }
+    }
+  )
+
   it('rejects storage marker files and symlinked marker directories', async () => {
     const currentDataDir = path.join(tempRoot, 'current-data')
     const markerFileRoot = path.join(tempRoot, 'marker-file-root')

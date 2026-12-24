@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { realpathSync } from 'node:fs'
+import { realPathSync } from '../utils/realPath'
 import type { AgentGoalCollection, AgentGoalMutation, AgentGoalMutationReq, AgentGoalMutationResult, AgentGoalScope, AgentGoalView } from '@shared/api/agentThreadGoal'
 import type { AgentThreadInteractionScope } from '@shared/api/agentThreadInteraction'
 import type { ServiceInvocationContext } from '@shared/api/apiUtils/serviceInvocation'
@@ -31,7 +31,7 @@ export function getAgentThreadGoalStore(): Promise<AgentThreadGoalStore> {
     const [{ checkpointCodec }, { createCheckpointBinaryCodec }, { getBuildEnv }] = await Promise.all([import('../figplugin/checkpointEncryption'), import('../figplugin/checkpointBinaryCodec'), import('../config/buildEnv')])
     const codec = { available: () => checkpointCodec.available(), ...createCheckpointBinaryCodec(checkpointCodec) }
     await waitForCheckpointCodec(codec)
-    const root = realpathSync.native(getBuildEnv().pathMap.data)
+    const root = realPathSync(getBuildEnv().pathMap.data)
     return new AgentThreadGoalStore(codec, path.join(root, 'agent-thread-goals', 'goals-v1.sqlite'))
   })().catch(error => { production = undefined; throw error })
   return production

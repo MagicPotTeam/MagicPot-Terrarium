@@ -20,6 +20,7 @@ import {
   readManagedMediaBytes,
   resolveManagedMediaReference
 } from '../llmProxy/managedMediaStore'
+import { realPath } from '../utils/realPath'
 import { inspectSessionAssetImage } from './sessionAssetImage'
 
 export type MaterializedProviderImageOutput = {
@@ -149,7 +150,7 @@ async function directoryState(
 ): Promise<Stats> {
   const stat = await fs.lstat(directory)
   check()
-  const canonical = await fs.realpath(directory)
+  const canonical = await realPath(directory)
   check()
   if (stat.isSymbolicLink() || !stat.isDirectory() || !samePath(canonical, directory))
     throw new FigPluginBridgeError('CONFIGURATION_CHANGED')
@@ -194,7 +195,7 @@ export const materializeProviderImageOutput: ProviderImageOutputMaterializer = a
   }
   const fileState = async (filename: string, limit: number): Promise<Stats> => {
     const stat = await fs.lstat(filename)
-    const canonical = await fs.realpath(filename)
+    const canonical = await realPath(filename)
     if (
       stat.isSymbolicLink() ||
       !stat.isFile() ||

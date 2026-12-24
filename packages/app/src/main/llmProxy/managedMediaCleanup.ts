@@ -7,6 +7,7 @@ import {
   withManagedMediaIdLock
 } from './managedMediaStore'
 import { parseManagedMediaDerivativeManifest } from './managedMediaDerivativeManifest'
+import { realPath } from '../utils/realPath'
 
 const MEDIA_ID = /^[a-f0-9]{64}$/u
 const ORIGINAL_PATH = /^originals\/([a-f0-9]{2})\/([a-f0-9]{64})\.([a-z0-9]+)$/u
@@ -198,11 +199,7 @@ async function safeDirectory(root: string, value: string): Promise<boolean> {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
       throw error
     }
-    if (
-      stat.isSymbolicLink() ||
-      !stat.isDirectory() ||
-      !samePath(await fs.realpath(current), current)
-    )
+    if (stat.isSymbolicLink() || !stat.isDirectory() || !samePath(await realPath(current), current))
       return false
   }
   return true
@@ -219,7 +216,7 @@ async function safeFile(root: string, value: string): Promise<boolean> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
     throw error
   }
-  return stat.isFile() && !stat.isSymbolicLink() && samePath(await fs.realpath(resolved), resolved)
+  return stat.isFile() && !stat.isSymbolicLink() && samePath(await realPath(resolved), resolved)
 }
 
 function absoluteFromRelative(root: string, relativePath: string): string {
@@ -704,7 +701,7 @@ export async function cleanupManagedMediaStagingOnShutdown(
   const baseRoot = path.resolve(input.chatMediaRoot)
   if (
     !(await safeDirectory(path.dirname(baseRoot), baseRoot)) ||
-    !samePath(baseRoot, await fs.realpath(baseRoot))
+    !samePath(baseRoot, await realPath(baseRoot))
   )
     throw new Error('Managed media cleanup root must be an existing canonical directory')
 
@@ -930,7 +927,7 @@ export async function planManagedMediaCleanup(
   input: PlanManagedMediaCleanupInput
 ): Promise<ManagedMediaCleanupPlan> {
   const root = path.resolve(input.chatMediaRoot)
-  if (!(await safeDirectory(path.dirname(root), root)) || !samePath(root, await fs.realpath(root)))
+  if (!(await safeDirectory(path.dirname(root), root)) || !samePath(root, await realPath(root)))
     throw new Error('Managed media cleanup root must be an existing canonical directory')
   const referencedMediaIds = normalizeReferences(input.referencedMediaIds)
   const referenceCounts = normalizeReferenceCounts(referencedMediaIds, input.referenceCounts)

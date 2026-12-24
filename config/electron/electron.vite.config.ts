@@ -218,7 +218,13 @@ export default defineConfig((configEnv) => ({
           // Rollup inlining would eagerly evaluate otherwise lazy modules in the helper.
           inlineDynamicImports: false,
           // Existing main modules resolve assets/preload relative to out/main.
-          chunkFileNames: '[name]-[hash].js'
+          chunkFileNames: '[name]-[hash].js',
+          // Shared by the application and the isolated child processes: a chunk of its own, or
+          // Rollup puts it into the application's chunk and the children would load that.
+          manualChunks: (id) =>
+            normalizeModuleId(id).endsWith('/packages/app/src/main/utils/realPath.ts')
+              ? 'realPath'
+              : undefined
         }
       }
     }

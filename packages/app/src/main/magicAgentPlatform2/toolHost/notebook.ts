@@ -3,6 +3,7 @@ import { promises as nodeFs } from 'node:fs'
 import path from 'node:path'
 import type { PolicyRequest } from '../../../shared/magicAgentPlatform2'
 import type { MagicAgentPolicyAuthorizationService } from '../policy'
+import { realPath } from '../../utils/realPath'
 
 const LIMITS = Object.freeze({
   bytes: 8 * 1024 * 1024,
@@ -66,6 +67,9 @@ export type NotebookFs = Pick<
   | 'unlink'
   | 'chmod'
 >
+// The default file system names a mapped drive by its letter; an injected one is used as it is.
+const realPathWith = (files: NotebookFs, file: string): Promise<string> =>
+  files === nodeFs ? realPath(file) : files.realpath(file)
 export type NotebookAuditEvidence = Readonly<{
   tool: ToolName
   path: string
@@ -118,7 +122,7 @@ export class NotebookToolHost {
       throw new NotebookToolValidationError('At least one workspace root is required.')
     const roots: string[] = []
     for (const input of options.allowedRoots) {
-      const root = await impl.realpath(input)
+      const root = await realPathWith(impl, input)
       const stat = await impl.stat(root)
       if (!stat.isDirectory())
         throw new NotebookToolValidationError('Workspace root must be a directory.')
@@ -388,7 +392,7 @@ export class NotebookToolHost {
       if (!inside(root, target)) continue
       let real: string
       try {
-        real = await this.fs.realpath(target)
+        real = await realPathWith(this.fs, target)
       } catch {
         continue
       }
@@ -437,7 +441,7 @@ export class NotebookToolHost {
   private async snapshot(root: string, content: Buffer, sha256: string) {
     const dir = path.join(root, '.magicpot', 'notebook-snapshots')
     await this.fs.mkdir(dir, { recursive: true })
-    if (await this.fs.realpath(dir) !== dir) throw new NotebookToolValidationError('Snapshot directory must not be linked.')
+    if (await realPathWith(this.fs, dir) !== dir) throw new NotebookToolValidationError('Snapshot directory must not be linked.')
     const snapshotId = sha256
     const target = path.join(dir, `${snapshotId}.ipynb`)
     try {
