@@ -16,12 +16,8 @@ const REMOVED_PROFILE_FIELDS = [
   'cos_key_prefix'
 ] as const
 
-const REMOVED_PROFILE_HOST_DOMAINS = [
-  'tripo3d.ai',
-  'tripo3d.com',
-  'ai3d.cloud.tencent.com',
-  'hunyuan.cloud.tencent.com'
-]
+// Not hunyuan.cloud.tencent.com: that host serves the ordinary Hunyuan chat models.
+const REMOVED_PROFILE_HOST_DOMAINS = ['tripo3d.ai', 'tripo3d.com', 'ai3d.cloud.tencent.com']
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value)
