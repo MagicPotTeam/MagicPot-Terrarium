@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_CONFIG } from './config'
-import { getQAppApiProfiles, isVisionCapableApiProfile } from './apiProfileSelectors'
+import {
+  getApiProfileLabels,
+  getQAppApiProfiles,
+  isVisionCapableApiProfile
+} from './apiProfileSelectors'
 
 describe('apiProfileSelectors', () => {
   it('resolves quick app profiles from the Agent thread profiles and ignores stored plugin profiles', () => {
@@ -51,6 +55,33 @@ describe('apiProfileSelectors', () => {
     }
 
     expect(getQAppApiProfiles(config)).toEqual([])
+  })
+
+  it('gives every profile its own label', () => {
+    const profile = (model_name: string, base_url: string) => ({
+      id: `${model_name}-${base_url}`,
+      model_name,
+      base_url,
+      api_key: 'key'
+    })
+
+    expect(
+      getApiProfileLabels([
+        profile('only', 'https://a.example/v1'),
+        profile('gpt-5', 'https://a.example:8443/v1'),
+        profile('gpt-5', 'https://b.example/v1'),
+        profile('gpt-5', 'https://b.example/v1'),
+        profile('gpt-5', ''),
+        profile('', 'https://a.example/v1')
+      ])
+    ).toEqual([
+      'only',
+      'gpt-5 (a.example:8443)',
+      'gpt-5 (b.example)',
+      'gpt-5 (b.example) #2',
+      'gpt-5',
+      'Unnamed Model'
+    ])
   })
 
   it('treats explicit vision profiles as vision-capable for quick app prompt helpers', () => {

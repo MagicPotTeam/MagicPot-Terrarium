@@ -68,7 +68,7 @@ const CANVAS_SYNC_REMOVED_ERROR =
 const LEGACY_CHAT_ENDPOINTS = new Set(['/api/bot/message', '/api/bot/chat', '/api/message'])
 const DEFAULT_LLM_PROXY_BIND_HOST = '127.0.0.1'
 
-// Quick Apps share the Agent thread profiles; legacy plugin_config.api_profiles is not read.
+// Quick Apps share the Agent thread profiles; plugin_config.api_profiles is merged into them on load.
 const getAllConfiguredLlmProfiles = (config: Config): LLMAPIProfile[] =>
   config.llm_config?.api_profiles || []
 const buildProfileCompatibilityAlias = (profile: LLMAPIProfile) => {

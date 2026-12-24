@@ -4,7 +4,11 @@ import { getJsonPath, setJsonPath } from '@shared/utils/jsonPath'
 import { ExeInputBuilder, ExeInputProps } from './types'
 import { valueIsJsonDict } from '@shared/utils/utilTypes'
 import { Config, LLMAPIProfile } from '@shared/config/config'
-import { isVisionCapableApiProfile } from '@shared/config/apiProfileSelectors'
+import {
+  getApiProfileLabels,
+  isVisionCapableApiProfile,
+  MOVED_QAPP_PROFILE_ID_SUFFIX
+} from '@shared/config/apiProfileSelectors'
 import { retiredProfileKind } from '@shared/llm'
 import InputSelect from '@renderer/components/inputs/InputSelect'
 import { useQAppInputState } from '../../components/QAppContext'
@@ -27,6 +31,23 @@ const llmProfiles = (config: Config, needVisionModel?: boolean) => {
       }
       return true
     })
+}
+
+// Model names are not unique: the same model can be set up with two addresses or keys.
+const profileKey = (profile: LLMAPIProfile): string => profile.id || profile.model_name
+
+const findProfileByValue = (
+  profiles: LLMAPIProfile[],
+  value: string
+): LLMAPIProfile | undefined => {
+  const selected = profiles.find((profile) => profileKey(profile) === value)
+  if (selected) return selected
+  // Up to 1.0.118 the choice was saved as a model name of the Quick App profiles, and a loaded
+  // workflow holds a model name too. Prefer the profile that came from the Quick App list.
+  const sameName = profiles.filter((profile) => profile.model_name === value)
+  return (
+    sameName.find((profile) => profile.id?.endsWith(MOVED_QAPP_PROFILE_ID_SUFFIX)) ?? sameName[0]
+  )
 }
 
 const llmConfigValid = (config: Config, apiProfile: LLMAPIProfile, needVisionModel?: boolean) => {
@@ -74,13 +95,11 @@ const buildExeInputLLMAPI: ExeInputBuilder<'InputLLMAPI'> = (cfg, workflow) => {
     const { t } = useTranslation()
     const validProfiles = useMemo(() => llmProfiles(config, needVisionModel), [config])
     const defaultProfile = validProfiles[0] || null
-    const defaultValue = defaultProfile?.model_name || ''
+    const defaultValue = defaultProfile ? profileKey(defaultProfile) : ''
     const [value, setValue] = useQAppInputState<string>(modelNameSlot, defaultValue)
 
     const findProfile = useCallback(
-      (value: string) => {
-        return validProfiles.find((profile) => profile.model_name === value)
-      },
+      (value: string) => findProfileByValue(validProfiles, value),
       [validProfiles]
     )
 
@@ -92,8 +111,9 @@ const buildExeInputLLMAPI: ExeInputBuilder<'InputLLMAPI'> = (cfg, workflow) => {
         return
       }
       const matched = findProfile(value)
-      if (!matched && defaultValue) {
-        setValue(defaultValue)
+      const nextValue = matched ? profileKey(matched) : defaultValue
+      if (nextValue && nextValue !== value) {
+        setValue(nextValue)
       }
     }, [value, defaultValue, findProfile, setValue])
 
@@ -126,14 +146,17 @@ const buildExeInputLLMAPI: ExeInputBuilder<'InputLLMAPI'> = (cfg, workflow) => {
       [config, value, findProfile, t]
     )
 
+    const selectedProfile = findProfile(value)
+    const profileLabels = getApiProfileLabels(validProfiles)
+
     return (
       <InputSelect
         label={label}
-        value={value}
+        value={selectedProfile ? profileKey(selectedProfile) : ''}
         onChange={(v) => setValue(v)}
-        items={validProfiles.map((profile) => ({
-          label: profile.model_name,
-          value: profile.model_name
+        items={validProfiles.map((profile, index) => ({
+          label: profileLabels[index],
+          value: profileKey(profile)
         }))}
         tooltip={needVisionModel ? t('qapp.execute.vision_model_required') : undefined}
       />

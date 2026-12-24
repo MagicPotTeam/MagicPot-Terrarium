@@ -118,7 +118,7 @@ const buildExeAutoLLMAPI: ExeAutoBuilder<'AutoLLMAPI'> = (cfg, workflow) => {
               color="inherit"
               size="small"
               onClick={() => {
-                navigate('/settings', { state: { tab: 'plugin' } })
+                navigate('/settings', { state: { tab: 'llm' } })
               }}
             >
               {t('qapp.execute.open_settings')}

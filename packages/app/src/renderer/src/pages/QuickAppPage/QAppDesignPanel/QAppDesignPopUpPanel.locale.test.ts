@@ -74,8 +74,8 @@ const designerTranslationCases = [
   ['qapp.design.editor.label_placeholder', 'Label', '标签'],
   [
     'qapp.design.editor.llm_profile_info',
-    'Uses the default API profile from the quick app API settings and fills it in automatically at run time.',
-    '读取快应用 API 配置中的默认 API Profile，执行时自动填入。'
+    'Uses the default model profile from Settings > Agent and fills it in automatically at run time.',
+    '读取“设置 → 智能体”里的默认模型配置，执行时自动填入。'
   ],
   [
     'qapp.design.editor.llm_separate_slots',
