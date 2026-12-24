@@ -26,7 +26,8 @@ const threadCommands = listComposerCommands({
   canvasThread: true,
   scratchpad: true,
   boundTools: false,
-  teamMember: false
+  teamMember: false,
+  kohakuTerrarium: false
 })
 function Harness({
   initialValue = '',

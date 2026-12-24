@@ -423,7 +423,7 @@ export function normalizeOpenAIBaseUrl(baseUrl: string): string {
     .replace(/\/$/, '')
 }
 
-const chatCompletionsEndpoint = (baseUrl: string): string =>
+export const chatCompletionsEndpoint = (baseUrl: string): string =>
   baseUrl
     .trim()
     .replace(/\/$/, '')

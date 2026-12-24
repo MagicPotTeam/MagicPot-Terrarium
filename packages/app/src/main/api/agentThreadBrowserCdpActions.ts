@@ -1,4 +1,10 @@
 /**
+ * Parts of this file are adapted from KohakuTerrarium v2.2.7
+ * `src/kohakuterrarium/browser/driver.py` (commit 3bd6d3ae9db980d57e481ed0de11d73f64c7eace),
+ * KohakuTerrarium License 1.0: `first_line`, `timeout_reason` and the modifier-key handling of
+ * `click_at`. Modified for MagicPot.
+ */
+/**
  * Pointer/scroll action engine for B5b-1a, translated from Playwright 1.62.1
  * `packages/playwright-core/src/server/dom.ts` (`_retryAction`, `_retryPointerAction`,
  * `_performPointerAction`, `_clickablePoint`, `_checkFrameIsHitTarget`, `_waitAndScrollIntoViewIfNeeded`),

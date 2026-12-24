@@ -1,3 +1,9 @@
+/**
+ * Parts of this file are adapted from KohakuTerrarium v2.2.7
+ * `src/kohakuterrarium/llm/tools/schemas.py` (commit 3bd6d3ae9db980d57e481ed0de11d73f64c7eace),
+ * KohakuTerrarium License 1.0: parameter names, defaults and description texts of the file tools.
+ * Modified for MagicPot.
+ */
 import { Config } from '@shared/config/config'
 import { getLooseAjv, lazyValidator } from '../utils/lazyAjvValidator'
 import { TEXT_LINE_WINDOW_LIMITS } from '@shared/utils/textLineWindow'

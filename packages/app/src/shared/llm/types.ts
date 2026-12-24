@@ -89,6 +89,11 @@ export interface ChatMessage {
   threadEvent?: AgentThreadEventOrigin
   /** Structured tool-loop records persisted separately from visible assistant prose. */
   toolHistory?: ToolHistoryEntry[]
+  /** Local-only marker: this user message was sent through KohakuTerrarium in this conversation.
+   * Stored on disk for history comparison; never sent to a model. */
+  ktUserKey?: string
+  /** Local-only marker: this assistant reply came from KohakuTerrarium. Never sent to a model. */
+  ktReply?: true
 }
 
 /** Parameters for prompt generation (renderer-only feature) */

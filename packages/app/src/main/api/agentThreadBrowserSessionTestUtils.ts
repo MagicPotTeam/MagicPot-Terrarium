@@ -1,4 +1,9 @@
 /**
+ * Ported from KohakuTerrarium v2.2.7 `tests/helpers/browser_driver.py` and
+ * `tests/helpers/waiting.py` (commit 3bd6d3ae9db980d57e481ed0de11d73f64c7eace),
+ * KohakuTerrarium License 1.0; modified for MagicPot (TypeScript port).
+ */
+/**
  * B3h-2 test utilities ported from KT v2.2.7 `tests/helpers/browser_driver.py` and
  * `waiting.py` (commit 3bd6d3ae…). TEST-ONLY: product modules must never import this file.
  * `evaluate` returns B3h PyValue (bigint ints, PyFloatNumber floats, Map dicts).

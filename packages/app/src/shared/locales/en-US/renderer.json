@@ -110,6 +110,11 @@
       "enable": "Allow approved Python execution and Notebook edits (off by default)",
       "warning": "Python runs local code and can access host files and network: this is NOT a security sandbox. Each operation still requires formal approval. Configure an absolute trusted Python executable below; OS memory/CPU confinement is mandatory, and unsupported environments refuse to run. No dependency installation or persistent kernel is provided. Turning this off blocks new operations, but use Stop to cancel an active run."
     },
+    "agent_kt": {
+      "title": "KohakuTerrarium (trial)",
+      "enable": "Let KohakuTerrarium answer Agent conversations (off by default)",
+      "warning": "When on, new conversations in the Agent panel are answered by KohakuTerrarium. Conversations started with the original Agent cannot be continued; start a new one. Current limits: only key-based, OpenAI-compatible Chat Completions models work; the interface api.openai.com uses by default and opencode Zen are not supported yet; only the main key is used, backup keys are not rotated; attachments must be images; it cannot read PDF files; the selected reasoning effort is not used; old messages cannot be edited, regenerated or branched; it is unavailable while a skill is selected or a remote model is on; enabled skills and project instruction files are not passed to it. If exporting the canvas, submitting a workflow, generating an image or video, or importing an asset fails or you refuse it, the turn ends. It asks you before it reads a file."
+    },
     "comfy_mode_title": "ComfyUI Settings",
     "comfy_mode_info_title": "ComfyUI Settings",
     "comfy_mode_info_desc": "Configure the ComfyUI endpoint used by regular Quick Apps. The default is http://127.0.0.1:8188; add more ComfyUI endpoints below.",
@@ -368,6 +373,8 @@
     "source_code_label": "Source Code",
     "license_text_label": "License Text",
     "license_text_action": "Open project LICENSE",
+    "kohaku_label": "Open source used: KohakuTerrarium",
+    "kohaku_notice": "This application uses KohakuTerrarium and contains code adapted from it. Copyright 2024-2026 Shih-Ying Yeh (KohakuBlueLeaf) and contributors, licensed under the KohakuTerrarium License 1.0. The full license text ships with the application. Project home:",
     "warranty_label": "Warranty",
     "warranty_text": "This program is provided AS IS, without warranty of any kind.",
     "developer_name": "MagicPotTeam",
@@ -1283,6 +1290,12 @@
     "replay_unavailable_current": "Replay unavailable for this conversation.",
     "use_replay_commands": "Use /branch, /regen or /edit <message number> <text>. Tool/attachment replay requires the existing editor and review.",
     "command_unavailable_current": "Command unavailable for the current conversation.",
+    "kt_refused_remote": "KohakuTerrarium cannot be used while a remote model is on. Turn off the remote model, or turn off KohakuTerrarium in Settings.",
+    "kt_refused_edit": "KohakuTerrarium cannot edit old messages or regenerate answers yet. Send a new message instead.",
+    "kt_refused_skill": "KohakuTerrarium cannot use skills yet. Clear the selected skill and send again.",
+    "kt_refused_tool_command": "KohakuTerrarium does not support commands that run a tool directly. Describe what you want instead.",
+    "kt_refused_attachment": "KohakuTerrarium only supports image attachments for now. Remove the other attachments and send again.",
+    "kt_refused_other_agent": "This conversation has messages that were not sent with KohakuTerrarium, so it cannot continue here. Start a new conversation.",
     "jobs_local_only": "Jobs are available only in a local canvas thread.",
     "triggers_local_only": "Triggers are available only in a local canvas thread.",
     "compaction_unavailable_busy": "Compaction unavailable or conversation is busy.",

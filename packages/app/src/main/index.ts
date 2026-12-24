@@ -254,6 +254,29 @@ async function shutdownProviderDispatchOwner(): Promise<void> {
   await (await import('./llmProxy/providerDispatchOwner')).shutdownProviderDispatchOwner()
 }
 
+const KT_UPDATE_SHUTDOWN_TIMEOUT_MS = 10_000
+
+async function stopKtAgentForUpdate(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const stopping = (async () => {
+    const { stopKtAgent } = await import('./kt/ktService')
+    await stopKtAgent()
+  })()
+  try {
+    await Promise.race([
+      stopping,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('KohakuTerrarium shutdown timed out.')),
+          KT_UPDATE_SHUTDOWN_TIMEOUT_MS
+        )
+      })
+    ])
+  } finally {
+    if (timer !== null) clearTimeout(timer)
+  }
+}
+
 async function handleBeforeQuit(event: Electron.Event): Promise<void> {
   // Terminal even when confirmation cancels: no old startup lease can become current again.
   startupStorageSnapshot.invalidate()
@@ -276,6 +299,16 @@ async function handleBeforeQuit(event: Electron.Event): Promise<void> {
             error
           )
         )
+        .then(async () => {
+          try {
+            await stopKtAgentForUpdate()
+          } catch (error) {
+            console.error(
+              '[App] KohakuTerrarium shutdown was not confirmed; continuing update install.',
+              error
+            )
+          }
+        })
         .then(() => cleanupSubProcesses())
         .finally(() => {
           allowFinalQuit = true

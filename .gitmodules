@@ -44,3 +44,6 @@
 [submodule "vendor/comfyui/comfyui_data/custom_nodes/ComfyUI-RMBG"]
 	path = vendor/comfyui/comfyui_data/custom_nodes/ComfyUI-RMBG
 	url = https://github.com/1038lab/ComfyUI-RMBG.git
+[submodule "vendor/kohakuterrarium"]
+	path = vendor/kohakuterrarium
+	url = https://github.com/Kohaku-Lab/KohakuTerrarium.git

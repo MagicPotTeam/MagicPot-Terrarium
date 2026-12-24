@@ -48,6 +48,43 @@ function startManagedProcess(child: MockChildProcess): Promise<void> {
   return spawnSubProcess('test-process', { command: 'test', args: [] })
 }
 
+describe('subprocess spawn options', () => {
+  afterEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('passes only cwd and env to spawn when windowsHide is not requested', async () => {
+    const child = new MockChildProcess()
+    spawnMock.mockReturnValue(child)
+    const spawned = spawnSubProcess('option-probe', {
+      command: 'test-command',
+      args: ['--flag'],
+      cwd: '/work',
+      env: { KT_ENV: '1' }
+    }).catch(() => undefined)
+    const options = spawnMock.mock.calls[0]?.[2]
+    expect(options).toEqual({ cwd: '/work', env: { KT_ENV: '1' } })
+    child.emit('close', 0, null)
+    await spawned
+  })
+
+  it('adds windowsHide when requested', async () => {
+    const child = new MockChildProcess()
+    spawnMock.mockReturnValue(child)
+    const spawned = spawnSubProcess('option-probe', {
+      command: 'test-command',
+      args: ['--flag'],
+      cwd: '/work',
+      env: { KT_ENV: '1' },
+      windowsHide: true
+    }).catch(() => undefined)
+    const options = spawnMock.mock.calls[0]?.[2]
+    expect(options).toEqual({ cwd: '/work', env: { KT_ENV: '1' }, windowsHide: true })
+    child.emit('close', 0, null)
+    await spawned
+  })
+})
+
 describe('subprocess cleanup', () => {
   beforeEach(() => {
     vi.useFakeTimers()

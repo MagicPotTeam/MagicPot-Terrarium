@@ -18,6 +18,7 @@ import SettingSection from './components/SettingSection'
 import type { PanelProps } from './PanelProps'
 
 const SOURCE_CODE_URL = 'https://github.com/MagicPotTeam/MagicPot-Terrarium'
+const KOHAKU_TERRARIUM_URL = 'https://github.com/Kohaku-Lab/KohakuTerrarium'
 const LICENSE_URL = `${SOURCE_CODE_URL}/blob/master/LICENSE`
 
 const PanelAbout: React.FC<PanelProps> = () => {
@@ -84,6 +85,21 @@ const PanelAbout: React.FC<PanelProps> = () => {
               primary={t('about.license_text_label')}
               secondary={
                 <ExternalLink href={LICENSE_URL}>{t('about.license_text_action')}</ExternalLink>
+              }
+            />
+          </ListItem>
+          <Divider />
+          <ListItem>
+            <ListItemIcon>
+              <InfoIcon color="primary" />
+            </ListItemIcon>
+            <ListItemText
+              primary={t('about.kohaku_label')}
+              secondary={
+                <>
+                  {t('about.kohaku_notice')}{' '}
+                  <ExternalLink href={KOHAKU_TERRARIUM_URL}>{KOHAKU_TERRARIUM_URL}</ExternalLink>
+                </>
               }
             />
           </ListItem>

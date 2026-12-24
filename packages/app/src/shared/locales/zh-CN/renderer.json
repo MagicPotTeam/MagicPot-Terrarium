@@ -110,6 +110,11 @@
       "enable": "允许经审批的 Python 执行及 Notebook 修改（默认关闭）",
       "warning": "Python 在本机运行代码，可访问主机文件和网络，不是安全沙箱。每次操作仍需正式审批。请在下方配置可信 Python 可执行文件的绝对路径；操作系统内存/CPU 限制不可用时将拒绝执行。不提供依赖安装或持久内核。关闭此开关会阻止新操作，正在运行的任务请使用停止按钮取消。"
     },
+    "agent_kt": {
+      "title": "KohakuTerrarium（试用）",
+      "enable": "Agent 对话改由 KohakuTerrarium 回答（默认关闭）",
+      "warning": "打开后，Agent 面板里的新对话由 KohakuTerrarium 回答。用原来的 Agent 聊过的对话不能接着用，请新建对话。目前的限制：模型只支持用密钥登录的 OpenAI 兼容接口（Chat Completions），api.openai.com 默认使用的接口和 opencode Zen 还不支持；只用主密钥，不轮换备用密钥；附件只支持图片；不能读 PDF；不使用所选的推理强度；不能编辑旧消息、重新生成或开分支；选了技能或开着远程模型时不能用；已启用的技能和项目说明文件不会带给它。导出画布、提交工作流、生成图片或视频、导入素材失败或被你拒绝时，这一轮直接结束。它读取文件前会先问你。"
+    },
     "comfy_mode_title": "ComfyUI 设置",
     "comfy_mode_info_title": "ComfyUI 设置",
     "comfy_mode_info_desc": "配置快应用使用的 ComfyUI 地址。默认连接本机 http://127.0.0.1:8188；下方可以添加多个 ComfyUI 地址。",
@@ -275,6 +280,8 @@
     "source_code_label": "源码",
     "license_text_label": "许可证全文",
     "license_text_action": "打开项目 LICENSE",
+    "kohaku_label": "使用的开源项目：KohakuTerrarium",
+    "kohaku_notice": "本应用使用了 KohakuTerrarium，并包含改写自它的代码。版权 2024-2026 Shih-Ying Yeh (KohakuBlueLeaf) 及贡献者，按 KohakuTerrarium License 1.0 授权，许可全文随应用附带。项目主页：",
     "warranty_label": "担保",
     "warranty_text": "本程序按“原样”提供，不附带任何形式的担保。",
     "developer_name": "MagicPotTeam",
@@ -1190,6 +1197,12 @@
     "replay_unavailable_current": "当前对话无法重放。",
     "use_replay_commands": "使用 /branch、/regen 或 /edit <消息编号> <文本>。工具或附件重放需要使用现有编辑器并进行检查。",
     "command_unavailable_current": "当前对话无法使用该命令。",
+    "kt_refused_remote": "开着远程模型时不能用 KohakuTerrarium。请关闭远程模型，或在设置里关闭 KohakuTerrarium。",
+    "kt_refused_edit": "KohakuTerrarium 还不支持编辑旧消息或重新生成。请直接发一条新消息。",
+    "kt_refused_skill": "KohakuTerrarium 还不能使用技能。请先取消选中的技能再发送。",
+    "kt_refused_tool_command": "KohakuTerrarium 不支持直接运行工具的命令。请用一句话说明你想做什么。",
+    "kt_refused_attachment": "KohakuTerrarium 目前只支持图片附件。请移除其他附件再发送。",
+    "kt_refused_other_agent": "这个对话里有不是用 KohakuTerrarium 发的消息，不能接着用。请新建对话。",
     "jobs_local_only": "只有本地画布线程可以查看任务。",
     "triggers_local_only": "只有本地画布线程可以查看触发器。",
     "compaction_unavailable_busy": "压缩不可用，或对话当前正忙。",

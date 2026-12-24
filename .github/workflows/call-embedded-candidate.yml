@@ -140,6 +140,23 @@ jobs:
             throw "Embedded package is missing required ComfyUI portable files: $($missingPortableFiles -join ', ')"
           }
 
+          $requiredKtFiles = @(
+            'kohakuterrarium\src\kohakuterrarium\serving\desktop\server.py',
+            'kohakuterrarium\LICENSE',
+            'kt_python\python.exe',
+            'packages\runtime-assets\resources\licenses\LICENSE.KohakuTerrarium',
+            'packages\runtime-assets\resources\licenses\THIRD_PARTY_KT'
+          )
+          $appRoot = Join-Path $PWD 'dist\embedded\win-unpacked'
+          $missingKtFiles = @(
+            $requiredKtFiles | Where-Object {
+              -not (Test-Path -LiteralPath (Join-Path $appRoot $_) -PathType Leaf)
+            }
+          )
+          if ($missingKtFiles.Count -gt 0) {
+            throw "Embedded package is missing required KohakuTerrarium files: $($missingKtFiles -join ', ')"
+          }
+
       - name: Collect embedded candidate diagnostics
         if: ${{ always() }}
         shell: pwsh

@@ -1,3 +1,9 @@
+/**
+ * Parts of this file are adapted from KohakuTerrarium v2.2.7
+ * `tests/unit/builtins/tools/browser/test_strict_args.py` and
+ * `src/kohakuterrarium/browser/actions.py` (commit 3bd6d3ae9db980d57e481ed0de11d73f64c7eace),
+ * KohakuTerrarium License 1.0: test cases and expected error texts. Modified for MagicPot.
+ */
 import { describe, expect, it } from 'vitest'
 import {
   BROWSER_ACT_MAX_ACTIONS,

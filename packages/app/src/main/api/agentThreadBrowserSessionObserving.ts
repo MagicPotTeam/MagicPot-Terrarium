@@ -1,4 +1,9 @@
 /**
+ * Ported from KohakuTerrarium v2.2.7 `src/kohakuterrarium/browser/session/observing.py` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0; modified for MagicPot
+ * (TypeScript port).
+ */
+/**
  * B3h-4: port of KT v2.2.7 session/observing.py (complete). Installed on BrowserSession.prototype
  * as a TS mixin (Python mixin methods keep their Python names; public/helper mapping in report).
  */

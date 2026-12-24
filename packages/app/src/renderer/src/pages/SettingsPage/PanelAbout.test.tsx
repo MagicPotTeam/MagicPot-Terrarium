@@ -21,4 +21,15 @@ describe('PanelAbout', () => {
     expect(screen.getByText('about.developer_label')).toBeInTheDocument()
     expect(screen.queryByText('about.update.title')).not.toBeInTheDocument()
   })
+
+  it('credits KohakuTerrarium with a link to its project', () => {
+    render(
+      <PanelAbout settingsValue={DEFAULT_CONFIG} saveSettings={vi.fn()} onSelectTab={vi.fn()} />
+    )
+
+    expect(screen.getByText('about.kohaku_label')).toBeInTheDocument()
+    expect(screen.getByText(/about\.kohaku_notice/)).toHaveTextContent(
+      'https://github.com/Kohaku-Lab/KohakuTerrarium'
+    )
+  })
 })

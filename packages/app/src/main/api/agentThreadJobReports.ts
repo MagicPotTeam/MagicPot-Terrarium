@@ -1,4 +1,10 @@
 /* eslint-disable no-control-regex -- Strip ANSI escapes and control bytes from untrusted job output. */
+/**
+ * Parts of this file are adapted from KohakuTerrarium v2.2.7
+ * `src/kohakuterrarium/core/controller/context.py` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0: `_summarize_tool_error`
+ * and `_tool_completion_prefix`. Modified for MagicPot.
+ */
 import type { AgentRouteLike } from '@shared/agent'
 import { AGENT_THREAD_INBOX_LIMITS } from '@shared/api/agentThreadInbox'
 import type { AgentThreadJob } from '@shared/api/agentThreadJob'

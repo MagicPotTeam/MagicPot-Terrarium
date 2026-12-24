@@ -1,3 +1,9 @@
+/**
+ * Ported from KohakuTerrarium v2.2.7 `tests/unit/browser/test_session.py`,
+ * `tests/unit/browser/test_session_safety.py` and `tests/unit/browser/test_session_read.py`
+ * (commit 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0; modified for
+ * MagicPot (TypeScript port).
+ */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 const CRLF_REQ = String.fromCharCode(13, 10)
 import { buildSync } from 'esbuild'

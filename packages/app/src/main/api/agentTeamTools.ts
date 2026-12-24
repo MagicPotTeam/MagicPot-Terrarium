@@ -1,3 +1,11 @@
+/**
+ * Parts of this file are adapted from KohakuTerrarium v2.2.7
+ * `src/kohakuterrarium/terrarium/tools/lifecycle.py`,
+ * `src/kohakuterrarium/terrarium/tools/send.py`, `src/kohakuterrarium/terrarium/tools/status.py`
+ * and `src/kohakuterrarium/terrarium/tools/channel.py` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0: the names, parameters
+ * and meanings of the group tools. Modified for MagicPot.
+ */
 import { getAgentSessionKey, normalizeAgentRoute } from '@shared/agent'
 import type { LLMFunctionTool } from '@shared/llm/nativeTools'
 import type { AssistantRunToolProvider } from '../assistantRuntime/types'

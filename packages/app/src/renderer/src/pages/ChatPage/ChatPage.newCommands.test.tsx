@@ -222,7 +222,8 @@ const everyCommand = () =>
     canvasThread: true,
     scratchpad: true,
     boundTools: true,
-    teamMember: false
+    teamMember: false,
+    kohakuTerrarium: false
   })
 
 describe('the /help, /fork, /plugin and /drives commands', () => {

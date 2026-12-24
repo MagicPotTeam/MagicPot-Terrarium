@@ -1,3 +1,9 @@
+/**
+ * Parts of this file are adapted from KohakuTerrarium v2.2.7
+ * `src/kohakuterrarium/utils/file/ignore.py` and `src/kohakuterrarium/utils/file/walk.py` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0: the matching rules and
+ * the list of directories that every walk skips. Modified for MagicPot.
+ */
 import { constants as fsConstants, promises as fs } from 'node:fs'
 import path from 'node:path'
 import { type PathGlobItem, type SegmentToken, collapsePathGlob, matchPathGlob } from './pathGlob'

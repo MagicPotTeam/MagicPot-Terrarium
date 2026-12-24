@@ -442,7 +442,8 @@ describe('column layout', () => {
       canvasThread: true,
       scratchpad: true,
       boundTools: false,
-      teamMember: false
+      teamMember: false,
+      kohakuTerrarium: false
     })
     const skills = [
       { id: 'skill-review', name: 'code-review', description: 'Review the working tree diff' },

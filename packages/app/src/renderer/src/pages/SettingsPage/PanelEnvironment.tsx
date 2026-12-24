@@ -4,6 +4,7 @@ import { Alert, Box, Button, MenuItem, Typography } from '@mui/material'
 import { PanelProps } from './PanelProps'
 import AgentSkillContextSettings from './components/AgentSkillContextSettings'
 import AgentSkillPackagesSettings from './components/AgentSkillPackagesSettings'
+import AgentKohakuTerrariumSettings from './components/AgentKohakuTerrariumSettings'
 import AgentShellSettings from './components/AgentShellSettings'
 import SettingSection from './components/SettingSection'
 import SettingAdvanced from './components/SettingAdvanced'
@@ -856,6 +857,7 @@ const PanelEnvironment: React.FC<PanelProps> = ({ settingsValue, saveSettings }:
             }
           />
           <AgentShellSettings settingsValue={settingsValue} saveSettings={saveSettings} />
+          <AgentKohakuTerrariumSettings settingsValue={settingsValue} saveSettings={saveSettings} />
         </SettingSection>
 
         <SettingSection title={t('environment.skills_title')}>

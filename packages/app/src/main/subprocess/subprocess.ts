@@ -283,14 +283,23 @@ export type SubProcessArgs = {
   args: string[]
   cwd?: string
   env?: NodeJS.ProcessEnv
+  /** Windows only: hide the child's console window (needed when the parent has none). */
+  windowsHide?: boolean
   hooks?: SubProcessHooks
 }
 
 export async function spawnSubProcess(name: string, args: SubProcessArgs): Promise<void> {
-  const proc = spawn(args.command, args.args, {
-    cwd: args.cwd,
-    env: args.env
-  })
+  const proc =
+    args.windowsHide === true
+      ? spawn(args.command, args.args, {
+          cwd: args.cwd,
+          env: args.env,
+          windowsHide: true
+        })
+      : spawn(args.command, args.args, {
+          cwd: args.cwd,
+          env: args.env
+        })
   if (!proc.pid) {
     // NodeJS 要求处理子进程 on error ，否则会有系统级错误
     proc.on('error', (error) => {

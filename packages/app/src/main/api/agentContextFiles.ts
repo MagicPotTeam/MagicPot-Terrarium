@@ -1,3 +1,8 @@
+/**
+ * Parts of this file are adapted from kt-biome v4.1.1 `kt_biome/plugins/context_files.py` (commit
+ * 86b8417894648e945636c6c7c3d99a9fbf68561d), KohakuTerrarium License 1.0: the context file names,
+ * the size limits and the injection patterns. Modified for MagicPot.
+ */
 import { promises as fs, type BigIntStats } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'

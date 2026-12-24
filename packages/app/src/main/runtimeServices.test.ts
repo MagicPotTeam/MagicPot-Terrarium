@@ -6,6 +6,9 @@ const h = vi.hoisted(() => ({
   sync: vi.fn(async () => {}),
   kernel: vi.fn(),
   llm: vi.fn(),
+  llmStop: vi.fn(),
+  ktStop: vi.fn(async () => {}),
+  mcpLegacy: vi.fn(),
   sdk: vi.fn(),
   trigger: vi.fn(),
   config: {
@@ -30,7 +33,10 @@ vi.mock('./comfy/state', () => ({
   stopComfyStateListener: vi.fn()
 }))
 vi.mock('./config/config', () => ({ getConfig: () => h.config, listenConfig: vi.fn() }))
-vi.mock('./llmProxy/server', () => ({ startLLMProxyServer: h.llm, stopLLMProxyServer: vi.fn() }))
+vi.mock('./llmProxy/server', () => ({
+  startLLMProxyServer: h.llm,
+  stopLLMProxyServer: h.llmStop
+}))
 vi.mock('./mcp/platform/runtime', () => ({
   readMagicPotMcpPlatformEnv: () => ({}),
   syncMagicPotMcpPlatformDesktopTransports: vi.fn(),
@@ -66,7 +72,10 @@ vi.mock('./magicAgentPlatform2/triggers/productionTriggerLifecycle', () => ({
   startProductionTriggerLifecycle: h.trigger,
   closeProductionTriggerLifecycle: vi.fn()
 }))
-vi.mock('./mcp/platform/httpBridge', () => ({ closeMagicPotMcpLegacySseSessions: vi.fn() }))
+vi.mock('./mcp/platform/httpBridge', () => ({
+  closeMagicPotMcpLegacySseSessions: h.mcpLegacy
+}))
+vi.mock('./kt/ktService', () => ({ stopKtAgent: h.ktStop }))
 vi.mock('./mcp/runtime', () => ({ syncMcpClientManager: h.sync, stopMcpClientManager: vi.fn() }))
 vi.mock('./queue/taskQueue', () => ({
   initTaskQueue: vi.fn(async () => {}),
@@ -80,6 +89,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   h.sync.mockResolvedValue()
   h.recover.mockReset()
+  h.llmStop.mockReset()
+  h.ktStop.mockReset().mockResolvedValue(undefined)
+  h.mcpLegacy.mockReset()
   h.config.magic_agent_sdk_server_config.enable_server = false
 })
 
@@ -128,6 +140,27 @@ describe('deferred runtime wiring', () => {
     await starting
     finish({ close })
     await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
+  })
+
+  it('stops KohakuTerrarium after the LLM server and before later cleanup, continuing after failure', async () => {
+    const order: string[] = []
+    h.llmStop.mockImplementationOnce(() => {
+      order.push('llm')
+    })
+    h.ktStop.mockImplementationOnce(async () => {
+      order.push('kt')
+      throw new Error('KohakuTerrarium stop failed')
+    })
+    h.mcpLegacy.mockImplementationOnce(() => {
+      order.push('mcp')
+    })
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await stopRuntimeServices()
+    expect(order).toEqual(['llm', 'kt', 'mcp'])
+    expect(h.ktStop).toHaveBeenCalledOnce()
+    expect(h.mcpLegacy).toHaveBeenCalledOnce()
+    expect(error).toHaveBeenCalled()
+    error.mockRestore()
   })
 
   it('cannot start new owners after quit aborts an unfinished MCP sync', async () => {

@@ -90,6 +90,7 @@ import {
 } from '../QuickAppPage/QAppExecutePanel/qAppExecuteInputs/api/LLM'
 import {
   type ChatCapabilityProfile,
+  type LLMImageHistoryPolicy,
   type LLMReasoningEffort,
   normalizeReasoningEffort,
   resolveChatProfileCapabilities,
@@ -402,6 +403,8 @@ import AgentThreadHtmlPanel from './components/AgentThreadHtmlPanel'
 import { isAgentBasicCommand, parseAgentBasicCommand } from './agentBasicCommand'
 import { formatAgentTriggers } from './agentTriggersList'
 import { listComposerCommands } from './composerCommandCatalog'
+import { isKtBlockedCommand, isKtConversation } from './ktCommands'
+import { buildKtRequest, createKtUserKey, decideKtSend, isKtOn, type KtRefusal } from './ktSend'
 import { isAgentGoalCommand } from './agentGoalCommand'
 import {
   findAgentHelpEntry,
@@ -4803,7 +4806,20 @@ const ChatPage: React.FC<ChatPageProps> = ({
     selectedProfileCapabilities.reasoningEfforts,
     selectedReasoningProfileKey
   ])
+  // The conversation KohakuTerrarium answers: the switch is on and every user message in it was sent
+  // through KohakuTerrarium (an empty one counts). The current Agent still answers team members.
+  const conversationIsKt = useMemo(
+    () =>
+      !currentSession?.teamLeadId &&
+      isKtConversation(
+        isKtOn(config, route),
+        currentSessionId || '',
+        currentSession?.messages ?? []
+      ),
+    [config, route, currentSessionId, currentSession?.teamLeadId, currentSession?.messages]
+  )
   const isAutoContextCompressionAvailable =
+    !conversationIsKt &&
     !currentSession?.teamLeadId &&
     !isAgentSkillSelected &&
     selectedProfileCapabilities.supportsAutoContextCompression
@@ -4838,7 +4854,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
     ]
   )
   const canCompressCurrentContext = Boolean(
-    currentSession && !currentSession.teamLeadId && currentSession.messages.length > 0
+    currentSession &&
+    !currentSession.teamLeadId &&
+    !conversationIsKt &&
+    currentSession.messages.length > 0
   )
   const emitCompactSkipped = useCallback(
     (
@@ -5315,6 +5334,12 @@ const ChatPage: React.FC<ChatPageProps> = ({
       return
     }
 
+    // KohakuTerrarium compacts its own copy of the conversation.
+    if (conversationIsKt) {
+      notifyWarning(t('chat.command_unavailable_current'))
+      return
+    }
+
     startContextCompactJob({
       sessionId: currentSession.id,
       manual: true,
@@ -5326,6 +5351,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       reasoningEffort: selectedReasoningEffort
     })
   }, [
+    conversationIsKt,
     currentSession,
     notifyInfo,
     notifyWarning,
@@ -8651,6 +8677,43 @@ const ChatPage: React.FC<ChatPageProps> = ({
         return
       }
 
+      // KohakuTerrarium or the current Agent: judged on the target conversation as it is now,
+      // before anything is prepared, added to it or cleared from the composer.
+      const decideSend = (attachments: ChatAttachment[]) =>
+        decideKtSend({
+          on: isKtOn(config, route),
+          remote: Boolean(config.use_remote_llm),
+          sessionId: targetSessionId,
+          messages: cs.messages,
+          automatic: Boolean(
+            cs.teamLeadId ||
+            overrides?.teamMessageHop ||
+            overrides?.threadEvent ||
+            goalProgressToken
+          ),
+          replacesMessages: Boolean(overrides?.baseMessages),
+          hasSkill: Boolean(activeSkill) || requestedSkillId === BUILT_IN_TAGGING_SKILL_ID,
+          isToolCommand: Boolean(parseExplicitToolCommand(requestContent)),
+          attachments
+        })
+      const refuseKt = (reason: KtRefusal) => {
+        // A new conversation's first message and an edit form are kept, as for a missing model.
+        // A queued item keeps its own payload: its lease pauses it, so it is not tried again.
+        if (!overrides?.isQueuedComposerCurrent && isPreflightCurrent()) {
+          overrides?.onNoChatModel?.()
+          overrides?.onPreflightRefused?.()
+        }
+        notifyWarning(t(`chat.kt_refused_${reason}`))
+      }
+      const ktDecision = decideSend(rawAttachments)
+      if (ktDecision.kind === 'hold') return
+      if (ktDecision.kind === 'refuse') {
+        refuseKt(ktDecision.reason)
+        return
+      }
+      const ktSend = ktDecision.kind === 'kt'
+      const ktUserKey = ktSend ? createKtUserKey(targetSessionId) : undefined
+
       // Skill context is already projected; inspect precisely the remaining
       // history plus provisional attachments before extracting video frames.
       // Image history policies retain non-image report files.
@@ -8702,6 +8765,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       // A local image_gen tool owns its edit inputs. Its text model, unlike a
       // dedicated Images route, must not receive the transcript's image archive.
       const ordinaryCanvasChat =
+        !ktSend &&
         route?.channel === 'canvas' &&
         route.scopeType === 'thread' &&
         !activeSkill &&
@@ -8750,7 +8814,15 @@ const ChatPage: React.FC<ChatPageProps> = ({
             messages: [{ ...userMessage, content: requestContent }],
             modelUse: provisionalModelUse
           }))
-      const historyMessages = executionContext.historyMessages
+      // KohakuTerrarium takes the whole conversation, never a shortened projection of it, and
+      // the image checks below count only the pictures that will really be sent.
+      const historyMessages = ktSend
+        ? buildKtRequest({
+            sessionId: targetSessionId,
+            messages: cs.messages,
+            newMessage: { ...userMessage, ktUserKey }
+          }).messages.slice(0, -1)
+        : executionContext.historyMessages
       const currentSessionUrl = executionContext.sessionUrl
       const provisionalRemoteProfile = remoteRequestProfile
       const provisionalRemoteFingerprint = config.use_remote_llm
@@ -8774,20 +8846,22 @@ const ChatPage: React.FC<ChatPageProps> = ({
         normalizeChatProfileIdForStorage(baseProfileId),
         provisionalRemoteFingerprint
       )
-      const provisionalImageHistoryPolicy = resolveChatPageRequestExecutionImagePolicy({
-        supportsSessionContinuation: provisionalCapabilities.supportsSessionContinuation,
-        hasUsableSessionContinuation: Boolean(
-          provisionalCapabilities.supportsSessionContinuation &&
-          provisionalContinuationMatches &&
-          currentSessionUrl?.trim()
-        ),
-        hasRealSessionContinuationTransport: !activeExternalAgentSkill,
-        shouldResetContinuation: false,
-        // Only when the local image tool (or the review) supplies earlier images by
-        // reference; otherwise a follow-up still shows the model the images it discusses.
-        currentTurnImagesOnly: ordinaryCanvasChat && (useThreadImageTool || localReviewIntent),
-        isImageGenerationRequest: provisionalIsImageGenerationRequest
-      }).imageHistoryPolicy
+      const provisionalImageHistoryPolicy = ktSend
+        ? 'all'
+        : resolveChatPageRequestExecutionImagePolicy({
+            supportsSessionContinuation: provisionalCapabilities.supportsSessionContinuation,
+            hasUsableSessionContinuation: Boolean(
+              provisionalCapabilities.supportsSessionContinuation &&
+              provisionalContinuationMatches &&
+              currentSessionUrl?.trim()
+            ),
+            hasRealSessionContinuationTransport: !activeExternalAgentSkill,
+            shouldResetContinuation: false,
+            // Only when the local image tool (or the review) supplies earlier images by
+            // reference; otherwise a follow-up still shows the model the images it discusses.
+            currentTurnImagesOnly: ordinaryCanvasChat && (useThreadImageTool || localReviewIntent),
+            isImageGenerationRequest: provisionalIsImageGenerationRequest
+          }).imageHistoryPolicy
       const provisionalUserMessage: ChatMessage = {
         ...userMessage,
         content: requestContent,
@@ -8863,6 +8937,13 @@ const ChatPage: React.FC<ChatPageProps> = ({
             activeSkill?.type === 'agent' ? undefined : activeSkill?.referenceAttachments
           ) || []
         if (!requestContent && !rawAttachments?.length) return
+        if (ktSend) {
+          const resolvedDecision = decideSend(rawAttachments)
+          if (resolvedDecision.kind === 'refuse') {
+            refuseKt(resolvedDecision.reason)
+            return
+          }
+        }
 
         const resolvedPreparedMessage = mergePreAugmentedVideoFramesWithResolvedAttachments(
           requestContent,
@@ -8938,14 +9019,15 @@ const ChatPage: React.FC<ChatPageProps> = ({
         ? resolveProfileModelUse(activeProfile)
         : undefined
       const isImageGenerationRequest =
-        activeSkillRuntime.execution.outputMode === 'image' ||
-        (activeProfileProvider === 'openai' &&
-          (activeProfile?.api_mode === 'images' || activeProfileModelUse === 'image')) ||
-        (activeProfileProvider === 'openai' &&
-          shouldUseOpenAIImageGeneration({
-            messages: [{ ...userMessage, content: requestContent, attachments: rawAttachments }],
-            modelUse: activeProfileModelUse
-          }))
+        !ktSend &&
+        (activeSkillRuntime.execution.outputMode === 'image' ||
+          (activeProfileProvider === 'openai' &&
+            (activeProfile?.api_mode === 'images' || activeProfileModelUse === 'image')) ||
+          (activeProfileProvider === 'openai' &&
+            shouldUseOpenAIImageGeneration({
+              messages: [{ ...userMessage, content: requestContent, attachments: rawAttachments }],
+              modelUse: activeProfileModelUse
+            })))
       const activeContinuationProfileId = normalizeChatProfileIdForStorage(baseProfileId)
       let remoteRouteFingerprint = provisionalRemoteFingerprint
       if (config.use_remote_llm && remoteRequestProfile !== provisionalRemoteProfile) {
@@ -8964,18 +9046,20 @@ const ChatPage: React.FC<ChatPageProps> = ({
       )
       const reviewLastOutput = localReviewIntent && !rawAttachments.length
       const currentTurnImagesOnly = ordinaryCanvasChat && (useThreadImageTool || reviewLastOutput)
-      const preflightImageHistoryPolicy = resolveChatPageRequestExecutionImagePolicy({
-        supportsSessionContinuation: activeProfileCapabilities.supportsSessionContinuation,
-        hasUsableSessionContinuation: Boolean(
-          activeProfileCapabilities.supportsSessionContinuation &&
-          continuationProfileMatches &&
-          currentSessionUrl?.trim()
-        ),
-        hasRealSessionContinuationTransport: !activeExternalAgentSkill,
-        shouldResetContinuation: false,
-        currentTurnImagesOnly,
-        isImageGenerationRequest
-      }).imageHistoryPolicy
+      const preflightImageHistoryPolicy = ktSend
+        ? 'all'
+        : resolveChatPageRequestExecutionImagePolicy({
+            supportsSessionContinuation: activeProfileCapabilities.supportsSessionContinuation,
+            hasUsableSessionContinuation: Boolean(
+              activeProfileCapabilities.supportsSessionContinuation &&
+              continuationProfileMatches &&
+              currentSessionUrl?.trim()
+            ),
+            hasRealSessionContinuationTransport: !activeExternalAgentSkill,
+            shouldResetContinuation: false,
+            currentTurnImagesOnly,
+            isImageGenerationRequest
+          }).imageHistoryPolicy
       const explicitToolCommand = parseExplicitToolCommand(requestContent)
       if (inheritedTeamSettings && explicitToolCommand) {
         notifyWarning(t('chat.team_notice.member_no_direct_tool'))
@@ -8983,6 +9067,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       }
       const shouldPreserveMultiAttachmentRequest = isImageGenerationRequest
       const useAttachmentBatching =
+        !ktSend &&
         !inheritedTeamSettings &&
         !overrides?.teamMessageHop &&
         !shouldPreserveMultiAttachmentRequest &&
@@ -9112,9 +9197,13 @@ const ChatPage: React.FC<ChatPageProps> = ({
       if (resolvedHiddenContext) {
         userMessage.hiddenContext = resolvedHiddenContext
       }
+      // Stored with the message: it says KohakuTerrarium was given this turn.
+      if (ktUserKey) userMessage.ktUserKey = ktUserKey
       let shouldDiscardSessionUrlForContextCompact = false
       let requestContinuationUrl =
-        activeProfileCapabilities.supportsSessionContinuation && continuationProfileMatches
+        !ktSend &&
+        activeProfileCapabilities.supportsSessionContinuation &&
+        continuationProfileMatches
           ? currentSessionUrl?.trim() || undefined
           : undefined
       let discardPreviousContinuation = Boolean(currentSessionUrl && !continuationProfileMatches)
@@ -9388,6 +9477,31 @@ const ChatPage: React.FC<ChatPageProps> = ({
           : requestMessage
 
       const buildRequestExecutionState = (requestMessage: ChatMessage, sessionUrl?: string) => {
+        if (ktSend) {
+          // KohakuTerrarium keeps and compacts its own copy of the conversation: no summary, no
+          // budget check, no compaction job, no continuation and no image tool here.
+          const built = buildKtRequest({
+            sessionId: targetSessionId,
+            messages: cs.messages,
+            newMessage: requestMessage
+          })
+          const imageHistoryPolicy: LLMImageHistoryPolicy = 'all'
+          updateLoadingStatus(
+            t('chat.loading_send_request'),
+            t('chat.loading_send_request_detail'),
+            2
+          )
+          return {
+            calibrationFingerprint: '',
+            estimatedTokens: estimateChatMessagesTokenBreakdown(built.messages),
+            threadImageHistory: undefined,
+            threadImageReview: undefined,
+            imageHistoryPolicy,
+            requestMessages: built.messages,
+            sessionUrl: undefined,
+            kohakuTerrarium: { userKeys: built.userKeys }
+          }
+        }
         const repairScope = JSON.stringify({ route, conversationId: targetSessionId, storageScope })
         const repairs = imageRepairContextRef.current
         const activeRepairs = repairs?.scope === repairScope ? repairs : null
@@ -9593,6 +9707,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
         }
 
         if (
+          ktSend ||
           !targetSessionId ||
           !isAutoContextCompressionAvailable ||
           activeExternalAgentSkill ||
@@ -9805,8 +9920,11 @@ const ChatPage: React.FC<ChatPageProps> = ({
           route,
           profileId,
           remoteProfile: remoteRequestProfile,
-          assistantPreset,
-          systemPrompt: activeSystemPrompt,
+          assistantPreset: ktSend ? undefined : assistantPreset,
+          systemPrompt: ktSend ? undefined : activeSystemPrompt,
+          ...(requestState.kohakuTerrarium
+            ? { kohakuTerrarium: requestState.kohakuTerrarium }
+            : {}),
           reasoningEffort: requestReasoningEffort,
           imageHistoryPolicy: requestState.imageHistoryPolicy,
           threadImageHistory: requestState.threadImageHistory,
@@ -10045,21 +10163,22 @@ const ChatPage: React.FC<ChatPageProps> = ({
           throw Object.assign(new Error(teamStoppedMessage), { name: 'AbortError' })
         const contextUsage = streamedResult.result.contextUsage ?? streamedResult.result.usage
         if (!goalProgressToken) maybeStartContextCompactFromUsage(contextUsage)
-        contextTokenCalibrationByFingerprintRef.current.set(
-          requestState.calibrationFingerprint,
-          recordChatContextTokenObservation(
-            contextTokenCalibrationByFingerprintRef.current.get(
-              requestState.calibrationFingerprint
-            ),
-            {
-              estimatedTextTokens: requestState.estimatedTokens.textTokens,
-              estimatedImageTokens: requestState.estimatedTokens.imageTokens,
-              actualInputTextTokens: contextUsage?.inputTextTokens,
-              actualInputImageTokens: contextUsage?.inputImageTokens,
-              actualInputTokens: contextUsage?.promptTokens
-            }
+        if (!ktSend)
+          contextTokenCalibrationByFingerprintRef.current.set(
+            requestState.calibrationFingerprint,
+            recordChatContextTokenObservation(
+              contextTokenCalibrationByFingerprintRef.current.get(
+                requestState.calibrationFingerprint
+              ),
+              {
+                estimatedTextTokens: requestState.estimatedTokens.textTokens,
+                estimatedImageTokens: requestState.estimatedTokens.imageTokens,
+                actualInputTextTokens: contextUsage?.inputTextTokens,
+                actualInputImageTokens: contextUsage?.inputImageTokens,
+                actualInputTokens: contextUsage?.promptTokens
+              }
+            )
           )
-        )
         finishReasoning()
         const response = streamedResult.response.replace(/file:\/\/\//g, 'local-media:///')
         streamedResponse = response
@@ -10073,7 +10192,14 @@ const ChatPage: React.FC<ChatPageProps> = ({
         const hasStructuredResponse =
           Boolean(response?.trim() || streamedReasoning.trim()) ||
           streamedAttachments.length > 0 ||
-          Boolean(streamedOcrResult)
+          Boolean(streamedOcrResult) ||
+          // A KohakuTerrarium turn may only have used tools.
+          (ktSend &&
+            Boolean(
+              normalizeChatToolHistory(
+                streamedResult.result.metadata?.toolHistory ?? streamedToolHistory
+              )?.length
+            ))
 
         if (!hasStructuredResponse) {
           console.error('[ChatPage] Empty streamed response returned from LLM')
@@ -10382,33 +10508,34 @@ const ChatPage: React.FC<ChatPageProps> = ({
             ? await requestStreamedCompletionForUserMessage(userMessage, requestContinuationUrl)
             : await requestCompletionForUserMessage(userMessage, requestContinuationUrl)
           assertCurrentRun()
+          const completedReply = buildAssistantMessageFromResult(
+            {
+              content: runSkillRuntimePostScripts({
+                runtime: activeSkillRuntime,
+                content: response
+              }),
+              reasoningContent: result.reasoningContent,
+              reasoningDurationMs,
+              attachments: result.attachments,
+              ocrResult: result.ocrResult,
+              // A validated stream checkpoint is already part of this assistant
+              // turn. If a final result omits its history, do not erase that
+              // evidence; a history supplied by the final result stays authoritative.
+              toolHistory:
+                shouldStreamStandardResponse && result.metadata?.toolHistory === undefined
+                  ? streamedToolHistory
+                  : undefined,
+              metadata: result.metadata
+            },
+            responseModelName,
+            {
+              skillId: activeSkillRuntime.skill?.id
+            }
+          )
           const responseUpdater = withLatestContextCompression((prev: ChatSession[]) =>
             replaceLastMessageInSession(prev, {
               sessionId: targetSessionId,
-              message: buildAssistantMessageFromResult(
-                {
-                  content: runSkillRuntimePostScripts({
-                    runtime: activeSkillRuntime,
-                    content: response
-                  }),
-                  reasoningContent: result.reasoningContent,
-                  reasoningDurationMs,
-                  attachments: result.attachments,
-                  ocrResult: result.ocrResult,
-                  // A validated stream checkpoint is already part of this assistant
-                  // turn. If a final result omits its history, do not erase that
-                  // evidence; a history supplied by the final result stays authoritative.
-                  toolHistory:
-                    shouldStreamStandardResponse && result.metadata?.toolHistory === undefined
-                      ? streamedToolHistory
-                      : undefined,
-                  metadata: result.metadata
-                },
-                responseModelName,
-                {
-                  skillId: activeSkillRuntime.skill?.id
-                }
-              ),
+              message: ktSend ? { ...completedReply, ktReply: true } : completedReply,
               sessionUrl: resolvePersistedSessionUrl(result.sessionUrl),
               sessionProfileId: result.sessionUrl ? activeContinuationProfileId : null,
               sessionRouteFingerprint: result.sessionUrl ? routeFingerprint : null
@@ -12378,7 +12505,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
             canvasThread: composerCommandsCanvasThread,
             scratchpad: scratchpadAvailable,
             boundTools: composerCommandsBoundTools,
-            teamMember: composerCommandsTeamMember
+            teamMember: composerCommandsTeamMember,
+            kohakuTerrarium: conversationIsKt
           })
         : [],
     [
@@ -12387,7 +12515,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
       composerCommandsCanvasThread,
       scratchpadAvailable,
       composerCommandsBoundTools,
-      composerCommandsTeamMember
+      composerCommandsTeamMember,
+      conversationIsKt
     ]
   )
   // The Agent column offers the picker's skills as the second group of the "/" list.
@@ -12497,6 +12626,10 @@ const ChatPage: React.FC<ChatPageProps> = ({
       }
       return
     }
+    if (conversationIsKt && isKtBlockedCommand(input)) {
+      notifyWarning(t('chat.command_unavailable_current'))
+      return
+    }
     if (isAgentHelpCommand(input)) {
       // Always available: no busy or readiness gate, so /help also answers while a turn runs.
       try {
@@ -12506,7 +12639,8 @@ const ChatPage: React.FC<ChatPageProps> = ({
           canvasThread: composerCommandsCanvasThread,
           scratchpad: scratchpadAvailable,
           boundTools: composerCommandsBoundTools,
-          teamMember: composerCommandsTeamMember
+          teamMember: composerCommandsTeamMember,
+          kohakuTerrarium: conversationIsKt
         }).map((entry) => ({
           name: entry.name,
           ...(entry.aliases ? { aliases: entry.aliases } : {}),
@@ -13688,6 +13822,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
     }
     void sendMessage()
   }, [
+    conversationIsKt,
     currentSession?.teamLeadId,
     teamEnabled,
     teamLead,
@@ -13925,6 +14060,7 @@ const ChatPage: React.FC<ChatPageProps> = ({
       view.skillId !== selectedSkillId ||
       loadingSessionIdsRef.current.has(id) ||
       config.use_remote_llm ||
+      conversationIsKt ||
       hasSessionDeleteTombstone(id, storageScope) ||
       deletedSessionKeysRef.current.has(getSessionStorageKey(storageScope, id))
     ) {
@@ -15359,11 +15495,14 @@ const ChatPage: React.FC<ChatPageProps> = ({
               subRowsHost={threadSubRowsHost ? sideRowsHost : threadSubRowsHost}
               onOpenSubRowChange={setOpenSideTitle}
               commandEnabled={
-                !config?.use_remote_llm && !pendingAttachments.length && !pendingHiddenContext
+                !config?.use_remote_llm &&
+                !conversationIsKt &&
+                !pendingAttachments.length &&
+                !pendingHiddenContext
               }
               route={route}
               conversationId={currentSessionId || undefined}
-              active={active && !config?.use_remote_llm}
+              active={active && !config?.use_remote_llm && !conversationIsKt}
               profileId={selectedProfileId || undefined}
               getMessages={() => {
                 const id = currentSessionIdRef.current
@@ -15490,6 +15629,9 @@ const ChatPage: React.FC<ChatPageProps> = ({
                     config.use_remote_llm || currentSession?.teamLeadId || isLoading
                       ? undefined
                       : handleRegenerateLatestReply
+                  }
+                  historyChangeUnavailable={
+                    conversationIsKt ? t('chat.command_unavailable_current') : undefined
                   }
                   chatContainerRef={chatContainerRef}
                   messagesEndRef={messagesEndRef}

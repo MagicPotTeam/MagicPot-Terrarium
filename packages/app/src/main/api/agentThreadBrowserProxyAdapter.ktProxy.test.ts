@@ -1,3 +1,8 @@
+/**
+ * Ported from KohakuTerrarium v2.2.7 `tests/unit/browser/test_proxy.py` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0; modified for MagicPot
+ * (TypeScript port).
+ */
 import { createHash, randomBytes } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { Agent as HttpAgent, request as httpRequest } from 'node:http'

@@ -1,3 +1,9 @@
+/**
+ * Parts of this file are adapted from KohakuTerrarium v2.2.7
+ * `src/kohakuterrarium/builtin_skills/tools/notebook_read.md` (commit
+ * 3bd6d3ae9db980d57e481ed0de11d73f64c7eace), KohakuTerrarium License 1.0: the parameters of
+ * notebook.inspect and their descriptions. Modified for MagicPot.
+ */
 import { createHash } from 'node:crypto'
 
 const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', additionalProperties: false, properties, required })

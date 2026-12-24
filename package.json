@@ -51,7 +51,7 @@
     "test:embedded-staging": "vitest run --config scripts/prepare-embedded-staging.vitest.config.mjs",
     "prepare:embedded-python": "node scripts/prepare-embedded-python.mjs",
     "prepare:embedded-python:dry-run": "cross-env EMBEDDED_DRY_RUN=1 node scripts/prepare-embedded-python.mjs",
-    "prepare:embedded": "npm run prepare:embedded-sources && npm run test:embedded-staging && npm run prepare:embedded-staging && npm run prepare:embedded-python",
+    "prepare:embedded": "npm run prepare:embedded-sources && npm run test:embedded-staging && npm run prepare:embedded-staging && npm run prepare:embedded-python && node scripts/prepare-embedded-kt.mjs",
     "postinstall": "electron-builder install-app-deps",
     "package:win": "npm run build:magicpot-command-job && npm run build:bridge-child && npm run build:document-worker && electron-builder --config config/electron/electron-builder.config.js --win --x64",
     "verify:packaged-runtime-dependencies": "node scripts/verify-packaged-runtime-dependencies.mjs",
