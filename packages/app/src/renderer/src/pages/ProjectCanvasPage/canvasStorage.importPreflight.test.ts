@@ -1,6 +1,6 @@
 import * as path from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { importCanvasFile } from './canvasStorage'
+import { exportCanvasFile, importCanvasFile } from './canvasStorage'
 import { parseCanvasImportText, CANVAS_IMPORT_PREFLIGHT_LIMITS as limits } from './canvasImportPreflight'
 import { restoreGlobalQAppCache } from '../QuickAppPage/components/QAppContext'
 
@@ -154,16 +154,6 @@ describe('REAL explicit canvas import preflight before substituted restoration b
     const { file } = syntheticFile({ ...payload(), blobs: { first: asset(), last: asset('AQ=') } })
     await expectAdmissionReject(file)
   })
-  it('rejects oversized text before parse (parse boundary stubbed) and before file-context lookup', async () => {
-    const { file, read } = syntheticFile(' '.repeat(limits.maxTextBytes + 1))
-    const parse = vi.spyOn(JSON, 'parse').mockReturnValue(payload())
-    await expectAdmissionReject(file); expect(read).toHaveBeenCalledTimes(1); expect(parse).not.toHaveBeenCalled()
-  })
-  it('rejects oversized UTF8 text before parse (parse boundary stubbed)', async () => {
-    const { file } = syntheticFile('é'.repeat(Math.floor(limits.maxTextBytes / 2) + 1))
-    const parse = vi.spyOn(JSON, 'parse').mockReturnValue(payload())
-    await expectAdmissionReject(file); expect(parse).not.toHaveBeenCalled()
-  })
   it('rejects advertised-allowed but returned nonprimitive text without coercion', async () => {
     const coerce = vi.fn(() => JSON.stringify(payload()))
     const file = { size: 1, text: async () => ({ toString: coerce }) } as unknown as File
@@ -179,11 +169,26 @@ describe('REAL explicit canvas import preflight before substituted restoration b
       const { file } = syntheticFile(value); await expectAdmissionReject(file)
     })
   }
-  it('rejects an oversized decoded asset before any binary decoding (large decode itself stubbed)', async () => {
-    const bytes = limits.maxAssetBytes + 1
-    const base64 = 'AAAA'.repeat(Math.floor(bytes / 3)) + ['', 'AA==', 'AAA='][bytes % 3]
-    const { file } = syntheticFile({ ...payload(), blobs: { a: asset(base64) } })
-    await expectAdmissionReject(file)
+  it('opens a heavily drawn board that export wrote', async () => {
+    const stroke = (id: string, points: number[]) => ({ ...textItem(), id, type: 'annotation' as const,
+      shape: 'freedraw' as const, stroke: '#111', fillOpacity: 0, strokeWidth: 2, label: '', points })
+    const items = Array.from({ length: 10001 }, (_, index) => stroke('stroke-' + index, [0, 0, 1, 1]))
+    items.push(stroke('long-stroke', Array.from({ length: 120000 }, (_, index) => index % 97)))
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+
+    const saved = await exportCanvasFile(items as never, 'drawn.mpcanvas')
+    expect(saved.status).toBe('download-requested')
+    const written = createUrl.mock.calls[0][0] as Blob
+    const text = await new Promise<string>((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result as string)
+      reader.readAsText(written)
+    })
+    const { file } = syntheticFile(text, written.size)
+    const result = await importCanvasFile(file, canvasId)
+
+    expect(result.items).toHaveLength(items.length)
+    expect(result.items.at(-1)).toMatchObject({ id: 'long-stroke', points: items.at(-1)!.points })
   })
   for (const version of [3, 7, 8]) {
     it(`preserves known v${version} example fields, legacy absent fields and ignored quick-app state`, async () => {

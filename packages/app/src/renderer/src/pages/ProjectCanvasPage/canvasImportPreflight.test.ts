@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MAX_FULL_FILE_BYTES } from '@shared/api/svcFs'
 import {
   assertCanvasImportFileSize,
   CANVAS_IMPORT_PREFLIGHT_LIMITS as limits,
-  parseCanvasImportText
+  type CanvasImportPreflightLimits,
+  parseCanvasImportText,
+  parseCanvasImportTextWithLimits
 } from './canvasImportPreflight'
 
 const message = 'Invalid or oversized MagicPot canvas import'
@@ -11,8 +14,12 @@ const payload = () => ({ magic: 'MAGICPOT_CANVAS', version: 8, createdAt: 'synth
 const empty = () => ({ magic: 'MAGICPOT_CANVAS', version: 8, createdAt: 'synthetic', items: [] })
 const encodedZeros = (bytes: number) => 'AAAA'.repeat(Math.floor(bytes / 3)) + ['', 'AA==', 'AAA='][bytes % 3]
 const blob = (base64 = 'AQ==') => ({ base64, mimeType: 'application/octet-stream' })
-function expectRejected(value: unknown) {
-  expect(() => parseCanvasImportText(JSON.stringify(value))).toThrowError(message)
+function expectRejected(value: unknown, budgets?: CanvasImportPreflightLimits) {
+  expect(() =>
+    budgets
+      ? parseCanvasImportTextWithLimits(JSON.stringify(value), budgets)
+      : parseCanvasImportText(JSON.stringify(value))
+  ).toThrowError(message)
 }
 function nested(depth: number): unknown {
   let value: unknown = 0
@@ -25,10 +32,14 @@ afterEach(() => vi.restoreAllMocks())
 describe('explicit canvas import supplied-text preflight, not a full canvas codec', () => {
   it('publishes frozen deliberate application budgets', () => {
     expect(Object.isFrozen(limits)).toBe(true)
-    expect(limits).toEqual({ maxFileBytes: 67108864, maxTextBytes: 67108864, maxItems: 10000,
-      maxGroups: 10000, maxGroupBranches: 10000, maxBlobEntries: 4096, maxTexturesPerItem: 4096,
-      maxDepth: 64, maxNodes: 100000, maxIdentityCodeUnits: 1024, maxMimeCodeUnits: 1024,
-      maxAssetBytes: 16777216, maxTotalAssetBytes: 33554432 })
+    expect(limits).toEqual({ maxFileBytes: 536870888, maxTextBytes: 536870888, maxItems: 100000,
+      maxGroups: 100000, maxGroupBranches: 100000, maxBlobEntries: 100000, maxTexturesPerItem: 4096,
+      maxDepth: 64, maxNodes: 5000000, maxIdentityCodeUnits: 1024, maxMimeCodeUnits: 1024 })
+  })
+  it('admits every file size that export can write, saved or downloaded', () => {
+    expect(limits.maxFileBytes).toBeGreaterThan(MAX_FULL_FILE_BYTES)
+    // One more character than the limit is more than the engine can put into a string.
+    expect(() => ' '.repeat(limits.maxFileBytes + 1)).toThrowError(RangeError)
   })
   for (const [name, size] of [['missing', undefined], ['zero', 0], ['maximum', limits.maxFileBytes]] as const) {
     it(`accepts ${name} advertised file size without requiring a genuine File`, () => {
@@ -61,33 +72,39 @@ describe('explicit canvas import supplied-text preflight, not a full canvas code
     expect(() => parseCanvasImportText({ toString: coerce })).toThrowError(message)
     expect(coerce).not.toHaveBeenCalled(); expect(parse).not.toHaveBeenCalled()
   })
+  // Text-byte boundary cases inject a small budget so the same byte accounting runs without
+  // materializing the production 512 MB text.
   it('rejects oversized code units before encoding or parsing (parse boundary stubbed)', () => {
-    const text = ' '.repeat(limits.maxTextBytes + 1)
+    const budgets = { ...limits, maxTextBytes: 1024 }
+    const text = ' '.repeat(budgets.maxTextBytes + 1)
     const encode = vi.spyOn(TextEncoder.prototype, 'encode')
     const parse = vi.spyOn(JSON, 'parse').mockReturnValue(empty())
-    expect(() => parseCanvasImportText(text)).toThrowError(message)
+    expect(() => parseCanvasImportTextWithLimits(text, budgets)).toThrowError(message)
     expect(encode).not.toHaveBeenCalled(); expect(parse).not.toHaveBeenCalled()
   })
   it('rejects UTF8 overflow after cheap length admission but before parsing (parse boundary stubbed)', () => {
-    const text = 'é'.repeat(Math.floor(limits.maxTextBytes / 2) + 1)
+    const budgets = { ...limits, maxTextBytes: 1024 }
+    const text = 'é'.repeat(Math.floor(budgets.maxTextBytes / 2) + 1)
     const parse = vi.spyOn(JSON, 'parse').mockReturnValue(empty())
-    expect(text.length).toBeLessThan(limits.maxTextBytes)
-    expect(() => parseCanvasImportText(text)).toThrowError(message)
+    expect(text.length).toBeLessThan(budgets.maxTextBytes)
+    expect(() => parseCanvasImportTextWithLimits(text, budgets)).toThrowError(message)
     expect(parse).not.toHaveBeenCalled()
   })
   it('accepts exact ASCII text-byte boundary without a reviver (parse boundary stubbed)', () => {
+    const budgets = { ...limits, maxTextBytes: 1024 }
     const data = empty(), json = JSON.stringify(data)
-    const text = json + ' '.repeat(limits.maxTextBytes - json.length)
+    const text = json + ' '.repeat(budgets.maxTextBytes - json.length)
     const parse = vi.spyOn(JSON, 'parse').mockReturnValue(data)
-    expect(parseCanvasImportText(text)).toBe(data)
+    expect(parseCanvasImportTextWithLimits(text, budgets)).toBe(data)
     expect(parse).toHaveBeenCalledExactlyOnceWith(text)
   })
   it('accepts exact multibyte text-byte boundary (parse boundary stubbed)', () => {
+    const budgets = { ...limits, maxTextBytes: 1024 }
     const data = empty(), prefix = JSON.stringify(data).slice(0, -1) + ',"unknown":"'
-    const suffix = '"}', remaining = limits.maxTextBytes - prefix.length - suffix.length
+    const suffix = '"}', remaining = budgets.maxTextBytes - prefix.length - suffix.length
     const text = prefix + 'é'.repeat(Math.floor(remaining / 2)) + (remaining % 2 ? 'a' : '') + suffix
     const parse = vi.spyOn(JSON, 'parse').mockReturnValue(data)
-    expect(parseCanvasImportText(text)).toBe(data); expect(parse).toHaveBeenCalledExactlyOnceWith(text)
+    expect(parseCanvasImportTextWithLimits(text, budgets)).toBe(data); expect(parse).toHaveBeenCalledExactlyOnceWith(text)
   })
   for (const [name, text] of [['empty', ''], ['truncated', '{"magic":'], ['invalid token', 'private-path-is-not-json']] as const) {
     it(`normalizes ${name} parse failure to fresh fixed error without raw diagnostics`, () => {
@@ -148,20 +165,28 @@ describe('explicit canvas import supplied-text preflight, not a full canvas code
     expect(() => parseCanvasImportText(text)).toThrowError(message)
   })
   it('counts root/property/array-element values inclusively and rejects only after maxNodes', () => {
-    const data = { ...empty(), extra: Array(limits.maxNodes - 6).fill(null) }
-    expect(parseCanvasImportText(JSON.stringify(data))).toEqual(data)
-    expectRejected({ ...data, extra: [...data.extra, null] })
+    // The production budget is five million values; a small injected budget exercises the same
+    // cumulative counter without materializing a multi-megabyte fixture.
+    const budgets = { ...limits, maxNodes: 64 }
+    const data = { ...empty(), extra: Array(budgets.maxNodes - 6).fill(null) }
+    expect(parseCanvasImportTextWithLimits(JSON.stringify(data), budgets)).toEqual(data)
+    expectRejected({ ...data, extra: [...data.extra, null] }, budgets)
   })
   it('counts cumulative values across many sibling subtrees at the exact limit and one beyond', () => {
     // Six envelope values; each sibling contributes its record, leaves array and leaf values.
-    const subtrees = Array.from({ length: 100 }, (_, index) => ({ leaves: Array(index === 99 ? 992 : 998).fill(null) }))
+    const leafCounts = Array.from({ length: 100 }, (_, index) => (index === 99 ? 88 : 98))
+    const budgets = {
+      ...limits,
+      maxNodes: 6 + leafCounts.reduce((sum, count) => sum + 2 + count, 0)
+    }
+    const subtrees = leafCounts.map((count) => ({ leaves: Array(count).fill(null) }))
     const data = { ...empty(), extra: subtrees }
-    expect(6 + subtrees.reduce((sum, subtree) => sum + 2 + subtree.leaves.length, 0)).toBe(100000)
-    expect(parseCanvasImportText(JSON.stringify(data))).toEqual(data)
+    expect(6 + subtrees.reduce((sum, subtree) => sum + 2 + subtree.leaves.length, 0)).toBe(budgets.maxNodes)
+    expect(parseCanvasImportTextWithLimits(JSON.stringify(data), budgets)).toEqual(data)
     // The first sibling is expanded last by the LIFO walker, after the other 99 subtrees.
     subtrees[0].leaves.push(null)
-    expect(6 + subtrees.reduce((sum, subtree) => sum + 2 + subtree.leaves.length, 0)).toBe(100001)
-    expectRejected(data)
+    expect(6 + subtrees.reduce((sum, subtree) => sum + 2 + subtree.leaves.length, 0)).toBe(budgets.maxNodes + 1)
+    expectRejected(data, budgets)
   })
   it('applies depth to primitives at the exact inclusive limit', () => {
     const data = { ...empty(), extra: nested(limits.maxDepth) }
@@ -257,18 +282,11 @@ describe('explicit canvas import supplied-text preflight, not a full canvas code
       expect(decode).not.toHaveBeenCalled()
     })
   }
-  it('admits exact per-asset decoded budget and rejects one decoded byte more without decoding', () => {
-    const decode = vi.spyOn(globalThis, 'atob')
-    const data = { ...empty(), blobs: { orphan: blob(encodedZeros(limits.maxAssetBytes)) } }
-    expect(parseCanvasImportText(JSON.stringify(data))).toEqual(data)
-    expectRejected({ ...empty(), blobs: { orphan: blob(encodedZeros(limits.maxAssetBytes + 1)) } })
-    expect(decode).not.toHaveBeenCalled()
-  })
-  it('admits aggregate decoded boundary and rejects one byte more across all entries before decoding', () => {
-    const decode = vi.spyOn(globalThis, 'atob'), base64 = encodedZeros(limits.maxAssetBytes)
-    const data = { ...empty(), blobs: { a: blob(base64), b: blob(base64) } }
-    expect(parseCanvasImportText(JSON.stringify(data))).toEqual(data)
-    expectRejected({ ...data, blobs: { ...data.blobs, final: blob() } })
-    expect(decode).not.toHaveBeenCalled()
+  it('admits images that 1.0.118 could save but the first import budgets refused', () => {
+    // More than 16 MB in one image, 32 MB in total and 64 MB of text.
+    const base64 = encodedZeros(26 * 1024 * 1024)
+    const text = JSON.stringify({ ...empty(), blobs: { a: blob(base64), b: blob(base64) } })
+    expect(text.length).toBeGreaterThan(64 * 1024 * 1024)
+    expect(() => parseCanvasImportText(text)).not.toThrow()
   })
 })

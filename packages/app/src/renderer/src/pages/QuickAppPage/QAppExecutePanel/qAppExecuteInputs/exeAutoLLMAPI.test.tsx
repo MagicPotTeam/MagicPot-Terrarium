@@ -1,12 +1,18 @@
 import React, { createRef } from 'react'
-import { render } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_BUILD_ENV } from '@shared/config/buildEnv'
 import { DEFAULT_CONFIG, type Config } from '@shared/config/config'
 import type { QAppCfgAutoLLMAPI } from '@shared/qApp/cfgTypes'
 import buildExeAutoLLMAPI from './exeAutoLLMAPI'
 import type { ExeAutoRef } from './types'
+
+const h = vi.hoisted(() => ({ navigate: vi.fn() }))
+vi.mock('react-router-dom', async () => {
+  const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom')
+  return { ...actual, useNavigate: () => h.navigate }
+})
 
 const createConfig = (): Config => ({
   ...DEFAULT_CONFIG,
@@ -78,5 +84,14 @@ describe('buildExeAutoLLMAPI', () => {
       api_key: 'proxy-secret',
       is_ollama: false
     })
+  })
+
+  it('sends the missing-model settings button to the Agent settings tab', () => {
+    renderAutoLLMAPI(createConfig())
+
+    expect(h.navigate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button'))
+
+    expect(h.navigate).toHaveBeenCalledExactlyOnceWith('/settings', { state: { tab: 'llm' } })
   })
 })

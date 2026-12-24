@@ -47,6 +47,19 @@ describe('migratorRemovedMediaProfiles', () => {
     })
   })
 
+  it('keeps a Hunyuan chat profile and its key', () => {
+    const hunyuanChat = {
+      id: 'hunyuan',
+      call_type: 'api',
+      model_name: 'hunyuan-turbos-latest',
+      base_url: 'https://api.hunyuan.cloud.tencent.com/v1',
+      api_key: 'k'
+    }
+    expect(
+      migratorRemovedMediaProfiles.migrate({ llm_config: { api_profiles: [hunyuanChat] } })
+    ).toEqual({ llm_config: { api_profiles: [hunyuanChat] } })
+  })
+
   it('strips removed fields from kept profiles in both profile lists', () => {
     const migrated = migratorRemovedMediaProfiles.migrate({
       llm_config: {

@@ -1336,7 +1336,7 @@ describe('config', () => {
     })
   })
 
-  it('seeds quick app api profiles once when loading a legacy config without plugin api profiles', async () => {
+  it('keeps one copy of the agent profiles when loading a legacy config without plugin api profiles', async () => {
     const legacyConfigPath = path.join(tempDir, 'config.json')
     await fs.writeFile(
       legacyConfigPath,
@@ -1365,26 +1365,60 @@ describe('config', () => {
     await configModule.initConfig()
     const loadedConfig = configModule.getConfig()
     const savedConfig = JSON.parse(await fs.readFile(legacyConfigPath, 'utf8'))
-    expect(loadedConfig.plugin_config).toBeDefined()
+    // Quick Apps use the agent profiles, so a second list would only go stale.
+    expect(loadedConfig.plugin_config!.api_profiles).toEqual([])
+    expect(savedConfig.plugin_config.api_profiles).toEqual([])
+    expect(loadedConfig.llm_config.api_profiles).toHaveLength(1)
+    expect(savedConfig.llm_config.api_profiles).toEqual([
+      {
+        id: 'agent-profile',
+        model_name: 'Agent Model',
+        base_url: 'https://agent.example/v1',
+        api_key: 'agent-key',
+        is_ollama: false
+      }
+    ])
+  })
 
-    expect(loadedConfig.plugin_config!.api_profiles).toEqual([
-      {
-        id: 'agent-profile',
-        model_name: 'Agent Model',
-        base_url: 'https://agent.example/v1',
-        api_key: 'agent-key',
-        is_ollama: false
-      }
-    ])
-    expect(savedConfig.plugin_config.api_profiles).toEqual([
-      {
-        id: 'agent-profile',
-        model_name: 'Agent Model',
-        base_url: 'https://agent.example/v1',
-        api_key: 'agent-key',
-        is_ollama: false
-      }
-    ])
+  it('moves quick app profiles into the agent list once and leaves the file alone afterwards', async () => {
+    const configPath = path.join(tempDir, 'config.json')
+    const agent = {
+      id: 'shared',
+      model_name: 'gpt-5',
+      base_url: 'https://agent.example/v1',
+      api_key: 'agent-key'
+    }
+    const edited = { ...agent, base_url: 'https://quick.example/v1', api_key: 'quick-key' }
+    const own = { ...agent, id: 'own', model_name: 'qwen', api_key: 'own-key' }
+    await fs.writeFile(
+      configPath,
+      JSON.stringify({
+        use_remote_llm: false,
+        llm_config: { api_profiles: [agent] },
+        plugin_config: { api_profiles: [edited, own], promptTranslationProfileId: 'shared' }
+      }),
+      'utf8'
+    )
+    const moved = [agent, { ...edited, id: 'shared-qapp' }, own]
+
+    await (await loadConfigModule()).initConfig()
+    const firstStart = await fs.readFile(configPath, 'utf8')
+    expect(JSON.parse(firstStart).llm_config.api_profiles).toEqual(moved)
+    expect(JSON.parse(firstStart).plugin_config).toMatchObject({
+      api_profiles: [],
+      promptTranslationProfileId: 'shared-qapp'
+    })
+
+    const secondStart = await loadConfigModule()
+    await secondStart.initConfig()
+    expect(await fs.readFile(configPath, 'utf8')).toBe(firstStart)
+
+    // A partial save and a deletion must not bring the old list back.
+    await secondStart.saveConfig({ plugin_config: { usePromptTranslation: true } } as never)
+    await secondStart.saveConfig({ llm_config: { api_profiles: [agent] } } as never)
+    const thirdStart = await loadConfigModule()
+    await thirdStart.initConfig()
+    expect(thirdStart.getConfig().llm_config.api_profiles).toEqual([agent])
   })
 
   it('keeps an explicitly empty quick app api list empty after reload', async () => {

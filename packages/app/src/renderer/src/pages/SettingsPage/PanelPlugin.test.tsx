@@ -142,6 +142,26 @@ describe('PanelPlugin', () => {
     })
   })
 
+  it('tells profiles with the same model name apart by their host', () => {
+    const settings = buildAgentProfileSettings()
+    settings.llm_config.api_profiles[1] = {
+      ...settings.llm_config.api_profiles[1],
+      model_name: 'Agent Text',
+      base_url: 'https://quick.example/v1'
+    }
+    render(<PanelPlugin settingsValue={settings} saveSettings={vi.fn()} />)
+
+    expect(openOptions('Interrogation model').map((option) => option.textContent)).toEqual([
+      'Default Model',
+      'Agent Text (quick.example)'
+    ])
+    expect(openOptions('Translation model').map((option) => option.textContent)).toEqual([
+      'Default Model',
+      'Agent Text (agent.example)',
+      'Agent Text (quick.example)'
+    ])
+  })
+
   it('shows the default model for saved ids that no longer name an Agent profile', () => {
     render(
       <PanelPlugin

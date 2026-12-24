@@ -10,29 +10,34 @@ import {
 } from './components/SettingRow'
 import { PanelProps } from './PanelProps'
 import { useTranslation } from 'react-i18next'
-import { getQAppApiProfiles, isVisionCapableApiProfile } from '@shared/config/apiProfileSelectors'
+import {
+  getApiProfileLabels,
+  getQAppApiProfiles,
+  isVisionCapableApiProfile
+} from '@shared/config/apiProfileSelectors'
 import { getQAppPromptSettings } from '../QuickAppPage/QAppExecutePanel/qAppExecuteInputs/qAppPromptSettings'
 
 const PanelPlugin: React.FC<PanelProps> = ({ settingsValue, saveSettings }: PanelProps) => {
   const { t } = useTranslation()
   const isRemote = Boolean(settingsValue.use_remote_llm)
-  // Quick Apps use the Agent thread profiles (Settings -> Agent); stored plugin profiles are ignored.
-  const qAppProfiles = React.useMemo(() => getQAppApiProfiles(settingsValue), [settingsValue])
+  // Quick Apps use the Agent thread profiles (Settings -> Agent); older plugin profiles join them on load.
+  const qAppProfiles = React.useMemo(() => {
+    const profiles = getQAppApiProfiles(settingsValue)
+    const labels = getApiProfileLabels(profiles)
+    return profiles.map((profile, index) => ({ profile, label: labels[index] }))
+  }, [settingsValue])
 
   const defaultProfileLabel = t('quickapp_api.default_profile')
 
   const apiProfileOptions = React.useMemo(() => {
-    const options = qAppProfiles.map((p) => ({
-      label: p.model_name || 'Unnamed Model',
-      value: p.id
-    }))
+    const options = qAppProfiles.map(({ profile, label }) => ({ label, value: profile.id }))
     return [{ label: defaultProfileLabel, value: '' }, ...options]
   }, [defaultProfileLabel, qAppProfiles])
 
   const visionProfileOptions = React.useMemo(() => {
     const options = qAppProfiles
-      .filter(isVisionCapableApiProfile)
-      .map((p) => ({ label: p.model_name || 'Unnamed Model', value: p.id }))
+      .filter(({ profile }) => isVisionCapableApiProfile(profile))
+      .map(({ profile, label }) => ({ label, value: profile.id }))
     return [{ label: defaultProfileLabel, value: '' }, ...options]
   }, [defaultProfileLabel, qAppProfiles])
 
