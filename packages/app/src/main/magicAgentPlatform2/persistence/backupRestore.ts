@@ -18,6 +18,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path'
+import { hasHotJournal } from '../../utils/sqliteJournal'
 import { invokeCrashHook } from './crashHooks'
 import {
   deepFreeze,
@@ -627,12 +628,15 @@ function normalize(path: string): string {
   const value = resolve(path)
   return process.platform === 'win32' ? value.toLowerCase() : value
 }
+// A journal that was zeroed after its commit is harmless. One that still has to be played back
+// would be played back into whatever file is put beside it.
 function hasSidecars(path: string): boolean {
-  return ['-wal', '-shm'].some((suffix) => existsSync(`${path}${suffix}`))
+  return ['-wal', '-shm'].some((suffix) => existsSync(`${path}${suffix}`)) || hasHotJournal(path)
 }
 function assertNoSidecars(path: string): void {
   for (const suffix of ['-wal', '-shm'])
     if (existsSync(`${path}${suffix}`)) throw new Error(`SQLite sidecar exists: ${path}${suffix}`)
+  if (hasHotJournal(path)) throw new Error(`SQLite hot journal exists: ${path}-journal`)
 }
 function requireDiskPath(path: string, name: string): string {
   requirePath(path)

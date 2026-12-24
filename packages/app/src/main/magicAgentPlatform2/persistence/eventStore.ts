@@ -13,6 +13,14 @@ import { basename, dirname, join, parse, resolve } from 'node:path'
 import { types as utilTypes } from 'node:util'
 import type { MagicAgentEvent } from '../../../shared/magicAgentPlatform2'
 import { parseMagicAgentEvent } from '../../../shared/magicAgentPlatform2'
+import { isOnNetworkDrive } from '../../utils/networkDrive'
+import {
+  applyJournalMode,
+  hasHotJournal,
+  isWalDatabase,
+  lockExclusively,
+  SqliteDatabaseInUseError
+} from '../../utils/sqliteJournal'
 import { invokeCrashHook } from './crashHooks'
 
 import {
@@ -368,7 +376,13 @@ export class MagicAgentEventStore {
           new Error('A pending restore journal must be recovered before opening the Event Store.')
         )
       }
-      const file = inspectDatabasePath(path)
+      let file = inspectDatabasePath(path)
+      if (file.snapshot && settleJournal(path, timeout)) {
+        // Settling the journal rewrites the file; it has to be the same one afterwards.
+        const recovered = capturePathSnapshot(path)
+        assertSameFile(file.snapshot, recovered, path)
+        file = { snapshot: recovered, expectedRealPath: recovered.realPath }
+      }
       let expectedSnapshot = file.snapshot
       let checkedForeignKeys = false
       if (expectedSnapshot && expectedSnapshot.size > 0n) {
@@ -1044,18 +1058,18 @@ export class MagicAgentEventStore {
     if (state === 'v3' && !checkedForeignKeys) validateForeignKeys(this.adapter)
     this.configureConnection()
     if (state === 'empty') {
-      this.setWal()
+      const mode = this.setJournalMode()
       this.createSchema()
       validateExistingSchema(this.adapter, 3)
-      this.setSynchronousNormal()
+      this.setSynchronousNormal(mode)
       return
     }
-    this.setWal()
+    const mode = this.setJournalMode()
     if (state === 'v1') this.migrateV1()
     if (state === 'v1' || state === 'v2') this.migrateV2()
     // Existing v3 data was fully validated on this connection above. Changing the
     // journal mode does not require another schema and resource-history scan.
-    this.setSynchronousNormal()
+    this.setSynchronousNormal(mode)
   }
 
   private configureConnection(): void {
@@ -1066,13 +1080,17 @@ export class MagicAgentEventStore {
       throw new UnsupportedEventStoreError('SQLite foreign key enforcement could not be enabled.')
   }
 
-  private setWal(): void {
-    const mode = pragmaTextSet(this.adapter, 'journal_mode', 'WAL')
-    if (this.adapter.path !== ':memory:' && mode.toLowerCase() !== 'wal')
-      throw new UnsupportedEventStoreError(`SQLite refused WAL journal mode: ${mode}.`)
+  private setJournalMode(): string {
+    const mode = applyJournalMode(this.adapter, this.adapter.path)
+    if (this.adapter.path === ':memory:' || mode === 'wal') return mode
+    // Only a network share gets the persisted rollback journal.
+    if (mode === 'persist' && isOnNetworkDrive(this.adapter.path)) return mode
+    throw new UnsupportedEventStoreError(`SQLite refused WAL journal mode: ${mode}.`)
   }
 
-  private setSynchronousNormal(): void {
+  private setSynchronousNormal(journalMode: string): void {
+    // The persisted journal keeps the full sync it was given.
+    if (journalMode === 'persist') return
     this.adapter.exec('PRAGMA synchronous = NORMAL')
   }
 
@@ -1577,6 +1595,39 @@ export function canonicalJson(value: unknown): string {
     }
   }
   return visit(value)
+}
+
+// What a read-write connection has to do before the read-only preflight can look at an existing
+// database. Returns whether there was anything to do.
+// - On a network share a WAL database must not be read the ordinary way while someone else may
+//   hold it, so it leaves WAL first, under the exclusive lock, once it is known to be ours.
+// - A writer that died inside a rollback-journal transaction leaves a journal that only a
+//   read-write connection can play back. One read does that; SQLite leaves the journal alone
+//   while another connection is still writing.
+function settleJournal(path: string, timeout: number): boolean {
+  let adapter: NodeSQLiteAdapter | undefined
+  try {
+    const leaveWal = isOnNetworkDrive(path) && isWalDatabase(path)
+    if (!leaveWal && !hasHotJournal(path)) return false
+    const connection = openReadWriteDatabase(path, timeout)
+    adapter = connection
+    if (leaveWal) {
+      lockExclusively(connection, path, () => validateDatabase(connection, true, false))
+      applyJournalMode(connection, path)
+    } else {
+      connection.exec(`PRAGMA busy_timeout = ${timeout}`)
+      connection.get('PRAGMA schema_version')
+    }
+    return true
+  } catch (error) {
+    if (error instanceof SqliteDatabaseInUseError) throw new EventStoreWriteLockedError(error)
+    if (error instanceof EventStoreOpenError || error instanceof UnsupportedEventStoreError) {
+      throw error
+    }
+    throw new EventStoreOpenError(path, error)
+  } finally {
+    adapter?.close()
+  }
 }
 
 function inspectDatabasePath(path: string): InspectedDatabasePath {
@@ -2753,9 +2804,6 @@ function pragmaInteger(adapter: NodeSQLiteAdapter, name: string): number {
 }
 function pragmaText(adapter: NodeSQLiteAdapter, name: string): string {
   return requireString(adapter.get(`PRAGMA ${name}`)?.[name], `PRAGMA ${name}`)
-}
-function pragmaTextSet(adapter: NodeSQLiteAdapter, name: string, value: string): string {
-  return requireString(adapter.get(`PRAGMA ${name} = ${value}`)?.[name], `PRAGMA ${name}`)
 }
 function resultFor(item: StoredEvent, inserted: boolean): AppendResult {
   return {

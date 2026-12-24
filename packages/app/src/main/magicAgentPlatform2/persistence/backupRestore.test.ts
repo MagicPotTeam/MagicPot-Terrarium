@@ -19,6 +19,7 @@ import { join, resolve } from 'node:path'
 import type { MagicAgentEvent } from '../../../shared/magicAgentPlatform2'
 import { BackupInProgressError, MagicAgentEventStore } from './eventStore'
 import { instanceLeaseDirectory } from './writeLock'
+import { openTransaction, pretendNetworkShare, SPILL_SQL } from '../../testSupport/networkSqlite'
 import {
   BackupError,
   HashMismatchError,
@@ -550,4 +551,92 @@ describe('secure backup and restore', () => {
   ] as const)('recognizes v2 stage %s in strict parser', async (stage) => {
     expect(typeof stage).toBe('string')
   })
+})
+
+describe('restore beside a rollback journal', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  /** A store that has been closed, with one event in it. */
+  function closedStore(path: string): void {
+    const store = open(path)
+    store.appendBatch([event(0)])
+    store.close()
+  }
+  async function killWriterOn(path: string): Promise<void> {
+    const writer = await openTransaction(
+      path,
+      `UPDATE schema_metadata SET updated_at = 4242; ${SPILL_SQL}`
+    )
+    await writer.kill()
+  }
+  const restoreOver = (manifest: BackupManifest, targetPath: string) =>
+    restoreEventStoreBackup({
+      backupPath: manifest.backupPath,
+      targetPath,
+      expectedSha256: manifest.sha256
+    })
+
+  it('refuses to restore over a journal that has to be played back, and changes nothing', async () => {
+    const manifest = await backup(join(directory, 'source'), join(directory, 'backup'))
+    const target = join(directory, 'hot')
+    closedStore(target)
+    await killWriterOn(target)
+    const before = [readFileSync(target), readFileSync(`${target}-journal`)]
+    const names = readdirSync(directory).sort()
+
+    await expect(restoreOver(manifest, target)).rejects.toBeInstanceOf(RestoreError)
+
+    expect(readFileSync(target).equals(before[0])).toBe(true)
+    expect(readFileSync(`${target}-journal`).equals(before[1])).toBe(true)
+    expect(readdirSync(directory).sort()).toEqual(names)
+  })
+
+  it('refuses a backup that has such a journal beside it', async () => {
+    const manifest = await backup(join(directory, 'source'), join(directory, 'backup'))
+    const other = join(directory, 'other')
+    closedStore(other)
+    await killWriterOn(other)
+    linkSync(`${other}-journal`, `${manifest.backupPath}-journal`)
+
+    await expect(restoreOver(manifest, join(directory, 'target'))).rejects.toBeInstanceOf(
+      RestoreError
+    )
+    expect(existsSync(join(directory, 'target'))).toBe(false)
+  })
+
+  it('leaves recovery to a person when such a journal turns up', async () => {
+    const manifest = await backup(join(directory, 'source'), join(directory, 'backup'))
+    const target = join(directory, 'target')
+    _backupRestoreTesting.setFaultStage('target-linking')
+    await expect(restoreOver(manifest, target)).rejects.toThrow()
+    _backupRestoreTesting.setFaultStage(null)
+    const other = join(directory, 'other')
+    closedStore(other)
+    await killWriterOn(other)
+    linkSync(`${other}-journal`, `${target}-journal`)
+
+    await expect(recoverEventStoreRestore(target)).rejects.toBeInstanceOf(
+      RestoreRecoveryRequiredError
+    )
+    expect(existsSync(_backupRestoreTesting.journalPath(target))).toBe(true)
+  })
+
+  it.runIf(process.platform === 'win32')(
+    'restores over the zeroed journal a share leaves behind',
+    async () => {
+      const manifest = await backup(join(directory, 'source'), join(directory, 'backup'))
+      pretendNetworkShare()
+      const target = join(directory, 'zeroed')
+      closedStore(target)
+      expect(existsSync(`${target}-journal`)).toBe(true)
+
+      await restoreOver(manifest, target)
+
+      expect(
+        open(target)
+          .readStream('backup-stream')
+          .map((item) => item.sequence)
+      ).toEqual([0, 1])
+    }
+  )
 })

@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -32,6 +33,9 @@ vi.mock('node:fs', async (importOriginal) => {
   }
 })
 import { MagicAgentGraphRunEventStore } from './graphRunEventStore'
+import { NodeSQLiteAdapter } from '../../magicAgentPlatform2/persistence/sqliteAdapter'
+import { pretendNetworkShare } from '../../testSupport/networkSqlite'
+import { SqliteDatabaseInUseError } from '../../utils/sqliteJournal'
 import type { MagicAgentGraphRunEvent } from '@shared/magicAgent'
 
 const dirs: string[] = []
@@ -99,6 +103,55 @@ describe('MagicAgentGraphRunEventStore', () => {
     expect(JSON.stringify(stored.payload)).not.toMatch(
       /raw-tool-argument|raw-payload|raw-content|raw-token|Bearer/
     )
+    store.close()
+  })
+})
+
+describe('MagicAgentGraphRunEventStore journal mode', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const databaseInNewFolder = () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'graph-run-events-'))
+    dirs.push(dir)
+    return path.join(dir, 'events.sqlite3')
+  }
+
+  it('uses WAL on a local disk', () => {
+    const databasePath = databaseInNewFolder()
+    const store = new MagicAgentGraphRunEventStore(databasePath)
+    store.append(event('event-1', 1))
+
+    expect(existsSync(`${databasePath}-wal`)).toBe(true)
+    store.close()
+  })
+
+  it.runIf(process.platform === 'win32')('refuses a database held in WAL, then converts it', () => {
+    const databasePath = databaseInNewFolder()
+    const holder = new DatabaseSync(databasePath)
+    holder.exec('PRAGMA journal_mode=WAL; CREATE TABLE other(v TEXT)')
+    pretendNetworkShare()
+
+    expect(() => new MagicAgentGraphRunEventStore(databasePath)).toThrow(SqliteDatabaseInUseError)
+
+    holder.close()
+    // A connection that stayed open would keep the file from being renamed.
+    renameSync(databasePath, `${databasePath}.moved`)
+    renameSync(`${databasePath}.moved`, databasePath)
+    new MagicAgentGraphRunEventStore(databasePath).close()
+    expect(existsSync(`${databasePath}-journal`)).toBe(true)
+  })
+
+  it.runIf(process.platform === 'win32')('uses a persisted journal on a network share', () => {
+    pretendNetworkShare()
+    const exec = vi.spyOn(NodeSQLiteAdapter.prototype, 'exec')
+    const databasePath = databaseInNewFolder()
+    const store = new MagicAgentGraphRunEventStore(databasePath)
+    store.append(event('event-1', 1))
+
+    expect(existsSync(`${databasePath}-journal`)).toBe(true)
+    expect(existsSync(`${databasePath}-wal`)).toBe(false)
+    expect(exec.mock.calls.map(([sql]) => sql)).toContain('PRAGMA synchronous=FULL')
+    expect(store.listAfter('run-1').map((item) => item.eventId)).toEqual(['event-1'])
     store.close()
   })
 })

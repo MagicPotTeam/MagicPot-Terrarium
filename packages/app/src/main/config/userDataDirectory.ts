@@ -21,6 +21,7 @@ import {
   USER_DATA_BOOTSTRAP_FILENAME,
   USER_DATA_OVERRIDE_ENV
 } from './portablePaths'
+import { DATA_FOLDER_LOCK_FILES, isDataFolderUsedElsewhere } from '../dataFolderLock'
 
 const KNOWN_DATA_MARKERS = new Set([
   'config.json',
@@ -290,8 +291,11 @@ function copyDirectorySync(
   assertCanonicalContainment(canonicalTargetRoot, target.canonicalPath, 'migration target')
   assertNoCanonicalOverlap(source, target)
   const entries = fs.readdirSync(sourceDir, { withFileTypes: true })
+  // A data folder's lock and the record of its holder stay behind, with that folder.
+  const atTopLevel = sourceCanonicalRoot === undefined
 
   for (const entry of entries) {
+    if (atTopLevel && DATA_FOLDER_LOCK_FILES.has(entry.name)) continue
     const sourcePath = path.join(sourceDir, entry.name)
     const targetPath = path.join(targetDir, entry.name)
 
@@ -569,7 +573,9 @@ function classifyDirectorySync(targetPath: string): DirectoryClassification {
 
   try {
     const directory = assertCanonicalRealDirectorySync(targetPath, 'storage Data directory')
-    const entries = fs.readdirSync(directory.resolvedPath, { withFileTypes: true })
+    const entries = fs
+      .readdirSync(directory.resolvedPath, { withFileTypes: true })
+      .filter((entry) => !DATA_FOLDER_LOCK_FILES.has(entry.name))
     if (entries.length === 0) return 'missing-or-empty'
 
     for (const entry of entries) {
@@ -745,8 +751,11 @@ function maybeMigratePendingDataSync(bootstrap: BootstrapState): PendingMigratio
     ? resolveStorageLayout(customStorageRoot, path).data
     : (cleanPath(bootstrap.customUserDataDir) ?? getDefaultUserDataDirectory())
   const pendingDataFrom = cleanPath(remaining.pendingMigrationFrom)
+  // Not while another computer writes there: it stays pending, and the app starts on the old
+  // folder, where it says who is using it.
   const dataCompleted = pendingDataFrom
-    ? copyPendingDirectorySync(pendingDataFrom, targetDataDir) === 'completed'
+    ? !isDataFolderUsedElsewhere(pendingDataFrom) &&
+      copyPendingDirectorySync(pendingDataFrom, targetDataDir) === 'completed'
     : true
 
   const targetStorageRoot =
@@ -880,6 +889,7 @@ function maybeMigrateLegacyDefaultDataSync(): void {
     if (isSamePath(sourcePath, target.resolvedPath) || KNOWN_STORAGE_ROOT_MARKERS.has(entry.name)) {
       continue
     }
+    if (DATA_FOLDER_LOCK_FILES.has(entry.name)) continue
     const targetPath = path.join(target.resolvedPath, entry.name)
     if (entry.isDirectory()) {
       const targetChild = resolveCanonicalPathSync(targetPath, targetPath)

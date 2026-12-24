@@ -9,10 +9,13 @@ import {
   CorruptEventStoreError,
   EventStoreClosedError,
   EventStoreConflictError,
+  EventStoreWriteLockedError,
   MagicAgentEventStore,
   UnsupportedEventStoreError,
+  _isEventStorePathOpen,
   validateEventStoreDatabaseV3
 } from './eventStore'
+import { instanceLeaseDirectory } from './writeLock'
 import {
   EVENT_STORE_APPLICATION_ID,
   EVENT_STORE_SCHEMA_VERSION,
@@ -22,6 +25,13 @@ import {
   openReadOnlyDatabase
 } from './sqliteAdapter'
 import { EVENTS_DDL, EVENT_STORE_V3_SCHEMA_SQL } from './schema'
+import {
+  copyDatabase,
+  openTransaction,
+  pretendNetworkShare,
+  SPILL_SQL
+} from '../../testSupport/networkSqlite'
+import { hasHotJournal } from '../../utils/sqliteJournal'
 
 const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
 const nodeFs = await vi.importActual<typeof import('node:fs')>('node:fs')
@@ -594,5 +604,242 @@ describe('MagicAgentEventStore', () => {
     const path = join(directory, 'is-a-directory')
     await fs.mkdir(path)
     expect(() => new MagicAgentEventStore(path)).toThrow(EventStoreOpenError)
+  })
+})
+
+const statements = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map(([sql]) => sql)
+const sequences = (store: MagicAgentEventStore) =>
+  store.readStream('stream-a').map((item) => item.sequence)
+const openFailure = (file: string): unknown => {
+  try {
+    open(file)
+  } catch (error) {
+    return error
+  }
+  return undefined
+}
+const rows = (sql: string, file = databasePath) => {
+  const db = new DatabaseSync(file)
+  try {
+    return db.prepare(sql).all()
+  } finally {
+    db.close()
+  }
+}
+
+describe.runIf(process.platform === 'win32')('MagicAgentEventStore on a network share', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('uses a persisted journal with full sync; checkpoint and backup still work', async () => {
+    pretendNetworkShare()
+    const exec = vi.spyOn(NodeSQLiteAdapter.prototype, 'exec')
+    const store = open()
+    store.appendBatch([event(0), event(1)])
+
+    expect(store.getStorageInfo().journalMode).toBe('persist')
+    expect(statements(exec)).toContain('PRAGMA synchronous=FULL')
+    expect(statements(exec)).not.toContain('PRAGMA synchronous = NORMAL')
+    expect(store.checkpoint('FULL')).toEqual({ busy: 0, log: -1, checkpointed: -1 })
+    const backup = await store.createBackup(join(directory, 'backup.sqlite'))
+    expect(backup.counts.events).toBe(2)
+    expect(nodeFs.existsSync(`${databasePath}-wal`)).toBe(false)
+  })
+
+  it('converts a WAL store whose events are still in the log', () => {
+    open().appendBatch([event(0), event(1)])
+    const left = join(directory, 'left.sqlite')
+    copyDatabase(databasePath, left)
+    expect(nodeFs.statSync(`${left}-wal`).size).toBeGreaterThan(0)
+    pretendNetworkShare()
+    const exec = vi.spyOn(NodeSQLiteAdapter.prototype, 'exec')
+    const prepare = vi.spyOn(NodeSQLiteAdapter.prototype, 'prepare')
+
+    const store = open(left)
+
+    // Nothing reads the database before the exclusive lock is asked for.
+    expect(exec.mock.calls[0]).toEqual(['PRAGMA locking_mode=EXCLUSIVE'])
+    expect(exec.mock.invocationCallOrder[0]).toBeLessThan(prepare.mock.invocationCallOrder[0])
+    expect(store.getStorageInfo().journalMode).toBe('persist')
+    expect(sequences(store)).toEqual([0, 1])
+    expect(nodeFs.existsSync(`${left}-wal`)).toBe(false)
+  })
+
+  it('refuses a store held in WAL, leaves nothing behind, and converts it once released', () => {
+    open().appendBatch([event(0)])
+    const busy = join(directory, 'busy.sqlite')
+    copyDatabase(databasePath, busy)
+    const holder = new DatabaseSync(busy)
+    holder.prepare('SELECT count(*) FROM schema_metadata').get()
+    pretendNetworkShare()
+    const exec = vi.spyOn(NodeSQLiteAdapter.prototype, 'exec')
+    const prepare = vi.spyOn(NodeSQLiteAdapter.prototype, 'prepare')
+
+    const failure = openFailure(busy)
+
+    expect(failure).toBeInstanceOf(EventStoreWriteLockedError)
+    expect(failure).toHaveProperty('cause.name', 'SqliteDatabaseInUseError')
+    // The first read under the exclusive lock fails, and nothing else is done with the database.
+    expect(statements(exec)).toEqual(['PRAGMA locking_mode=EXCLUSIVE'])
+    expect(statements(prepare)).toEqual(['PRAGMA application_id'])
+    // The write lock is free again: a second attempt gets just as far.
+    expect(openFailure(busy)).toBeInstanceOf(EventStoreWriteLockedError)
+    expect(_isEventStorePathOpen(busy)).toBe(false)
+    const leases = instanceLeaseDirectory(busy)
+    expect(nodeFs.existsSync(leases) ? nodeFs.readdirSync(leases) : []).toEqual([])
+    holder.close()
+    // A connection that stayed open would keep the file from being renamed.
+    nodeFs.renameSync(busy, `${busy}.moved`)
+    nodeFs.renameSync(`${busy}.moved`, busy)
+    const store = open(busy)
+    expect(store.getStorageInfo().journalMode).toBe('persist')
+    expect(sequences(store)).toEqual([0])
+  })
+
+  it('refuses an unknown database in WAL without changing its journal mode', () => {
+    const file = join(directory, 'theirs.sqlite')
+    const other = new DatabaseSync(file)
+    other.exec(`PRAGMA journal_mode=WAL; PRAGMA application_id = 123; PRAGMA user_version = 7;
+      CREATE TABLE theirs(v TEXT); INSERT INTO theirs VALUES ('kept')`)
+    other.close()
+    pretendNetworkShare()
+
+    expect(() => open(file)).toThrow(/Unsupported Event Store identity/)
+
+    expect([...nodeFs.readFileSync(file).subarray(18, 20)]).toEqual([2, 2])
+    expect(rows('SELECT v FROM theirs', file)).toEqual([{ v: 'kept' }])
+  })
+
+  it('switches back to WAL once the data is on a local disk again', () => {
+    const share = pretendNetworkShare()
+    const first = open()
+    first.appendBatch([event(0)])
+    first.close()
+    share.mockRestore()
+
+    const store = open()
+
+    expect(store.getStorageInfo().journalMode).toBe('wal')
+    expect(sequences(store)).toEqual([0])
+  })
+
+  it('has nothing to play back when the journal was only zeroed', () => {
+    pretendNetworkShare()
+    open().close()
+    expect(nodeFs.existsSync(`${databasePath}-journal`)).toBe(true)
+    const get = vi.spyOn(NodeSQLiteAdapter.prototype, 'get')
+
+    open()
+
+    expect(statements(get)).not.toContain('PRAGMA schema_version')
+  })
+
+  it('leaves the journal of a writer that is still at work alone', async () => {
+    pretendNetworkShare()
+    open().close()
+    const writer = await openTransaction(
+      databasePath,
+      'UPDATE schema_metadata SET updated_at = 4242',
+      'OFF'
+    )
+    // The first byte is set, although SQLite will not play this journal back.
+    expect(hasHotJournal(databasePath)).toBe(true)
+
+    const store = open()
+
+    expect(hasHotJournal(databasePath)).toBe(true)
+    await writer.commit()
+    expect(rows('SELECT updated_at FROM schema_metadata WHERE updated_at <> 4242')).toEqual([])
+    expect(rows('SELECT updated_at FROM schema_metadata')).not.toEqual([])
+    expect(sequences(store)).toEqual([])
+  })
+})
+
+describe('MagicAgentEventStore on a local disk', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('is in WAL with normal sync, as before', () => {
+    const exec = vi.spyOn(NodeSQLiteAdapter.prototype, 'exec')
+
+    const store = open()
+
+    expect(store.getStorageInfo().journalMode).toBe('wal')
+    expect(statements(exec)).toContain('PRAGMA synchronous = NORMAL')
+    expect(statements(exec)).not.toContain('PRAGMA synchronous=FULL')
+  })
+})
+
+describe('MagicAgentEventStore after a writer was killed in a rollback-journal mode', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const killWriterOn = async (file: string) => {
+    const writer = await openTransaction(
+      file,
+      `UPDATE schema_metadata SET updated_at = 4242; ${SPILL_SQL}`
+    )
+    await writer.kill()
+    expect(hasHotJournal(file)).toBe(true)
+  }
+  const reopenAfterKill = async (journalMode: string) => {
+    const first = open()
+    first.appendBatch([event(0), event(1)])
+    first.close()
+    await killWriterOn(databasePath)
+    const get = vi.spyOn(NodeSQLiteAdapter.prototype, 'get')
+
+    const store = open()
+
+    expect(statements(get).filter((sql) => sql === 'PRAGMA schema_version')).toHaveLength(1)
+    expect(store.getStorageInfo().journalMode).toBe(journalMode)
+    expect(sequences(store)).toEqual([0, 1])
+    expect(rows("SELECT name FROM sqlite_master WHERE name = 'spill'")).toEqual([])
+    expect(rows('SELECT key FROM schema_metadata WHERE updated_at = 4242')).toEqual([])
+  }
+
+  it.runIf(process.platform === 'win32')('opens again on a network share', async () => {
+    pretendNetworkShare()
+    await reopenAfterKill('persist')
+  })
+
+  it('opens again on a local disk, where such a journal arrives with copied data', async () => {
+    await reopenAfterKill('wal')
+  })
+
+  it('still refuses an unknown database', async () => {
+    const file = join(directory, 'other.sqlite')
+    const other = new DatabaseSync(file)
+    other.exec(`PRAGMA application_id = 123; PRAGMA user_version = 7;
+      CREATE TABLE schema_metadata (key TEXT, updated_at REAL);
+      INSERT INTO schema_metadata VALUES ('theirs', 1)`)
+    other.close()
+    await killWriterOn(file)
+
+    expect(() => open(file)).toThrow(/Unsupported Event Store identity/)
+
+    expect(rows('SELECT key, updated_at FROM schema_metadata', file)).toEqual([
+      { key: 'theirs', updated_at: 1 }
+    ])
+  })
+
+  it('refuses the file when another one has taken its place during the rollback', async () => {
+    open().close()
+    await killWriterOn(databasePath)
+    const replacement = join(directory, 'replacement.sqlite')
+    open(replacement).close()
+    const close = NodeSQLiteAdapter.prototype.close
+    vi.spyOn(NodeSQLiteAdapter.prototype, 'close').mockImplementationOnce(function (
+      this: NodeSQLiteAdapter
+    ) {
+      close.call(this)
+      nodeFs.renameSync(databasePath, `${databasePath}.moved`)
+      nodeFs.renameSync(replacement, databasePath)
+    })
+
+    expect(() => open()).toThrow(EventStoreOpenError)
+  })
+
+  it('refuses a journal that is not a regular file', () => {
+    open().close()
+    nodeFs.mkdirSync(`${databasePath}-journal`)
+    expect(() => open()).toThrow(EventStoreOpenError)
   })
 })

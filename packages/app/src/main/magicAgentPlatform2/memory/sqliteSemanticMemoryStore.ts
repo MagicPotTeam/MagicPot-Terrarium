@@ -7,6 +7,7 @@ import type {
   SemanticMemoryScope,
   SemanticMemoryVisibility
 } from '@shared/magicAgentPlatform2/memory'
+import { applyJournalMode } from '../../utils/sqliteJournal'
 
 type MemoryRow = { payload: string }
 type VectorRow = { provider_id: string; model: string; dimension: number; vector_json: string }
@@ -19,9 +20,15 @@ export class SqliteSemanticMemoryStore {
     const resolved = filePath === ':memory:' ? filePath : path.resolve(filePath)
     if (resolved !== ':memory:') fs.mkdirSync(path.dirname(resolved), { recursive: true })
     this.db = new DatabaseSync(resolved)
-    this.db.exec(
-      'PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;'
-    )
+    try {
+      // A network share gets a persisted journal, which keeps full sync.
+      if (applyJournalMode(this.db, resolved) !== 'persist')
+        this.db.exec('PRAGMA synchronous=NORMAL')
+    } catch (error) {
+      this.db.close()
+      throw error
+    }
+    this.db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;')
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, scope_kind TEXT NOT NULL, scope_id TEXT NOT NULL, content TEXT NOT NULL, visibility TEXT NOT NULL, disabled INTEGER NOT NULL, expires_at INTEGER, updated_at INTEGER NOT NULL, payload TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS memories_scope_idx ON memories(scope_kind, scope_id);

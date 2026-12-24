@@ -5,6 +5,7 @@ import type {
   MagicAgentGraphRunPublicEvent
 } from '@shared/magicAgent'
 import { NodeSQLiteAdapter } from '../../magicAgentPlatform2/persistence/sqliteAdapter'
+import { applyJournalMode } from '../../utils/sqliteJournal'
 
 const MAX_PAYLOAD_BYTES = 8192
 const MAX_STRING_CHARS = 2048
@@ -73,8 +74,13 @@ export class MagicAgentGraphRunEventStore {
 
   constructor(databasePath: string) {
     this.adapter = new NodeSQLiteAdapter(databasePath)
+    try {
+      applyJournalMode(this.adapter, databasePath)
+    } catch (error) {
+      this.adapter.close()
+      throw error
+    }
     this.adapter.exec(`
-      PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS graph_run_events (
         event_id TEXT PRIMARY KEY,
         run_id TEXT NOT NULL,

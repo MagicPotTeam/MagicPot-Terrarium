@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { getLocaleMock, handleMock } = vi.hoisted(() => ({
+const { getLocaleMock, getPreferredSystemLanguagesMock, handleMock } = vi.hoisted(() => ({
   getLocaleMock: vi.fn<() => string>(() => 'en-US'),
+  getPreferredSystemLanguagesMock: vi.fn<() => string[]>(() => []),
   handleMock: vi.fn()
 }))
 
 vi.mock('electron', () => ({
-  app: { getLocale: getLocaleMock },
+  app: {
+    getLocale: getLocaleMock,
+    getPreferredSystemLanguages: getPreferredSystemLanguagesMock
+  },
   BrowserWindow: vi.fn(),
   dialog: { showMessageBox: vi.fn() },
   ipcMain: { handle: handleMock }
@@ -90,9 +94,23 @@ describe('UI language cache', () => {
   beforeEach(() => {
     resetUiLanguageForTests()
     getLocaleMock.mockReset().mockReturnValue('en-US')
+    getPreferredSystemLanguagesMock.mockReset().mockReturnValue([])
   })
   afterEach(() => {
     resetUiLanguageForTests()
+  })
+
+  it('asks the system for its languages while getLocale is still empty, before ready', () => {
+    getLocaleMock.mockReturnValue('')
+    getPreferredSystemLanguagesMock.mockReturnValue(['zh-Hans-SG', 'en-US'])
+    expect(getUiLanguage()).toBe('zh-CN')
+    getPreferredSystemLanguagesMock.mockReturnValue(['de-DE', 'zh-CN'])
+    expect(getUiLanguage()).toBe('en-US')
+  })
+
+  it('goes by getLocale once it answers', () => {
+    getPreferredSystemLanguagesMock.mockReturnValue(['zh-Hans-SG'])
+    expect(getUiLanguage()).toBe('en-US')
   })
 
   it('follows the system locale until the renderer reports a language', () => {

@@ -1,7 +1,7 @@
 // packages/app/src/main/i18n/mainText.ts
 // Text of the main-process native dialogs (quit with unsaved changes, window recovery, VC++
-// runtime, save image, screenshot, Codex device login) and of the ComfyUI task failure reasons
-// the task queue stores, in the renderer's UI language.
+// runtime, save image, screenshot, Codex device login, data folder in use on another computer)
+// and of the ComfyUI task failure reasons the task queue stores, in the renderer's UI language.
 //
 // The dictionaries are plain synchronous objects: the hang dialog must still work while the
 // renderer does not answer, so it uses the language last reported by the renderer
@@ -57,6 +57,23 @@ const EN_US = {
   'codexDevice.detail':
     'The code has been copied to your clipboard. Paste it into the browser page to finish signing in.',
   'codexDevice.ok': 'OK',
+  'dataFolder.title': 'Data In Use',
+  'dataFolder.inUse':
+    'This data is being used on another computer ({host}).\n\n' +
+    'Quit MagicPot on that computer first, then open it here.',
+  'dataFolder.inUseUnnamed':
+    'This data is being used on another computer.\n\n' +
+    'Quit MagicPot on that computer first, then open it here.',
+  'dataFolder.taken': 'Another computer ({host}) is now using this data.',
+  'dataFolder.takenUnnamed': 'Another computer is now using this data.',
+  'dataFolder.visited':
+    'Another computer ({host}) used this data while this one was disconnected from it.',
+  'dataFolder.outOfDate': 'What you see here is out of date.',
+  'dataFolder.consequences':
+    'Quit without saving: changes not yet saved on this computer are lost.\n' +
+    'Keep using: saving here overwrites the changes made on the other computer.',
+  'dataFolder.quitUnsaved': 'Quit Without Saving',
+  'dataFolder.keepUsing': 'Keep Using',
   'comfy.lostContact':
     'Lost contact with ComfyUI. Check that it is still running, then run the task again.',
   'comfy.promptVanished': 'ComfyUI no longer has this task (it may have restarted). Run it again.'
@@ -103,6 +120,19 @@ const ZH_CN: Record<MainTextKey, string> = {
   'codexDevice.message': 'Codex 设备码：{code}',
   'codexDevice.detail': '设备码已复制到剪贴板。请将其粘贴到浏览器页面中完成登录。',
   'codexDevice.ok': '确定',
+  'dataFolder.title': '数据正在使用',
+  'dataFolder.inUse':
+    '这份数据正在另一台电脑（{host}）上使用。\n\n请先在那台电脑上退出 MagicPot，再在这里打开。',
+  'dataFolder.inUseUnnamed':
+    '这份数据正在另一台电脑上使用。\n\n请先在那台电脑上退出 MagicPot，再在这里打开。',
+  'dataFolder.taken': '另一台电脑（{host}）现在正在使用这份数据。',
+  'dataFolder.takenUnnamed': '另一台电脑现在正在使用这份数据。',
+  'dataFolder.visited': '本机与数据断开期间，另一台电脑（{host}）用过这份数据。',
+  'dataFolder.outOfDate': '这里显示的内容已经过时。',
+  'dataFolder.consequences':
+    '退出，不保存：这台电脑上还没保存的改动会丢掉。\n继续使用：这台电脑一保存，就会盖掉另一台电脑上的改动。',
+  'dataFolder.quitUnsaved': '退出，不保存',
+  'dataFolder.keepUsing': '继续使用',
   'comfy.lostContact': '与 ComfyUI 失去连接。请确认 ComfyUI 仍在运行，然后重新运行任务。',
   'comfy.promptVanished': 'ComfyUI 中已没有这个任务（它可能已重启）。请重新运行。'
 }
@@ -122,18 +152,23 @@ export function normalizeUiLanguage(value: unknown): UiLanguage | null {
 let reportedLanguage: UiLanguage | null = null
 
 /**
- * The system locale, read lazily: app.getLocale() is only meaningful once the app is ready, and
- * several test mocks of 'electron' have no `app` or no getLocale (accessing a missing export of a
- * mocked module throws, hence the try/catch around the access too).
+ * The system locale, read lazily: app.getLocale() is empty until the app is ready, when the
+ * operating system's own language list already answers, and several test mocks of 'electron' have
+ * no `app` or no getLocale (accessing a missing export of a mocked module throws, hence the
+ * try/catch around the access too).
  */
 function readSystemUiLanguage(): UiLanguage {
   try {
-    const getLocale = (app as { getLocale?: unknown } | undefined)?.getLocale
-    if (typeof getLocale === 'function') {
-      const locale: unknown = getLocale.call(app)
-      if (typeof locale === 'string' && locale.trim()) {
-        return normalizeUiLanguage(locale) ?? DEFAULT_UI_LANGUAGE
-      }
+    const system = app as { getLocale?: unknown; getPreferredSystemLanguages?: unknown } | undefined
+    const ask = (method: unknown): unknown =>
+      typeof method === 'function' ? method.call(app) : undefined
+    let locale = ask(system?.getLocale)
+    if (typeof locale !== 'string' || !locale.trim()) {
+      const preferred = ask(system?.getPreferredSystemLanguages)
+      locale = Array.isArray(preferred) ? preferred[0] : undefined
+    }
+    if (typeof locale === 'string' && locale.trim()) {
+      return normalizeUiLanguage(locale) ?? DEFAULT_UI_LANGUAGE
     }
   } catch {
     // No usable locale: fall back below.

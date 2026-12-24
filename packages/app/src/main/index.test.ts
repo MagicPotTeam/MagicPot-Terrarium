@@ -1,3 +1,4 @@
+import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -139,8 +140,25 @@ vi.mock('./appUpdate/updateManager', () => ({
 }))
 
 vi.mock('./subprocess/subprocess', () => ({
-  cleanupSubProcesses: cleanupSubProcessesMock
+  cleanupSubProcesses: cleanupSubProcessesMock,
+  getActiveSubProcesses: () => [{ name: 'worker', pid: 4321 }]
 }))
+
+type DataFolderClaimLike = 'open' | 'second-instance' | { usedBy: string | undefined }
+const dataFolderLockMock = vi.hoisted(() => ({
+  // The decision itself has its own tests; with one computer it follows Electron's lock.
+  claimDataFolder: vi.fn(
+    (
+      _directory: string,
+      requestInstanceLock: () => boolean,
+      _options: { automated?: boolean; childProcessIds: () => number[] }
+    ): DataFolderClaimLike => (requestInstanceLock() ? 'open' : 'second-instance')
+  ),
+  leaveDataToOtherComputer: vi.fn(
+    (_elsewhere: unknown, _options: { confirmLaunch?: () => Promise<unknown> }) => {}
+  )
+}))
+vi.mock('./dataFolderLock', () => dataFolderLockMock)
 
 vi.mock('./utils/loggingOverride', () => ({}))
 const processDiagnosticsMock = vi.hoisted(() => ({
@@ -690,6 +708,24 @@ describe('one app instance per data folder', () => {
     )
   })
 
+  // A database another computer holds over a share can hang the process: the folder comes first.
+  // index.databaseOrder.test.ts covers what the imports do on their own.
+  it('claims the data folder before any runtime service can open a database', async () => {
+    await loadModule()
+    await settle()
+
+    const claimed = dataFolderLockMock.claimDataFolder.mock.invocationCallOrder[0]!
+    for (const later of [
+      initializeMainProcessRuntimeMock,
+      registerLocalMediaFileIntakeIpcMock,
+      setupReadyAppRuntimeMock,
+      beforeShowMock,
+      createMainWindowMock
+    ]) {
+      expect(later.mock.invocationCallOrder[0]).toBeGreaterThan(claimed)
+    }
+  })
+
   it('exits at once, starting and registering nothing, when another instance has the folder', async () => {
     appMock.requestSingleInstanceLock.mockReturnValue(false)
 
@@ -706,6 +742,63 @@ describe('one app instance per data folder', () => {
     expect(beforeShowMock).not.toHaveBeenCalled()
     expect(createMainWindowMock).not.toHaveBeenCalled()
     expect(registeredEvents()).toEqual([])
+  })
+
+  describe('when another computer has the data', () => {
+    afterEach(() => {
+      delete process.env.MAGICPOT_LAUNCH_TOKEN
+      vi.unstubAllEnvs()
+    })
+
+    it('starts and registers nothing, and leaves it to be told', async () => {
+      dataFolderLockMock.claimDataFolder.mockReturnValueOnce({ usedBy: 'OTHER-PC' })
+      // index.ts moves these into the data folder on every load, those of earlier tests included.
+      for (const name of ['TEMP', 'TMP', 'TMPDIR']) vi.stubEnv(name, path.resolve('system-temp'))
+      const systemTemp = os.tmpdir()
+
+      await loadModule()
+      await settle()
+
+      expect(dataFolderLockMock.leaveDataToOtherComputer).toHaveBeenCalledExactlyOnceWith(
+        { usedBy: 'OTHER-PC' },
+        {
+          automated: false,
+          confirmLaunch: undefined,
+          // This computer's temp folder, not the one inside the data folder.
+          standInDirectory: path.join(systemTemp, 'magicpot-data-in-use')
+        }
+      )
+      expect(appMock.exit).not.toHaveBeenCalled()
+      expect(appMock.quit).not.toHaveBeenCalled()
+      expect(initializeMainProcessRuntimeMock).not.toHaveBeenCalled()
+      expect(registerLocalMediaFileIntakeIpcMock).not.toHaveBeenCalled()
+      expect(appMock.whenReady).not.toHaveBeenCalled()
+      expect(createMainWindowMock).not.toHaveBeenCalled()
+      expect(registeredEvents()).toEqual([])
+    })
+
+    it('hands on how a run the launcher started confirms its start', async () => {
+      process.env.MAGICPOT_LAUNCH_TOKEN = 'token'
+      dataFolderLockMock.claimDataFolder.mockReturnValueOnce({ usedBy: undefined })
+
+      await loadModule()
+      await settle()
+
+      expect(confirmLauncherHealthMock).not.toHaveBeenCalled()
+      await dataFolderLockMock.leaveDataToOtherComputer.mock.calls[0]?.[1].confirmLaunch?.()
+      expect(confirmLauncherHealthMock).toHaveBeenCalledExactlyOnceWith({ app: appMock })
+    })
+  })
+
+  it('claims the data folder it has just set, for the running app to watch', async () => {
+    await loadModule()
+    await settle()
+
+    expect(dataFolderLockMock.claimDataFolder).toHaveBeenCalledOnce()
+    const [directory, , options] = dataFolderLockMock.claimDataFolder.mock.calls[0]!
+    expect(directory).toBe(path.resolve('test-user-data'))
+    expect(options.automated).toBe(false)
+    expect(options.childProcessIds()).toEqual([4321])
   })
 
   it.each([
@@ -728,6 +821,8 @@ describe('one app instance per data folder', () => {
     expect(appMock.requestSingleInstanceLock).not.toHaveBeenCalled()
     expect(appMock.exit).not.toHaveBeenCalled()
     if (mode !== 'smoke') expect(createMainWindowMock).toHaveBeenCalledOnce()
+    // The smoke test starts nothing; the others are kept off another computer's folder too.
+    expect(dataFolderLockMock.claimDataFolder).toHaveBeenCalledTimes(mode === 'smoke' ? 0 : 1)
   })
 
   it('restores a minimized window, then shows and focuses it, on a second launch', async () => {

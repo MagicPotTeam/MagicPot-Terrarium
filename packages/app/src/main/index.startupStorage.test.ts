@@ -31,6 +31,7 @@ const h = vi.hoisted(() => {
 })
 vi.mock('electron', () => ({ app: h.app, BrowserWindow: { getAllWindows: () => [] } }))
 vi.mock('./config/userDataDirectory', () => ({ resolveStartupUserDataDirectory: h.resolver }))
+vi.mock('./dataFolderLock', () => ({ claimDataFolder: () => 'open' }))
 vi.mock('./utils/loggingOverride', () => ({}))
 vi.mock('./processDiagnostics', () => ({
   startLocalCrashDumps: vi.fn(),
