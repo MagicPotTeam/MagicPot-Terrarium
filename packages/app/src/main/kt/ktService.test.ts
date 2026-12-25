@@ -2,9 +2,26 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { UPDATE_PROVIDER_OWNER, UPDATE_PROVIDER_REPO } from '@shared/config/viteEnv'
+import { mainText } from '../i18n/mainText'
 
 vi.unmock('node:fs')
 vi.unmock('node:fs/promises')
+
+// Not the default repository: the address in the message has to follow the update settings.
+vi.mock('@shared/config/viteEnv', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@shared/config/viteEnv')>()),
+  UPDATE_PROVIDER_OWNER: 'release-owner',
+  UPDATE_PROVIDER_REPO: 'release-repo'
+}))
+
+const RELEASES_URL = `https://github.com/${UPDATE_PROVIDER_OWNER}/${UPDATE_PROVIDER_REPO}/releases`
+const FROM_SOURCE = mainText('kt.notInstalledFromSource', undefined, 'en-US')
+// The package published with a release exists for Windows only.
+const PACKAGED =
+  process.platform === 'win32'
+    ? mainText('kt.notInstalled', { url: RELEASES_URL }, 'en-US')
+    : 'KohakuTerrarium is not installed.'
 
 const control = vi.hoisted(() => {
   class Control {
@@ -381,16 +398,14 @@ describe('findKtInstallation', () => {
           resourceRoot: current.resourceRoot
         })
       )
-      expect(message).toBe('KohakuTerrarium is not installed.')
+      expect(message).toBe(FROM_SOURCE)
     }
   })
 
   it('treats packaged builds as not installed even when paths and env are present', async () => {
     const service = await loadService()
     control.isDev = false
-    expect(await rejectionMessage(service.findKtInstallation())).toBe(
-      'KohakuTerrarium is not installed.'
-    )
+    expect(await rejectionMessage(service.findKtInstallation())).toBe(PACKAGED)
     expect(
       await rejectionMessage(
         service.findKtInstallation({
@@ -400,7 +415,7 @@ describe('findKtInstallation', () => {
           resourceRoot: fixture.resourceRoot
         })
       )
-    ).toBe('KohakuTerrarium is not installed.')
+    ).toBe(PACKAGED)
   })
 })
 
@@ -431,9 +446,7 @@ describe('findKtInstallation in a packaged build', () => {
       runPackaged(packaged)
       const service = await loadService()
       expect(process.env.MAGICPOT_KT_PYTHON).toBe(fixture.pythonPath)
-      expect(await rejectionMessage(service.findKtInstallation())).toBe(
-        'KohakuTerrarium is not installed.'
-      )
+      expect(await rejectionMessage(service.findKtInstallation())).toBe(PACKAGED)
     }
   )
 
@@ -463,6 +476,28 @@ describe('findKtInstallation in a packaged build', () => {
     ).toBe('KohakuTerrarium is not installed.')
   })
 
+  it('tells a release user where the package is, and a source run what it needs', async () => {
+    const service = await loadService()
+    const nowhere = path.join(fixture.projectRoot, 'nothing-here')
+    const platform: NodeJS.Platform = 'win32'
+    const lookup = { platform, env: {}, projectRoot: nowhere, resourceRoot: nowhere }
+
+    const release = await rejectionMessage(
+      service.findKtInstallation({ ...lookup, development: false })
+    )
+    expect(release).toContain('https://github.com/release-owner/release-repo/releases')
+    expect(release).toContain('-kohakuterrarium.7z')
+    expect(release).not.toContain('MAGICPOT_KT_PYTHON')
+
+    const source = await rejectionMessage(
+      service.findKtInstallation({ ...lookup, development: true })
+    )
+    expect(source).toContain('git submodule update --init vendor/kohakuterrarium')
+    expect(source).toContain('scripts/kt-python/requirements.lock')
+    expect(source).toContain('MAGICPOT_KT_PYTHON')
+    expect(source).not.toContain('kohakuterrarium.7z')
+  })
+
   it('is not used in development, which still needs the repository and MAGICPOT_KT_PYTHON', async () => {
     await createPackagedFixture(process.platform, fixture.projectRoot)
     const service = await loadService()
@@ -471,9 +506,7 @@ describe('findKtInstallation in a packaged build', () => {
       ktSourceRoot: path.join(fixture.projectRoot, 'vendor', 'kohakuterrarium')
     })
     delete process.env.MAGICPOT_KT_PYTHON
-    expect(await rejectionMessage(service.findKtInstallation())).toBe(
-      'KohakuTerrarium is not installed.'
-    )
+    expect(await rejectionMessage(service.findKtInstallation())).toBe(FROM_SOURCE)
   })
 
   it('rejects a relative MAGICPOT_KT_PYTHON in development', async () => {
@@ -481,9 +514,7 @@ describe('findKtInstallation in a packaged build', () => {
     const service = await loadService()
     process.env.MAGICPOT_KT_PYTHON = 'venv/Scripts/python.exe'
     try {
-      expect(await rejectionMessage(service.findKtInstallation())).toBe(
-        'KohakuTerrarium is not installed.'
-      )
+      expect(await rejectionMessage(service.findKtInstallation())).toBe(FROM_SOURCE)
     } finally {
       process.env.MAGICPOT_KT_PYTHON = fixture.pythonPath
     }
@@ -565,7 +596,7 @@ describe('Kt service lifecycle', () => {
   it('does not cache failed creation and succeeds after a missing installation file is restored', async () => {
     const service = await loadService()
     await fs.rm(fixture.serverPath)
-    expect(await rejectionMessage(service.getKtAgent())).toBe('KohakuTerrarium is not installed.')
+    expect(await rejectionMessage(service.getKtAgent())).toBe(FROM_SOURCE)
     expect(control.agentFactoryCalls).toBe(0)
     expect(control.runtimeFactoryCalls).toBe(0)
 

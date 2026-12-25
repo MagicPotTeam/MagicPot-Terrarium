@@ -334,36 +334,25 @@ describe('electron-builder packaging of the KT runtime', () => {
     }
   }
 
-  function winExtraFiles(config) {
-    return config.win.extraFiles
-  }
+  it.each(['pure', 'embedded'])(
+    '%s mode packages no KT program, runtime, or license inventory',
+    (mode) => {
+      const config = loadBuilderConfig(mode)
+      // The config did load: it has its file list.
+      expect(config.files).toContain('out')
+      const everything = JSON.stringify(config)
+      expect(everything).not.toContain('kohakuterrarium')
+      expect(everything).not.toContain('kt_python')
+      expect(everything).not.toContain('THIRD_PARTY_KT')
+    }
+  )
 
-  it('pure mode packages no KT program, runtime, or license inventory', () => {
-    const pureConfig = loadBuilderConfig('pure')
-    const entries = winExtraFiles(pureConfig)
-    const sources = JSON.stringify(entries)
-    expect(sources).not.toContain('kohakuterrarium')
-    expect(sources).not.toContain('kt_python')
-    expect(sources).not.toContain('THIRD_PARTY_KT')
-  })
+  it('prepares KT for its own release package only', () => {
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'))
 
-  it('embedded mode packages the KT source, runtime, and license inventory', () => {
-    const embeddedConfig = loadBuilderConfig('embedded')
-    const entries = winExtraFiles(embeddedConfig)
-    expect(entries).toContainEqual({
-      from: '.staging/embedded/kohakuterrarium',
-      to: 'kohakuterrarium',
-      filter: ['**/*', '!**/__pycache__/*', '!**/*.pyc']
-    })
-    expect(entries).toContainEqual({
-      from: '.staging/embedded/kt_python',
-      to: 'kt_python',
-      filter: ['**/*', '!**/__pycache__/*', '!**/*.pyc']
-    })
-    expect(entries).toContainEqual({
-      from: '.staging/embedded/THIRD_PARTY_KT',
-      to: 'packages/runtime-assets/resources/licenses/THIRD_PARTY_KT'
-    })
+    expect(scripts['prepare:embedded']).toContain('prepare:embedded-python')
+    expect(scripts['prepare:embedded']).not.toContain('prepare-embedded-kt')
+    expect(scripts['package:kt:win']).toBe('node scripts/build-kt-package.mjs')
   })
 })
 

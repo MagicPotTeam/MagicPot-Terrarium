@@ -25,26 +25,6 @@ const embeddedPythonStageFiles = {
   filter: ['**/*', '!**/__pycache__/*', '!**/*.pyc']
 }
 
-// KohakuTerrarium ships only in the embedded build: its source tree runs from PYTHONPATH and its
-// Python runtime is fully separate from the ComfyUI one. pure builds carry no KT program or
-// runtime, only the license text that ships with the shared resources.
-const embeddedKtStageFiles = {
-  from: '.staging/embedded/kohakuterrarium',
-  to: 'kohakuterrarium',
-  filter: ['**/*', '!**/__pycache__/*', '!**/*.pyc']
-}
-
-const embeddedKtPythonStageFiles = {
-  from: '.staging/embedded/kt_python',
-  to: 'kt_python',
-  filter: ['**/*', '!**/__pycache__/*', '!**/*.pyc']
-}
-
-const embeddedKtLicenseInventoryFiles = {
-  from: '.staging/embedded/THIRD_PARTY_KT',
-  to: 'packages/runtime-assets/resources/licenses/THIRD_PARTY_KT'
-}
-
 const comfySourceFile = (relativePath) => ({
   from: `${comfySourceDir}/${relativePath}`,
   to: `${packagedComfyDir}/${relativePath}`
@@ -59,9 +39,6 @@ const modeMap = {
     winExtraFiles: [
       embeddedComfyUIStageFiles,
       embeddedPythonStageFiles,
-      embeddedKtStageFiles,
-      embeddedKtPythonStageFiles,
-      embeddedKtLicenseInventoryFiles,
       comfySourceFile('README_VERY_IMPORTANT.txt'),
       comfySourceFile('run_cpu.bat'),
       comfySourceFile('run_nvidia_gpu.bat'),

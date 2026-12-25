@@ -109,6 +109,7 @@ jobs:
           Get-PSDrive -Name C | Select-Object Name,Used,Free
           Invoke-NativeLogged 'build-embedded-app' { npm run build:embedded }
           Invoke-NativeLogged 'prepare-embedded-runtime' { npm run prepare:embedded }
+          Invoke-NativeLogged 'package-kohakuterrarium' { npm run package:kt:win }
           Invoke-NativeLogged 'build-image-worker' { npm run build:image-worker }
 
           $env:PACKAGE_MODE = 'embedded'
@@ -140,21 +141,34 @@ jobs:
             throw "Embedded package is missing required ComfyUI portable files: $($missingPortableFiles -join ', ')"
           }
 
-          $requiredKtFiles = @(
-            'kohakuterrarium\src\kohakuterrarium\serving\desktop\server.py',
-            'kohakuterrarium\LICENSE',
-            'kt_python\python.exe',
-            'packages\runtime-assets\resources\licenses\LICENSE.KohakuTerrarium',
+          # KohakuTerrarium is a release asset of its own; the application carries only its license.
+          $appRoot = Join-Path $PWD 'dist\embedded\win-unpacked'
+          $ktLicense = 'packages\runtime-assets\resources\licenses\LICENSE.KohakuTerrarium'
+          if (-not (Test-Path -LiteralPath (Join-Path $appRoot $ktLicense) -PathType Leaf)) {
+            throw "Embedded package is missing $ktLicense"
+          }
+          $forbiddenKtEntries = @(
+            'kohakuterrarium',
+            'kt_python',
             'packages\runtime-assets\resources\licenses\THIRD_PARTY_KT'
           )
-          $appRoot = Join-Path $PWD 'dist\embedded\win-unpacked'
-          $missingKtFiles = @(
-            $requiredKtFiles | Where-Object {
-              -not (Test-Path -LiteralPath (Join-Path $appRoot $_) -PathType Leaf)
-            }
+          $packagedKtEntries = @(
+            $forbiddenKtEntries | Where-Object { Test-Path -LiteralPath (Join-Path $appRoot $_) }
           )
-          if ($missingKtFiles.Count -gt 0) {
-            throw "Embedded package is missing required KohakuTerrarium files: $($missingKtFiles -join ', ')"
+          if ($packagedKtEntries.Count -gt 0) {
+            throw "Embedded package must not carry KohakuTerrarium: $($packagedKtEntries -join ', ')"
+          }
+
+          # Its contents were checked by package:kt:win; here: it exists, once, under its release name.
+          $ktPackages = @(
+            Get-ChildItem -LiteralPath 'dist/kt' -File |
+              Where-Object { $_.Name -match '^magicpot-\d+\.\d+\.\d+-\d{8}T\d{6}Z-kohakuterrarium\.7z$' }
+          )
+          if ($ktPackages.Count -ne 1) {
+            throw "Expected exactly one KohakuTerrarium .7z package, found $($ktPackages.Count)"
+          }
+          if ($ktPackages[0].Length -ge 2147483648) {
+            throw "KohakuTerrarium package exceeds GitHub's single-asset size limit: $($ktPackages[0].Length) bytes"
           }
 
       - name: Collect embedded candidate diagnostics

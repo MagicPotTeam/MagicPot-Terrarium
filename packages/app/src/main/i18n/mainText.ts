@@ -1,7 +1,7 @@
 // packages/app/src/main/i18n/mainText.ts
 // Text of the main-process native dialogs (quit with unsaved changes, window recovery, VC++
-// runtime, save image, screenshot, Codex device login) and of the ComfyUI task failure reasons
-// the task queue stores, in the renderer's UI language.
+// runtime, save image, screenshot, Codex device login), of the ComfyUI task failure reasons the
+// task queue stores and of a missing KohakuTerrarium, in the renderer's UI language.
 //
 // The dictionaries are plain synchronous objects: the hang dialog must still work while the
 // renderer does not answer, so it uses the language last reported by the renderer
@@ -59,7 +59,17 @@ const EN_US = {
   'codexDevice.ok': 'OK',
   'comfy.lostContact':
     'Lost contact with ComfyUI. Check that it is still running, then run the task again.',
-  'comfy.promptVanished': 'ComfyUI no longer has this task (it may have restarted). Run it again.'
+  'comfy.promptVanished': 'ComfyUI no longer has this task (it may have restarted). Run it again.',
+  'kt.notInstalled':
+    'KohakuTerrarium is not installed. Download the file of this version whose name ends in ' +
+    '-kohakuterrarium.7z from {url} and extract it into the MagicPot folder (the one with ' +
+    'magicpot.exe). Or turn KohakuTerrarium off in Settings.',
+  'kt.notInstalledFromSource':
+    'KohakuTerrarium is not set up. Running from source, it needs the sub-repository ' +
+    '(git submodule update --init vendor/kohakuterrarium) and a Python 3.13 virtual environment ' +
+    '(venv) with the packages of scripts/kt-python/requirements.lock, a list for Windows only. ' +
+    'Give the full path of the python.exe in that environment in the environment variable ' +
+    'MAGICPOT_KT_PYTHON, then restart MagicPot. Or turn KohakuTerrarium off in Settings.'
 } as const satisfies Record<string, string>
 
 export type MainTextKey = keyof typeof EN_US
@@ -104,7 +114,11 @@ const ZH_CN: Record<MainTextKey, string> = {
   'codexDevice.detail': '设备码已复制到剪贴板。请将其粘贴到浏览器页面中完成登录。',
   'codexDevice.ok': '确定',
   'comfy.lostContact': '与 ComfyUI 失去连接。请确认 ComfyUI 仍在运行，然后重新运行任务。',
-  'comfy.promptVanished': 'ComfyUI 中已没有这个任务（它可能已重启）。请重新运行。'
+  'comfy.promptVanished': 'ComfyUI 中已没有这个任务（它可能已重启）。请重新运行。',
+  'kt.notInstalled':
+    '还没装 KohakuTerrarium。请到 {url} 下载同一版本里以 -kohakuterrarium.7z 结尾的包，解压到 MagicPot 所在的文件夹（有 magicpot.exe 的那个）。不想用可以在设置里关掉 KohakuTerrarium。',
+  'kt.notInstalledFromSource':
+    '从源码运行时要用 KohakuTerrarium，需要先拉取 vendor/kohakuterrarium 子仓（git submodule update --init vendor/kohakuterrarium），再用 Python 3.13 建一个虚拟环境（venv），在里面装好 scripts/kt-python/requirements.lock 里的依赖（这份清单只适用于 Windows），把环境变量 MAGICPOT_KT_PYTHON 设成虚拟环境里 python.exe 的完整路径，然后重新启动 MagicPot。不想用可以在设置里关掉 KohakuTerrarium。'
 }
 
 export const MAIN_TEXT: Readonly<Record<UiLanguage, Readonly<Record<MainTextKey, string>>>> = {

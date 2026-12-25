@@ -25,10 +25,20 @@ function isValidUtcTimestamp(value) {
   )
 }
 
+// The optional KohakuTerrarium runtime. Its ending must stay one the updater of installed
+// applications does not pick, which takes `setup.exe` and `win.7z` files.
+function ktAssetName(version, timestamp) {
+  return `magicpot-${version}${timestamp ? `-${timestamp}` : ''}-kohakuterrarium.7z`
+}
+
 function expectedAssetNames(version, timestamp) {
   if (!isStableSemver(version)) throw new Error(`Invalid release version: ${version}`)
   if (!isValidUtcTimestamp(timestamp)) throw new Error(`Invalid release timestamp: ${timestamp}`)
-  return [`magicpot-${version}-${timestamp}-setup.exe`, `magicpot-${version}-${timestamp}-win.7z`]
+  return [
+    `magicpot-${version}-${timestamp}-setup.exe`,
+    `magicpot-${version}-${timestamp}-win.7z`,
+    ktAssetName(version, timestamp)
+  ]
 }
 
 function markerFor(value) {
@@ -83,26 +93,24 @@ function hasDownloadUrl(asset, tagName) {
 // A draft has no git tag yet, so GitHub serves its assets under an "untagged-..." slug instead of
 // the tag. Only a caller that is inspecting such a draft may turn the download URL check off.
 function inspectAssetContract(assets, version, tagName = '', { requireDownloadUrl = true } = {}) {
-  if (!Array.isArray(assets) || assets.length !== 2 || !isStableSemver(version)) {
-    return { ok: false, reason: 'expected exactly two assets' }
+  if (!Array.isArray(assets) || assets.length !== 3 || !isStableSemver(version)) {
+    return { ok: false, reason: 'expected exactly three assets' }
   }
 
   const expectedPattern = new RegExp(
-    `^magicpot-${version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-(\\d{8}T\\d{6}Z)-(setup\\.exe|win\\.7z)$`
+    `^magicpot-${version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-(\\d{8}T\\d{6}Z)-(setup\\.exe|win\\.7z|kohakuterrarium\\.7z)$`
   )
   const matches = assets.map((asset) => expectedPattern.exec(asset?.name || ''))
   if (matches.some((match) => !match)) {
     return { ok: false, reason: 'asset names are not timestamped Windows assets' }
   }
   const timestamps = new Set(matches.map((match) => match[1]))
-  if (timestamps.size !== 1 || new Set(matches.map((match) => match[2])).size !== 2) {
-    return { ok: false, reason: 'asset names do not share one setup/archive timestamp' }
+  if (timestamps.size !== 1) {
+    return { ok: false, reason: 'asset names do not share one timestamp' }
   }
-  if (
-    !matches.some((match) => match[2] === 'setup.exe') ||
-    !matches.some((match) => match[2] === 'win.7z')
-  ) {
-    return { ok: false, reason: 'setup.exe and win.7z are both required' }
+  // Three names that match the pattern and differ in their ending are one of each.
+  if (new Set(matches.map((match) => match[2])).size !== 3) {
+    return { ok: false, reason: 'setup.exe, win.7z and kohakuterrarium.7z are all required' }
   }
 
   for (const asset of assets) {
@@ -133,7 +141,7 @@ function classifyRelease(release, { version, tagName = '' } = {}) {
 
   if (published) {
     return contract.ok
-      ? { kind: 'published-two-asset-contract', contract }
+      ? { kind: 'published-contract', contract }
       : { kind: 'published-legacy', reason: contract.reason }
   }
   if (release.draft === true) {
@@ -164,6 +172,7 @@ export {
   inspectAssetContract,
   isStableSemver,
   isValidUtcTimestamp,
+  ktAssetName,
   markerFor,
   normalizeDigest,
   parseReleaseMarker

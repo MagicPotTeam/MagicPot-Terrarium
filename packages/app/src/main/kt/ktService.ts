@@ -2,7 +2,9 @@ import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import { app } from 'electron'
 import type { KtAgent } from '@magicpot/terrarium-core'
+import { UPDATE_PROVIDER_OWNER, UPDATE_PROVIDER_REPO } from '@shared/config/viteEnv'
 import { getBuildEnv, isDev } from '../config/buildEnv'
+import { mainText } from '../i18n/mainText'
 
 export type KtInstallation = Readonly<{
   pythonPath: string
@@ -19,7 +21,6 @@ type KtInstallationLookup = Readonly<{
   platform?: NodeJS.Platform
 }>
 
-const NOT_INSTALLED_ERROR = 'KohakuTerrarium is not installed.'
 const STOPPED_ERROR = 'KohakuTerrarium was stopped.'
 const TOOLS_INCOMPLETE_ERROR = 'KohakuTerrarium canvas tools are incomplete.'
 
@@ -37,11 +38,21 @@ async function isFile(filePath: string): Promise<boolean> {
   }
 }
 
-/** 找不到就抛错 `KohakuTerrarium is not installed.` */
+// What to do about a missing KohakuTerrarium depends on how MagicPot runs. A release is brought
+// up to it by the package published beside it, which exists for Windows only.
+function notInstalled(development: boolean, platform: NodeJS.Platform): Error {
+  if (development) return new Error(mainText('kt.notInstalledFromSource'))
+  if (platform !== 'win32') return new Error('KohakuTerrarium is not installed.')
+  const url = `https://github.com/${UPDATE_PROVIDER_OWNER}/${UPDATE_PROVIDER_REPO}/releases`
+  return new Error(mainText('kt.notInstalled', { url }))
+}
+
+/** 找不到就抛错，说明怎么装（见 notInstalled）。 */
 export async function findKtInstallation(
   lookup: KtInstallationLookup = {}
 ): Promise<KtInstallation> {
   const development = lookup.development ?? isDev()
+  const platform = lookup.platform ?? process.platform
   let buildEnv: ReturnType<typeof getBuildEnv> | null = null
   const readBuildEnv = (): ReturnType<typeof getBuildEnv> => {
     if (buildEnv === null) buildEnv = getBuildEnv()
@@ -55,14 +66,13 @@ export async function findKtInstallation(
   if (development) {
     const configured = (lookup.env ?? process.env).MAGICPOT_KT_PYTHON
     if (typeof configured !== 'string' || !path.isAbsolute(configured)) {
-      throw new Error(NOT_INSTALLED_ERROR)
+      throw notInstalled(development, platform)
     }
     pythonPath = configured
     ktSourceRoot = path.join(projectRoot, 'vendor', 'kohakuterrarium')
   } else {
     // A packaged build runs only what ships with it; the environment cannot swap the program.
-    const pythonParts =
-      (lookup.platform ?? process.platform) === 'win32' ? ['python.exe'] : ['bin', 'python3']
+    const pythonParts = platform === 'win32' ? ['python.exe'] : ['bin', 'python3']
     pythonPath = path.join(projectRoot, 'kt_python', ...pythonParts)
     ktSourceRoot = path.join(projectRoot, 'kohakuterrarium')
   }
@@ -74,7 +84,7 @@ export async function findKtInstallation(
     )) &&
     (await isFile(path.join(creatureSourceDir, 'config.yaml'))) &&
     (await isFile(path.join(creatureSourceDir, 'magicpot_gate.py')))
-  if (!present) throw new Error(NOT_INSTALLED_ERROR)
+  if (!present) throw notInstalled(development, platform)
 
   return Object.freeze({ pythonPath, ktSourceRoot, creatureSourceDir })
 }

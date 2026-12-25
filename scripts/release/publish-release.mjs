@@ -169,6 +169,7 @@ function bodyFor(marker) {
     'Windows releases include:',
     '- embedded `.7z` for first-time full runtime delivery',
     '- timestamped `setup.exe` for app-body updates',
+    '- `kohakuterrarium.7z`, only needed for KohakuTerrarium: extract it into the MagicPot folder (the one with `magicpot.exe`) of the same version. App updates do not install or update it: to replace an older one, close MagicPot and delete the `kohakuterrarium` and `kt_python` folders first',
     '',
     markerFor(marker)
   ].join('\n')
@@ -438,7 +439,7 @@ function stage() {
   if (release && release.draft === false) {
     const classification = classifyRelease(release, { version, tagName: tag })
     if (
-      classification.kind === 'published-two-asset-contract' &&
+      classification.kind === 'published-contract' &&
       parseReleaseMarker(release.body)?.version === version
     ) {
       writeOutput(release.html_url)
@@ -483,7 +484,7 @@ function stage() {
     deleteAssets(release)
     uploadAssets(tag, local)
     release = waitForAssets(release.id, tag, version, local)
-  } else if (existingAssets.size !== 2) {
+  } else if (existingAssets.size !== local.length) {
     throw new Error('Managed draft contains an unexpected asset state')
   }
 
@@ -504,7 +505,7 @@ function publish() {
   if (release.draft === false) {
     const classification = classifyRelease(release, { version, tagName: tag })
     if (
-      classification.kind === 'published-two-asset-contract' &&
+      classification.kind === 'published-contract' &&
       parseReleaseMarker(release.body)?.version === version
     ) {
       writeOutput(release.html_url)

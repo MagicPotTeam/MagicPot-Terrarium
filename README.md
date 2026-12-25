@@ -39,7 +39,7 @@ MagicPot 是一个基于 Electron 的 AI 工作台。它把 AI 对话、ComfyUI 
 
 `pure` 模式需要用户自行准备可运行的 Python 与 ComfyUI。`embedded` 模式会把 Python 与 ComfyUI 一并打包，但目前 Windows embedded Python 的准备脚本只支持 Windows。
 
-embedded 模式还会把 KohakuTerrarium（`vendor/kohakuterrarium` 子仓的 `src`）和它专用的 Python 运行时（`scripts/prepare-embedded-kt.mjs` 下载并安装依赖到 `kt_python`）打进安装包。pure 模式不包含 KT 的程序和运行环境（共享资源里的 KT 许可全文除外）。KT 的依赖清单见 `scripts/kt-python/requirements.lock`。
+KohakuTerrarium 不在任何一个安装包里。每次发布另外提供一个 `magicpot-<版本>-<时间>-kohakuterrarium.7z`，里面是 `vendor/kohakuterrarium` 子仓的 `src` 和它专用的 Python 运行时（`scripts/prepare-embedded-kt.mjs` 下载并安装依赖到 `kt_python`）。要用 KT 的人，把它解压到 MagicPot 所在的文件夹（有 `magicpot.exe` 的那个）。应用内更新不会更新 KT；换新版本时，先关掉 MagicPot，删掉原来的 `kohakuterrarium` 和 `kt_python` 两个文件夹，再解压新的。安装包里只带 KT 许可全文。本机用 `npm run package:kt:win` 打这个包，输出在 `dist/kt/`。KT 的依赖清单见 `scripts/kt-python/requirements.lock`。
 
 ## 初始化
 
@@ -131,12 +131,13 @@ GitHub release workflows are maintainer-only automation. They expect repository 
 
 ## Release assets and update policy
 
-MagicPot publishes exactly two updater-consumable Windows Release assets in the configured private repository (`MagicPotTeam/MagicPot-Terrarium` by default):
+Every release in the configured private repository (`MagicPotTeam/MagicPot-Terrarium` by default) has exactly three Windows assets. The in-app updater looks at the first two only:
 
-| Asset                                                | Purpose                                                                                                      |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `magicpot-<semver>-<UTC yyyyMMddTHHmmssZ>-setup.exe` | Signed NSIS app-body installer. Used by the in-app updater.                                                  |
-| `magicpot-<semver>-<UTC yyyyMMddTHHmmssZ>-win.7z`    | Full embedded Windows package. Used for first-time delivery/manual replacement, not self-updated by the app. |
+| Asset                                                         | Purpose                                                                                                      |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `magicpot-<semver>-<UTC yyyyMMddTHHmmssZ>-setup.exe`          | Signed NSIS app-body installer. Used by the in-app updater.                                                  |
+| `magicpot-<semver>-<UTC yyyyMMddTHHmmssZ>-win.7z`             | Full embedded Windows package. Used for first-time delivery/manual replacement, not self-updated by the app. |
+| `magicpot-<semver>-<UTC yyyyMMddTHHmmssZ>-kohakuterrarium.7z` | Optional KohakuTerrarium runtime, extracted into the MagicPot folder of the same version.                    |
 
 Downloads are streamed into a unique private `.part` directory, written with backpressure and partial-write handling, then checked against GitHub’s size and SHA-256 metadata. The file is rechecked immediately before installation. On Windows the verified NSIS installer receives `/D=<current executable directory>` as one raw, unquoted argument; this preserves paths containing spaces without incorrectly quoting the NSIS suffix. The app quits only after the child reports successful spawn. App-body updates target the current app directory and do not overwrite the embedded `ComfyUI_windows_portable` runtime or user data. The installer does not run the previous version's uninstaller during an update, so nothing else in the directory is removed.
 
