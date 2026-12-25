@@ -9,8 +9,8 @@ vi.unmock('node:fs/promises')
 
 const killControl = vi.hoisted(() => ({ skipPid: 0 }))
 const spawnCalls = vi.hoisted(() => ({ args: [] as unknown[] }))
-vi.mock('../subprocess/subprocess', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../subprocess/subprocess')>()
+vi.mock('./subprocess', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./subprocess')>()
   return {
     ...actual,
     spawnSubProcess: (name: string, args: Parameters<typeof actual.spawnSubProcess>[1]) => {

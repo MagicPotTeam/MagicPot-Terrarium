@@ -8,7 +8,7 @@ import type {
   LLMChatStreamReq,
   LLMChatStreamResp
 } from '@shared/api/svcLLMProxy'
-import type { KtAgent } from '../kt/ktAgent'
+import type { KtAgent } from '@magicpot/terrarium-core'
 import {
   clearMagicAgentTrustedRouteBindingsForTest,
   registerMagicAgentTrustedRouteBinding

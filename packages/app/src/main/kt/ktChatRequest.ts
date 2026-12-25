@@ -8,8 +8,7 @@ import {
   validateProviderBaseUrl
 } from '@shared/llm'
 import { chatCompletionsEndpoint, resolveOpenAIClientApiMode } from '@shared/llm/clients'
-import type { KtContentPart } from './ktClient'
-import type { KtModelRoute } from './ktModelRelay'
+import type { KtContentPart, KtModelRoute } from '@magicpot/terrarium-core'
 
 export type KtChatRequest = Readonly<{
   content: KtContentPart[]

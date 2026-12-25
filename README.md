@@ -274,6 +274,7 @@ MagicPot/
 |  |- qapps/          # Bundled Quick Apps
 |  |- skills/         # Bundled skill resources
 |  |- target-schemes/ # Bundled target schemes
+|  |- terrarium-core/ # Agent core that runs KohakuTerrarium (internal, not published)
 |  `- runtime-assets/ # App runtime resources and electron-builder assets
 |- vendor/
 |  |- comfyui/     # ComfyUI submodules and local runtime integration
@@ -294,7 +295,7 @@ MagicPot/
 - `mcp/`：MCP client manager、runtime、bridge 与状态管理。
 - `qApp/`：快应用默认项、文件扫描和 watcher。
 - `queue/`：Comfy 任务队列、结果映射和错误归类。
-- `subprocess/`：子进程启动、日志、清理和强制结束。
+- `subprocess/`：子进程启动、日志、清理和强制结束的入口，实现在 `packages/terrarium-core`。
 - `testSupport/`、`testUiPolicy.ts`、`startup.smoke.test.ts`：自动化测试窗口策略和启动烟测。
 
 ### Preload

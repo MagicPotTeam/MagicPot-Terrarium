@@ -1,4 +1,4 @@
-import type { LLMToolStatus, ToolHistoryEntry } from '@shared/llm/types'
+import type { LLMToolStatus, ToolHistoryEntry } from './ktTurnEvents'
 import { describe, expect, it } from 'vitest'
 import type { KtTurnEvent } from './ktClient'
 import { KtTurnEvents } from './ktTurnEvents'

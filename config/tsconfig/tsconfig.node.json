@@ -6,7 +6,8 @@
     "../../packages/app/src/main/**/*",
     "../../packages/app/src/preload/**/*",
     "../../packages/app/src/shared/**/*",
-    "../../packages/launcher/src/**/*"
+    "../../packages/launcher/src/**/*",
+    "../../packages/terrarium-core/src/**/*"
   ],
   "compilerOptions": {
     "baseUrl": "../..",
@@ -17,6 +18,12 @@
     "paths": {
       "@shared/*": [
         "packages/app/src/shared/*"
+      ],
+      "@magicpot/terrarium-core": [
+        "packages/terrarium-core/src/index.ts"
+      ],
+      "@magicpot/terrarium-core/subprocess": [
+        "packages/terrarium-core/src/subprocess.ts"
       ]
     },
     "noUnusedParameters": false,

@@ -1,5 +1,24 @@
-import type { LLMToolStatus, ToolHistoryEntry } from '@shared/llm/types'
 import type { KtTurnEvent } from './ktClient'
+
+// The same fields as the types of these names in the application's shared LLM types, which take and
+// give these values as they are.
+export type LLMToolStatus = {
+  runId: string
+  toolCallId: string
+  toolName: string
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
+}
+
+export type ToolHistoryEntry = {
+  runId: string
+  toolCallId: string
+  toolName: string
+  args: Record<string, unknown>
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
+  content?: string
+  error?: string
+  metadata?: Record<string, unknown>
+}
 
 const UNFINISHED_TOOL_ERROR = 'Tool did not finish.'
 const MCP_ERROR_PREFIX = '[MCP Error]'

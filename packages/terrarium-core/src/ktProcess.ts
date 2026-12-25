@@ -11,7 +11,7 @@ import {
   renderKtMcpServersYaml,
   type KtDirectories
 } from './ktEnvironment'
-import { killSubProcess, spawnSubProcess } from '../subprocess/subprocess'
+import { killSubProcess, spawnSubProcess } from './subprocess'
 
 const DEFAULT_START_TIMEOUT_MS = 180_000
 const DEFAULT_POLL_INTERVAL_MS = 100

@@ -1,0 +1,16 @@
+{
+  "name": "@magicpot/terrarium-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./subprocess": "./src/subprocess.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "ws": "^8.23.1"
+  }
+}

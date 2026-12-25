@@ -89,7 +89,7 @@ vi.mock('../config/buildEnv', () => ({
   })
 }))
 
-vi.mock('./ktAgent', async () => {
+vi.mock('../../../../terrarium-core/src/ktAgent', async () => {
   control.agentFactoryCalls += 1
   function FakeKtAgent(options: Record<string, unknown>): object | Promise<object> {
     control.agentConstructorCalls += 1
@@ -113,7 +113,7 @@ vi.mock('./ktAgent', async () => {
   return { KtAgent: FakeKtAgent }
 })
 
-vi.mock('./ktRuntime', async () => {
+vi.mock('../../../../terrarium-core/src/ktRuntime', async () => {
   control.runtimeFactoryCalls += 1
   if (control.runtimeStarted !== null) control.runtimeStarted()
   if (control.runtimeGate !== null) await control.runtimeGate
