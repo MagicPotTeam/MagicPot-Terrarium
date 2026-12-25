@@ -2,15 +2,17 @@ import { EventEmitter } from 'node:events'
 import type { ChildProcess } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { spawnMock, execMock, platformMock } = vi.hoisted(() => ({
+const { spawnMock, execMock, execFileMock, platformMock } = vi.hoisted(() => ({
   spawnMock: vi.fn(),
   execMock: vi.fn(),
+  execFileMock: vi.fn(),
   platformMock: vi.fn<() => NodeJS.Platform>(() => 'linux')
 }))
 
 vi.mock('node:child_process', () => ({
   spawn: spawnMock,
-  exec: execMock
+  exec: execMock,
+  execFile: execFileMock
 }))
 
 vi.mock('node:os', () => ({
@@ -145,5 +147,39 @@ describe('subprocess cleanup', () => {
     await spawned
 
     expect(getActiveSubProcesses()).toEqual([])
+  })
+
+  it('asks taskkill first and forces it after the grace period, without a shell', async () => {
+    platformMock.mockReturnValue('win32')
+    try {
+      const child = new MockChildProcess()
+      const spawned = startManagedProcess(child).catch(() => undefined)
+      execFileMock.mockImplementation((_file, args: string[], callback) => {
+        callback(null, { stdout: '', stderr: '' })
+        if (!args.includes('/F')) return
+        child.exitCode = 1
+        child.emit('exit', 1, null)
+        child.emit('close', 1, null)
+      })
+
+      const killing = killSubProcess(child.pid, 100)
+      await vi.advanceTimersByTimeAsync(99)
+      const pid = String(child.pid)
+      expect(execFileMock.mock.calls.map((call) => call.slice(0, 2))).toEqual([
+        ['taskkill', ['/T', '/PID', pid]]
+      ])
+
+      await vi.advanceTimersByTimeAsync(1)
+      await killing
+      expect(execFileMock.mock.calls.map((call) => call.slice(0, 2))).toEqual([
+        ['taskkill', ['/T', '/PID', pid]],
+        ['taskkill', ['/F', '/T', '/PID', pid]]
+      ])
+      expect(execMock).not.toHaveBeenCalled()
+      expect(getActiveSubProcesses()).toEqual([])
+      await spawned
+    } finally {
+      platformMock.mockReturnValue('linux')
+    }
   })
 })

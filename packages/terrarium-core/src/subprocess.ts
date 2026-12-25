@@ -1,9 +1,15 @@
 import { spawn, type ChildProcess } from 'child_process'
-import { exec } from 'child_process'
+import { exec, execFile } from 'child_process'
 import { promisify } from 'util'
 import * as os from 'os'
 
 const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
+
+/** Ends a process and its children. No shell: the process id is an argument of its own. */
+async function taskkill(pid: number | string, options: { force: boolean }): Promise<void> {
+  await execFileAsync('taskkill', [...(options.force ? ['/F'] : []), '/T', '/PID', String(pid)])
+}
 
 type ProcessInfo = {
   name: string
@@ -147,7 +153,7 @@ class SubProcessManager {
                 const childPid = parts[parts.length - 1]
                 if (childPid && !isNaN(parseInt(childPid, 10))) {
                   try {
-                    await execAsync(`taskkill /F /T /PID ${childPid}`)
+                    await taskkill(childPid, { force: true })
                     console.log(
                       `[SubProcessManager] 已清理子进程: PID ${childPid} (父进程: ${parentPid})`
                     )
@@ -194,7 +200,7 @@ async function terminateProcess(
 
   try {
     if (isWindows) {
-      await execAsync(`taskkill /T /PID ${pid}`)
+      await taskkill(pid, { force: false })
     } else {
       process.kill('SIGTERM')
     }
@@ -209,7 +215,7 @@ async function terminateProcess(
   console.log(`[SubProcessManager] 强制终止子进程: ${name} (PID: ${pid})`)
   try {
     if (isWindows) {
-      await execAsync(`taskkill /F /T /PID ${pid}`)
+      await taskkill(pid, { force: true })
     } else {
       process.kill('SIGKILL')
     }
