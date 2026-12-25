@@ -6,7 +6,10 @@ export default defineConfig({
   envDir: resolve('config/env'),
   resolve: {
     alias: {
-      '@shared': resolve('./packages/app/src/shared')
+      '@shared': resolve('./packages/app/src/shared'),
+      // In-repository package, not installed in node_modules. The longer name comes first.
+      '@magicpot/terrarium-core/subprocess': resolve('./packages/terrarium-core/src/subprocess.ts'),
+      '@magicpot/terrarium-core': resolve('./packages/terrarium-core/src/index.ts')
     }
   },
   define: {

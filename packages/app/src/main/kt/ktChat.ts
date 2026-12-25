@@ -2,10 +2,8 @@ import { randomUUID } from 'node:crypto'
 import type { LLMChatReq, LLMChatResp } from '@shared/api/svcLLMProxy'
 import type { LLMAPIProfile } from '@shared/config/config'
 import type { LLMDeltaEvent, ToolHistoryEntry } from '@shared/llm/types'
-import type { KtAgent } from './ktAgent'
-import type { KtCanvasCall } from './ktCanvasServer'
-import { KtTurnEvents } from './ktTurnEvents'
-import type { KtConfirmRequest } from './ktClient'
+import type { KtAgent, KtCanvasCall, KtConfirmRequest } from '@magicpot/terrarium-core'
+import { KtTurnEvents } from '@magicpot/terrarium-core'
 import { parseKtUserKeys, prepareKtChatRequest } from './ktChatRequest'
 
 type KtChatMetadata = Readonly<{

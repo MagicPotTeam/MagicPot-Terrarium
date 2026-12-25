@@ -4,7 +4,7 @@ import type { LLMDeltaEvent } from '@shared/llm/types'
 import { CANVAS_CREATIVE_TOOL_NAMES } from '../api/canvasCreativeTools'
 import { AssistantToolResultError } from '../assistantRuntime/toolFailure'
 import type { AssistantRoute, AssistantRunToolProvider } from '../assistantRuntime/types'
-import type { KtAgent } from './ktAgent'
+import type { KtAgent } from '@magicpot/terrarium-core'
 import {
   KT_VIEW_ONLY_CANVAS_TOOLS,
   runKtCanvasChat,

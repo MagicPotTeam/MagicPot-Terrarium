@@ -10,7 +10,7 @@ vi.unmock('node:fs/promises')
 import { syncKtCreature } from './ktCreatureFiles'
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url))
-const REAL_CREATURE_DIR = path.resolve(TEST_DIR, '../../../../runtime-assets/resources/kt/creature')
+const REAL_CREATURE_DIR = path.resolve(TEST_DIR, '../../runtime-assets/resources/kt/creature')
 
 type Workspace = Readonly<{
   root: string

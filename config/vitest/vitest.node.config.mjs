@@ -35,7 +35,8 @@ export default defineConfig({
       'packages/app/src/main/**/*.test.{ts,js}',
       'packages/app/src/preload/**/*.test.{ts,js}',
       'packages/app/src/shared/**/*.test.{ts,js}',
-      'packages/launcher/src/**/*.test.{ts,js}'
+      'packages/launcher/src/**/*.test.{ts,js}',
+      'packages/terrarium-core/src/**/*.test.ts'
     ],
     server: {
       deps: {

@@ -20,6 +20,12 @@
       ],
       "@shared/*": [
         "packages/app/src/shared/*"
+      ],
+      "@magicpot/terrarium-core": [
+        "packages/terrarium-core/src/index.ts"
+      ],
+      "@magicpot/terrarium-core/subprocess": [
+        "packages/terrarium-core/src/subprocess.ts"
       ]
     },
     "noUnusedParameters": false,

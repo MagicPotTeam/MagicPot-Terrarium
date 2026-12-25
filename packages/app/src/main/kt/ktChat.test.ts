@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { LLMChatReq } from '@shared/api/svcLLMProxy'
 import type { LLMAPIProfile } from '@shared/config/config'
 import type { LLMDeltaEvent } from '@shared/llm/types'
-import type { KtAgent } from './ktAgent'
-import type { KtCanvasCall } from './ktCanvasServer'
+import type { KtAgent, KtCanvasCall } from '@magicpot/terrarium-core'
 import { runKtChat } from './ktChat'
 
 type RunOptions = Parameters<typeof runKtChat>[0]

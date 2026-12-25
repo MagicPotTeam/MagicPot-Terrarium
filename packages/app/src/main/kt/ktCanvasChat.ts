@@ -8,8 +8,7 @@ import type { CanvasToolAdmission } from '../api/canvasAgentTools'
 import { CANVAS_CREATIVE_TOOL_NAMES } from '../api/canvasCreativeTools'
 import { AssistantToolResultError } from '../assistantRuntime/toolFailure'
 import type { AssistantRoute, AssistantRunToolProvider } from '../assistantRuntime/types'
-import type { KtAgent } from './ktAgent'
-import type { KtCanvasCall } from './ktCanvasServer'
+import type { KtAgent, KtCanvasCall } from '@magicpot/terrarium-core'
 import { runKtChat } from './ktChat'
 
 /**

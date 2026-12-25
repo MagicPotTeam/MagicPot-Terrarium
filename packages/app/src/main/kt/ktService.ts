@@ -1,7 +1,7 @@
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import { app } from 'electron'
-import type { KtAgent } from './ktAgent'
+import type { KtAgent } from '@magicpot/terrarium-core'
 import { getBuildEnv, isDev } from '../config/buildEnv'
 
 export type KtInstallation = Readonly<{
@@ -82,9 +82,8 @@ export async function findKtInstallation(
 async function createKtAgent(): Promise<KtAgent> {
   const installation = await findKtInstallation()
   const userDataDir = app.getPath('userData')
-  const [agentModule, runtimeModule, toolsModule, fetchModule] = await Promise.all([
-    import('./ktAgent'),
-    import('./ktRuntime'),
+  const [core, toolsModule, fetchModule] = await Promise.all([
+    import('@magicpot/terrarium-core'),
     import('../api/canvasCreativeTools'),
     import('../llmProxy/electronRequestFetch')
   ])
@@ -127,7 +126,7 @@ async function createKtAgent(): Promise<KtAgent> {
     }
   })
 
-  const runtime = new runtimeModule.KtRuntime({
+  const runtime = new core.KtRuntime({
     userDataDir,
     pythonPath: installation.pythonPath,
     ktSourceRoot: installation.ktSourceRoot,
@@ -135,7 +134,7 @@ async function createKtAgent(): Promise<KtAgent> {
     tools,
     fetch: modelFetch
   })
-  return new agentModule.KtAgent({ userDataDir, runtime })
+  return new core.KtAgent({ userDataDir, runtime })
 }
 
 /** 第一次调用时创建，之后都是同一个。 */
