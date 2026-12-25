@@ -58,3 +58,35 @@ describe('main HTML profile runtime prerequisites', () => {
     expect(readdirSync(t.root)).toEqual([])
   })
 })
+
+describe.runIf(process.platform === 'win32')('HTML runtime on a mapped network drive', () => {
+  // Windows reports the real path of C:\a as \\nas\Desktop\a.
+  // An entry of `moved` stands for a link that leads that one path somewhere else.
+  const actualNative = realpathSync.native
+  const mapDrive = (moved: Record<string, string> = {}) =>
+    vi
+      .spyOn(realpathSync, 'native')
+      .mockImplementation((file) =>
+        (moved[String(file)] ?? String(actualNative(file))).replace(
+          /^[a-z]:\\/i,
+          '\\\\nas\\Desktop\\'
+        )
+      )
+
+  it('initializes its storage in an ordinary profile directory', async () => {
+    const t = setup()
+    mapDrive()
+    expect(await t.runtime.initialize(t.commit, () => undefined)).toMatchObject({
+      initialized: true,
+      available: true
+    })
+  })
+
+  it('still refuses a profile directory whose real path leads elsewhere', async () => {
+    const t = setup()
+    mapDrive({ [t.root]: path.join(t.root, 'other') })
+    await expect(t.runtime.initialize(t.commit, () => undefined)).rejects.toThrow(
+      'Invalid HTML storage profile directory'
+    )
+  })
+})

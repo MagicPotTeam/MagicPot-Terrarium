@@ -29,6 +29,7 @@ import type {
 import type { MagicAgentPolicyAuthorizationService } from '../policy'
 import { redactSecretCredentialText } from '../policy/redaction'
 import { markEffectUncertain } from '../../assistantRuntime/toolFailure'
+import { realPath, restoreMappedDrive } from '../../utils/realPath'
 
 const LIMITS = {
   timeoutMs: 10_000,
@@ -122,7 +123,7 @@ export class GitToolHost {
       throw new GitToolValidationError('At least one workspace root is required.')
     const roots = await Promise.all(
       options.allowedRoots.map(async (root) => {
-        const value = await fs.realpath(root)
+        const value = await realPath(root)
         if (!(await fs.stat(value)).isDirectory())
           throw new GitToolValidationError('Workspace root must be a directory.')
         return value
@@ -606,6 +607,13 @@ function buildReadArgs(
     ...paths
   ]
 }
+// Git writes the share name into the .git file of a worktree on a mapped drive; the result has to
+// be spelled like the workspace it is compared with.
+async function realPathIn(workspace: string, target: string): Promise<string> {
+  const canonical = await realPath(target)
+  const drive = path.parse(workspace).root
+  return restoreMappedDrive(drive, await fs.realpath(drive), canonical)
+}
 async function discoverRepository(
   roots: readonly string[],
   requested: string,
@@ -618,7 +626,7 @@ async function discoverRepository(
     if (!inside(workspace, candidate)) continue
     let current: string
     try {
-      current = await fs.realpath(candidate)
+      current = await realPath(candidate)
     } catch {
       continue
     }
@@ -631,9 +639,9 @@ async function discoverRepository(
         if (stat.isFile()) {
           const match = /^gitdir:\s*(.+)\s*$/i.exec(await fs.readFile(marker, 'utf8'))
           if (!match) throw new GitToolValidationError('Invalid .git indirection file.')
-          gitDir = await fs.realpath(path.resolve(current, match[1]))
+          gitDir = await realPathIn(workspace, path.resolve(current, match[1]))
         } else if (!stat.isDirectory()) throw new GitToolValidationError('Invalid .git marker.')
-        else gitDir = await fs.realpath(marker)
+        else gitDir = await realPath(marker)
         if (!inside(workspace, current) || !inside(workspace, gitDir))
           throw new GitToolValidationError('Repository git directory escapes the workspace.')
         const repo = { root: current, relative: rel(workspace, current), gitDir, workspace }
@@ -662,7 +670,7 @@ async function enforcePermitRepo(
   if (c?.allowedRoots) await enforcePolicyRoots(repo, c.allowedRoots)
 }
 async function enforcePolicyRoots(repo: Repo, roots: readonly string[]) {
-  const canonical = await Promise.all(roots.map((v) => fs.realpath(v)))
+  const canonical = await Promise.all(roots.map((v) => realPath(v)))
   if (!canonical.some((v) => inside(v, repo.root) && inside(v, repo.gitDir)))
     throw new GitToolValidationError('Repository is outside policy roots.')
 }

@@ -16,6 +16,7 @@ import { createTerminalPolicyRequest } from '../../../shared/magicAgentPlatform2
 import type { CommandJobRecord, CommandsBackgroundInput } from './commandJobs'
 import { CommandJobsToolHost } from './commandJobs'
 import { TerminalRunValidationError, isInsideTerminalRoot } from './terminalRun'
+import { realPathSync } from '../../utils/realPath'
 
 const FLAGS = ['-I', '-S', '-B', '-u'] as const
 const MAX_CODE_BYTES = 256 * 1024
@@ -318,7 +319,7 @@ export class PythonToolHost {
       throw new TerminalRunValidationError('Path escapes the workspace.')
     this.ensureContainedParents(resolved)
     if (allowMissing && !existsSync(resolved)) return resolved
-    const canonical = path.resolve(realpathSync.native(resolved))
+    const canonical = path.resolve(realPathSync(resolved))
     if (!isInsideTerminalRoot(this.root, canonical))
       throw new TerminalRunValidationError('Path resolves outside the workspace.')
     if (directory && !statSync(canonical).isDirectory())
@@ -358,7 +359,7 @@ export class PythonToolHost {
       current = path.join(current, part)
       if (!existsSync(current)) break
       const info = lstatSync(current)
-      if (info.isSymbolicLink() || (info.isFile() && info.nlink !== 1) || !isInsideTerminalRoot(this.root, path.resolve(realpathSync.native(current)))) throw new TerminalRunValidationError('Linked Python paths are not allowed.')
+      if (info.isSymbolicLink() || (info.isFile() && info.nlink !== 1) || !isInsideTerminalRoot(this.root, path.resolve(realPathSync(current)))) throw new TerminalRunValidationError('Linked Python paths are not allowed.')
     }
   }
 
@@ -423,7 +424,7 @@ export const probePythonInterpreter = async (configured: string): Promise<Python
 
 function canonicalExistingDirectory(value: string, name: string): string {
   if (!value) throw new TerminalRunValidationError(`${name} is required.`)
-  const result = path.resolve(realpathSync.native(value))
+  const result = path.resolve(realPathSync(value))
   if (!statSync(result).isDirectory())
     throw new TerminalRunValidationError(`${name} must be a directory.`)
   return result

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs'
+import { closeSync, fstatSync, lstatSync, openSync, readSync } from 'node:fs'
+import { realPathSync } from '../utils/realPath'
 import path from 'node:path'
 import { assertPolicyRequest, createTerminalPolicyRequest } from '@shared/magicAgentPlatform2'
 import type { Config } from '@shared/config/config'
@@ -20,7 +21,7 @@ export function inspectThreadShellExecutable(configured: string, kind: string) {
     throw new Error(
       'Configure an absolute trusted shell executable, not a command line or PATH alias.'
     )
-  const executable = path.resolve(realpathSync.native(configured)),
+  const executable = path.resolve(realPathSync(configured)),
     leaf = lstatSync(configured)
   if (
     leaf.isSymbolicLink() ||
@@ -65,7 +66,7 @@ export function inspectThreadShellExecutable(configured: string, kind: string) {
       current.dev !== after.dev ||
       current.ino !== after.ino ||
       current.isSymbolicLink() ||
-      path.resolve(realpathSync.native(configured)) !== executable
+      path.resolve(realPathSync(configured)) !== executable
     )
       throw new Error('Shell executable changed during provenance check.')
     return { executable, sha256: hash.digest('hex'), kind }
@@ -103,7 +104,7 @@ export async function executeAgentThreadShell(
     maxOutputBytes > 262144
   )
     throw new Error('Invalid shell execution limits.')
-  const root = path.resolve(realpathSync.native(call.workspaceRoot))
+  const root = path.resolve(realPathSync(call.workspaceRoot))
   const relative = typeof input.cwd === 'string' ? input.cwd : '.'
   if (
     path.isAbsolute(relative) ||
@@ -111,7 +112,7 @@ export async function executeAgentThreadShell(
     relative.split(/[\\/]/).includes('..')
   )
     throw new Error('Shell cwd must be workspace-relative.')
-  const cwd = path.resolve(realpathSync.native(path.resolve(root, relative)))
+  const cwd = path.resolve(realPathSync(path.resolve(root, relative)))
   if (!isInsideTerminalRoot(root, cwd) || !lstatSync(cwd).isDirectory())
     throw new Error('Shell cwd escapes the workspace.')
   const cwdIdentity = lstatSync(cwd)
@@ -201,7 +202,7 @@ export async function executeAgentThreadShell(
         currentCwd.ino !== cwdIdentity.ino ||
         !currentCwd.isDirectory() ||
         currentCwd.isSymbolicLink() ||
-        path.resolve(realpathSync.native(path.resolve(root, relative))) !== cwd
+        path.resolve(realPathSync(path.resolve(root, relative))) !== cwd
       )
         throw new Error('Shell cwd changed while awaiting approval.')
     }

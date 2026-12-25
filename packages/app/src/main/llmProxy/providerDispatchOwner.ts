@@ -7,6 +7,7 @@ import { createProviderDispatchAdmission, type ProviderDispatchAdmission, type P
 import { ProviderDispatchLedgerStore, ProviderDispatchLedgerOpenUncertainError, ProviderInvocationLedgerDataStore } from './providerDispatchLedgerStore'
 import type { ProviderInvocationAdmission, ProviderInvocationAdmissionOptions } from './providerInvocationAdmission'
 import type { InvocationLedgerResult, InvocationUpgradeCommand } from './providerInvocationLedgerPolicy'
+import { realPathSync } from '../utils/realPath'
 
 type Codec = CheckpointBinaryCodec & { available(): boolean }
 export type ProviderInvocationOwnerHost = {
@@ -291,7 +292,7 @@ export function getProviderDispatchOwner(): Promise<ProviderDispatchOwner> {
   production ??= (async () => {
     const [{ checkpointCodec }, { createCheckpointBinaryCodec }, { getBuildEnv }] = await Promise.all([import('../figplugin/checkpointEncryption'), import('../figplugin/checkpointBinaryCodec'), import('../config/buildEnv')])
     if (productionRetired) throw unavailable('factory retired during initialization')
-    const root = realpathSync.native(getBuildEnv().pathMap.data)
+    const root = realPathSync(getBuildEnv().pathMap.data)
     const owner = new ProviderDispatchOwner(path.join(root, 'agent-thread-dispatch'), { available: () => checkpointCodec.available(), ...createCheckpointBinaryCodec(checkpointCodec) })
     if (productionRetired) { await owner.shutdown(); throw unavailable('factory retired while opening ownership') }
     return owner

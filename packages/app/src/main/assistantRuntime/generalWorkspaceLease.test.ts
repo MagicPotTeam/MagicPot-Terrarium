@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createNodeTestArtifactDir } from '../testSupport/nodeTestArtifacts'
+import path from 'node:path'
 
 vi.unmock('node:fs')
 vi.unmock('node:fs/promises')
@@ -111,6 +112,15 @@ const route = {
 
 const UNAVAILABLE = 'The workspace binding is unavailable or changed. Start a fresh request.'
 
+// A mapped network drive: Windows reports the real path of C:\a as \\nas\Desktop\a.
+// An entry of `moved` stands for a link that leads that one path somewhere else.
+const actualRealpath = fs.realpath.bind(fs)
+const mapDrive = (moved: Record<string, string> = {}) =>
+  vi.spyOn(fs, 'realpath').mockImplementation(async (file) => {
+    const real = moved[String(file)] ?? String(await actualRealpath(file))
+    return real.replace(/^[a-z]:\\/i, '\\\\nas\\Desktop\\')
+  })
+
 describe('general workspace lease authority generation', () => {
   let workspace: ReturnType<typeof getAssistantWorkspaceState>
   const leases: GeneralWorkspaceLease[] = []
@@ -146,6 +156,18 @@ describe('general workspace lease authority generation', () => {
     for (const lease of leases.splice(0)) lease.dispose?.()
     await fs.rm(h.data, { recursive: true, force: true })
     vi.restoreAllMocks()
+  })
+
+  describe.runIf(process.platform === 'win32')('on a mapped network drive', () => {
+    it('captures a lease', async () => {
+      mapDrive()
+      expect(await capture()).toBeDefined()
+    })
+
+    it('still refuses a workspace root whose real path leads elsewhere', async () => {
+      mapDrive({ [workspace.workspaceRootDir]: path.join(h.data, 'elsewhere') })
+      await expect(capture()).rejects.toThrow('unavailable or changed')
+    })
   })
 
   it('captures a lease with generation and dispose is idempotent', async () => {

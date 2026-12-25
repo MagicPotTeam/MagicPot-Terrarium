@@ -61,6 +61,7 @@ import {
   type ImportSourceGate,
   type ImportSourceGuard
 } from '../llmProxy/managedMediaStore'
+import { realPath } from '../utils/realPath'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 
@@ -852,6 +853,8 @@ export class FsSvcImpl implements FsSvc {
   /**
    * A skill resource reached through a grant may not be in the app's data outside the custom
    * skill folder (a grant of a folder that holds it would otherwise expose its config).
+   * It forbids by folder, so both sides keep the names Windows itself gives (a mapped drive's by
+   * its share): not `realPath`, whose drive-letter folder a share name would get past.
    */
   private isOutsideAppDataOrInSkills = async (canonicalPath: string): Promise<boolean> => {
     const canonical = async (value: string): Promise<string> =>
@@ -1029,8 +1032,8 @@ export class FsSvcImpl implements FsSvc {
       const relative = path.relative(autoSaveRoot, projectDir)
       if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) continue
       try {
-        const realProjectDir = await runBoundedFsOp(() => fs.realpath(projectDir))
-        const realRoot = await runBoundedFsOp(() => fs.realpath(autoSaveRoot))
+        const realProjectDir = await runBoundedFsOp(() => realPath(projectDir))
+        const realRoot = await runBoundedFsOp(() => realPath(autoSaveRoot))
         const realRelative = path.relative(realRoot, realProjectDir)
         if (!realRelative || realRelative.startsWith('..') || path.isAbsolute(realRelative))
           continue
@@ -1043,9 +1046,16 @@ export class FsSvcImpl implements FsSvc {
       }
     }
     projects.sort((left, right) => right.lastModifiedMs - left.lastModifiedMs)
+    // The open project is named as the others are, by its real path, so it is never taken for
+    // another one and removed.
+    const currentDir = await runBoundedFsOp(() => realPath(currentProjectDir)).catch(
+      (error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? currentProjectDir : null)
+    )
     const removedProjectDirs: string[] = []
+    // Without that name the open project cannot be told apart, unless it has no folder yet.
+    if (currentDir === null) return { removedProjectDirs }
     for (const project of projects.slice(req.maxProjects)) {
-      if (path.resolve(project.projectDir) === path.resolve(currentProjectDir)) continue
+      if (path.resolve(project.projectDir) === path.resolve(currentDir)) continue
       await runBoundedFsOp(() => fs.rm(project.projectDir, { recursive: true, force: true }))
       removedProjectDirs.push(project.projectDir)
     }

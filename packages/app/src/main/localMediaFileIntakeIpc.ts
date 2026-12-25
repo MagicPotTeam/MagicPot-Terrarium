@@ -7,7 +7,7 @@ import {
   recordLocalMediaImportGrant
 } from './localMediaAccess'
 import { getLocalMediaAllowedRoots } from './localMediaAllowedRoots'
-import { authorizeRendererLocalPath } from './rendererLocalPathAccess'
+import { authorizeRendererLocalPath, perImageLocalPathBreaker } from './rendererLocalPathAccess'
 import { toImportSourceLocalPath } from './api/svcManagedMediaImpl'
 import {
   DEFAULT_IMPORT_SOURCE_GUARD,
@@ -15,6 +15,7 @@ import {
   isManagedMediaMimeTypeSupported,
   runImportSourceOperation
 } from './llmProxy/managedMediaStore'
+import { inSpellingOf } from './utils/realPath'
 
 let localMediaFileIntakeIpcRegistered = false
 
@@ -168,11 +169,18 @@ export function registerLocalMediaFileIntakeIpc(getMainWindow: () => BrowserWind
     'local-media:resolve-scoped-path',
     async (event, filePath: unknown): Promise<string> => {
       if (!isTrustedRenderer(event, getMainWindow) || typeof filePath !== 'string') return ''
-      return (
-        (await authorizeRendererLocalPath(filePath, getLocalMediaAllowedRoots(), {
-          gate: null
-        })) ?? ''
+      const canonical = await authorizeRendererLocalPath(filePath, getLocalMediaAllowedRoots(), {
+        gate: null
+      })
+      if (!canonical) return ''
+      // The page loads the file by this answer, and the local-media protocol checks it again: that
+      // refuses the name of a share, which is the real path of every file on a mapped drive.
+      const spelled = await perImageLocalPathBreaker.run(
+        filePath,
+        () => inSpellingOf(filePath, canonical),
+        DEFAULT_IMPORT_SOURCE_GUARD.operationTimeoutMs
       )
+      return spelled?.value ?? ''
     }
   )
 

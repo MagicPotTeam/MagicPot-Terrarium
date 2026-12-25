@@ -1,5 +1,6 @@
 import fs, { type BigIntStats } from 'node:fs'
 import path from 'node:path'
+import { realPathSync } from '../utils/realPath'
 import { createHash, randomUUID } from 'node:crypto'
 import { getAgentSessionKey, normalizeAgentRoute, type AgentRouteLike } from '@shared/agent'
 import type { AssistantRoute, AssistantRunToolProvider } from '../assistantRuntime/types'
@@ -57,7 +58,7 @@ function chainTo(directory: string): Chain {
     if (segment) current = path.join(current, segment)
     const stat = missing ? undefined : statMaybe(current)
     if (!stat) { missing = true; absent.push(current); continue }
-    if (!stat.isDirectory() || stat.isSymbolicLink() || !same(fs.realpathSync.native(current), current)) throw new Error(`Memory directory path traverses a link or non-directory at ${current}; canonical=${fs.realpathSync.native(current)}.`)
+    if (!stat.isDirectory() || stat.isSymbolicLink() || !same(realPathSync(current), current)) throw new Error(`Memory directory path traverses a link or non-directory at ${current}; canonical=${realPathSync(current)}.`)
     existing.push({ file: current, identity: identity(stat) })
   }
   return { existing, absent }
@@ -68,7 +69,7 @@ function verifyChain(expected: Chain): void {
 }
 function fullRead(file: string, maxBytes: number): { content: string; digest: string; identity: string } {
   const before = fs.lstatSync(file, { bigint: true })
-  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n || before.size > BigInt(maxBytes) || !same(fs.realpathSync.native(file), file)) throw new Error('Memory path is not a bounded unlinked regular file.')
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n || before.size > BigInt(maxBytes) || !same(realPathSync(file), file)) throw new Error('Memory path is not a bounded unlinked regular file.')
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0))
   try {
     const opened = fs.fstatSync(fd, { bigint: true })
@@ -312,7 +313,8 @@ export function createMemoryFileSession(options: MemoryFileHostOptions): MemoryF
                 // owned temp is briefly a second link, then removed before reporting.
                 fs.linkSync(tempFile, file)
                 const linked = fs.lstatSync(file, { bigint: true })
-                if (identity(linked) !== temp.identity || linked.nlink !== 2n) throw new Error('Memory exclusive create identity is uncertain.')
+                // Some network shares report one link for every file, also right after linking.
+                if (identity(linked) !== temp.identity || linked.nlink > 2n) throw new Error('Memory exclusive create identity is uncertain.')
                 fs.unlinkSync(tempFile)
               } else fs.renameSync(tempFile, file)
               committed = true; check(); verifyChain(commitChain)

@@ -17,6 +17,7 @@ import { BuildEnv } from '@shared/config/buildEnv'
 import { Config, CustomSkill, normalizeCustomSkill } from '@shared/config/config'
 import fs from 'fs/promises'
 import { exists } from '../utils/fileUtils'
+import { realPath } from '../utils/realPath'
 
 /** Strip UTF-8 BOM that cloud-sync tools may inject. */
 function stripBom(text: string): string {
@@ -117,7 +118,7 @@ export class CustomSkillFSCli {
     try {
       const stat = await fs.lstat(requestedRoot)
       if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Procedural skill root must be an unlinked directory.')
-      root = await fs.realpath(requestedRoot)
+      root = await realPath(requestedRoot)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { skills: [], truncated: false }
       throw error
@@ -128,7 +129,7 @@ export class CustomSkillFSCli {
     scan: while (queue.length) {
       signal?.throwIfAborted()
       const { dir, depth } = queue.shift()!
-      if (normalizePathKey(await fs.realpath(requestedRoot)) !== normalizePathKey(root) || normalizePathKey(await fs.realpath(dir)) !== normalizePathKey(dir) || (await fs.lstat(dir)).isSymbolicLink()) throw new Error('Procedural skill directory changed during discovery.')
+      if (normalizePathKey(await realPath(requestedRoot)) !== normalizePathKey(root) || normalizePathKey(await realPath(dir)) !== normalizePathKey(dir) || (await fs.lstat(dir)).isSymbolicLink()) throw new Error('Procedural skill directory changed during discovery.')
       const directory = await fs.opendir(dir)
       try {
         for await (const entry of directory) {
@@ -137,7 +138,7 @@ export class CustomSkillFSCli {
           const file = path.join(dir, entry.name)
           if (entry.isDirectory() && depth === 0) {
             const stat = await fs.lstat(file)
-            if (!stat.isSymbolicLink() && normalizePathKey(await fs.realpath(file)) === normalizePathKey(file)) queue.push({ dir: file, depth: 1 })
+            if (!stat.isSymbolicLink() && normalizePathKey(await realPath(file)) === normalizePathKey(file)) queue.push({ dir: file, depth: 1 })
             continue
           }
           if (!entry.isFile() || !entry.name.endsWith(SKILL_SUFFIX)) continue
@@ -145,7 +146,7 @@ export class CustomSkillFSCli {
           let handle: Awaited<ReturnType<typeof fs.open>> | undefined
           try {
             const stat = await fs.lstat(file)
-            if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > LIMITS.fileBytes || normalizePathKey(await fs.realpath(file)) !== normalizePathKey(file)) { truncated = true; continue }
+            if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > LIMITS.fileBytes || normalizePathKey(await realPath(file)) !== normalizePathKey(file)) { truncated = true; continue }
             if (bytes + stat.size > LIMITS.totalBytes) { truncated = true; break scan }
             handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
             const opened = await handle.stat()
@@ -162,7 +163,7 @@ export class CustomSkillFSCli {
             if (bytes > LIMITS.totalBytes) { truncated = true; break scan }
             if (bytesRead > LIMITS.fileBytes) { truncated = true; continue }
             const after = await handle.stat(), current = await fs.lstat(file)
-            if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs || current.isSymbolicLink() || after.nlink !== 1 || current.dev !== after.dev || current.ino !== after.ino || normalizePathKey(await fs.realpath(file)) !== normalizePathKey(file) || normalizePathKey(await fs.realpath(requestedRoot)) !== normalizePathKey(root)) { truncated = true; continue }
+            if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs || current.isSymbolicLink() || after.nlink !== 1 || current.dev !== after.dev || current.ino !== after.ino || normalizePathKey(await realPath(file)) !== normalizePathKey(file) || normalizePathKey(await realPath(requestedRoot)) !== normalizePathKey(root)) { truncated = true; continue }
             signal?.throwIfAborted()
             const raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, bytesRead)).replace(/^\uFEFF/, '')) as CustomSkill
             if (!raw || raw.type !== 'normal' || raw.procedural?.enabled !== true) continue

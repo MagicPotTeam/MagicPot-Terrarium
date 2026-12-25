@@ -90,3 +90,34 @@ describe('read-only explicitly registered Markdown skill directories', () => {
     const result = await loadRegisteredSkillPackages(t.registry, 'project'); expect(spy).toHaveBeenCalled(); expect(result.skills).toEqual([]); expect(result.truncated).toBe(true)
   })
 })
+
+// A mapped network drive: Windows reports the real path of C:\a as \\nas\Desktop\a.
+// An entry of `moved` stands for a link that leads that one path somewhere else.
+const actualRealpath = fs.realpath.bind(fs)
+const mapDrive = (moved: Record<string, string> = {}) =>
+  vi.spyOn(fs, 'realpath').mockImplementation(async (file) => {
+    const real = moved[String(file)] ?? String(await actualRealpath(file))
+    return real.replace(/^[a-z]:\\/i, '\\\\nas\\Desktop\\')
+  })
+
+describe.runIf(process.platform === 'win32')('skill packages on a mapped network drive', () => {
+  it('loads an ordinary skill and keeps the drive letter', async () => {
+    const t = await setup()
+    await t.put('build/SKILL.md', '---\nname: build\ndescription: Build\n---\nBody.')
+    mapDrive()
+    const result = await loadRegisteredSkillPackages(t.registry, 'project')
+    expect(result.truncated).toBe(false)
+    expect(result.skills).toMatchObject([
+      { name: 'build', baseDirectory: path.join(t.root, 'build') }
+    ])
+  })
+  it('still refuses a skill file whose real path leads elsewhere', async () => {
+    const t = await setup(),
+      file = await t.put('build/SKILL.md', '---\nname: build\ndescription: Build\n---\nBody.')
+    mapDrive({ [file]: path.join(t.root, 'other', 'SKILL.md') })
+    expect(await loadRegisteredSkillPackages(t.registry, 'project')).toEqual({
+      skills: [],
+      truncated: true
+    })
+  })
+})

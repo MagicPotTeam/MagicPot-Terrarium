@@ -8,7 +8,8 @@
  *
  * This module must NOT import Electron BrowserWindow, CDP or any aria/snapshot module.
  */
-import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { lstatSync, mkdirSync } from 'node:fs'
+import { realPathSync } from '../utils/realPath'
 import path from 'node:path'
 import {
   app,
@@ -277,7 +278,7 @@ export function startBrowserChildRuntime(deps: BrowserChildRuntimeDeps = {}): vo
   const argv = deps.argv ?? process.argv
   const connectChannel = deps.connect
   const readLstat = deps.lstatSync ?? lstatSync
-  const readRealpath = deps.realpathSync ?? ((root: string) => realpathSync.native(root))
+  const readRealpath = deps.realpathSync ?? ((root: string) => realPathSync(root))
   const makeDir = deps.mkdirSync ?? mkdirSync
   if (activeRuntime) throw new Error('Browser child runtime already started.')
   if (runtimeApp.isReady() || !argv.includes(BROWSER_CHILD_FLAG))

@@ -157,3 +157,26 @@ describe.runIf(process.platform === 'win32')('owned isolated HTML process launch
     await expect(openHtmlProcess(document, { signal: new AbortController().signal, assertLive: () => undefined, onEvent: vi.fn(), onClosed: vi.fn() })).rejects.toThrow('capacity')
   })
 })
+
+describe.runIf(process.platform === 'win32')('HTML process on a mapped network drive', () => {
+  it('hands the child its profile and application under their drive letter', async () => {
+    // Windows reports the real path of C:\a as \\nas\Desktop\a.
+    const actualNative = realpathSync.native
+    vi.spyOn(realpathSync, 'native').mockImplementation((file) =>
+      String(actualNative(file)).replace(/^[a-z]:\\/i, '\\\\nas\\Desktop\\')
+    )
+    childFixture()
+    // A fresh launcher: earlier cases leave unconfirmed processes that fill its capacity on purpose.
+    vi.resetModules()
+    const launcher = await import('./agentThreadHtmlProcess')
+    const host = await launcher.openHtmlProcess(document, {
+      signal: new AbortController().signal,
+      assertLive: () => undefined,
+      onEvent: vi.fn(),
+      onClosed: vi.fn()
+    })
+    expect(h.verify).toHaveBeenCalledWith(root)
+    expect(h.spawn.mock.calls[0][2].env.MAGICPOT_HTML_CHILD_PROFILE.startsWith(root)).toBe(true)
+    expect(await host.close()).toEqual({ confirmed: true })
+  })
+})

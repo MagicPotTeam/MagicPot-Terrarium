@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { THREAD_SKILL_LIMITS as LIMITS, type ProceduralSkillPackage, type ThreadProceduralSkill } from '@shared/api/agentThreadSkill'
 import { parseSkillMarkdown } from './markdown'
 import { parseSkillPackageManifest } from './packageManifest'
+import { realPath } from '../utils/realPath'
 
 const samePath = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 const unchanged = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino
@@ -29,13 +30,13 @@ async function fenceDirectory(directory: string, signal?: AbortSignal) {
     signal?.throwIfAborted()
     if (part) current = path.join(current, part)
     const stat = await fs.lstat(current)
-    if (!stat.isDirectory() || stat.isSymbolicLink() || !samePath(await fs.realpath(current), current)) throw new Error('Procedural skill package requires ordinary canonical directories.')
+    if (!stat.isDirectory() || stat.isSymbolicLink() || !samePath(await realPath(current), current)) throw new Error('Procedural skill package requires ordinary canonical directories.')
     held.push({ file: current, stat })
   }
   return async () => {
     for (const item of held) {
       signal?.throwIfAborted(); const stat = await fs.lstat(item.file)
-      if (!stat.isDirectory() || stat.isSymbolicLink() || !unchanged(item.stat, stat) || !samePath(await fs.realpath(item.file), item.file)) throw new Error('Procedural skill package directory changed during read.')
+      if (!stat.isDirectory() || stat.isSymbolicLink() || !unchanged(item.stat, stat) || !samePath(await realPath(item.file), item.file)) throw new Error('Procedural skill package directory changed during read.')
     }
   }
 }
@@ -55,7 +56,7 @@ export async function loadRegisteredSkillPackages(value: unknown, projectId: str
       const readFile = async (file: string) => {
         signal?.throwIfAborted(); await checkRoot()
         const checkParent = await fenceDirectory(path.dirname(file), signal), before = await fs.lstat(file)
-        if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > LIMITS.fileBytes || before.size + bytes > LIMITS.totalBytes || !samePath(await fs.realpath(file), file)) throw new Error('Unsafe procedural skill file.')
+        if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > LIMITS.fileBytes || before.size + bytes > LIMITS.totalBytes || !samePath(await realPath(file), file)) throw new Error('Unsafe procedural skill file.')
         const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
         try {
           const opened = await handle.stat()
@@ -68,7 +69,7 @@ export async function loadRegisteredSkillPackages(value: unknown, projectId: str
           if (count > LIMITS.fileBytes || bytes > LIMITS.totalBytes || count !== before.size || !sameFile(before, after) || !sameFile(after, current)) throw new Error('Procedural skill file changed or exceeds limits.')
           const check = async () => {
             await checkRoot(); await checkParent(); signal?.throwIfAborted()
-            if (!samePath(await fs.realpath(file), file) || !sameFile(after, await fs.lstat(file))) throw new Error('Procedural skill file path changed at read completion.')
+            if (!samePath(await realPath(file), file) || !sameFile(after, await fs.lstat(file))) throw new Error('Procedural skill file path changed at read completion.')
           }
           await check()
           const raw = buffer.subarray(0, count)
@@ -138,7 +139,7 @@ export async function loadRegisteredSkillPackages(value: unknown, projectId: str
           // Case-only declaration edits must not bypass a stored session denial.
           let identityFile = candidate.file
           if (manifest) {
-            identityFile = await fs.realpath(candidate.file)
+            identityFile = await realPath(candidate.file)
             if (process.platform === 'win32' && path.basename(identityFile).toLowerCase() === 'skill.md') identityFile = path.join(path.dirname(identityFile), 'SKILL.md')
             await snapshot.check()
             const fileKey = process.platform === 'win32' ? identityFile.toLowerCase() : identityFile

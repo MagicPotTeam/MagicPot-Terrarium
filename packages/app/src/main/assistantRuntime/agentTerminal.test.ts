@@ -1,5 +1,12 @@
-import { describe, expect, it } from 'vitest'
-import { buildAgentTerminalEnvironment } from './agentTerminal'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_CONFIG } from '@shared/config/config'
+import { buildAgentTerminalEnvironment, prepareAgentTerminalCommand } from './agentTerminal'
+
+vi.unmock('node:fs')
+vi.unmock('node:fs/promises')
 
 describe('buildAgentTerminalEnvironment', () => {
   it('retains the host executable path while excluding secret-like variables', () => {
@@ -102,5 +109,81 @@ describe('buildAgentTerminalEnvironment', () => {
       GIT_PAGER: 'cat',
       PAGER: 'cat'
     })
+  })
+})
+
+describe.runIf(process.platform === 'win32')('agent.terminal.run on a mapped network drive', () => {
+  // Windows reports the real path of C:\a as \\nas\Desktop\a; the share name leads to the same files.
+  const drive = path.parse(os.tmpdir()).root
+  const share = '\\\\nas\\Desktop\\'
+  const onDisk = (file: unknown) =>
+    String(file).startsWith(share) ? drive + String(file).slice(share.length) : String(file)
+  const byShare = (file: string) => share + file.slice(drive.length)
+  const actualRealpath = fs.realpath.bind(fs)
+  const actualStat = fs.stat.bind(fs)
+  // An entry of `moved` stands for a link that leads that one path somewhere else.
+  const mapDrive = (moved: Record<string, string> = {}) => {
+    vi.spyOn(fs, 'realpath').mockImplementation(async (file) => {
+      const real = moved[String(file)] ?? String(await actualRealpath(onDisk(file)))
+      return real.startsWith(share) ? real : byShare(real)
+    })
+    vi.spyOn(fs, 'stat').mockImplementation(async (file) => actualStat(onDisk(file)))
+  }
+
+  let root = ''
+  let workspace = ''
+  beforeEach(async () => {
+    root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-terminal-')))
+    workspace = path.join(root, 'workspace')
+    await fs.mkdir(workspace)
+  })
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    await fs.rm(root, { recursive: true, force: true })
+  })
+
+  const prepare = (command: 'node' | 'git', args: string[], cwd: string) =>
+    prepareAgentTerminalCommand(
+      { command, args, cwd },
+      {
+        config: {
+          ...DEFAULT_CONFIG,
+          project_trace_config: {
+            ...DEFAULT_CONFIG.project_trace_config,
+            enable_agent_terminal: true
+          }
+        },
+        workspaceRoots: [workspace],
+        restrictToWorkspaceRoots: true
+      }
+    )
+
+  it('accepts a working directory in the workspace and keeps the drive letter', async () => {
+    mapDrive()
+    expect(await prepare('node', ['--version'], workspace)).toMatchObject({
+      cwd: workspace,
+      allowedRoots: [workspace]
+    })
+  })
+
+  it('still refuses a working directory whose real path leads outside the workspace', async () => {
+    const link = path.join(workspace, 'link')
+    await fs.mkdir(link)
+    mapDrive({ [link]: path.join(root, 'outside') })
+    await expect(prepare('node', ['--version'], link)).rejects.toThrow('outside the allowed roots')
+  })
+
+  it('does not take git from inside the workspace when PATH names that folder by the share', async () => {
+    const inside = path.join(workspace, 'bin')
+    const tools = path.join(root, 'tools')
+    for (const folder of [inside, tools]) {
+      await fs.mkdir(folder, { recursive: true })
+      await fs.writeFile(path.join(folder, 'git.exe'), '')
+    }
+    vi.stubEnv('PATH', [byShare(inside), tools].join(path.delimiter))
+    mapDrive()
+    const prepared = await prepare('git', ['status'], workspace)
+    expect(prepared.executable).toBe(byShare(path.join(tools, 'git.exe')))
   })
 })

@@ -200,6 +200,37 @@ describe('assistant workspace metadata persistence', () => {
     await expect(fs.access(workspace.contextFile)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  // A mapped network drive: Windows reports the real path of C:\a as \\nas\Desktop\a. This
+  // suite runs on the in-memory file system, so the answer is made from the requested path alone.
+  describe.runIf(process.platform === 'win32')('cleanup on a mapped network drive', () => {
+    const mapDrive = (moved: Record<string, string> = {}) =>
+      vi
+        .spyOn(fs, 'realpath')
+        .mockImplementation(async (file) =>
+          (moved[String(file)] ?? String(file)).replace(/^[a-z]:\\/i, '\\\\nas\\Desktop\\')
+        )
+    const workspaceWithMemory = async () => {
+      const route = { channel: 'generic', scopeType: 'dm' as const, scopeId: 'mapped-drive' }
+      const workspace = getAssistantWorkspaceState(route, 'mapped-drive')
+      await fs.mkdir(workspace.memoryDir, { recursive: true })
+      return workspace
+    }
+
+    it('clears reusable context', async () => {
+      const workspace = await workspaceWithMemory()
+      mapDrive()
+      await expect(clearAssistantReusableContext(workspace)).resolves.toBeUndefined()
+    })
+
+    it('still refuses a memory directory whose real path leads elsewhere', async () => {
+      const workspace = await workspaceWithMemory()
+      mapDrive({ [workspace.memoryDir]: path.join(tempDir, 'elsewhere') })
+      await expect(clearAssistantReusableContext(workspace)).rejects.toThrow(
+        'replaced memory directory'
+      )
+    })
+  })
+
   it('clears the context snapshot together with reusable session state', async () => {
     const route = { channel: 'generic', scopeType: 'dm' as const, scopeId: 'context-clear' }
     const workspace = getAssistantWorkspaceState(route, 'context-clear')

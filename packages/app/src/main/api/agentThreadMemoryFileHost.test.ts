@@ -342,3 +342,72 @@ describe('MAIN-owned persistent memory-file namespace, not notes or general work
     expect(() => fixture()).toThrow(/owner|review|namespace/)
   })
 })
+
+describe.runIf(process.platform === 'win32')('memory files on a mapped network drive', () => {
+  // Windows reports the real path of C:\a as \\nas\Desktop\a.
+  // An entry of `moved` stands for a link that leads that one path somewhere else.
+  const actualNative = fs.realpathSync.native
+  const mapDrive = (moved: Record<string, string> = {}) =>
+    vi
+      .spyOn(fs.realpathSync, 'native')
+      .mockImplementation((file) =>
+        (moved[String(file)] ?? String(actualNative(file))).replace(
+          /^[a-z]:\\/i,
+          '\\\\nas\\Desktop\\'
+        )
+      )
+  const save = async () => {
+    fs.mkdirSync(getAssistantWorkspaceState(route).memoryDir, { recursive: true })
+    const f = fixture()
+    await f.call('read', { path: './memory/facts.md' }, 1)
+    await f.call('write', { path: './memory/facts.md', content: 'FACT', create: true }, 2)
+    return path.join(getAssistantWorkspaceState(route).memoryDir, '.agent-memory-v1')
+  }
+  const read = async (child: string) =>
+    JSON.parse((await fixture(false, child).call('read', { path: './memory/facts.md' })).content)
+
+  it('saves and reads back a memory file', async () => {
+    mapDrive()
+    await save()
+    expect(await read('child-memory-two')).toMatchObject({ content: 'FACT', exists: true })
+  })
+
+  // What lstat says about the links of a file; undefined leaves the answer as it is.
+  const reportLinks = (count: (file: string) => bigint | undefined) => {
+    const lstat = fs.lstatSync
+    vi.spyOn(fs, 'lstatSync').mockImplementation(((file: string, options: object) => {
+      const stat = lstat(file, options) as unknown as fs.BigIntStats | undefined
+      const links = count(String(file))
+      if (stat && links !== undefined) stat.nlink = links
+      return stat
+    }) as typeof fs.lstatSync)
+  }
+
+  it('saves on a share that reports one link for every file', async () => {
+    mapDrive()
+    reportLinks(() => 1n)
+    await save()
+    expect(await read('child-memory-two')).toMatchObject({ content: 'FACT', exists: true })
+  })
+
+  it('does not report a new file as saved when something else was linked to it', async () => {
+    mapDrive()
+    // Only while the staged file is still there: the later checks would not see it any more.
+    reportLinks((file) =>
+      file.endsWith('facts.md') &&
+      fs.readdirSync(path.dirname(file)).some((name) => name.startsWith('.pending-'))
+        ? 3n
+        : undefined
+    )
+    await expect(save()).rejects.toThrow('review required')
+  })
+
+  it('still refuses a file, and a directory, whose real path leads elsewhere', async () => {
+    mapDrive()
+    const directory = await save()
+    mapDrive({ [path.join(directory, 'facts.md')]: path.join(h.data, 'elsewhere.md') })
+    await expect(read('child-memory-three')).rejects.toThrow('not a bounded unlinked regular file')
+    mapDrive({ [directory]: path.join(h.data, 'elsewhere') })
+    expect(() => fixture(false, 'child-memory-four')).toThrow('traverses a link')
+  })
+})

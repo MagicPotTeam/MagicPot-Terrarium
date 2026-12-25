@@ -15,6 +15,7 @@ import {
   type FigPluginPackage,
   type FigPluginPackageFile
 } from '@shared/figplugin/package'
+import { realPath } from '../utils/realPath'
 
 export type VerifiedFigPluginPackage = {
   package: FigPluginPackage
@@ -231,7 +232,7 @@ async function inspect(
     chain.push(stat)
   }
   check()
-  const real = await fs.realpath(selected.filename)
+  const real = await realPath(selected.filename)
   check()
   if (!samePath(real, selected.filename)) return fail('INVALID_PACKAGE')
   return { chain, file: chain[chain.length - 1] }

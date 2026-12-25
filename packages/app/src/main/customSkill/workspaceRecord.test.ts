@@ -52,3 +52,29 @@ describe('main-only read-only skill hint workspace identity', () => {
     await expect(readSkillWorkspaceRecord(file, 65537, signal())).rejects.toThrow('bounds')
   })
 })
+
+// A mapped network drive: Windows reports the real path of C:\a as \\nas\Desktop\a.
+// An entry of `moved` stands for a link that leads that one path somewhere else.
+const actualRealpath = fs.realpath.bind(fs)
+const mapDrive = (moved: Record<string, string> = {}) =>
+  vi.spyOn(fs, 'realpath').mockImplementation(async (file) => {
+    const real = moved[String(file)] ?? String(await actualRealpath(file))
+    return real.replace(/^[a-z]:\\/i, '\\\\nas\\Desktop\\')
+  })
+
+describe.runIf(process.platform === 'win32')('workspace record on a mapped network drive', () => {
+  it('reads an ordinary record', async () => {
+    const t = await fixture(),
+      file = path.join(h.root, 'record.json')
+    await t.put(file, { test: true })
+    mapDrive()
+    expect(await readSkillWorkspaceRecord(file, 1024, signal())).toEqual({ test: true })
+  })
+  it('still refuses a record whose real path leads elsewhere', async () => {
+    const t = await fixture(),
+      file = path.join(h.root, 'record.json')
+    await t.put(file, { test: true })
+    mapDrive({ [file]: path.join(h.root, 'other', 'record.json') })
+    await expect(readSkillWorkspaceRecord(file, 1024, signal())).rejects.toThrow('unavailable')
+  })
+})

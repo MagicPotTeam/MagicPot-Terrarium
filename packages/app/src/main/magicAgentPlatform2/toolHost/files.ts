@@ -42,6 +42,7 @@ import type {
 import type { MagicAgentPolicyAuthorizationService } from '../policy'
 import { GitIgnoreFilter, isAlwaysSkippedDirectory } from './gitignore'
 import { compileSimplePathGlob, matchPathGlob } from './pathGlob'
+import { realPath } from '../../utils/realPath'
 
 const LIMITS = Object.freeze({
   depth: 12,
@@ -176,7 +177,7 @@ export class FilesToolHost {
       throw new FilesToolValidationError('At least one workspace root is required.')
     const roots: string[] = []
     for (const root of options.allowedRoots) {
-      const canonical = await fs.realpath(root)
+      const canonical = await realPath(root)
       const stat = await fs.stat(canonical)
       if (!stat.isDirectory())
         throw new FilesToolValidationError('Workspace root must be a directory.')
@@ -1069,7 +1070,7 @@ export class FilesToolHost {
     constraints?: PolicyConstraints
   ): Promise<{ root: string; target: string }> {
     const policyRoots = constraints?.allowedRoots
-      ? await Promise.all(constraints.allowedRoots.map((root) => fs.realpath(root)))
+      ? await Promise.all(constraints.allowedRoots.map((root) => realPath(root)))
       : undefined
     for (const root of this.roots) {
       if (policyRoots && !policyRoots.some((policyRoot) => inside(policyRoot, root))) continue
@@ -1078,7 +1079,7 @@ export class FilesToolHost {
       let ancestor = path.dirname(target)
       for (;;) {
         try {
-          const canonical = await fs.realpath(ancestor)
+          const canonical = await realPath(ancestor)
           if (!inside(root, canonical) || canonical !== ancestor)
             throw new FilesToolValidationError('Symbolic links and junctions are not writable.')
           const stat = await fs.lstat(canonical)
@@ -1093,7 +1094,7 @@ export class FilesToolHost {
         }
       }
       try {
-        const canonicalTarget = await fs.realpath(target)
+        const canonicalTarget = await realPath(target)
         if (canonicalTarget !== target || !inside(root, canonicalTarget))
           throw new FilesToolValidationError('Symbolic links and junctions are not writable.')
       } catch (error) {
@@ -1167,13 +1168,13 @@ export class FilesToolHost {
     constraints?: PolicyConstraints
   ): Promise<{ root: string; target: string }> {
     const policyRoots = constraints?.allowedRoots
-      ? await Promise.all(constraints.allowedRoots.map((root) => fs.realpath(root)))
+      ? await Promise.all(constraints.allowedRoots.map((root) => realPath(root)))
       : undefined
     for (const root of this.roots) {
       if (policyRoots && !policyRoots.some((policyRoot) => inside(policyRoot, root))) continue
       const target = path.resolve(root, relative)
       if (!inside(root, target)) continue
-      const canonicalTarget = await fs.realpath(target)
+      const canonicalTarget = await realPath(target)
       if (!inside(root, canonicalTarget) || canonicalTarget !== target)
         throw new FilesToolValidationError('Symbolic links and junctions are not readable.')
       return { root, target: canonicalTarget }

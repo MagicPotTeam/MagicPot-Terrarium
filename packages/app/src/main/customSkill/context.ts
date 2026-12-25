@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { matchesThreadSkillPath, type ThreadProceduralSkill } from '@shared/api/agentThreadSkill'
+import { realPath } from '../utils/realPath'
 
 export type SkillWorkspacePaths = { paths: string[]; truncated: boolean; unavailable?: boolean }
 const same = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
@@ -18,15 +19,15 @@ export async function scanSkillWorkspace(directory: string, signal: AbortSignal,
   for (const part of ['', ...root.slice(current.length).split(path.sep).filter(Boolean)]) {
     check(); if (part) current = path.join(current, part)
     const stat = await fs.lstat(current)
-    if (!stat.isDirectory() || stat.isSymbolicLink() || !same(await fs.realpath(current), current)) throw new Error('Procedural skill workspace is linked or noncanonical.')
+    if (!stat.isDirectory() || stat.isSymbolicLink() || !same(await realPath(current), current)) throw new Error('Procedural skill workspace is linked or noncanonical.')
     ancestors.push({ file: current, dev: stat.dev, ino: stat.ino })
   }
-  const fence = async () => { for (const item of ancestors) { check(); const stat = await fs.lstat(item.file); if (stat.isSymbolicLink() || !stat.isDirectory() || stat.dev !== item.dev || stat.ino !== item.ino || !same(await fs.realpath(item.file), item.file)) throw new Error('Procedural skill workspace changed during scan.') } }
+  const fence = async () => { for (const item of ancestors) { check(); const stat = await fs.lstat(item.file); if (stat.isSymbolicLink() || !stat.isDirectory() || stat.dev !== item.dev || stat.ino !== item.ino || !same(await realPath(item.file), item.file)) throw new Error('Procedural skill workspace changed during scan.') } }
   const queue = [{ directory: root, depth: 0, dev: ancestors.at(-1)!.dev, ino: ancestors.at(-1)!.ino }], skipped = new Set(['node_modules', 'vendor', 'dist', 'out', 'build', '__pycache__', 'venv'])
   scan: while (queue.length) {
     check(); await fence()
     const item = queue.shift()!, before = await fs.lstat(item.directory)
-    if (!before.isDirectory() || before.isSymbolicLink() || before.dev !== item.dev || before.ino !== item.ino || !same(await fs.realpath(item.directory), item.directory)) { truncated = true; continue }
+    if (!before.isDirectory() || before.isSymbolicLink() || before.dev !== item.dev || before.ino !== item.ino || !same(await realPath(item.directory), item.directory)) { truncated = true; continue }
     const dir = await fs.opendir(item.directory)
     try {
       for await (const entry of dir) {
@@ -36,7 +37,7 @@ export async function scanSkillWorkspace(directory: string, signal: AbortSignal,
         const file = path.join(item.directory, entry.name), relative = path.relative(root, file).split(path.sep).join('/')
         if (!relative || relative.startsWith('../') || relative.length > 512) { truncated = true; continue }
         const stat = await fs.lstat(file)
-        if (stat.isSymbolicLink() || !same(await fs.realpath(file), file)) { truncated = true; continue }
+        if (stat.isSymbolicLink() || !same(await realPath(file), file)) { truncated = true; continue }
         if (stat.isDirectory()) {
           if (skipped.has(entry.name)) continue
           if (item.depth >= 3) { truncated = true; continue }

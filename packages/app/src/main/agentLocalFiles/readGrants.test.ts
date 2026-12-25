@@ -60,6 +60,14 @@ async function expectCode(
   })
 }
 
+/** Answers the way Windows does when the drive of these files is a mapped network share. */
+function mapDrive(elsewhere?: string): void {
+  vi.spyOn(fs, 'realpath').mockImplementation((async (file: string) =>
+    file === elsewhere
+      ? '\\\\nas\\Desktop\\elsewhere.txt'
+      : `\\\\nas\\Desktop\\${file.slice(3)}`) as unknown as typeof fs.realpath)
+}
+
 beforeEach(async () => {
   root = await fs.realpath(await fs.mkdtemp(path.join(tmpdir(), 'magicpot-local-read-test-')))
   grants = new LocalFileReadGrants()
@@ -665,6 +673,54 @@ describe('path and directory boundaries', () => {
     } finally {
       local.revokeSender(sender)
     }
+  })
+
+  describe.runIf(process.platform === 'win32')('on a mapped network drive', () => {
+    it('refuses every file unless the policy admits it', async () => {
+      const file = await fixture('note.txt')
+      mapDrive()
+      await expectCode(grants.authorize(sender, scope, file, 'file'), 'PATH_DENIED')
+      const mappedDrives = vi.fn(async () => false)
+      for (const allLocalPaths of [false, true]) {
+        const refusing = new LocalFileReadGrants(undefined, { allLocalPaths, mappedDrives })
+        await expectCode(refusing.authorize(sender, scope, file, 'file'), 'PATH_DENIED')
+      }
+      expect(mappedDrives).toHaveBeenCalledWith(file)
+    })
+
+    it('reads an admitted file and lists an admitted folder, but follows no link', async () => {
+      const file = await fixture('folder/note.txt', 'on the share')
+      const link = await fixture('folder/link.txt')
+      mapDrive(link)
+      const admitting = new LocalFileReadGrants(undefined, { mappedDrives: () => true })
+      try {
+        const single = await admitting.authorize(sender, scope, file, 'file')
+        expect((await admitting.read(sender, scope, params(single.id))).content).toBe(
+          'on the share'
+        )
+        await expectCode(admitting.authorize(sender, scope, link, 'file'), 'PATH_DENIED')
+        const folder = await admitting.authorize(sender, scope, path.dirname(file), 'directory')
+        await expectCode(
+          admitting.read(sender, scope, params(folder.id, 'link.txt')),
+          'PATH_DENIED'
+        )
+        expect((await admitting.read(sender, scope, params(folder.id, 'note.txt'))).content).toBe(
+          'on the share'
+        )
+      } finally {
+        admitting.revokeSender(sender)
+      }
+    })
+
+    it('still refuses a server named directly', async () => {
+      const admitting = new LocalFileReadGrants(undefined, { mappedDrives: () => true })
+      const realpath = vi.spyOn(fs, 'realpath')
+      await expectCode(
+        admitting.authorize(sender, scope, '\\\\nas\\Desktop\\note.txt', 'file'),
+        'PATH_DENIED'
+      )
+      expect(realpath).not.toHaveBeenCalled()
+    })
   })
 
   it('can authorize a local filesystem root without listing or reading it', async () => {

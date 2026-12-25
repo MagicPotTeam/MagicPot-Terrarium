@@ -10,6 +10,7 @@ import {
   type MagicAgentEventStore,
   type ResourceMutationInput
 } from './eventStore'
+import { realPath } from '../../utils/realPath'
 
 const TIMESTAMP_KEYS = new Set([
   'createdAt',
@@ -185,7 +186,7 @@ async function readStableSource(
   // Walk both spellings without following links. Windows 8.3/case aliases are
   // accepted by directory identity, never by trusting a differing realpath alone.
   const originalDirectories = await inspectSourceDirectories(parent)
-  const parentReal = await fs.realpath(parent)
+  const parentReal = await realPath(parent)
   const canonicalDirectories = await inspectSourceDirectories(parentReal)
   if (
     originalDirectories.length !== canonicalDirectories.length ||

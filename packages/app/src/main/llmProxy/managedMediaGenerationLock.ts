@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
+import { realPath } from '../utils/realPath'
 
 // A persistent protocol anchor excludes legacy mkdir writers. The renewable
 // owner directory lives inside it; bare legacy directories fail closed.
@@ -109,7 +110,7 @@ async function validateDirectory(directory: string): Promise<Stats> {
   const stat = await fs.lstat(directory)
   if (stat.isSymbolicLink() || !stat.isDirectory())
     throw new Error('Unsafe managed media generation directory')
-  const real = await fs.realpath(directory)
+  const real = await realPath(directory)
   if (!samePath(real, directory)) {
     await fs.lstat(directory)
     throw new Error('Unsafe managed media generation canonical directory')

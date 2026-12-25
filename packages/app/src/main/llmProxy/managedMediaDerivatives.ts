@@ -9,6 +9,7 @@ import {
   type CanvasThumbnailSidecarThumbnailFormat,
   type CanvasThumbnailSidecarThumbnailManifest
 } from '../api/canvasThumbnailSidecarAdapter'
+import { realPath } from '../utils/realPath'
 import { isPathInsideRoot, resolveManagedMediaReference } from './managedMediaStore'
 import {
   MANAGED_MEDIA_DERIVATIVE_CROP_POLICY,
@@ -153,7 +154,7 @@ function sourceUrlMatchesPath(src: string, filePath: string): boolean {
 }
 async function canonicalRoot(root: string): Promise<string> {
   const resolved = path.resolve(root)
-  const [stat, real] = await Promise.all([fs.lstat(resolved), fs.realpath(resolved)])
+  const [stat, real] = await Promise.all([fs.lstat(resolved), realPath(resolved)])
   if (stat.isSymbolicLink() || !stat.isDirectory() || !samePath(real, resolved))
     throw new Error('Authorized media root must be an existing canonical directory')
   return real
@@ -166,7 +167,7 @@ async function validateDirectoryChain(root: string, directory: string): Promise<
     .split(path.sep)
     .filter(Boolean)) {
     current = path.join(current, segment)
-    const [stat, real] = await Promise.all([fs.lstat(current), fs.realpath(current)])
+    const [stat, real] = await Promise.all([fs.lstat(current), realPath(current)])
     if (stat.isSymbolicLink() || !stat.isDirectory() || !samePath(real, current))
       throw new Error('Derivative directory chain is unsafe')
   }
@@ -651,9 +652,15 @@ async function generate(
         { required: true }
       )
       if (!result.ok) throw new Error(`Managed derivative sidecar unavailable: ${result.reason}`)
+      // The sidecar names files as Windows does (a mapped drive's by its share), so its answers are
+      // checked against the names Windows gives our folder and snapshot.
+      const [namedSidecarRoot, namedSnapshot] = await Promise.all([
+        fs.realpath(sidecarRoot),
+        fs.realpath(snapshotPath)
+      ])
       if (
         !result.response.ok ||
-        !samePath(result.response.cacheRoot, sidecarRoot) ||
+        !samePath(result.response.cacheRoot, namedSidecarRoot) ||
         result.response.results.length !== 1
       )
         throw new Error('Managed derivative sidecar returned an unexpected batch response')
@@ -663,16 +670,19 @@ async function generate(
       const bound = bindManifest(
         item.manifest,
         identity,
-        snapshotPath,
+        namedSnapshot,
         original.reference.sizeBytes!,
         originalSha256,
-        sidecarRoot,
+        namedSidecarRoot,
         maxEdge,
         format
       )
+      // The output is read by our own spelling of the sidecar folder.
+      const relativeOutput = path.relative(namedSidecarRoot, bound.generatedPath)
+      const output = { ...bound, generatedPath: path.join(sidecarRoot, relativeOutput) }
       const finalImage = path.join(committedDir, `image.${extensionFor(format)}`)
       const stagedImage = path.join(stagedCommit, `image.${extensionFor(format)}`)
-      const content = await copyAndHashFreshOutput(root, bound, stagedImage)
+      const content = await copyAndHashFreshOutput(root, output, stagedImage)
       await fs.chmod(stagedImage, 0o400).catch(() => undefined)
       const descriptor: ManagedMediaDerivativeDescriptor = {
         purpose: 'managed-media-derivative',

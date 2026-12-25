@@ -897,3 +897,33 @@ describe('B6b-3m adaptElectronWebContents will-prevent-unload', () => {
     expect(guardIndex).toBeGreaterThan(windowIndex)
   })
 })
+
+describe.runIf(process.platform === 'win32')('browser child on a mapped network drive', () => {
+  // Windows reports the real path of C:\a as \\nas\Desktop\a.
+  // An entry of `moved` stands for a link that leads that one path somewhere else.
+  const actualNative = realpathSync.native
+  const mapDrive = (moved: Record<string, string> = {}) =>
+    vi
+      .spyOn(realpathSync, 'native')
+      .mockImplementation((file) =>
+        (moved[String(file)] ?? String(actualNative(file))).replace(
+          /^[a-z]:\\/i,
+          '\\\\nas\\Desktop\\'
+        )
+      )
+  afterEach(() => vi.restoreAllMocks())
+
+  it('starts with an ordinary profile', () => {
+    const h = setup()
+    mapDrive()
+    startBrowserChildRuntime(h.deps)
+    expect(h.app.setPath).toHaveBeenCalledWith('userData', h.profile)
+  })
+
+  it('still refuses a profile whose real path leads elsewhere', () => {
+    const h = setup()
+    mapDrive({ [h.profile]: makeProfile() })
+    expect(() => startBrowserChildRuntime(h.deps)).toThrow('not a canonical owned directory')
+    expect(h.app.setPath).not.toHaveBeenCalled()
+  })
+})

@@ -21,6 +21,7 @@ import {
   USER_DATA_BOOTSTRAP_FILENAME,
   USER_DATA_OVERRIDE_ENV
 } from './portablePaths'
+import { realPathSync } from '../utils/realPath'
 
 const KNOWN_DATA_MARKERS = new Set([
   'config.json',
@@ -151,6 +152,8 @@ function filesHaveSameContentsSync(leftPath: string, rightPath: string): boolean
 type CanonicalPathInfo = {
   resolvedPath: string
   canonicalPath: string
+  /** The same place as Windows names it: one name, however the path to a network share is spelled. */
+  identityPath: string
   exists: boolean
   stats?: fs.Stats
 }
@@ -213,13 +216,14 @@ function resolveCanonicalPathSync(targetPath: string, label: string): CanonicalP
     throw new Error(`Migration conflict: the existing ancestor of ${label} must be a directory.`)
   }
 
-  const canonicalAncestor = fs.realpathSync.native(existingPath)
+  const canonicalAncestor = realPathSync(existingPath)
   if (!isSamePath(existingPath, canonicalAncestor)) {
     throw new Error(
       `Migration conflict: ${label} traverses a symbolic link, junction, or path alias.`
     )
   }
   const canonicalPath = path.resolve(canonicalAncestor, ...missingSegments)
+  const identityPath = path.resolve(fs.realpathSync.native(existingPath), ...missingSegments)
   if (!isSameOrNestedPath(canonicalAncestor, canonicalPath)) {
     throw new Error(`Migration conflict: ${label} escapes its canonical ancestor.`)
   }
@@ -227,6 +231,7 @@ function resolveCanonicalPathSync(targetPath: string, label: string): CanonicalP
   return {
     resolvedPath,
     canonicalPath,
+    identityPath,
     exists: missingSegments.length === 0,
     stats: missingSegments.length === 0 ? stats : undefined
   }
@@ -256,8 +261,8 @@ function assertCanonicalContainment(
 
 function assertNoCanonicalOverlap(source: CanonicalPathInfo, target: CanonicalPathInfo): void {
   if (
-    isSameOrNestedPath(source.canonicalPath, target.canonicalPath) ||
-    isSameOrNestedPath(target.canonicalPath, source.canonicalPath)
+    isSameOrNestedPath(source.identityPath, target.identityPath) ||
+    isSameOrNestedPath(target.identityPath, source.identityPath)
   ) {
     throw new Error('Migration conflict: source and target directories must not overlap.')
   }
@@ -870,7 +875,7 @@ function maybeMigrateLegacyDefaultDataSync(): void {
 
   const legacy = assertCanonicalRealDirectorySync(legacyDir, 'legacy data migration source')
   const targetProjection = resolveCanonicalPathSync(defaultDir, 'default data migration target')
-  const targetInsideLegacy = isNestedPath(legacy.canonicalPath, targetProjection.canonicalPath)
+  const targetInsideLegacy = isNestedPath(legacy.identityPath, targetProjection.identityPath)
   if (!targetInsideLegacy) assertNoCanonicalOverlap(legacy, targetProjection)
   fs.mkdirSync(defaultDir, { recursive: true })
   const target = assertCanonicalRealDirectorySync(defaultDir, 'default data migration target')
@@ -1155,7 +1160,7 @@ function collectAutoSaveMigrations(
     if (normalizedTarget === null || normalizedCopiedPath === null) {
       throw new Error('Migration conflict: invalid AutoSave migration metadata.')
     }
-    const key = normalizePathKey(sourceInfo.canonicalPath)
+    const key = normalizePathKey(sourceInfo.identityPath)
     const existingIndex = migrationIndexBySource.get(key)
     if (existingIndex !== undefined) {
       const existing = migrations[existingIndex]
@@ -1252,8 +1257,8 @@ export async function beginUserDataDirectoryChange(
   if (
     canonicalSources.some(
       (source) =>
-        isSameOrNestedPath(source.canonicalPath, canonicalTarget.canonicalPath) ||
-        isSameOrNestedPath(canonicalTarget.canonicalPath, source.canonicalPath)
+        isSameOrNestedPath(source.identityPath, canonicalTarget.identityPath) ||
+        isSameOrNestedPath(canonicalTarget.identityPath, source.identityPath)
     )
   ) {
     throw new Error('Please choose a storage root outside the current storage directories.')
@@ -1271,8 +1276,8 @@ export async function beginUserDataDirectoryChange(
   if (
     canonicalSources.some(
       (source) =>
-        isSameOrNestedPath(source.canonicalPath, canonicalTarget.canonicalPath) ||
-        isSameOrNestedPath(canonicalTarget.canonicalPath, source.canonicalPath)
+        isSameOrNestedPath(source.identityPath, canonicalTarget.identityPath) ||
+        isSameOrNestedPath(canonicalTarget.identityPath, source.identityPath)
     )
   ) {
     throw new Error('Please choose a storage root outside the current storage directories.')

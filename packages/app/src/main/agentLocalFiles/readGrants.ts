@@ -30,6 +30,7 @@ import {
   type DocumentTextFormat
 } from './documents/documentSchema'
 import type { DocumentProcessOutcome } from './documents/documentProcessSupervisor'
+import { realPath } from '../utils/realPath'
 
 /** Main-owned dependency: bytes only. Its Promise must wait for actual utility process exit. */
 export type LocalDocumentExtractor = {
@@ -64,7 +65,8 @@ const readParamsSchema = readLocalFileRequestSchema.omit({ scope: true })
 const revokeParamsSchema = revokeLocalFilesRequestSchema.omit({ scope: true })
 const cancelParamsSchema = cancelLocalFileRequestSchema.omit({ scope: true })
 const windows = process.platform === 'win32'
-// libuv reports type 0 on Windows; native realpath must still yield a DOS path, never UNC.
+// libuv reports type 0 on Windows; native realpath must still yield a DOS path, never UNC, unless
+// the policy admits the mapped drive it was asked for on (see canonicalPath).
 // Elsewhere fail closed for unknown/network/FUSE filesystems.
 const localFileSystems = new Set(
   windows
@@ -223,7 +225,11 @@ export class LocalFileReadGrants {
 
   constructor(
     private readonly documents?: LocalDocumentExtractor,
-    private readonly policy: Readonly<{ allLocalPaths?: boolean }> = {}
+    private readonly policy: Readonly<{
+      allLocalPaths?: boolean
+      /** Which files on a mapped network drive may be read; without it none may. */
+      mappedDrives?: (absolute: string) => boolean | Promise<boolean>
+    }> = {}
   ) {}
 
   async authorize(
@@ -739,13 +745,25 @@ export class LocalFileReadGrants {
       if (stat.isFile() && stat.nlink !== 1n) fail('PATH_DENIED')
       chain.push(stat)
     }
-    const canonical = localAbsolute(await fs.realpath(absolute), this.policy.allLocalPaths)
+    const canonical = localAbsolute(await this.canonicalPath(absolute), this.policy.allLocalPaths)
     this.check(op)
     if (!samePath(absolute, canonical)) fail('PATH_DENIED')
     const fileSystem = await fs.statfs(absolute, { bigint: true })
     this.check(op)
     if (!localFileSystems.has(BigInt.asUintN(32, fileSystem.type))) fail('PATH_DENIED')
     return { path: canonical, chain, stat: chain[chain.length - 1] }
+  }
+
+  /**
+   * The real path of a file on a mapped drive is a network path, which localAbsolute refuses. It
+   * keeps its drive letter only when the policy admits the file.
+   */
+  private async canonicalPath(absolute: string): Promise<string> {
+    const canonical = await fs.realpath(absolute)
+    if (!/^[\\/]{2}/.test(canonical) || !(await this.policy.mappedDrives?.(absolute))) {
+      return canonical
+    }
+    return realPath(absolute)
   }
 
   private async target(

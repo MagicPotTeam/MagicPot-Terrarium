@@ -222,7 +222,11 @@ describe('managed media generation recovery lock on real filesystem', () => {
     const moduleUrl = pathToFileURL(
       path.resolve('packages/app/src/main/llmProxy/managedMediaGenerationLock.ts')
     ).href
-    const script = `import { acquireManagedMediaGenerationLock } from ${JSON.stringify(moduleUrl)};
+    // Bare Node asks for file extensions in relative imports; the app is bundled, which does not.
+    const script = `import { registerHooks } from 'node:module';
+      registerHooks({ resolve: (specifier, context, next) =>
+        next(specifier.startsWith('.') ? specifier + '.ts' : specifier, context) });
+      const { acquireManagedMediaGenerationLock } = await import(${JSON.stringify(moduleUrl)});
       const lock = await acquireManagedMediaGenerationLock(${JSON.stringify(identityRoot)}, {now: () => Date.now() - 100000});
       console.log(JSON.stringify({ token: lock.owner.token })); setInterval(() => {}, 1000);`
     const child = spawn(

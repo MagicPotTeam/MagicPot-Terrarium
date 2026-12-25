@@ -326,3 +326,39 @@ describe('project context files', () => {
     expect(body).toBe('a\uFFFDb')
   })
 })
+
+// A mapped network drive: Windows reports the real path of C:\a as \\nas\Desktop\a.
+// An entry of `moved` stands for a link that leads that one path somewhere else.
+const actualRealpath = fs.realpath.bind(fs)
+const mapDrive = (moved: Record<string, string> = {}) =>
+  vi.spyOn(fs, 'realpath').mockImplementation(async (file) => {
+    const real = moved[String(file)] ?? String(await actualRealpath(file))
+    return real.replace(/^[a-z]:\\/i, '\\\\nas\\Desktop\\')
+  })
+
+describe.runIf(process.platform === 'win32')(
+  'project context files on a mapped network drive',
+  () => {
+    afterEach(() => vi.restoreAllMocks())
+    const write = async () => {
+      await fs.writeFile(path.join(root, 'AGENTS.md'), 'agents\n')
+      await fs.writeFile(path.join(root, 'CLAUDE.md'), 'claude\n')
+    }
+
+    it('reads the files of an ordinary workspace', async () => {
+      await write()
+      mapDrive()
+      const section = await readProjectContextFiles(root)
+      expect(bodyOf(section, 'AGENTS.md')).toContain('agents')
+      expect(bodyOf(section, 'CLAUDE.md')).toContain('claude')
+    })
+
+    it('still leaves out a file whose real path leads elsewhere', async () => {
+      await write()
+      mapDrive({ [path.join(root, 'CLAUDE.md')]: path.join(root, 'other', 'CLAUDE.md') })
+      const section = await readProjectContextFiles(root)
+      expect(bodyOf(section, 'AGENTS.md')).toContain('agents')
+      expect(bodyOf(section, 'CLAUDE.md')).toBe('')
+    })
+  }
+)

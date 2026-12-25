@@ -51,6 +51,7 @@ import {
   WriteSvgToClipboardResp
 } from '@shared/api/svcHyper'
 import { getFastSettingValue, listFastSettingTemplates } from '../config/fastSettingTemplates'
+import { realPath } from '../utils/realPath'
 
 const MANAGER_DEFAULT_CHANNEL_ALIAS = 'default'
 const MANAGER_DEFAULT_CHANNELS = [
@@ -186,7 +187,7 @@ export const migrateLegacyAssistantImageFile = async (
   await assertDirectoryWithoutSymlink(legacyRoot, 'Legacy assistant image root')
   await assertDirectoryWithoutSymlink(userDataRoot, 'User data root')
 
-  const canonicalLegacyRoot = await fs.realpath(legacyRoot)
+  const canonicalLegacyRoot = await realPath(legacyRoot)
   const sourcePath = path.join(legacyRoot, fileName)
   const sourceStats = await fs.lstat(sourcePath)
   if (!sourceStats.isFile() || sourceStats.isSymbolicLink()) {
@@ -196,7 +197,7 @@ export const migrateLegacyAssistantImageFile = async (
     throw new Error('Legacy assistant image size is outside the allowed range.')
   }
 
-  const canonicalSourcePath = await fs.realpath(sourcePath)
+  const canonicalSourcePath = await realPath(sourcePath)
   const sourceRelativePath = path.relative(canonicalLegacyRoot, canonicalSourcePath)
   if (!isContainedRelativePath(sourceRelativePath) || path.dirname(sourceRelativePath) !== '.') {
     throw new Error('Legacy assistant image source escapes the historical export directory.')
@@ -210,7 +211,7 @@ export const migrateLegacyAssistantImageFile = async (
     throw new Error('Legacy assistant image is not a valid PNG payload.')
   }
 
-  const canonicalUserDataRoot = await fs.realpath(userDataRoot)
+  const canonicalUserDataRoot = await realPath(userDataRoot)
   let canonicalTargetRoot = canonicalUserDataRoot
   for (const segment of ['.chat_media', 'assistant-images', 'legacy']) {
     const nextTargetRoot = path.join(canonicalTargetRoot, segment)
@@ -220,7 +221,7 @@ export const migrateLegacyAssistantImageFile = async (
       if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error
     }
     await assertDirectoryWithoutSymlink(nextTargetRoot, 'Legacy assistant image target')
-    canonicalTargetRoot = await fs.realpath(nextTargetRoot)
+    canonicalTargetRoot = await realPath(nextTargetRoot)
     const targetRelativePath = path.relative(canonicalUserDataRoot, canonicalTargetRoot)
     if (!isContainedRelativePath(targetRelativePath)) {
       throw new Error('Legacy assistant image target escapes the user data directory.')
