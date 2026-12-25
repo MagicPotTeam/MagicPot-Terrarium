@@ -101,28 +101,38 @@ describe('ManagedMediaSvcImpl.importDataUrl', () => {
 })
 
 describe('ManagedMediaSvcImpl.importBytes', () => {
-  it('imports path-less bytes through the managed store, deduplicated with the data URL route', async () => {
+  it('imports path-less bytes and data URLs as originals without triggering derivatives', async () => {
     await withMedia(async (media) => {
+      const ensureDerivative = vi.fn(async () => {
+        throw new Error('not needed')
+      })
       const service = new ManagedMediaSvcImpl({
         getMediaDir: () => media,
-        ensureDerivative: vi.fn(async () => {
-          throw new Error('not needed')
-        })
+        ensureDerivative
       })
       const fromBytes = await service.importBytes({
         bytes: new Uint8Array(PNG),
         mimeType: 'image/png',
         originalFileName: 'paste.png'
       })
+      expect(ensureDerivative).not.toHaveBeenCalled()
       const fromDataUrl = await service.importDataUrl({
         dataUrl: `data:image/png;base64,${PNG.toString('base64')}`,
         originalFileName: 'paste.png'
       })
+      expect(ensureDerivative).not.toHaveBeenCalled()
       expect(fromBytes.reference).toMatchObject({
         kind: 'managed',
         mimeType: 'image/png',
-        sizeBytes: PNG.length
+        sizeBytes: PNG.length,
+        originalFileName: 'paste.png'
       })
+      expect(fromBytes.reference.relativePath).toMatch(
+        /^originals\/[0-9a-f]{2}\/[0-9a-f]{64}\.png$/u
+      )
+      expect(fromBytes.localMediaUrl).toMatch(/^local-media:\/\//u)
+      expect(fromBytes.localMediaUrl).toMatch(/\.png$/u)
+      expect(fromBytes.localMediaUrl).not.toContain('/derivatives/')
       expect(fromBytes).toEqual(fromDataUrl)
     })
   })

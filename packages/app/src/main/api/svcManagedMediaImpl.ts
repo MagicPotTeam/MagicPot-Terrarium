@@ -407,13 +407,7 @@ export class ManagedMediaSvcImpl implements ManagedMediaSvc {
         },
         { authorizedRoot }
       )
-      const response = importResponse(imported, authorizedRoot)
-      void (this.dependencies.ensureDerivative ?? ensureManagedMediaDerivative)({
-        authorizedRoot,
-        reference: response.reference,
-        maxEdge: 2048
-      }).catch(() => undefined)
-      return response
+      return importResponse(imported, authorizedRoot)
     } catch (error) {
       if (error instanceof ServiceError) throw error
       if (error instanceof ManagedMediaImportError) {
@@ -582,13 +576,7 @@ export class ManagedMediaSvcImpl implements ManagedMediaSvc {
       input,
       { authorizedRoot }
     )
-    const response = importResponse(imported, authorizedRoot)
-    void (this.dependencies.ensureDerivative ?? ensureManagedMediaDerivative)({
-      authorizedRoot,
-      reference: response.reference,
-      maxEdge: 2048
-    }).catch(() => undefined)
-    return response
+    return importResponse(imported, authorizedRoot)
   }
 
   async ensureDerivative(

@@ -131,8 +131,10 @@ export function createChatImagePreparation(
         return await prepareResponsesImageProjection(
           input,
           (sources, batchSignal) =>
-            preparer.prepareBatch(
-              sources,
+            preparer.prepareBatchLazy(
+              sources.count,
+              sources.sourceBytes,
+              (index) => sources.read(index),
               PREPARED_BATCH_BYTES,
               { targetBytes: TARGET_BYTES, maxSide: MAX_EDGE },
               batchSignal

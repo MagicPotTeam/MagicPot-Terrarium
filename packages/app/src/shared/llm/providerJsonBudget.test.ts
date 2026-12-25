@@ -11,6 +11,17 @@ describe('provider JSON budget', () => {
     expect(() => serializeProviderJsonWithBudget({ value }, size - 1)).toThrow(ProviderJsonBudgetError)
   })
 
+  it('omits undefined, function and symbol properties exactly like JSON', () => {
+    const omitted = { ['x'.repeat(1000)]: undefined, fn: () => 1, sym: Symbol('s'), keep: 'v' }
+    const json = JSON.stringify(omitted)
+    expect(json).toBe('{"keep":"v"}')
+    expect(serializeProviderJsonWithBudget(omitted)).toBe(json)
+    expect(serializeProviderJsonWithBudget(omitted, providerJsonUtf8Bytes(json))).toBe(json)
+    const boxed = Object.assign(new String('ab'), { extra: 'c' })
+    expect(serializeProviderJsonWithBudget(boxed)).toBe(JSON.stringify(boxed))
+    expect(JSON.stringify(boxed)).toBe('"ab"')
+  })
+
   it('works without Buffer and TextEncoder and serializes once', () => {
     const toJSON = vi.fn(() => ({ text: '中文😀' }))
     vi.stubGlobal('Buffer', undefined)

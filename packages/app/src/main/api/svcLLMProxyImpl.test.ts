@@ -6984,6 +6984,278 @@ describe('LLMProxySvcImpl', () => {
   })
 })
 
+describe('local stream event fullContent contract', () => {
+  afterEach(() => {
+    vi.mocked(cliFromProfile).mockReset()
+    mainHostExtensionApiV1.llmProxy.splice(0)
+    mainHostExtensionApiV1.apiServices.splice(0)
+    vi.clearAllMocks()
+  })
+
+  it('omits cumulative fullContent from every delta event and keeps the complete text on done', async () => {
+    mockAgentProfile()
+    const chat = vi.fn(async (params: { onDelta?: (event: Record<string, unknown>) => void }) => {
+      params.onDelta?.({ type: 'text-delta', delta: 'Hel' })
+      params.onDelta?.({ type: 'text-delta', delta: 'lo ' })
+      params.onDelta?.({ type: 'text-delta', delta: 'world' })
+      return { content: 'Hello world' }
+    })
+    vi.mocked(cliFromProfile).mockReturnValue({ chat } as never)
+    const events: Array<Record<string, unknown>> = []
+    await new LLMProxySvcImpl().chatStream(
+      {
+        profileId: 'agent-profile',
+        conversationId: 'stream-fullcontent-deltas',
+        messages: [{ role: 'user', content: 'say hello' }]
+      },
+      {
+        onData: (event) => {
+          events.push(event as unknown as Record<string, unknown>)
+        }
+      }
+    )
+    const deltas = events.filter((event) => event.type === 'text-delta')
+    expect(deltas.map((event) => event.delta)).toEqual(['Hel', 'lo ', 'world'])
+    expect(deltas.every((event) => event.done === false)).toBe(true)
+    expect(deltas.every((event) => !Object.hasOwn(event, 'fullContent'))).toBe(true)
+    expect(events.map((event) => event.type)).toEqual([
+      'text-delta',
+      'text-delta',
+      'text-delta',
+      'done'
+    ])
+    expect(events.at(-1)).toMatchObject({
+      type: 'done',
+      done: true,
+      fullContent: 'Hello world',
+      content: 'Hello world'
+    })
+  })
+
+  it('keeps partial fullContent on the error and error-done terminals after a mid-stream failure', async () => {
+    mockAgentProfile()
+    const chat = vi.fn(async (params: { onDelta?: (event: Record<string, unknown>) => void }) => {
+      params.onDelta?.({ type: 'text-delta', delta: 'partial ' })
+      params.onDelta?.({ type: 'text-delta', delta: 'output' })
+      throw new Error('upstream broke')
+    })
+    vi.mocked(cliFromProfile).mockReturnValue({ chat } as never)
+    const events: Array<Record<string, unknown>> = []
+    await new LLMProxySvcImpl().chatStream(
+      {
+        profileId: 'agent-profile',
+        conversationId: 'stream-fullcontent-partial-error',
+        messages: [{ role: 'user', content: 'fail midway' }]
+      },
+      {
+        onData: (event) => {
+          events.push(event as unknown as Record<string, unknown>)
+        }
+      }
+    )
+    expect(events.map((event) => event.type)).toEqual(['text-delta', 'text-delta', 'error', 'done'])
+    for (const event of events.filter((item) => item.type === 'text-delta')) {
+      expect(Object.hasOwn(event, 'fullContent')).toBe(false)
+    }
+    expect(events[2]).toMatchObject({
+      type: 'error',
+      done: false,
+      finishReason: 'error',
+      fullContent: 'partial output',
+      content: 'partial output',
+      error: expect.stringContaining('upstream broke')
+    })
+    expect(events[3]).toMatchObject({
+      type: 'done',
+      done: true,
+      finishReason: 'error',
+      fullContent: 'partial output',
+      content: 'partial output',
+      error: expect.stringContaining('upstream broke')
+    })
+  })
+
+  it('keeps tool activity, attachment and retry fields on non-terminal events without fullContent', async () => {
+    mockAgentProfile()
+    listToolsMock.mockReturnValue([])
+    const toolStatus = {
+      runId: 'run-1',
+      toolCallId: 'run-1:tool:0',
+      toolName: 'session.status',
+      status: 'running'
+    }
+    const metadata = {
+      runId: 'run-1',
+      toolHistory: [{ toolName: 'session.status', status: 'running' }]
+    }
+    const attachment = {
+      type: 'image',
+      url: 'data:image/png;base64,AAAA',
+      fileName: 'a.png',
+      mimeType: 'image/png'
+    }
+    const retry = { attempt: 1, delayMs: 2000, nextRetryAt: 1000, reason: 'rate-limited' }
+    const chat = vi.fn(async (params: { onDelta?: (event: Record<string, unknown>) => void }) => {
+      params.onDelta?.({ type: 'text-delta', delta: 'Checking ', content: 'Checking ' })
+      params.onDelta?.({ type: 'tool-status', delta: '', toolStatus, metadata })
+      params.onDelta?.({ type: 'attachment', delta: '', attachment })
+      params.onDelta?.({ type: 'retry', retry })
+      return { content: 'Checking done' }
+    })
+    vi.mocked(cliFromProfile).mockReturnValue({ chat } as never)
+    const events: Array<Record<string, unknown>> = []
+    await new LLMProxySvcImpl().chatStream(
+      {
+        profileId: 'agent-profile',
+        conversationId: 'stream-fullcontent-tool-activity',
+        messages: [{ role: 'user', content: 'check status' }]
+      },
+      {
+        onData: (event) => {
+          events.push(event as unknown as Record<string, unknown>)
+        }
+      }
+    )
+    expect(events.map((event) => event.type)).toEqual([
+      'text-delta',
+      'tool-status',
+      'attachment',
+      'retry',
+      'done'
+    ])
+    for (const event of events.filter((item) => item.type !== 'done')) {
+      expect(Object.hasOwn(event, 'fullContent')).toBe(false)
+    }
+    expect(events[0]).toMatchObject({ type: 'text-delta', delta: 'Checking ', content: 'Checking ' })
+    expect(events[1]).toMatchObject({
+      type: 'tool-status',
+      delta: '',
+      done: false,
+      toolStatus,
+      metadata
+    })
+    expect(events[2]).toMatchObject({ type: 'attachment', delta: '', done: false, attachment })
+    expect(events[3]).toMatchObject({ type: 'retry', retry })
+    expect(events.at(-1)).toMatchObject({
+      type: 'done',
+      done: true,
+      fullContent: 'Checking done',
+      content: 'Checking done'
+    })
+  })
+
+  it('keeps the partial fullContent on the cancelled terminal while the deltas stay lean', async () => {
+    mockAgentProfile()
+    const chat = vi.fn(
+      async (params: { onDelta?: (event: Record<string, unknown>) => void; signal?: AbortSignal }) => {
+        params.onDelta?.({ type: 'text-delta', delta: 'partial ' })
+        params.onDelta?.({ type: 'text-delta', delta: 'answer' })
+        return await new Promise<never>((_resolve, reject) => {
+          const signal = params.signal
+          if (!signal) {
+            reject(new Error('missing signal'))
+            return
+          }
+          if (signal.aborted) {
+            reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'))
+            return
+          }
+          signal.addEventListener(
+            'abort',
+            () => {
+              reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'))
+            },
+            { once: true }
+          )
+        })
+      }
+    )
+    vi.mocked(cliFromProfile).mockReturnValue({ chat } as never)
+    const conversationId = 'stream-fullcontent-cancelled'
+    const service = new LLMProxySvcImpl()
+    const events: Array<Record<string, unknown>> = []
+    let deltaCount = 0
+    await service.chatStream(
+      {
+        profileId: 'agent-profile',
+        conversationId,
+        messages: [{ role: 'user', content: 'cancel midway' }]
+      },
+      {
+        onData: (event) => {
+          events.push(event as unknown as Record<string, unknown>)
+          if (event.type === 'text-delta' && ++deltaCount === 2) {
+            void service.cancelConversation({ conversationId })
+          }
+        }
+      }
+    )
+    expect(events.map((event) => event.type)).toEqual(['text-delta', 'text-delta', 'done'])
+    expect(events[0]).toMatchObject({ delta: 'partial ' })
+    expect(events[1]).toMatchObject({ delta: 'answer' })
+    expect(events[0]).not.toHaveProperty('fullContent')
+    expect(events[1]).not.toHaveProperty('fullContent')
+    expect(events[2]).toMatchObject({
+      type: 'done',
+      done: true,
+      finishReason: 'cancelled',
+      fullContent: 'partial answer',
+      content: 'partial answer'
+    })
+  })
+
+  it('does not attach fullContent to the synthesized text-delta, attachment or session events before done', async () => {
+    mockAgentProfile()
+    const attachment = {
+      type: 'image',
+      url: 'data:image/png;base64,AAAA',
+      fileName: 'a.png',
+      mimeType: 'image/png'
+    }
+    const chat = vi.fn(async () => ({
+      content: 'unary reply',
+      sessionUrl: 'session-after-return',
+      attachments: [attachment]
+    }))
+    vi.mocked(cliFromProfile).mockReturnValue({ chat } as never)
+    const events: Array<Record<string, unknown>> = []
+    await new LLMProxySvcImpl().chatStream(
+      {
+        profileId: 'agent-profile',
+        conversationId: 'stream-fullcontent-unary',
+        messages: [{ role: 'user', content: 'one shot' }]
+      },
+      {
+        onData: (event) => {
+          events.push(event as unknown as Record<string, unknown>)
+        }
+      }
+    )
+    expect(events.map((event) => event.type)).toEqual(['text-delta', 'attachment', 'session', 'done'])
+    for (const event of events.filter((item) => item.type !== 'done')) {
+      expect(Object.hasOwn(event, 'fullContent')).toBe(false)
+    }
+    expect(events[0]).toMatchObject({
+      type: 'text-delta',
+      delta: 'unary reply',
+      content: 'unary reply',
+      done: false
+    })
+    expect(events[1]).toMatchObject({ type: 'attachment', done: false, attachment })
+    expect(events[2]).toMatchObject({
+      type: 'session',
+      done: false,
+      sessionUrl: 'session-after-return'
+    })
+    expect(events.at(-1)).toMatchObject({
+      type: 'done',
+      done: true,
+      fullContent: 'unary reply',
+      content: 'unary reply'
+    })
+  })
+})
+
 describe('Agent Studio main-owned tool catalog', () => {
   const imageTool = {
     name: 'image.inspect',

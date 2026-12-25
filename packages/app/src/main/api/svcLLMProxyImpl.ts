@@ -5121,7 +5121,8 @@ export class LLMProxySvcImpl implements LLMProxySvc {
           ? { reasoningDelta: event.reasoningDelta }
           : {}),
         done: false,
-        fullContent: streamedText || undefined,
+        // Non-terminal events carry only their own delta/status. fullContent is reserved for
+        // terminal done/error frames (LLMChatStreamResp: "仅在 done=true 时有值").
         ...(event.content !== undefined ? { content: event.content } : {}),
         ...(event.attachment ? { attachment: event.attachment } : {}),
         ...(event.attachments ? { attachments: event.attachments } : {}),
@@ -5919,7 +5920,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             type: 'text-delta',
             delta: result.content,
             done: false,
-            fullContent: result.content,
             content: result.content,
             ...(result.usage ? { usage: result.usage } : {})
           })
@@ -5939,7 +5939,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             type: 'attachment',
             delta: '',
             done: false,
-            fullContent: finalFullContent,
             attachment
           })
         ) {
@@ -5955,7 +5954,6 @@ export class LLMProxySvcImpl implements LLMProxySvc {
             type: 'session',
             delta: '',
             done: false,
-            fullContent: finalFullContent,
             sessionUrl: result.sessionUrl
           })
         ) {

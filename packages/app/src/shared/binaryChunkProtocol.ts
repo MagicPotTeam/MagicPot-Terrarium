@@ -84,7 +84,11 @@ function assertMimeType(value: unknown): string {
   return value.toLowerCase()
 }
 
-function canonicalBase64(value: unknown, runtime?: BinaryChunkRuntime): string {
+/**
+ * Validates one canonical base64 chunk and returns its single decoded copy. The same bytes feed
+ * the canonical re-encode check here and every caller-side length/association check + copy.
+ */
+function decodeCanonicalChunkBase64(value: unknown, runtime?: BinaryChunkRuntime): Uint8Array {
   if (typeof value !== 'string' || value.length === 0 || value.length % 4 !== 0) {
     throw new BinaryChunkProtocolError('Invalid binary chunk encoding')
   }
@@ -107,32 +111,25 @@ function canonicalBase64(value: unknown, runtime?: BinaryChunkRuntime): string {
     }
     if (reencoded !== value)
       throw new BinaryChunkProtocolError('Non-canonical binary chunk encoding')
-    return value
+    return decoded
   }
   if (typeof globalThis.atob !== 'function' || typeof globalThis.btoa !== 'function') {
     throw new BinaryChunkProtocolError('Binary chunk base64 is unavailable in this runtime')
   }
-  let decoded: string
+  let binary: string
   try {
-    decoded = globalThis.atob(value)
-  } catch (error) {
+    binary = globalThis.atob(value)
+  } catch {
     throw new BinaryChunkProtocolError('Invalid binary chunk encoding')
   }
   // atob accepts non-zero pad bits in some runtimes. Re-encoding makes the protocol canonical.
   let reencoded: string
   try {
-    reencoded = globalThis.btoa(decoded)
-  } catch (error) {
+    reencoded = globalThis.btoa(binary)
+  } catch {
     throw new BinaryChunkProtocolError('Invalid binary chunk encoding')
   }
   if (reencoded !== value) throw new BinaryChunkProtocolError('Non-canonical binary chunk encoding')
-  return value
-}
-
-function decodeBase64(value: string, runtime?: BinaryChunkRuntime): Uint8Array {
-  canonicalBase64(value, runtime)
-  if (runtime?.decodeBase64 && runtime.encodeBase64) return runtime.decodeBase64(value)
-  const binary = globalThis.atob(value)
   const bytes = new Uint8Array(binary.length)
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
   return bytes
@@ -214,7 +211,10 @@ export function validateBinaryChunkReference(value: unknown): BinaryChunkReferen
   return normalizeReference(value)
 }
 
-function normalizeFrame(value: unknown, runtime?: BinaryChunkRuntime): BinaryChunkFrame {
+function normalizeFrameWithBytes(
+  value: unknown,
+  runtime?: BinaryChunkRuntime
+): { frame: BinaryChunkFrame; bytes: Uint8Array } {
   if (
     !isRecord(value) ||
     !hasExactKeys(value, ['version', 'kind', 'sha256', 'index', 'chunkCount', 'bytesBase64']) ||
@@ -231,19 +231,24 @@ function normalizeFrame(value: unknown, runtime?: BinaryChunkRuntime): BinaryChu
     MAX_BINARY_CHUNK_COUNT
   )
   const index = assertSafeInteger(value.index, 'binary chunk index', 0, chunkCount - 1)
-  const bytesBase64 = canonicalBase64(value.bytesBase64, runtime)
-  const bytes = decodeBase64(bytesBase64, runtime)
+  const rawBytesBase64 = value.bytesBase64
+  const bytes = decodeCanonicalChunkBase64(rawBytesBase64, runtime)
   if (bytes.length === 0 || bytes.length > MAX_BINARY_CHUNK_BYTES) {
     throw new BinaryChunkProtocolError('Invalid binary chunk size')
   }
-  return Object.freeze({
+  const frame = Object.freeze({
     version: BINARY_CHUNK_PROTOCOL_VERSION,
-    kind: 'content-addressed-binary-chunk',
+    kind: 'content-addressed-binary-chunk' as const,
     sha256,
     index,
     chunkCount,
-    bytesBase64
+    bytesBase64: rawBytesBase64 as string
   })
+  return { frame, bytes }
+}
+
+function normalizeFrame(value: unknown, runtime?: BinaryChunkRuntime): BinaryChunkFrame {
+  return normalizeFrameWithBytes(value, runtime).frame
 }
 
 export function validateBinaryChunkFrame(
@@ -309,7 +314,9 @@ export function validateBinaryChunkFrameSet(
   }
   const seen = new Set<number>()
   return framesInput.map((raw) => {
-    const frame = normalizeFrame(raw, runtime)
+    // normalizeFrameWithBytes decodes this frame exactly once; the returned bytes are dropped
+    // after the length check and never retained as a batch.
+    const { frame, bytes } = normalizeFrameWithBytes(raw, runtime)
     if (
       frame.sha256 !== reference.sha256 ||
       frame.chunkCount !== reference.chunkCount ||
@@ -317,7 +324,6 @@ export function validateBinaryChunkFrameSet(
     ) {
       throw new BinaryChunkProtocolError('Binary chunk frame does not match its reference')
     }
-    const bytes = decodeBase64(frame.bytesBase64, runtime)
     const expectedLength =
       frame.index === reference.chunkCount - 1
         ? reference.sizeBytes - reference.chunkSize * (reference.chunkCount - 1)
@@ -346,14 +352,33 @@ export async function assembleBinaryChunks(
     }
     frameList.push(frame)
   }
-  const validated = validateBinaryChunkFrameSet(reference, frameList, runtime)
+  if (frameList.length !== reference.chunkCount) {
+    throw new BinaryChunkProtocolError('Binary chunk frames are incomplete')
+  }
   const assembled = new Uint8Array(reference.sizeBytes)
   try {
+    const seen = new Set<number>()
     let offsetByIndex = 0
-    for (const frame of validated) {
-      const bytes = decodeBase64(frame.bytesBase64, runtime)
-      const start = frame.index * reference.chunkSize
-      assembled.set(bytes, start)
+    for (const raw of frameList) {
+      // One decode per frame: the same bytes feed the canonical re-encode check (inside
+      // normalizeFrameWithBytes), the reference/length association checks and the copy below.
+      const { frame, bytes } = normalizeFrameWithBytes(raw, runtime)
+      if (
+        frame.sha256 !== reference.sha256 ||
+        frame.chunkCount !== reference.chunkCount ||
+        seen.has(frame.index)
+      ) {
+        throw new BinaryChunkProtocolError('Binary chunk frame does not match its reference')
+      }
+      const expectedLength =
+        frame.index === reference.chunkCount - 1
+          ? reference.sizeBytes - reference.chunkSize * (reference.chunkCount - 1)
+          : reference.chunkSize
+      if (bytes.length !== expectedLength) {
+        throw new BinaryChunkProtocolError('Binary chunk frame has an invalid length')
+      }
+      seen.add(frame.index)
+      assembled.set(bytes, frame.index * reference.chunkSize)
       offsetByIndex += bytes.length
     }
     const hash = await (runtime?.sha256 ? runtime.sha256(assembled) : sha256Hex(assembled))
