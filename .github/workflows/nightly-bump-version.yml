@@ -92,6 +92,14 @@ jobs:
                   map(select(.ok | not) | .label) |
                   join(", ")
                 ')
+                # A draft also has to hold the KohakuTerrarium package. Releases published before that
+                # package existed have only the two files above and stay complete.
+                if [ "$IS_DRAFT" = "true" ]; then
+                  ASSET_NAMES=$(echo "$RELEASE_JSON" | jq -r '.assetNames[]')
+                  if ! grep -Eq '^magicpot-.*-[0-9]{8}T[0-9]{6}Z-kohakuterrarium\.7z$' <<< "$ASSET_NAMES"; then
+                    MISSING_ASSETS="${MISSING_ASSETS:+$MISSING_ASSETS, }KohakuTerrarium .7z"
+                  fi
+                fi
                 if [ "$IS_DRAFT" = "true" ] || [ -n "$MISSING_ASSETS" ]; then
                   echo "Latest release ${TAG_NAME} is incomplete, retrying without bumping. Missing: ${MISSING_ASSETS:-none}"
                   echo "release_mode=retry" >> "$GITHUB_OUTPUT"

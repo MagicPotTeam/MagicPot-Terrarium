@@ -29,7 +29,8 @@ const OTHER = 'fedcba9876543210fedcba9876543210fedcba98'
 const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex')
 const assetNames = (timestamp = TIMESTAMP) => [
   `magicpot-${VERSION}-${timestamp}-setup.exe`,
-  `magicpot-${VERSION}-${timestamp}-win.7z`
+  `magicpot-${VERSION}-${timestamp}-win.7z`,
+  `magicpot-${VERSION}-${timestamp}-kohakuterrarium.7z`
 ]
 const markerOf = (overrides = {}) => ({
   schema: 1,
@@ -219,7 +220,7 @@ function onlyRelease() {
 }
 
 function expectStagedAssets(release, timestamp = TIMESTAMP) {
-  expect(release.assets.map((asset) => asset.name).sort()).toEqual(assetNames(timestamp))
+  expect(release.assets.map((asset) => asset.name).sort()).toEqual(assetNames(timestamp).sort())
   for (const asset of release.assets) {
     expect(asset.digest).toBe(`sha256:${sha256(`synthetic ${asset.name}`)}`)
   }
@@ -259,6 +260,23 @@ describe('publish-release stage', () => {
   // Regression: the nightlies that got this far (2026-11-22, 11-30 and 12-14) failed here with
   // "Tag ... does not exist; refusing to publish without tag verification", because GitHub creates
   // no tag for a draft release.
+  it.each(assetNames())('asks GitHub for nothing when %s was not built', (name) => {
+    fs.rmSync(path.join(assetDir, name))
+
+    expect(() => main(['stage'])).toThrow('Release assets must be exactly')
+    expect(github.requests).toEqual([])
+  })
+
+  it('says in the release notes what the KohakuTerrarium package is for', () => {
+    main(['stage'])
+
+    const line = onlyRelease()
+      .body.split('\n')
+      .find((text) => text.includes('kohakuterrarium.7z'))
+    expect(line).toContain('only needed for KohakuTerrarium')
+    expect(line).toContain('magicpot.exe')
+  })
+
   it('stages a new draft although GitHub has not created its tag yet', () => {
     main(['stage'])
 
@@ -298,7 +316,7 @@ describe('publish-release stage', () => {
     const release = onlyRelease()
     expect(release.id).toBe(staged.id)
     expect(release.assets.map((asset) => asset.id)).toEqual(assetIds)
-    expect(github.requested('UPLOAD', /./)).toHaveLength(2)
+    expect(github.requested('UPLOAD', /./)).toHaveLength(3)
   })
 
   it('replaces the assets of a reused draft when the retry rebuilt them', () => {
@@ -524,11 +542,32 @@ describe('publish-release publish', () => {
     expect(later.every((request) => request.method === 'GET')).toBe(true)
     expect(onlyRelease().draft).toBe(false)
   })
+
+  it.each(['stage', 'publish'])(
+    'refuses to %s over a release published before the KohakuTerrarium package, writing nothing',
+    (command) => {
+      main(['stage'])
+      main(['publish'])
+      const release = onlyRelease()
+      release.assets = release.assets.filter((asset) => !asset.name.endsWith('-kohakuterrarium.7z'))
+      const requestsBefore = github.requests.length
+
+      expect(() => main([command])).toThrow(
+        `Refusing to modify published release ${TAG}: published-legacy`
+      )
+
+      const later = github.requests.slice(requestsBefore)
+      expect(later.length).toBeGreaterThan(0)
+      expect(later.every((request) => request.method === 'GET')).toBe(true)
+      expect(onlyRelease().draft).toBe(false)
+      expect(onlyRelease().assets).toHaveLength(2)
+    }
+  )
 })
 
 describe('release asset contract', () => {
-  const assets = (slug) =>
-    assetNames().map((name) => ({
+  const assets = (slug, timestamp) =>
+    assetNames(timestamp).map((name) => ({
       name,
       size: 10,
       state: 'uploaded',
@@ -547,14 +586,52 @@ describe('release asset contract', () => {
   })
 
   it('still checks state and digest of draft assets', () => {
-    const [setup, archive] = assets('untagged-0123456789abcdef0123')
+    const draftAssets = assets('untagged-0123456789abcdef0123')
     const options = { requireDownloadUrl: false }
+    const withOne = (index, change) =>
+      draftAssets.map((asset, at) => (at === index ? { ...asset, ...change } : asset))
 
-    expect(
-      inspectAssetContract([{ ...setup, state: 'starter' }, archive], VERSION, TAG, options).ok
-    ).toBe(false)
-    expect(
-      inspectAssetContract([setup, { ...archive, digest: null }], VERSION, TAG, options).ok
-    ).toBe(false)
+    expect(inspectAssetContract(draftAssets, VERSION, TAG, options).ok).toBe(true)
+    for (const index of [0, 1, 2]) {
+      for (const change of [{ state: 'starter' }, { digest: null }, { size: 0 }]) {
+        expect(inspectAssetContract(withOne(index, change), VERSION, TAG, options).ok).toBe(false)
+      }
+    }
+  })
+
+  it.each(assetNames())('refuses a release without %s', (name) => {
+    const rest = assets(TAG).filter((asset) => asset.name !== name)
+
+    expect(inspectAssetContract(rest, VERSION, TAG)).toEqual({
+      ok: false,
+      reason: 'expected exactly three assets'
+    })
+  })
+
+  it('refuses a fourth asset, and three that are not one of each kind', () => {
+    const [setup, archive, kt] = assets(TAG)
+    const other = { ...kt, name: `magicpot-${VERSION}-${TIMESTAMP}-extra.7z` }
+
+    expect(inspectAssetContract([setup, archive, kt, other], VERSION, TAG).ok).toBe(false)
+    expect(inspectAssetContract([setup, archive, kt, kt], VERSION, TAG).ok).toBe(false)
+    expect(inspectAssetContract([setup, archive, other], VERSION, TAG).ok).toBe(false)
+    expect(inspectAssetContract([setup, archive, archive], VERSION, TAG).ok).toBe(false)
+    expect(inspectAssetContract([setup, kt, kt], VERSION, TAG).ok).toBe(false)
+  })
+
+  it.each([0, 1, 2])('refuses a release whose asset %i has another timestamp', (index) => {
+    const later = assets(TAG, '20261214T090731Z')
+    const mixed = assets(TAG).map((asset, at) => (at === index ? later[index] : asset))
+
+    expect(inspectAssetContract(mixed, VERSION, TAG).ok).toBe(false)
+  })
+
+  it('refuses a KohakuTerrarium package at the size limit of a release asset', () => {
+    const [setup, archive, kt] = assets(TAG)
+    const limit = 2 * 1024 * 1024 * 1024
+    const sized = (size) => inspectAssetContract([setup, archive, { ...kt, size }], VERSION, TAG)
+
+    expect(sized(limit).ok).toBe(false)
+    expect(sized(limit - 1).ok).toBe(true)
   })
 })

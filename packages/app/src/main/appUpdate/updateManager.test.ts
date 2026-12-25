@@ -323,6 +323,36 @@ describe('custom GitHub release asset updater', () => {
     )
   })
 
+  it('does not take the KohakuTerrarium package for one of the two update files', async () => {
+    const { module } = await loadUpdateManager({ platform: 'win32' })
+    // The package comes first: if the rule matched it, it would take the archive's place.
+    const withPackage = (
+      version: string,
+      timestamp: string,
+      kinds: Array<'setup.exe' | 'win.7z'>
+    ): Release => {
+      const archive = asset(version, timestamp, 'win.7z')
+      const name = `magicpot-${version}-${timestamp}-kohakuterrarium.7z`
+      const url = archive.browser_download_url.replace(archive.name, name)
+      const ktPackage = { ...archive, name, browser_download_url: url }
+      return release(version, timestamp, {
+        assets: [ktPackage, ...kinds.map((kind) => asset(version, timestamp, kind))]
+      })
+    }
+    vi.mocked(fetch).mockResolvedValueOnce(
+      responseJson([
+        withPackage('1.12.0', '20260104T010101Z', ['setup.exe', 'win.7z']),
+        withPackage('1.13.0', '20260105T010101Z', ['setup.exe']),
+        withPackage('1.14.0', '20260106T010101Z', ['win.7z'])
+      ])
+    )
+
+    const status = await module.checkForAppUpdates()
+
+    expectWindowsSupported(status)
+    expect(status).toMatchObject({ state: 'available', latestVersion: '1.12.0' })
+  })
+
   it('ignores drafts, prereleases, non-release tags, malformed assets, blockmaps, and latest.yml', async () => {
     const { module } = await loadUpdateManager({ platform: 'win32' })
     vi.mocked(fetch).mockResolvedValueOnce(

@@ -113,7 +113,7 @@
     "agent_kt": {
       "title": "KohakuTerrarium（试用）",
       "enable": "Agent 对话改由 KohakuTerrarium 回答（默认关闭）",
-      "warning": "打开后，Agent 面板里的新对话由 KohakuTerrarium 回答。用原来的 Agent 聊过的对话不能接着用，请新建对话。目前的限制：模型只支持用密钥登录的 OpenAI 兼容接口（Chat Completions），api.openai.com 默认使用的接口和 opencode Zen 还不支持；只用主密钥，不轮换备用密钥；附件只支持图片；不能读 PDF；不使用所选的推理强度；不能编辑旧消息、重新生成或开分支；选了技能或开着远程模型时不能用；已启用的技能和项目说明文件不会带给它。导出画布、提交工作流、生成图片或视频、导入素材失败或被你拒绝时，这一轮直接结束。它读取文件前会先问你。"
+      "warning": "打开后，Agent 面板里的新对话由 KohakuTerrarium 回答。用原来的 Agent 聊过的对话不能接着用，请新建对话。目前的限制：模型只支持用密钥登录的 OpenAI 兼容接口（Chat Completions），api.openai.com 默认使用的接口和 opencode Zen 还不支持；只用主密钥，不轮换备用密钥；附件只支持图片；不能读 PDF；不使用所选的推理强度；不能编辑旧消息、重新生成或开分支；选了技能或开着远程模型时不能用；已启用的技能和项目说明文件不会带给它。导出画布、提交工作流、生成图片或视频、导入素材失败或被你拒绝时，这一轮直接结束。它读取文件前会先问你。从发布页下载的 MagicPot 需要先下载同一版本的 KohakuTerrarium 包（文件名以 -kohakuterrarium.7z 结尾），解压到 MagicPot 所在的文件夹（有 magicpot.exe 的那个）。"
     },
     "comfy_mode_title": "ComfyUI 设置",
     "comfy_mode_info_title": "ComfyUI 设置",
