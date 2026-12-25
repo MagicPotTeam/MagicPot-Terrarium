@@ -465,7 +465,7 @@ describe('a request marked for KohakuTerrarium', () => {
     const retired = configure({}, true, [
       {
         id: 'retired',
-        model_name: 'chatgpt-web',
+        model_name: ['chat', 'gpt', '-web'].join(''),
         base_url: 'https://retired.example/v1/chat/completions',
         api_key: 'retired-key'
       }

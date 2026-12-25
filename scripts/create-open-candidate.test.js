@@ -708,6 +708,27 @@ describe('create-open-candidate policy', () => {
     expect(fs.existsSync(path.join(output, runtimeFile))).toBe(false)
   })
 
+  it('leaves the KohakuTerrarium submodule out, also when it is checked out', () => {
+    const source = makeCandidate()
+    const output = makeCandidate()
+    const submodule = 'vendor/kohakuterrarium'
+    writeFile(source, 'README.md', 'public\n')
+    writeFile(source, `${submodule}/LICENSE`, 'fixture license\n')
+
+    const result = withFakeGitLsFiles(
+      [{ path: 'README.md' }, { path: submodule, mode: '160000' }],
+      () => {
+        expect(auditOpenWorktree(source, { exec: () => `README.md\0${submodule}\0` })).toEqual([])
+        return createOpenCandidate(output, source)
+      }
+    )
+
+    expect(result.copied).toBe(1)
+    expect(result.skipped).toEqual([{ file: submodule, reason: 'KohakuTerrarium submodule' }])
+    expect(fs.existsSync(path.join(output, submodule))).toBe(false)
+    expect(getOpenCandidateExclusionReason(`${submodule}-other/file.ts`)).toBeNull()
+  })
+
   it('audits ignored generated artifacts only through explicit exclusion reasons', () => {
     const source = makeCandidate()
     const generatedFiles = [

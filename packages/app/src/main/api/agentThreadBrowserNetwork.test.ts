@@ -718,7 +718,7 @@ describe('browser network proxy', () => {
     expect(refusedResponse).not.toContain('chunked')
   })
 
-  it('denies blocked hosts, allowlist misses and private/special DNS answers before dialling', async () => {
+  it('denies blocked hosts, allowlist misses and private or special DNS answers before dialling', async () => {
     const fixture = await echoFixture()
     const blocked = await start(fixture, {
       policy: createBrowserNetworkPolicy({ blockHosts: ['blocked.test'] })

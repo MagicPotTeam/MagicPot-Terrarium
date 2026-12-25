@@ -15,10 +15,10 @@
 // - DNS is resolved ONCE per admission; every answer must be a numeric IP and every answer is
 //   judged (any special/blocked answer refuses the whole operation; nothing is dialled);
 // - upstream dials go ONLY to approved numeric addresses (never a hostname, never re-resolved);
-// - loopback/private/CGNAT/ULA/link-local/metadata/unspecified/multicast/reserved addresses are
-//   always refused. IPv6 is only global 2000::/3, with two judged exceptions: IPv4-mapped
-//   ::ffff:0:0/96 is judged as its IPv4 address, and 6to4 2002::/16 (inside 2000::/3) is judged
-//   by its embedded IPv4; IPv4-compatible ::/96 and NAT64 64:ff9b::/96 stay IPv6-scope and are
+// - loopback, private, CGNAT, ULA, link-local, metadata, unspecified, multicast and reserved
+//   addresses are always refused. IPv6 is only global 2000::/3, with two judged exceptions:
+//   IPv4-mapped ::ffff:0:0/96 is judged as its IPv4 address, and 6to4 2002::/16 (inside 2000::/3)
+//   is judged by its embedded IPv4; IPv4-compatible ::/96 and NAT64 64:ff9b::/96 stay IPv6-scope and are
 //   refused even when the embedded IPv4 is public;
 // - the header phase uses an absolute deadline from accept (not an inactivity timer); rejections
 //   flush their bounded error text and then destroy the socket; close() is idempotent and tears
