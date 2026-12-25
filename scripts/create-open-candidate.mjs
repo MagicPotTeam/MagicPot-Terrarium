@@ -305,6 +305,8 @@ export const getOpenCandidateExclusionReason = (file, mode = '100644') => {
     return 'open/private workspace wrapper'
   if (lower === 'vendor/comfyui' || lower.startsWith('vendor/comfyui/'))
     return 'ComfyUI local runtime data'
+  if (lower === 'vendor/kohakuterrarium' || lower.startsWith('vendor/kohakuterrarium/'))
+    return 'KohakuTerrarium submodule'
   return null
 }
 
@@ -628,6 +630,7 @@ const isBenignWorktreeExclusion = (relativeFile) =>
   [
     'submodule metadata',
     'ComfyUI local runtime data',
+    'KohakuTerrarium submodule',
     'local generated artifacts',
     'generated dependency/build output',
     'Codex local state',
