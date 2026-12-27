@@ -13,7 +13,12 @@ const mocks = vi.hoisted(() => ({
   transformResults: vi.fn(),
   emitTrace: vi.fn(),
   submitWorkflow: vi.fn(),
+  confirmModelKeys: vi.fn(async () => ({ proceed: true }) as Record<string, unknown>),
   history: null as unknown
+}))
+
+vi.mock('@renderer/components/modelKeyConfirm', () => ({
+  confirmModelKeys: mocks.confirmModelKeys
 }))
 
 vi.mock('@renderer/hooks/useMessage', () => ({
@@ -159,6 +164,41 @@ const findAlert = async (text: string) => {
   expect(alert).not.toBeNull()
   return alert as HTMLElement
 }
+
+describe('SubmitWorkflowButton and the leave about model keys', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    mocks.submitWorkflow.mockResolvedValue({ prompt_id: PROMPT_ID })
+    mocks.transformResults.mockResolvedValue([])
+    mocks.history = success
+    await i18n.changeLanguage('en-US')
+  })
+
+  it('sends nothing when the user says no, and says so', async () => {
+    mocks.confirmModelKeys.mockResolvedValueOnce({ proceed: false })
+    renderButton()
+    clickGenerate()
+    await findAlert('Nothing was sent.')
+    expect(mocks.submitWorkflow).not.toHaveBeenCalled()
+    expect(mocks.setIsRunning).toHaveBeenLastCalledWith(false)
+  })
+
+  it('names the leave in the submission', async () => {
+    mocks.confirmModelKeys.mockResolvedValueOnce({ proceed: true, keyConsentId: 'c1' })
+    renderButton()
+    clickGenerate()
+    await vi.waitFor(() =>
+      expect(mocks.submitWorkflow).toHaveBeenCalledWith(
+        expect.objectContaining({ keyConsentId: 'c1', qAppKey: 'qapp-1' })
+      )
+    )
+    expect(mocks.confirmModelKeys).toHaveBeenCalledWith({
+      kind: 'task',
+      workflow: {},
+      qAppKey: 'qapp-1'
+    })
+  })
+})
 
 describe.each(['en-US', 'zh-CN'] as const)('SubmitWorkflowButton status in %s', (language) => {
   const text = TEXT[language]

@@ -1,3 +1,5 @@
+import { describeFailure } from '../comfy/recordKeyExit'
+
 export type QueueSource<T> = {
   next: () => T | null | undefined
   done: (item: T) => void
@@ -96,7 +98,7 @@ export class QueueManager<T> {
       this.source.done(result)
     } catch (error) {
       if (shouldLogQueueError(error)) {
-        console.error('[QueueManager] loop: error:', error)
+        console.error('[QueueManager] loop: error:', describeFailure(error))
       }
       this.source.error(item, error)
     } finally {

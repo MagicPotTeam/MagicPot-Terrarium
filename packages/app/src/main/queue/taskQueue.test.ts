@@ -1,4 +1,6 @@
+import { inspect } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TaskResultError } from './taskError'
 import type { ComfyHistory, Workflow } from '@shared/comfy/types'
 import { encodeDeferredComfyImageInputValue } from '@shared/comfy/deferredImages'
 
@@ -411,6 +413,9 @@ describe('taskQueue transport client', () => {
       expect(secondClient.prompt).not.toHaveBeenCalled()
       expect(taskQueue.getTask(taskId)[0]).toBe('error')
       expect(taskQueue.getTask(taskId)[1]?.submissionOutcome).toBe('unknown')
+      expect(taskQueue.getTask(taskId)[1]?.result?.status.messages).toMatchObject([
+        ['execution_error', { exception_message: expect.stringContaining('did not confirm') }]
+      ])
     } finally {
       await taskQueue.stopTaskQueue()
     }
@@ -937,14 +942,57 @@ describe('taskQueue transport client', () => {
     }
   })
 
+  it('writes a failure archive with no key in it', async () => {
+    vi.resetModules()
+    const fs = await import('node:fs/promises')
+    const writeFile = vi.spyOn(fs.default, 'writeFile').mockResolvedValue(undefined)
+    const mkdir = vi.spyOn(fs.default, 'mkdir').mockResolvedValue(undefined)
+    const taskQueue = await import('./taskQueue')
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const key = 'sk-fake-archived-0123456789'
+    waitPromptIdMock.mockImplementationOnce(async () => {
+      throw new Error(`401 for ${key}`)
+    })
+    const taskId = taskQueue.addTask({
+      ...queuedTask(),
+      payload: {
+        '1': { class_type: 'LlmNode', inputs: { api_key: key } }
+      } as unknown as Workflow,
+      extra_data: { api_key_comfy_org: 'comfy-fake-secret' }
+    } as never)
+
+    try {
+      await taskQueue.initTaskQueue()
+      await vi.advanceTimersByTimeAsync(1000)
+      await vi.waitFor(() => expect(writeFile).toHaveBeenCalledTimes(2))
+
+      const written = writeFile.mock.calls.map((call) => String(call[1])).join('\n')
+      expect(written).toContain('LlmNode')
+      expect(written).not.toContain(key)
+      expect(written).not.toContain('comfy-fake-secret')
+      // As the console would print it: an Error turns into {} when serialised.
+      const logged = inspect(consoleError.mock.calls, { depth: 9 })
+      expect(logged).toContain('[QueueManager] loop: error:')
+      expect(logged).not.toContain(key)
+      // The task itself keeps what it was given: history takes the keys out when it is read.
+      expect(JSON.stringify(taskQueue.getTask(taskId)[1]?.payload)).toContain(key)
+    } finally {
+      await taskQueue.stopTaskQueue()
+      writeFile.mockRestore()
+      mkdir.mockRestore()
+      consoleError.mockRestore()
+    }
+  })
+
   it.each([
-    ['a plain Error', () => new Error('Unexpected history payload')],
+    ['a plain Error', () => new Error('Unexpected history payload'), 'Unexpected history payload'],
     [
       'an Error with another name',
-      () => Object.assign(new Error('ComfyUI said no'), { name: 'ComfyOtherError' })
+      () => Object.assign(new Error('ComfyUI said no'), { name: 'ComfyOtherError' }),
+      'ComfyUI said no'
     ],
-    ['a thrown string', () => 'not an Error']
-  ])('keeps the generic error result for %s', async (_label, makeError) => {
+    ['a thrown string', () => 'not an Error', '任务失败。']
+  ])('says what happened in the error result for %s', async (_label, makeError, message) => {
     vi.resetModules()
     const taskQueue = await import('./taskQueue')
     const uiText = await import('../i18n/mainText')
@@ -961,10 +1009,10 @@ describe('taskQueue transport client', () => {
 
       const [status, task] = taskQueue.getTask(taskId)
       expect(status).toBe('error')
-      expect(task?.result).toEqual({
-        prompt: [0, task?.prompt_id, {}, { client_id: 'logical-client' }, []],
-        outputs: {},
-        status: { status_str: 'error', completed: false, messages: [] }
+      expect(task?.result?.status).toMatchObject({
+        status_str: 'error',
+        completed: false,
+        messages: [['execution_error', { exception_message: message }]]
       })
     } finally {
       await taskQueue.stopTaskQueue()
@@ -1128,6 +1176,277 @@ describe('taskQueue transport client', () => {
         submissionOutcome: 'unknown',
         comfyInstanceBaseUrl: 'http://first.test/'
       })
+    } finally {
+      await taskQueue.stopTaskQueue()
+    }
+  })
+})
+
+describe('taskQueue takes back the passphrases for model keys', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    isRemoteComfyUIMock.mockReturnValue(false)
+    orderedInstancesMock.mockResolvedValue([
+      {
+        profile: {
+          id: 'default',
+          baseUrl: 'http://127.0.0.1:8188/',
+          enabled: true,
+          maxConcurrency: 1
+        },
+        client: defaultPoolClient,
+        objectInfo: { KSampler: {} }
+      }
+    ])
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const finished = (status_str: 'success' | 'error') => async (_cli: unknown, promptId: string) =>
+    ({
+      prompt: [0, promptId, {} as Workflow, { client_id: 'transport-client' }, []],
+      outputs: {},
+      status: { status_str, completed: true, messages: [] }
+    }) as ComfyHistory
+
+  const failing = (name: string) => async (): Promise<ComfyHistory> => {
+    throw Object.assign(new Error(name), { name })
+  }
+
+  const load = async () => {
+    vi.resetModules()
+    const guard = await import('../comfy/llmKeyGuard')
+    const end = vi.spyOn(guard.modelKeyGuard, 'end')
+    const taskQueue = await import('./taskQueue')
+    return { ...guard, end, taskQueue }
+  }
+
+  const twoInstances = () =>
+    [0, 1].map((at) => ({
+      profile: {
+        id: `p${at}`,
+        baseUrl: `http://127.0.0.1:818${at}/`,
+        enabled: true,
+        maxConcurrency: 1
+      },
+      client: { ...defaultPoolClient },
+      objectInfo: { KSampler: {} }
+    }))
+
+  // The fields that the page reads to say what went wrong.
+  const shown = (result: unknown) =>
+    (result as TaskResultError).status.messages.map((message) => [
+      message[0],
+      message[0] === 'execution_error' ? message[1].exception_message : undefined
+    ])
+
+  const run = async (clientId: string): Promise<unknown[][]> => {
+    const { end, taskQueue } = await load()
+    taskQueue.addTask({ ...queuedTask(), client_id: clientId })
+    try {
+      await taskQueue.initTaskQueue()
+      await vi.advanceTimersByTimeAsync(30_000)
+      return end.mock.calls
+    } finally {
+      await taskQueue.stopTaskQueue()
+    }
+  }
+
+  const sentId = (): string => (promptMock.mock.calls[0]![0] as { prompt_id: string }).prompt_id
+
+  it.each([
+    ['a quick app task that succeeded', 'qapp', finished('success'), true],
+    ['a canvas task that succeeded', 'canvas:thread:c1:thread:a', finished('success'), true],
+    ['a task that ComfyUI reports as failed', 'qapp', finished('error'), true],
+    ['a task ComfyUI no longer has', 'qapp', failing('ComfyPromptVanishedError'), true],
+    ['a task with which contact was lost', 'qapp', failing('ComfyLostContactError'), false]
+  ])('of %s', async (_name, clientId, history, over) => {
+    waitPromptIdMock.mockImplementationOnce(history as never)
+    const calls = await run(clientId)
+    expect(promptMock).toHaveBeenCalledTimes(1)
+    expect(calls).toEqual([[sentId(), over]])
+  })
+
+  it('of a task of which it is not known whether ComfyUI took it: kept', async () => {
+    promptMock.mockRejectedValueOnce(Object.assign(new Error('timeout'), { name: 'TimeoutError' }))
+    const calls = await run('qapp')
+    expect(calls.map((call) => call[1])).toEqual([false])
+  })
+
+  it('of a task cancelled while it runs', async () => {
+    const { end, taskQueue } = await load()
+    waitPromptIdMock.mockImplementationOnce(async (_cli, _id, _timeout, _poll, _cancel, signal) => {
+      await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve()))
+      throw new Error('cancelled')
+    })
+    const taskId = taskQueue.addTask(queuedTask())
+    try {
+      await taskQueue.initTaskQueue()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(end).not.toHaveBeenCalled()
+      await taskQueue.cancelTask(taskId)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(end.mock.calls).toEqual([[sentId(), true]])
+    } finally {
+      await taskQueue.stopTaskQueue()
+    }
+  })
+
+  describe('with the leave about model keys', () => {
+    // Never a real key.
+    const key = 'sk-fake-0123456789abcdef'
+    const comfy = 'http://comfy.example.test:8188'
+    const llm = {
+      '1': {
+        class_type: 'LLM_api_loader',
+        inputs: { base_url: 'https://api.example.test/v1', api_key: key }
+      }
+    }
+
+    /** A task whose sending goes through the guard, as that of the real client does. */
+    const runGuarded = async (keySend?: {
+      standing: boolean
+      once?: Array<{
+        comfyBaseUrl: string
+        reasons: ['remote']
+        modelConfigIds: string[]
+        destinations: string[]
+      }>
+    }) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const { taskQueue } = await load()
+      const { createModelKeyGuard } = await import('../comfy/llmKeyGuard')
+      const guard = createModelKeyGuard({
+        fetch: async () => globalThis.fetch,
+        config: async () =>
+          ({
+            llm_config: {
+              api_profiles: [{ id: 'small', api_key: key, base_url: 'https://api.example.test/v1' }]
+            }
+          }) as never,
+        sameMachine: { check: async () => 'elsewhere', forget: () => undefined }
+      })
+      const given: unknown[] = []
+      promptMock.mockImplementationOnce((async (req: { keySend?: never; prompt_id: string }) =>
+        guard.submit({
+          workflow: llm as never,
+          comfyBaseUrl: comfy,
+          keySend: req.keySend,
+          promptId: req.prompt_id,
+          idOf: () => req.prompt_id,
+          send: async (sent) => {
+            given.push(sent)
+            return { prompt_id: req.prompt_id }
+          }
+        })) as never)
+      const taskId = taskQueue.addTask({ ...queuedTask(), ...(keySend ? { keySend } : {}) })
+      try {
+        await taskQueue.initTaskQueue()
+        await vi.advanceTimersByTimeAsync(30_000)
+        const [status, task] = taskQueue.getTask(taskId)
+        return { status, task, given }
+      } finally {
+        await taskQueue.stopTaskQueue()
+        await guard.close()
+      }
+    }
+
+    it('sends with the leave for this run', async () => {
+      const { given } = await runGuarded({
+        standing: false,
+        once: [
+          {
+            comfyBaseUrl: comfy,
+            reasons: ['remote'],
+            modelConfigIds: ['small'],
+            destinations: ['https://api.example.test:443']
+          }
+        ]
+      })
+      expect(promptMock).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(given)).toContain(key)
+    })
+
+    it('never sends the key without leave, and says why', async () => {
+      const { given, task } = await runGuarded()
+      expect(given).toEqual([])
+      const result = JSON.stringify(task?.result)
+      expect(result).toContain('This ComfyUI runs on another computer.')
+      expect(result).not.toContain(key)
+    })
+  })
+
+  it('does not try another instance for a key that could not be kept', async () => {
+    const { taskQueue, ModelKeyNotProtectedError } = await load()
+    orderedInstancesMock.mockResolvedValue(twoInstances())
+    // Words that would otherwise count as a failed connection, and send it on to the next one.
+    promptMock.mockRejectedValueOnce(
+      new ModelKeyNotProtectedError('Not sent: the reason. (fetch failed)')
+    )
+    const taskId = taskQueue.addTask(queuedTask())
+    try {
+      await taskQueue.initTaskQueue()
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(promptMock).toHaveBeenCalledTimes(1)
+      const [status, task] = taskQueue.getTask(taskId)
+      expect(status).toBe('error')
+      expect(shown(task?.result)).toEqual([
+        ['execution_error', 'Not sent: the reason. (fetch failed)']
+      ])
+    } finally {
+      await taskQueue.stopTaskQueue()
+    }
+  })
+
+  it('gives the task to the next instance when one cannot be asked where it runs', async () => {
+    const { taskQueue, ModelKeyComfyUnreachableError } = await load()
+    orderedInstancesMock.mockResolvedValue(twoInstances())
+    promptMock.mockRejectedValueOnce(new ModelKeyComfyUnreachableError('Not sent: not now.'))
+    const taskId = taskQueue.addTask(queuedTask())
+    try {
+      await taskQueue.initTaskQueue()
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(promptMock).toHaveBeenCalledTimes(2)
+      expect(JSON.stringify(taskQueue.getTask(taskId)[1]?.result)).not.toContain('not now')
+    } finally {
+      await taskQueue.stopTaskQueue()
+    }
+  })
+
+  it('gives the task once to each instance that has no leave for the key', async () => {
+    const { taskQueue, ModelKeyConsentError } = await load()
+    orderedInstancesMock.mockResolvedValue(twoInstances())
+    const refuse = new ModelKeyConsentError('Not sent: no leave.')
+    promptMock.mockRejectedValueOnce(refuse).mockRejectedValueOnce(refuse)
+    const taskId = taskQueue.addTask(queuedTask())
+    try {
+      await taskQueue.initTaskQueue()
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(promptMock).toHaveBeenCalledTimes(2)
+      const [status, task] = taskQueue.getTask(taskId)
+      expect(status).toBe('error')
+      expect(shown(task?.result)).toEqual([['execution_error', 'Not sent: no leave.']])
+    } finally {
+      await taskQueue.stopTaskQueue()
+    }
+  })
+
+  it('says that ComfyUI cannot be reached when no instance can be asked', async () => {
+    const { taskQueue, ModelKeyComfyUnreachableError } = await load()
+    orderedInstancesMock.mockResolvedValue(twoInstances())
+    const refuse = new ModelKeyComfyUnreachableError('Not sent: not now.')
+    promptMock.mockRejectedValueOnce(refuse).mockRejectedValueOnce(refuse)
+    const taskId = taskQueue.addTask(queuedTask())
+    try {
+      await taskQueue.initTaskQueue()
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(promptMock).toHaveBeenCalledTimes(2)
+      const [status, task] = taskQueue.getTask(taskId)
+      expect(status).toBe('error')
+      expect(shown(task?.result)).toEqual([['execution_error', 'Not sent: not now.']])
     } finally {
       await taskQueue.stopTaskQueue()
     }

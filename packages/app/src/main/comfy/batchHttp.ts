@@ -1,6 +1,9 @@
 import type { ComfyHistoryResp, FileItem, ObjectInfoMap, Workflow } from '@shared/comfy/types'
 import type { ComfyQueueResp } from '@shared/comfy/types'
 import { describePngFailure, inspectPng } from './batchPng'
+import type { KeySendAllowance } from './llmKeyConsent'
+import { modelKeyGuard } from './llmKeyGuard'
+import { cleanOutputBytes, scrubKeys } from './llmKeyOutput'
 
 const DEFAULT_TIMEOUT_MS = 30_000
 // Remote/custom-node instances can return a multi-megabyte object_info map.
@@ -237,19 +240,33 @@ export class ComfyBatchHttpClient {
     workflow: Workflow,
     clientId: string,
     promptId: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    keySend?: KeySendAllowance
   ): Promise<string> {
-    const response = await this.json<{ prompt_id?: string }>(
-      '/prompt',
-      createComfyJsonPostInit({ prompt: workflow, client_id: clientId, prompt_id: promptId }),
-      { signal, retry: false }
-    )
+    // Model keys leave as passphrases of the relay; the caller's workflow keeps them.
+    const response = await modelKeyGuard.submit({
+      workflow,
+      comfyBaseUrl: this.baseUrl,
+      keySend,
+      promptId,
+      send: (sent) =>
+        this.json<{ prompt_id?: string }>(
+          '/prompt',
+          createComfyJsonPostInit({ prompt: sent, client_id: clientId, prompt_id: promptId }),
+          { signal, retry: false }
+        ),
+      idOf: (sent) => sent.prompt_id
+    })
     if (!response.prompt_id) throw new Error('ComfyUI prompt response has no prompt_id')
     return response.prompt_id
   }
 
   history(promptId: string, signal?: AbortSignal): Promise<ComfyHistoryResp> {
-    return this.json(`/history/${encodeURIComponent(promptId)}`, {}, { signal })
+    return this.json<ComfyHistoryResp>(
+      `/history/${encodeURIComponent(promptId)}`,
+      {},
+      { signal }
+    ).then(scrubKeys)
   }
 
   async view(file: FileItem, signal?: AbortSignal): Promise<Uint8Array> {
@@ -258,7 +275,7 @@ export class ComfyBatchHttpClient {
       subfolder: file.subfolder || '',
       type: file.type || ''
     })
-    return this.consume(
+    const downloaded = await this.consume(
       '/view?' + query.toString(),
       {
         cache: 'no-store',
@@ -329,6 +346,8 @@ export class ComfyBatchHttpClient {
         return bytes
       }
     )
+    // Cleaned only now: the checks above are about what the server sent.
+    return cleanOutputBytes(downloaded, 'image/png', file.filename || '')
   }
   async promptAdmission(
     promptId: string,

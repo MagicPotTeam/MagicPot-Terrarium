@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ComfyBatchProfile } from '@shared/api/svcComfyBatch'
 import type { Workflow } from '@shared/comfy/types'
 import { ComfyInstancePool } from './comfyInstancePool'
+import { sameMachine } from './comfySameMachine'
 
 vi.mock('ws', () => ({ WebSocket: vi.fn() }))
 vi.mock('../config/config', () => ({
@@ -52,6 +53,22 @@ describe('ComfyInstancePool', () => {
     expect(available.map((instance) => instance.profile.id)).toEqual(['healthy-a', 'healthy-b'])
     expect(await pool.nextAvailableInstance()).toMatchObject({ profile: { id: 'healthy-a' } })
     expect(await pool.nextAvailableInstance()).toMatchObject({ profile: { id: 'healthy-b' } })
+  })
+
+  it('asks anew where an instance runs that was lost, or all after a change', async () => {
+    const forget = vi.spyOn(sameMachine, 'forget')
+    const pool = new ComfyInstancePool({
+      profiles: [profile('lost', 'http://lost.test'), profile('there', 'http://there.test')],
+      clients: {
+        'http://lost.test/': { objectInfo: vi.fn().mockRejectedValue(new Error('offline')) },
+        'http://there.test/': { objectInfo: vi.fn().mockResolvedValue({ KSampler: {} }) }
+      } as never
+    })
+    await pool.getAvailableInstances()
+    expect(forget.mock.calls).toEqual([['http://lost.test/']])
+    pool.invalidate()
+    expect(forget.mock.calls.at(-1)).toEqual([])
+    forget.mockRestore()
   })
 
   it('does not consider an empty object_info response compatible', async () => {

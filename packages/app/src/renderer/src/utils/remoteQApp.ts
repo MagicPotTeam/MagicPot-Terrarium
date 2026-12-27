@@ -61,7 +61,13 @@ export async function fetchRemoteQAppCfg(
   serverOrigin: string,
   remoteKey: string,
   config?: Config
-): Promise<{ cfg: QAppCfg; workflow: Workflow; manifest?: QAppManifest }> {
+): Promise<{
+  cfg: QAppCfg
+  workflow: Workflow
+  manifest?: QAppManifest
+  /** How many keys were left out of it; an older server does not say. */
+  keysRemoved?: number
+}> {
   const originalKey = getRemoteOriginalKey(remoteKey)
   const resp = await fetch(`${serverOrigin}/api/qapps/get?key=${encodeURIComponent(originalKey)}`, {
     headers: buildRemoteLlmServerHeaders(config),

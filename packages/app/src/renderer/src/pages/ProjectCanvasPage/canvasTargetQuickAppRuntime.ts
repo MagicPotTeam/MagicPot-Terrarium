@@ -25,6 +25,8 @@ import type {
   CanvasTargetQuickAppInputAssignment
 } from './canvasTargetCapabilityTypes'
 import type { CanvasItem } from './types'
+import { confirmModelKeys } from '@renderer/components/modelKeyConfirm'
+import i18next from 'i18next'
 
 type CanvasTargetQuickAppSourceAttachments = {
   sourceAttachments: ChatAttachment[]
@@ -733,8 +735,16 @@ export async function runCanvasTargetQuickAppAction(
   const workflow = cloneWorkflow(qAppResponse.workflow)
   await applyQuickAppInputs(qAppResponse.cfg, workflow, options)
 
+  const keys = await confirmModelKeys({
+    kind: 'task',
+    workflow,
+    qAppKey: options.action.qAppKey
+  })
+  if (!keys.proceed) throw new Error(i18next.t('model_keys.not_sent'))
+
   const { prompt_id: promptId } = await options.api.svcComfy.submitWorkflow(
     buildQAppSubmitWorkflowRequest({
+      keyConsentId: keys.keyConsentId,
       prompt: workflow,
       qAppKey: options.action.qAppKey,
       sessionKey:

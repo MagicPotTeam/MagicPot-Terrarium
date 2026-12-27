@@ -1,3 +1,4 @@
+import { MASKED_KEY } from '@shared/comfy/maskedKey'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { ThemeProvider } from '@mui/material'
@@ -124,6 +125,31 @@ describe('ButtonQAppSave', () => {
       }
     })
     saveQAppCfgMock.mockResolvedValue({})
+  })
+
+  it('does not save over a key with a record that had it removed, and says why', async () => {
+    const node = workflow.node1.inputs as Record<string, unknown>
+    node.api_key = MASKED_KEY
+    try {
+      render(
+        <ThemeProvider theme={theme}>
+          <ButtonQAppSave />
+        </ThemeProvider>
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'qapp.design.save.button' }))
+      await waitFor(() => {
+        expect(screen.getByLabelText('qapp-category-select')).toHaveValue('image')
+      })
+      fireEvent.change(screen.getByLabelText('qapp.design.save.label'), {
+        target: { value: 'my-app' }
+      })
+      fireEvent.click(screen.getAllByRole('button', { name: 'qapp.design.save.button' })[1]!)
+
+      expect(notifyErrorMock).toHaveBeenCalledWith('qapp.create.save_key_removed')
+      expect(saveQAppCfgMock).not.toHaveBeenCalled()
+    } finally {
+      delete node.api_key
+    }
   })
 
   it('submits the user-selected category when saving', async () => {

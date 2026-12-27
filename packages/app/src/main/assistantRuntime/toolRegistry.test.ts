@@ -705,6 +705,46 @@ describe('AssistantToolRegistry', () => {
     expect(mcpStatus.content).toContain('"id": "echo"')
   })
 
+  it('tells why an MCP server fails without what gets into it', async () => {
+    const config = {
+      ...DEFAULT_CONFIG,
+      mcp_config: {
+        client: {
+          servers: [
+            {
+              id: 'web',
+              headers: { Authorization: 'Bearer fake-header-value' },
+              env: { K: 'fake-env-value' }
+            }
+          ]
+        }
+      }
+    } as unknown as typeof DEFAULT_CONFIG
+    const mcpClientManager = {
+      sync: vi.fn(async () => undefined),
+      listToolsSnapshot: vi.fn(() => []),
+      listConnections: vi.fn(() => [
+        {
+          id: 'web',
+          status: 'error',
+          lastError:
+            'fake-header-value and fake-env-value refused by https://mcp.example.invalid/x?token=fake-url-token'
+        }
+      ])
+    }
+
+    const result = await new AssistantToolRegistry(mcpClientManager as never).callTool(
+      'mcp.status',
+      {},
+      { config } as never
+    )
+    const told = JSON.stringify(result)
+
+    for (const secret of ['fake-header-value', 'fake-env-value', 'fake-url-token'])
+      expect(told).not.toContain(secret)
+    expect(told).toContain('refused by https://mcp.example.invalid/x?token=')
+  })
+
   it('keeps built-in tool definitions authoritative when an MCP alias collides', () => {
     const mcpClientManager = {
       listToolsSnapshot: vi.fn(() => [

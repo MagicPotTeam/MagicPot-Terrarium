@@ -15,6 +15,16 @@ import {
   ComfyBatchHttpError
 } from './batchHttp'
 import {
+  ModelKeyComfyUnreachableError,
+  ModelKeyConsentError,
+  ModelKeyNotProtectedError,
+  ModelKeyNotSentError,
+  modelKeyGuard
+} from './llmKeyGuard'
+import { maskForRecord } from './recordKeyExit'
+import type { KeySendAllowance } from './llmKeyConsent'
+import { mayHoldKey } from './llmKeyOutput'
+import {
   addBatchPngMetadata,
   inspectBatchPng,
   inspectPng,
@@ -826,6 +836,7 @@ function errorMessage(error: unknown): string {
 
 function isRetryableInstanceError(error: unknown): boolean {
   if (error instanceof ComfyExecutionError) return true
+  if (error instanceof ModelKeyComfyUnreachableError) return true
   if (error instanceof ComfyBatchHttpError) {
     // A reverse proxy or a stale AutoDL port can answer ComfyUI requests with
     // an HTML 404 page. Treat that as an instance failure so another profile
@@ -849,6 +860,7 @@ function isRetryableInstanceError(error: unknown): boolean {
 }
 
 function isPermanentBatchError(error: unknown, attempt: number): boolean {
+  if (error instanceof ModelKeyNotProtectedError) return true
   const message = error instanceof Error ? error.message.toLowerCase() : ''
   const permanentMessageHint = [
     'no output or preview image was produced',
@@ -912,11 +924,11 @@ async function waitForHistory(
           (message) => message[0] === 'execution_error'
         )
         const detail = executionMessage?.[1]
-        throw new ComfyExecutionError(
+        const told =
           typeof detail === 'object' && detail && 'exception_message' in detail
-            ? String(detail.exception_message)
-            : 'ComfyUI execution failed'
-        )
+            ? maskForRecord(String(detail.exception_message), [result])?.value
+            : undefined
+        throw new ComfyExecutionError(told ?? 'ComfyUI execution failed')
       }
       if (result.status?.completed || result.status?.status_str === 'success') return result
     }
@@ -927,6 +939,10 @@ async function waitForHistory(
 
 export type ComfyBatchRunnerOptions = {
   createClient?: (baseUrl: string) => ComfyBatchHttpClient
+  /** What the user allowed about model keys for this batch. */
+  keySend?: KeySendAllowance
+  /** This batch was taken up again from disk: "this time" answers did not come with it. */
+  afterRestart?: boolean
   onStatus?: (status: ComfyBatchStatus) => void
   /** Remove a temporary file uploaded to a locally managed ComfyUI instance. */
   deleteUploadedInput?: (input: ComfyBatchUploadedInput) => Promise<void>
@@ -958,6 +974,13 @@ export class ComfyBatchRunner {
   private statusValue: ComfyBatchStatus
   private nextQueueIndex = 0
   private yieldRequested = false
+  /** Why nothing more is started: no instance may be given a key of this workflow. */
+  private keyStop: string | undefined
+  /**
+   * Instances that the user has not allowed a key of this workflow for, by id since a probe may
+   * replace the object. Nothing of this batch goes to them until the user retries.
+   */
+  private readonly keyDenied = new Set<string>()
 
   constructor(
     private readonly request: StartComfyBatchReq,
@@ -1589,18 +1612,26 @@ export class ComfyBatchRunner {
     // flight. This prevents the preparation headroom from admitting another
     // item behind a prompt that is already waiting on ComfyUI.
     onExecutionStarted?.()
+    // Whether ComfyUI is known to be done with the prompt; else its passphrases stay a while.
+    let over = false
     try {
       promptId = await runtime.client.prompt(
         workflow,
         clientId,
         requestedPromptId,
-        this.abortController.signal
+        this.abortController.signal,
+        this.options.keySend
       )
       if (promptId !== requestedPromptId) {
         this.activePrompts.delete(requestedPromptId)
         this.activePrompts.set(promptId, runtime.client)
       }
     } catch (error) {
+      // Nothing was sent: there is nothing to look for.
+      if (error instanceof ModelKeyNotSentError) {
+        this.activePrompts.delete(requestedPromptId)
+        throw error
+      }
       const recovery = await runtime.client.waitForPromptAdmission(
         requestedPromptId,
         this.abortController.signal,
@@ -1609,6 +1640,7 @@ export class ComfyBatchRunner {
       )
       if (!recovery.admitted) {
         this.activePrompts.delete(requestedPromptId)
+        modelKeyGuard.end(requestedPromptId, this.abortController.signal.aborted)
         throw error
       }
       promptId = recovery.promptId
@@ -1619,6 +1651,7 @@ export class ComfyBatchRunner {
     }
     try {
       const history = await waitForHistory(runtime.client, promptId, this.abortController.signal)
+      modelKeyGuard.end(requestedPromptId, true)
       // ComfyUI has finished using the GPU once history is complete. Release
       // the execution slot before downloading/committing the output so a slow
       // remote filesystem or /view response cannot leave the GPU idle.
@@ -1629,14 +1662,27 @@ export class ComfyBatchRunner {
         { profileId: runtime.profile.id, promptId, file: output },
         { delayMs: 75 }
       )
+      // Kept in the status, for who looks later: nobody may be watching now.
+      if (mayHoldKey(outputBytes)) {
+        this.statusValue.mayHoldKeyFiles = [
+          ...(this.statusValue.mayHoldKeyFiles ?? []),
+          item.source.relativePath
+        ]
+      }
       await atomicCommitPng(item.outputPath, outputBytes, {
         sourceSha256: item.source.sha256,
         planFingerprint: this.manifest.planFingerprint
       })
       await this.cleanupUploadedInput({ profile: runtime.profile, file: uploaded })
+      over = true
       return true
+    } catch (error) {
+      // ComfyUI reported the end of it, or the user cancelled.
+      over = error instanceof ComfyExecutionError || this.abortController.signal.aborted
+      throw error
     } finally {
       this.activePrompts.delete(promptId)
+      modelKeyGuard.end(requestedPromptId, over)
     }
   }
 
@@ -1727,7 +1773,7 @@ export class ComfyBatchRunner {
     let runtime = initialRuntime
     let prepared: PreparedBatchSource | undefined
     while (!this.abortController.signal.aborted) {
-      if (this.yieldRequested) {
+      if (this.yieldRequested || this.keyStop !== undefined) {
         this.statusValue.pending += 1
         this.emit()
         return
@@ -1739,10 +1785,11 @@ export class ComfyBatchRunner {
           // A failed refresh is transient; keep retrying while the item is
           // still pending instead of converting the whole job to an error.
         }
-        runtime = this.scheduler.pick(this.runtimes, tried) ?? undefined
+        const excluded = new Set([...tried, ...this.deniedRuntimes()])
+        runtime = this.scheduler.pick(this.runtimes, excluded) ?? undefined
         if (!runtime) {
           tried.clear()
-          runtime = this.scheduler.pick(this.runtimes) ?? undefined
+          runtime = this.scheduler.pick(this.runtimes, this.deniedRuntimes()) ?? undefined
         }
         if (!runtime) {
           await new Promise((resolve) => setTimeout(resolve, SUPERVISOR_WAIT_MS))
@@ -1820,10 +1867,32 @@ export class ComfyBatchRunner {
         return
       } catch (error) {
         if (this.abortController.signal.aborted) return
+        if (error instanceof ModelKeyConsentError) {
+          this.keyDenied.add(activeRuntime.profile.id)
+          const another = (): boolean =>
+            this.runtimes.some(
+              (one) => !this.keyDenied.has(one.profile.id) && one.available && one.compatible
+            )
+          if (!another()) {
+            await this.refreshProfilesIfNeeded(true).catch(() => undefined)
+            await new Promise((resolve) => setTimeout(resolve, 0))
+          }
+          if (another()) {
+            runtime = undefined
+            continue
+          }
+          await this.stopForKeys(error.message)
+          this.statusValue.pending += 1
+          this.emit()
+          return
+        }
         const permanentError = isPermanentBatchError(error, attempt)
         if (isRetryableInstanceError(error)) {
           let hasUntriedRuntime = this.runtimes.some(
-            (candidate) => candidate !== activeRuntime && !tried.has(candidate)
+            (candidate) =>
+              candidate !== activeRuntime &&
+              !tried.has(candidate) &&
+              !this.keyDenied.has(candidate.profile.id)
           )
           if (!hasUntriedRuntime) {
             // The fallback may have been unavailable during the last probe. A
@@ -1840,7 +1909,10 @@ export class ComfyBatchRunner {
               // fallback probe itself is unavailable.
             }
             hasUntriedRuntime = this.runtimes.some(
-              (candidate) => candidate !== activeRuntime && !tried.has(candidate)
+              (candidate) =>
+                candidate !== activeRuntime &&
+                !tried.has(candidate) &&
+                !this.keyDenied.has(candidate.profile.id)
             )
           }
           if (hasUntriedRuntime) {
@@ -1882,10 +1954,33 @@ export class ComfyBatchRunner {
     }
   }
 
-  retryFailedItems(): ComfyBatchStatus {
+  /**
+   * No instance may be given the key: nothing more is started. What was not run stays in the queue
+   * on disk, and a retry goes on with it.
+   */
+  private async stopForKeys(reason: string): Promise<void> {
+    const { mainText } = await import('../i18n/mainText')
+    const why = this.options.afterRestart
+      ? mainText('comfyKeys.reason.join', {
+          first: mainText('comfyKeys.batch.afterRestart'),
+          next: reason
+        })
+      : reason
+    this.keyStop ??= mainText('comfyKeys.batch.stopped', { why })
+  }
+
+  private deniedRuntimes(): Set<InstanceRuntime> {
+    return new Set(this.runtimes.filter((one) => this.keyDenied.has(one.profile.id)))
+  }
+
+  /** `keySend` holds what the user has answered just before this retry. */
+  retryFailedItems(keySend?: KeySendAllowance): ComfyBatchStatus {
     if (this.statusValue.state !== 'running') {
       throw new Error('Cannot retry a batch that is not running')
     }
+    if (keySend) this.options.keySend = keySend
+    // The user may have allowed it now: each instance is asked again.
+    this.keyDenied.clear()
 
     const failedPaths = [...new Set(this.statusValue.failedFiles)].filter(
       (relativePath) => !this.retryQueuedPaths.has(relativePath)
@@ -1916,7 +2011,10 @@ export class ComfyBatchRunner {
     let lastSupervisorRefreshAt = 0
     while (
       !this.abortController.signal.aborted &&
-      (workers.size > 0 || (!this.yieldRequested && this.nextQueueIndex < this.queue.length))
+      (workers.size > 0 ||
+        (!this.yieldRequested &&
+          this.keyStop === undefined &&
+          this.nextQueueIndex < this.queue.length))
     ) {
       if (Date.now() - lastSupervisorRefreshAt >= PROFILE_RETRY_INTERVAL_MS) {
         // Successful probes publish incrementally; don't block dispatch on a
@@ -1928,9 +2026,10 @@ export class ComfyBatchRunner {
       while (
         !this.abortController.signal.aborted &&
         !this.yieldRequested &&
+        this.keyStop === undefined &&
         this.nextQueueIndex < this.queue.length
       ) {
-        const runtime = this.scheduler.pick(this.runtimes)
+        const runtime = this.scheduler.pick(this.runtimes, this.deniedRuntimes())
         if (!runtime) break
         const item = this.queue[this.nextQueueIndex]
         this.nextQueueIndex += 1
@@ -1953,7 +2052,12 @@ export class ComfyBatchRunner {
         )
       }
 
-      if (!workers.size && !this.yieldRequested && this.nextQueueIndex < this.queue.length) {
+      if (
+        !workers.size &&
+        !this.yieldRequested &&
+        this.keyStop === undefined &&
+        this.nextQueueIndex < this.queue.length
+      ) {
         // No usable instance is also a retryable condition. Keep the queued
         // files pending and continue probing until an instance becomes ready
         // or the user cancels the batch.
@@ -1968,7 +2072,8 @@ export class ComfyBatchRunner {
       }
     }
     await Promise.allSettled(workers)
-    if (!this.yieldRequested) {
+    // Where items were handed back to the queue, `pending` already counts them.
+    if (!this.yieldRequested && this.keyStop === undefined) {
       this.statusValue.pending = Math.max(0, this.queue.length - this.nextQueueIndex)
     }
   }
@@ -1986,6 +2091,9 @@ export class ComfyBatchRunner {
       await this.manifestWriteQueue
       if (this.abortController.signal.aborted) {
         this.statusValue.state = 'cancelled'
+      } else if (this.keyStop !== undefined) {
+        this.statusValue.state = 'error'
+        this.statusValue.error = this.keyStop
       } else if (this.yieldRequested) {
         this.statusValue.state = 'queued'
         this.statusValue.finishedAt = undefined

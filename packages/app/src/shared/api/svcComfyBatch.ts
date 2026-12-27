@@ -1,4 +1,5 @@
 import type { Workflow } from '@shared/comfy/types'
+import type { CheckModelKeysResp } from './svcModelKeyConsent'
 import type { ServiceDefSheet } from './apiUtils/serviceDefSheet'
 
 export type ComfyBatchProfile = {
@@ -51,6 +52,8 @@ export type ComfyBatchStatus = {
   pending: number
   error?: string
   failedFiles: string[]
+  /** Saved pictures that may still hold a model key. */
+  mayHoldKeyFiles?: string[]
   startedAt?: number
   finishedAt?: number
   submittedAt?: number
@@ -71,6 +74,8 @@ export type StartComfyBatchReq = {
   workflow: Workflow
   imageInputSlot: string
   outputNodeIds: string[]
+  /** From `svcModelKeyConsent.answer`: what the user just allowed for this batch. */
+  keyConsentId?: string
 }
 
 export type StartComfyBatchResp = { status: ComfyBatchStatus }
@@ -78,7 +83,7 @@ export type GetComfyBatchStatusReq = { jobId?: string }
 export type GetComfyBatchStatusResp = { status: ComfyBatchStatus }
 export type ListComfyBatchJobsReq = Record<string, never>
 export type ListComfyBatchJobsResp = { jobs: ComfyBatchStatus[] }
-export type RetryFailedComfyBatchReq = { jobId: string }
+export type RetryFailedComfyBatchReq = { jobId: string; keyConsentId?: string }
 export type RetryFailedComfyBatchResp = { status: ComfyBatchStatus }
 export type CancelComfyBatchReq = { jobId: string }
 export type CancelComfyBatchResp = { status: ComfyBatchStatus }
@@ -102,6 +107,7 @@ export type ComfyBatchSvc = {
   status(req: GetComfyBatchStatusReq): Promise<GetComfyBatchStatusResp>
   listJobs(req: ListComfyBatchJobsReq): Promise<ListComfyBatchJobsResp>
   retryFailed(req: RetryFailedComfyBatchReq): Promise<RetryFailedComfyBatchResp>
+  checkRetryKeys(req: RetryFailedComfyBatchReq): Promise<CheckModelKeysResp>
   cancel(req: CancelComfyBatchReq): Promise<CancelComfyBatchResp>
   dismiss(req: DismissComfyBatchReq): Promise<DismissComfyBatchResp>
   reorder(req: ReorderComfyBatchReq): Promise<ReorderComfyBatchResp>
@@ -115,6 +121,7 @@ export const comfyBatchSvcDef: ServiceDefSheet<ComfyBatchSvc> = {
   status: { type: 'unary' },
   listJobs: { type: 'unary' },
   retryFailed: { type: 'unary' },
+  checkRetryKeys: { type: 'unary' },
   cancel: { type: 'unary' },
   dismiss: { type: 'unary' },
   reorder: { type: 'unary' }

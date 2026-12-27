@@ -13,6 +13,7 @@ import {
   summarizeQAppGeneratedResults,
   waitForQAppPromptResult
 } from './qAppPromptResult'
+import { normalizeQAppErrorMessage } from './qAppErrorMessage'
 
 describe('waitForQAppPromptResult', () => {
   it('returns existing history without waiting again', async () => {
@@ -241,6 +242,22 @@ describe('handleQAppPromptErrorResult', () => {
       '\u751f\u6210\u5931\u8d25: formatted:CUDA out of memory'
     )
     expect(handlers.notifyInfo).not.toHaveBeenCalled()
+  })
+
+  // Main did not send the task: the page has to say why, in the words it was given.
+  it.each([
+    ['ModelKeyNotProtectedError', '没有提交：这个模型地址无法中转，模型密钥会被写进图片。'],
+    ['ModelKeyComfyUnreachableError', '没有提交：暂时连不上 ComfyUI，请稍后再试。'],
+    ['ModelKeyComfyUnreachableError', 'Not sent: ComfyUI cannot be reached at the moment.']
+  ])('shows why nothing was sent (%s): %s', (type, reason) => {
+    const handlers = createHandlers('qapp-1', 'canvas-1')
+    handlers.formatError.mockImplementation((raw) => normalizeQAppErrorMessage(String(raw)))
+
+    handleQAppPromptErrorResult('task-9', executionErrorStatus('task-9', type, reason), handlers)
+
+    expect(handlers.notifyError).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining(`: ${reason}`)
+    )
   })
 
   it('classifies a prompt error as a failure', () => {

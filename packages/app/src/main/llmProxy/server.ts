@@ -23,6 +23,8 @@ import {
   resolveProfileProvider
 } from '@shared/llm'
 import { getConfig } from '../config/config'
+import { configuredModelKeys } from '../comfy/llmKeySwap'
+import { clearQAppKeys, type QAppContent } from '../qApp/qAppKeys'
 import { LLMProxySvcImpl } from '../api/svcLLMProxyImpl'
 import {
   ChatMessage,
@@ -49,6 +51,7 @@ import {
   handleMagicPotMcpLegacySseOpenRequest
 } from '../mcp/platform/httpBridge'
 import { getMcpRuntimeStatus } from '../mcp/status'
+import { catalogForRemote, toolResultForRemote } from '../mcp/forRemote'
 import { readTestUiEnv, resolveTestArtifactPath, resolveTestUiPolicy } from '../testUiPolicy'
 import { isLocalFileSource, normalizeLocalFilePath } from '../utils/localFileUrl'
 import { getChatMediaDir, sanitizeChatMediaScope } from './chatMediaDir'
@@ -767,6 +770,18 @@ const getCorsOrigin = (
   // Remote binds likewise require an explicit allowlist, even when bearer auth is enabled.
   if (!allowed.has(requestOrigin)) return undefined
   return requestOrigin
+}
+
+/** `null` when the keys could not be taken out; the quick app as it is stored is never the answer. */
+const clearedForRemote = ({ cfg, workflow, manifest }: QAppContent) => {
+  try {
+    return clearQAppKeys(
+      { cfg, workflow, manifest },
+      { configured: configuredModelKeys(getConfig()) }
+    )
+  } catch {
+    return null
+  }
 }
 
 const getMcpServerPath = () => cleanString(getConfig().mcp_config?.server?.path) || '/api/mcp'
@@ -1586,9 +1601,20 @@ export function startLLMProxyServer(): void {
         }
         const { QAppFSCli } = await import('../qApp/fs')
         const qAppFSCli = new QAppFSCli()
-        const { cfg, workflow, manifest } = await qAppFSCli.getQApp(key)
+        const stored = await qAppFSCli.getQApp(key)
+        // A remote client is not given this computer's keys, as with the model profiles above.
+        const cleared = clearedForRemote(stored)
+        if (!cleared) {
+          res.writeHead(500, { 'Content-Type': 'application/json' })
+          res.end(
+            JSON.stringify({
+              error: 'The quick app is not sent: could not make sure the keys were removed from it.'
+            })
+          )
+          return
+        }
         res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ cfg, workflow, manifest }))
+        res.end(JSON.stringify({ ...cleared.content, keysRemoved: cleared.removed }))
         return
       }
 
@@ -1611,7 +1637,7 @@ export function startLLMProxyServer(): void {
         }
         const snapshot = buildMagicPotAppCatalogSnapshot(config, { runtimeStatus })
         res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify(snapshot))
+        res.end(JSON.stringify(catalogForRemote(snapshot)))
         return
       }
 
@@ -1778,7 +1804,8 @@ export function startLLMProxyServer(): void {
         )
 
         res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ result: buildSafeToolResponseResult(result) }))
+        const told = toolResultForRemote(cleanString(reqData.toolName)!, result)
+        res.end(JSON.stringify({ result: buildSafeToolResponseResult(told) }))
         return
       }
 

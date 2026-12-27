@@ -42,6 +42,7 @@ import {
 import { McpClientManager } from '../mcp/clientManager'
 import { getMcpClientManager } from '../mcp/runtime'
 import { getMcpRuntimeStatus } from '../mcp/status'
+import { cleanStatus } from '../mcp/failureText'
 import { prepareAgentTerminalCommand } from './agentTerminal'
 import {
   getAssistantTerminalPolicyRuntime,
@@ -3753,7 +3754,8 @@ export class AssistantToolRegistry {
 
     if (normalizedName === 'mcp.status') {
       const status = await getMcpRuntimeStatus(context.config, this.mcpClientManager)
-      return jsonToolResult(status)
+      // The assistant is how the user learns why a server fails; the model vendor reads it too.
+      return jsonToolResult(cleanStatus(status, context.config))
     }
 
     const handler = Object.prototype.hasOwnProperty.call(toolHandlers, normalizedName)

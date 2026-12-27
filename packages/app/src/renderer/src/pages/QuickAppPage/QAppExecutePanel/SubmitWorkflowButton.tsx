@@ -17,6 +17,7 @@ import { readPendingQAppGenerationSessionId } from '../utils/qAppTaskPackBridge'
 import { resolveQAppSessionKey } from '../utils/qAppSessionIdentity'
 import type { ProjectTraceEventStatus } from '@shared/projectTrace'
 import { emitProjectTraceRuntimeEvent } from '@renderer/features/projectTrace/projectTraceRuntime'
+import { confirmModelKeys } from '@renderer/components/modelKeyConfirm'
 
 type SubmitWorkflowButtonProps = {
   isConnected: boolean
@@ -88,9 +89,16 @@ const SubmitWorkflowButton: React.FC<SubmitWorkflowButtonProps> = ({
       emitQuickAppTraceEvent('info', 'Quick app workflow submission started.')
 
       const workflow = await buildWorkflow()
+      const keys = await confirmModelKeys({ kind: 'task', workflow, qAppKey: currentQAppKey })
+      if (!keys.proceed) {
+        setStatus({ severity: 'info', text: t('model_keys.not_sent') })
+        setIsRunning(false)
+        return
+      }
       const generationSessionId = readPendingQAppGenerationSessionId(currentQAppKey || '')
       const { prompt_id } = await api().svcComfy.submitWorkflow(
         buildQAppSubmitWorkflowRequest({
+          keyConsentId: keys.keyConsentId,
           prompt: workflow,
           qAppKey: currentQAppKey,
           clientId: submitClientId,

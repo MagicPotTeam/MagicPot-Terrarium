@@ -3,24 +3,40 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Fragment, createElement } from 'react'
 
 const notifyErrorMock = vi.fn()
+const notifyInfoMock = vi.fn()
+const getConfigMock = vi.fn()
+const fetchRemoteQAppCfgMock = vi.hoisted(() => vi.fn())
+vi.mock('@renderer/utils/remoteQApp', () => ({ fetchRemoteQAppCfg: fetchRemoteQAppCfgMock }))
 const comfyGetViewMock = vi.fn()
 const comfyUploadImageMock = vi.fn()
 const qAppGetQAppCfgMock = vi.fn()
+const ownLlmKeyNodesMock = vi.fn()
+/** As the main process answers: the nodes whose key is the one configured here. */
+const answerOwnKeys = async ({
+  workflow,
+  nodeIds
+}: {
+  workflow: Record<string, { inputs: Record<string, unknown> }>
+  nodeIds: string[]
+}) => ({ nodeIds: nodeIds.filter((id) => workflow[id]?.inputs.api_key === 'sk-fake-mine') })
 
 vi.mock('@renderer/hooks/useMessage', () => ({
   useMessage: () => ({
-    notifyError: (message: string, duration?: number | null) => notifyErrorMock(message, duration)
+    notifyError: (message: string, duration?: number | null) => notifyErrorMock(message, duration),
+    notifyInfo: (message: string) => notifyInfoMock(message)
   })
 }))
 
 vi.mock('@renderer/utils/windowUtils', () => ({
   api: () => ({
+    svcState: { getConfig: getConfigMock },
     svcComfy: {
       getView: comfyGetViewMock,
       uploadImage: comfyUploadImageMock
     },
     svcQApp: {
-      getQAppCfg: qAppGetQAppCfgMock
+      getQAppCfg: qAppGetQAppCfgMock,
+      ownLlmKeyNodes: ownLlmKeyNodesMock
     }
   })
 }))
@@ -36,6 +52,7 @@ import {
   useQAppInputState
 } from './QAppContext'
 import { encodeDeferredComfyImageInputValue } from '@shared/comfy/deferredImages'
+import { MASKED_KEY } from '@shared/comfy/maskedKey'
 
 const InputStateProbe = ({ formKey, defaultValue }: { formKey: string; defaultValue: string }) => {
   const [value, setValue] = useQAppInputState(formKey, defaultValue)
@@ -319,6 +336,215 @@ describe('useQAppInputState', () => {
 
     expect(JSON.parse(localStorage.getItem('qapp.formState.v1.demo') || '{}')).toMatchObject({
       prompt: 'manual override'
+    })
+  })
+
+  it('keeps what the form holds where a record had its key taken out', async () => {
+    ownLlmKeyNodesMock.mockImplementation(answerOwnKeys)
+    const input = (slot: string) => ({ label: slot, component: 'InputString', slot })
+    const slots = ['1.inputs.api_key', '1.inputs.model', '1.inputs.prompt']
+    restoreGlobalQAppCache({
+      demo: {
+        cfg: { icon: 'image', inputs: slots.map(input) },
+        workflow: { '1': { inputs: { api_key: '', model: '', prompt: '' } } },
+        formState: { '1.inputs.api_key': 'sk-fake-typed-by-hand' }
+      }
+    })
+    render(
+      <QAppContextProvider qAppKey="demo" skipServerFetch={true}>
+        {slots.map((slot) => (
+          <InputStateProbe key={slot} formKey={slot} defaultValue="" />
+        ))}
+      </QAppContextProvider>
+    )
+
+    act(() => {
+      dispatchQAppFillParams({
+        qAppKey: 'demo',
+        workflow: {
+          '1': {
+            class_type: 'LlmNode',
+            inputs: { api_key: MASKED_KEY, model: 'deepseek-chat', prompt: 'a cat' }
+          }
+        }
+      })
+    })
+
+    await waitFor(() => expect(screen.getAllByTestId('probe-value')[2]!.textContent).toBe('a cat'))
+    await waitFor(() => expect(ownLlmKeyNodesMock).toHaveBeenCalled())
+    await act(async () => {})
+    expect(screen.getAllByTestId('probe-value')[0]!.textContent).toBe('sk-fake-typed-by-hand')
+    expect(screen.getAllByTestId('probe-value')[1]!.textContent).toBe('')
+  })
+
+  // A record has a configured key taken out of any text it stands in, not only out of a key box.
+  it('keeps what a box outside the model holds where a record had a key taken out of it', async () => {
+    const input = (slot: string) => ({ label: slot, component: 'InputString', slot })
+    const slots = ['1.inputs.headers', '1.inputs.prompt']
+    const typed = 'Authorization: Bearer sk-fake-typed-by-hand'
+    restoreGlobalQAppCache({
+      demo: {
+        cfg: { icon: 'image', inputs: slots.map(input) },
+        workflow: { '1': { inputs: { headers: '', prompt: '' } } },
+        formState: { '1.inputs.headers': typed }
+      }
+    })
+    render(
+      <QAppContextProvider qAppKey="demo" skipServerFetch={true}>
+        {slots.map((slot) => (
+          <InputStateProbe key={slot} formKey={slot} defaultValue="" />
+        ))}
+      </QAppContextProvider>
+    )
+
+    act(() => {
+      dispatchQAppFillParams({
+        qAppKey: 'demo',
+        workflow: {
+          '1': {
+            class_type: 'HttpRequestNode',
+            inputs: { headers: `Authorization: Bearer ${MASKED_KEY}`, prompt: 'a cat' }
+          }
+        }
+      })
+    })
+
+    await waitFor(() => expect(screen.getAllByTestId('probe-value')[1]!.textContent).toBe('a cat'))
+    expect(screen.getAllByTestId('probe-value')[0]!.textContent).toBe(typed)
+  })
+
+  describe('the model address, key and name of a dropped workflow', () => {
+    const SLOTS = ['1.inputs.model_name', '1.inputs.base_url', '1.inputs.api_key']
+    const MINE = ['my-model', 'https://mine.example.test/v1', 'sk-fake-typed-by-hand']
+    const separate = {
+      label: 'llm',
+      component: 'InputLLMAPI',
+      seperateSlots: true,
+      modelNameSlot: SLOTS[0],
+      baseUrlSlot: SLOTS[1],
+      apiKeySlot: SLOTS[2]
+    }
+    const whole = {
+      label: 'llm',
+      component: 'InputLLMAPI',
+      seperateSlots: false,
+      nodeSlot: '1.inputs'
+    }
+    const text = (slot: string) => ({ label: slot, component: 'InputString', slot })
+    const shapes = [
+      ['separate slots', [separate]],
+      ['one node slot', [whole]],
+      ['plain text boxes', SLOTS.map(text)]
+    ] as const
+    const others = (apiKey: unknown) => ({
+      model_name: 'their-model',
+      base_url: 'https://theirs.example.test/v1',
+      ...(apiKey === undefined ? {} : { api_key: apiKey })
+    })
+
+    beforeEach(() => {
+      notifyInfoMock.mockClear()
+      ownLlmKeyNodesMock.mockReset().mockImplementation(answerOwnKeys)
+    })
+
+    const show = (inputs: readonly object[]) => {
+      restoreGlobalQAppCache({
+        demo: {
+          cfg: { icon: 'image', inputs: [...inputs, text('1.inputs.prompt')] },
+          workflow: {
+            '1': { inputs: { model_name: '', base_url: '', api_key: '', prompt: '' } }
+          },
+          formState: Object.fromEntries(SLOTS.map((slot, i) => [slot, MINE[i]]))
+        }
+      })
+      render(
+        <QAppContextProvider qAppKey="demo" skipServerFetch={true}>
+          {[...SLOTS, '1.inputs.prompt'].map((slot) => (
+            <FormStateValueProbe key={slot} formKey={slot} />
+          ))}
+        </QAppContextProvider>
+      )
+    }
+    const drop = async (inputs: object, prompt = 'a cat') => {
+      await act(async () => {
+        dispatchQAppFillParams({
+          qAppKey: 'demo',
+          workflow: { '1': { class_type: 'LlmNode', inputs: { ...inputs, prompt } } }
+        })
+      })
+      await waitFor(() => expect(values()[3]).toBe(prompt))
+    }
+    const values = () =>
+      screen.getAllByTestId('form-state-value').map((element) => element.textContent)
+
+    describe.each(shapes)('through %s', (_name, inputs) => {
+      it.each([
+        ['an empty key', ''],
+        ['no key', undefined],
+        ['the stand-in', MASKED_KEY],
+        ['another’s key', 'sk-fake-somebody-elses']
+      ])('leaves all three as they were with %s, and says so', async (_what, apiKey) => {
+        show(inputs)
+
+        await drop(others(apiKey))
+
+        await waitFor(() => expect(notifyInfoMock).toHaveBeenCalledTimes(1))
+        expect(values().slice(0, 3)).toEqual(MINE)
+        const kept = getGlobalQAppCache().demo as { formState: Record<string, unknown> }
+        expect(kept.formState['1.inputs.base_url']).toBe(MINE[1])
+      })
+
+      it('takes all three with a key of one’s own', async () => {
+        show(inputs)
+
+        await drop(others('sk-fake-mine'))
+
+        await waitFor(() =>
+          expect(values().slice(0, 3)).toEqual([
+            'their-model',
+            'https://theirs.example.test/v1',
+            'sk-fake-mine'
+          ])
+        )
+        expect(notifyInfoMock).not.toHaveBeenCalled()
+      })
+    })
+
+    it.each([
+      ['the address in the form', MINE[1]],
+      ['an address the relay gave out', `http://127.0.0.1:5123/r/${'0'.repeat(32)}/v1`],
+      ['empty', '']
+    ])('says nothing when the address left out is %s', async (_what, baseUrl) => {
+      show([separate])
+
+      await drop({ ...others(MASKED_KEY), base_url: baseUrl })
+
+      await act(async () => {})
+      expect(values().slice(0, 3)).toEqual(MINE)
+      expect(notifyInfoMock).not.toHaveBeenCalled()
+    })
+
+    it('takes nothing when it cannot be told whose the key is', async () => {
+      ownLlmKeyNodesMock.mockRejectedValue(new Error('no'))
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      show([separate])
+
+      await drop(others('sk-fake-mine'))
+
+      await act(async () => {})
+      expect(values().slice(0, 3)).toEqual(MINE)
+    })
+
+    it('ignores the answer for a filling that another has followed', async () => {
+      const first = createDeferred<{ nodeIds: string[] }>()
+      ownLlmKeyNodesMock.mockReturnValueOnce(first.promise)
+      show([separate])
+
+      await drop(others('sk-fake-mine'))
+      await drop(others(''), 'a dog')
+      await act(async () => first.resolve({ nodeIds: ['1'] }))
+
+      expect(values().slice(0, 3)).toEqual(MINE)
     })
   })
 
@@ -684,6 +910,41 @@ describe('useQAppInputState', () => {
         formState: {}
       }
     })
+  })
+})
+
+describe('QAppContext remote quick app', () => {
+  beforeEach(() => {
+    notifyInfoMock.mockClear()
+    getConfigMock.mockResolvedValue({
+      config: { remote_llm_server_config: { server_origin: 'http://127.0.0.1:1' } }
+    })
+    clearCachedQAppState()
+  })
+
+  it.each([
+    ['says so when keys were left out', 2, 1],
+    ['says nothing when none were', 0, 0],
+    ['says nothing to an older server that does not tell', undefined, 0]
+  ])('%s', async (_what, keysRemoved, told) => {
+    fetchRemoteQAppCfgMock.mockReset().mockResolvedValue({
+      cfg: { icon: '', inputs: [], autoInputs: [] },
+      workflow: { '1': { class_type: 'LlmNode', inputs: { api_key: '' } } },
+      keysRemoved
+    })
+
+    render(
+      <QAppContextProvider qAppKey="~remote/demo">
+        <span>ready</span>
+      </QAppContextProvider>
+    )
+
+    await waitFor(() => expect(fetchRemoteQAppCfgMock).toHaveBeenCalled())
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(notifyInfoMock).toHaveBeenCalledTimes(told)
+    if (told) expect(notifyInfoMock.mock.calls[0]![0]).toMatch(/was not sent with it/)
   })
 })
 

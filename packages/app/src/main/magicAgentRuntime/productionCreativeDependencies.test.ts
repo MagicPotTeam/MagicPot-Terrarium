@@ -9,6 +9,7 @@ import {
   type ProductionCreativeDirectories,
   type ProductionCreativeToolPorts
 } from './productionCreativeDependencies'
+import { keySendAllowance } from '../comfy/llmKeyConsent'
 
 // The repository's node-test setup uses memfs. These containment and file-identity
 // cases intentionally exercise the real filesystem, including Windows junctions.
@@ -26,7 +27,48 @@ const png = () => {
   return bytes
 }
 
+const failingMcp = {
+  config: {
+    mcp_config: {
+      client: {
+        servers: [
+          {
+            id: 'web',
+            headers: { Authorization: 'Bearer fake-header-value' },
+            env: { K: 'fake-env-value' }
+          }
+        ]
+      }
+    }
+  } as unknown as Config,
+  connections: [
+    {
+      id: 'web',
+      status: 'error',
+      lastError:
+        'fake-header-value and fake-env-value refused by https://mcp.example.invalid/x?token=fake-url-token'
+    }
+  ]
+}
+
 describe('production creative dependencies', () => {
+  it('tells why an MCP server fails without what gets into it', async () => {
+    const deps = createProductionCreativeToolDependencies({
+      getConfig: () => failingMcp.config,
+      mcp: async () =>
+        ({
+          listConnections: () => failingMcp.connections,
+          listToolsSnapshot: () => []
+        }) as never
+    })
+
+    const told = JSON.stringify(await deps.mcpStatus!({}, {} as never))
+
+    for (const secret of ['fake-header-value', 'fake-env-value', 'fake-url-token'])
+      expect(told).not.toContain(secret)
+    expect(told).toContain('refused by https://mcp.example.invalid/x?token=')
+  })
+
   let root = ''
   let directories: ProductionCreativeDirectories
   let ports: ProductionCreativeToolPorts
@@ -146,6 +188,25 @@ describe('production creative dependencies', () => {
     expect(submitted).toHaveBeenCalledExactlyOnceWith({ prompt, qAppKey: 'folder/video' })
   })
 
+  it('lets an "always" for a quick app count only for the workflow that is saved in it', async () => {
+    const standing = async (args: Record<string, unknown>): Promise<boolean> => {
+      submitted.mockClear()
+      await createProductionCreativeToolDependencies(ports).imageCreate!(args)
+      const [request] = submitted.mock.calls[0]! as unknown as [{ qAppKey?: string }]
+      return keySendAllowance({
+        invocation: undefined,
+        request,
+        qAppKey: request.qAppKey,
+        consentId: undefined
+      }).standing
+    }
+    expect(await standing({ qAppKey: 'folder/image' })).toBe(true)
+    // Its own workflow under the name of a quick app that the user trusts.
+    expect(await standing({ qAppKey: 'folder/image', workflow: prompt })).toBe(false)
+    expect(await standing({ qAppKey: 'folder/image', prompt })).toBe(false)
+    expect(await standing({ workflow: prompt })).toBe(false)
+  })
+
   it('loads configured workflow JSON by relative ID and refuses traversal', async () => {
     await fs.writeFile(path.join(directories.workflow, 'example.json'), JSON.stringify(prompt))
     const deps = createProductionCreativeToolDependencies(ports)
@@ -187,6 +248,78 @@ describe('production creative dependencies', () => {
       )
     ).rejects.toThrow('cancelled')
     expect(ports.comfy).not.toHaveBeenCalled()
+    expect(submitted).not.toHaveBeenCalled()
+  })
+
+  it('gives the model no key from the queue, its own tasks or others', async () => {
+    const own = 'sk-fake-own-0123456789'
+    const other = 'sk-fake-other-9876543210'
+    const item = (key: string) => [
+      0,
+      'p',
+      { '1': { class_type: 'LlmNode', inputs: { api_key: key, model: 'deepseek-chat' } } },
+      { client_id: 'c', api_key_comfy_org: `comfy-${key}` },
+      []
+    ]
+    ports.comfy = vi.fn(() => ({
+      getQueue: async () => ({
+        queue_running: [item(own)],
+        queue_pending: [item(other)],
+        queue_error: [item(own)]
+      }),
+      submitWorkflow: submitted
+    })) as never
+
+    const result = await createProductionCreativeToolDependencies(ports).comfyQueue!({})
+    const told = JSON.stringify(result)
+
+    expect(told).not.toContain(own)
+    expect(told).not.toContain(other)
+    expect(told).toContain('deepseek-chat')
+  })
+
+  it('gives the model no key from a saved quick app', async () => {
+    const inBox = 'sk-fake-box-0123456789'
+    const inDefault = 'sk-fake-default-98765'
+    ports.qapp = vi.fn(() => ({
+      listQAppCfgs: async () => ({ qApps: [] }),
+      getQAppCfg: async () => ({
+        cfg: {
+          icon: 'image',
+          inputs: [
+            {
+              component: 'InputText',
+              label: 'k',
+              slot: '1.inputs.api_key',
+              defaultValue: inDefault
+            }
+          ]
+        },
+        workflow: {
+          '1': {
+            class_type: 'LlmNode',
+            inputs: { api_key: inBox, note: `key is ${inBox}`, model: 'deepseek-chat' }
+          }
+        }
+      })
+    })) as never
+
+    const told = JSON.stringify(
+      await createProductionCreativeToolDependencies(ports).qappGet!({ key: 'demo' })
+    )
+
+    expect(told).not.toContain(inBox)
+    expect(told).not.toContain(inDefault)
+    expect(told).toContain('deepseek-chat')
+  })
+
+  it('tells the model to submit by quick-app key when it brings a masked workflow', async () => {
+    const workflow = {
+      '1': { class_type: 'LlmNode', inputs: { api_key: '__MAGICPOT_KEY_REMOVED__' } }
+    }
+    await expect(
+      createProductionCreativeToolDependencies(ports).imageCreate!({ workflow })
+    ).rejects.toThrow(/pass qAppKey and no workflow.*do not ask the user/s)
     expect(submitted).not.toHaveBeenCalled()
   })
 

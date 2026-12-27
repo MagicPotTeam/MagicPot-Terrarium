@@ -1,4 +1,8 @@
 import {
+  ClearQAppKeysReq,
+  ClearQAppKeysResp,
+  OwnLlmKeyNodesReq,
+  OwnLlmKeyNodesResp,
   DeleteQAppCfgReq,
   DeleteQAppCfgResp,
   DeleteQAppReq,
@@ -13,6 +17,10 @@ import {
   RenameQAppCfgReq,
   RenameQAppCfgResp
 } from '@shared/api/svcQApp'
+import { hasMaskedKey } from '@shared/comfy/maskedKey'
+import { mainText } from '../i18n/mainText'
+import { configuredModelKeys, ownKeyNodes } from '../comfy/llmKeySwap'
+import { clearQAppKeys } from '../qApp/qAppKeys'
 import { QAppFSCli } from '../qApp/fs'
 
 export class QAppSvcImpl implements QAppSvc {
@@ -34,9 +42,31 @@ export class QAppSvcImpl implements QAppSvc {
     }
   }
   saveQAppCfg = async (req: SaveQAppCfgReq): Promise<SaveQAppCfgResp> => {
+    // What was read from a record with its keys removed would write over the key that is saved.
+    if (hasMaskedKey([req.cfg, req.workflow, req.manifest]))
+      throw new Error(mainText('comfy.maskedKeySaved'))
     const qAppFSCli = new QAppFSCli()
     await qAppFSCli.saveQApp(req.key, req.cfg, req.workflow, req.manifest)
     return {}
+  }
+  ownLlmKeyNodes = async (req: OwnLlmKeyNodesReq): Promise<OwnLlmKeyNodesResp> => {
+    const { getConfig } = await import('../config/config')
+    const configured = configuredModelKeys(getConfig())
+    return { nodeIds: ownKeyNodes(req.workflow, req.nodeIds, configured) }
+  }
+
+  clearQAppKeys = async (req: ClearQAppKeysReq): Promise<ClearQAppKeysResp> => {
+    // Loaded here: config/config needs Electron, which the rest of this service does without.
+    const { getConfig } = await import('../config/config')
+    const configured = configuredModelKeys(getConfig())
+    const { cfg, workflow, manifest } = req
+    const cleared = clearQAppKeys(
+      { cfg, workflow, manifest },
+      { configured, keep: req.keepConfigured ? configured : [] }
+    )
+    if (!cleared) throw new Error(mainText('comfy.keysNotCleared'))
+    const { content, removed, needsKey, lacksKey } = cleared
+    return { ...content, removed, needsKey, lacksKey }
   }
   deleteQAppCfg = async (req: DeleteQAppCfgReq): Promise<DeleteQAppCfgResp> => {
     const qAppFSCli = new QAppFSCli()

@@ -1,3 +1,4 @@
+import { MASKED_KEY } from '@shared/comfy/maskedKey'
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { describe, it, vi, expect, beforeEach } from 'vitest'
 import { ThemeProvider } from '@mui/material'
@@ -131,6 +132,17 @@ const deleteQAppCfgMock = vi.fn(() => ({}))
 const saveQAppCfgMock = vi.fn(() => ({}))
 const renameQAppCfgMock = vi.fn(() => ({}))
 const openPathMock = vi.fn()
+const clearQAppKeysMock = vi.fn()
+const notifyErrorMock = vi.fn()
+const notifyWarningMock = vi.fn()
+vi.mock('@renderer/hooks/useMessage', () => ({
+  useMessage: () => ({
+    notifyError: notifyErrorMock,
+    notifyWarning: notifyWarningMock,
+    notifyInfo: vi.fn(),
+    notifySuccess: vi.fn()
+  })
+}))
 const navigateMock = vi.fn()
 vi.mock('@renderer/utils/windowUtils', () => ({
   api: () => ({
@@ -139,7 +151,8 @@ vi.mock('@renderer/utils/windowUtils', () => ({
       listQAppCfgs: listQAppCfgsMock,
       deleteQAppCfg: deleteQAppCfgMock,
       saveQAppCfg: saveQAppCfgMock,
-      renameQAppCfg: renameQAppCfgMock
+      renameQAppCfg: renameQAppCfgMock,
+      clearQAppKeys: clearQAppKeysMock
     },
     svcShell: {
       openPath: openPathMock
@@ -155,6 +168,13 @@ beforeEach(() => {
   saveQAppCfgMock.mockReset()
   renameQAppCfgMock.mockReset()
   openPathMock.mockReset()
+  notifyErrorMock.mockClear()
+  notifyWarningMock.mockClear()
+  clearQAppKeysMock.mockReset().mockImplementation(async (req) => ({
+    cfg: req.cfg,
+    workflow: req.workflow,
+    removed: 0
+  }))
   listQAppCfgsMock.mockResolvedValue({
     qApps: [qwenQAppItem]
   })
@@ -284,6 +304,114 @@ describe('QAppDesignPanel', () => {
     })
   })
 
+  const llm = (apiKey: string) => ({
+    '1': { class_type: 'LlmNode', inputs: { api_key: apiKey } }
+  })
+  const showDesigner = async () => {
+    const { default: Tested } = await import('./QAppDesignPanel')
+    return render(
+      <Provider store={createMockStore()}>
+        <ThemeProvider theme={theme}>
+          <QAppContextProvider>
+            <Tested />
+          </QAppContextProvider>
+        </ThemeProvider>
+      </Provider>
+    )
+  }
+  const loadFile = async (workflow: object) => {
+    await screen.findByText('Load Workflow')
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    const json = JSON.stringify(workflow)
+    // jsdom's File has no text().
+    const file = Object.assign(new File([json], 'other.json', { type: 'application/json' }), {
+      text: async () => json
+    })
+    await act(async () => {
+      Object.defineProperty(input, 'files', { value: [file], configurable: true })
+      fireEvent.change(input)
+    })
+  }
+  const saveAsShown = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'qapp.design.save.button' }))
+    const name = await screen.findByLabelText('qapp.design.save.label')
+    fireEvent.change(name, { target: { value: 'mine' } })
+    // The box hands its text on when it is left.
+    fireEvent.blur(name)
+    const buttons = screen.getAllByRole('button', { name: 'qapp.design.save.button' })
+    fireEvent.click(buttons[buttons.length - 1]!)
+    await waitFor(() => expect(saveQAppCfgMock).toHaveBeenCalledTimes(1))
+    return (saveQAppCfgMock.mock.calls[0] as unknown as [{ workflow: unknown }])[0].workflow
+  }
+
+  it('takes in a loaded file without the keys that are not the user’s own, and says so', async () => {
+    clearQAppKeysMock.mockImplementation(async (req) => ({
+      cfg: req.cfg,
+      workflow: llm(''),
+      removed: 1
+    }))
+    await showDesigner()
+
+    await loadFile(llm('sk-fake-theirs'))
+
+    expect(await saveAsShown()).toEqual(llm(''))
+    expect(clearQAppKeysMock).toHaveBeenCalledTimes(1)
+    expect(clearQAppKeysMock).toHaveBeenCalledWith(
+      expect.objectContaining({ workflow: llm('sk-fake-theirs'), keepConfigured: true })
+    )
+    expect(notifyWarningMock).toHaveBeenCalledWith('qapp.create.key_left_out')
+  })
+
+  it('says nothing about keys when none was taken out', async () => {
+    await showDesigner()
+
+    await loadFile(llm(''))
+
+    expect(await screen.findByRole('button', { name: 'qapp.design.save.button' })).toBeTruthy()
+    expect(notifyWarningMock).not.toHaveBeenCalled()
+  })
+
+  it('does not load a file whose keys cannot be dealt with', async () => {
+    clearQAppKeysMock.mockRejectedValue(new Error('no'))
+    await showDesigner()
+
+    await loadFile(llm('sk-fake-theirs'))
+
+    await waitFor(() =>
+      expect(notifyErrorMock).toHaveBeenCalledWith('qapp.design.err_keys_not_cleared')
+    )
+    expect(screen.queryByRole('button', { name: 'qapp.design.save.button' })).toBeNull()
+  })
+
+  it.each([
+    ['from its card', false],
+    ['by the name in the address', true]
+  ])('keeps the key of a saved quick app opened %s, through to saving', async (_how, byRoute) => {
+    getQAppCfgMock.mockReturnValue({
+      cfg: qAppCfg,
+      workflow: llm('sk-fake-saved'),
+      manifest: qwenQAppItem.manifest
+    } as never)
+    if (byRoute)
+      vi.mocked(useLocation).mockReturnValue({
+        pathname: '/qappdesign',
+        search: '',
+        hash: '',
+        key: 'test',
+        state: { loadQAppKey: qwenQAppItem.key }
+      } as never)
+    await showDesigner()
+    if (!byRoute) fireEvent.click(await screen.findByText('Qwen 多角度相机'))
+
+    expect(await saveAsShown()).toEqual(llm('sk-fake-saved'))
+    expect(clearQAppKeysMock).not.toHaveBeenCalled()
+    getQAppCfgMock.mockReturnValue({
+      cfg: qAppCfg,
+      workflow: JSON.parse(workflowJson),
+      manifest: qwenQAppItem.manifest
+    })
+  })
+
   it('clicking the bundled multi-angle camera entry loads the bundled qApp', async () => {
     const { default: Tested } = await import('./QAppDesignPanel')
 
@@ -305,6 +433,39 @@ describe('QAppDesignPanel', () => {
     await waitFor(() => {
       expect(getQAppCfgMock).toHaveBeenCalledWith({ key: 'Qwen_多角度相机' })
     })
+  })
+
+  it('does not rename or save a quick app whose stored copy had its key removed', async () => {
+    const { default: Tested } = await import('./QAppDesignPanel')
+    getQAppCfgMock.mockResolvedValueOnce({
+      cfg: { icon: '', inputs: [] },
+      workflow: { '1': { class_type: 'LlmNode', inputs: { api_key: MASKED_KEY } } }
+    } as never)
+
+    render(
+      <Provider store={createMockStore()}>
+        <ThemeProvider theme={theme}>
+          <QAppContextProvider>
+            <Tested />
+          </QAppContextProvider>
+        </ThemeProvider>
+      </Provider>
+    )
+
+    const entry = await screen.findByText('Qwen 多角度相机')
+    const card = entry.closest('.MuiCard-root') as HTMLElement
+    fireEvent.click(within(card).getByRole('button', { name: 'Edit Quick App' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Quick app name' }), {
+      target: { value: 'renamed' }
+    })
+    const asked = getQAppCfgMock.mock.calls.length
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(getQAppCfgMock.mock.calls.length).toBeGreaterThan(asked))
+    await act(async () => {})
+    expect(renameQAppCfgMock).not.toHaveBeenCalled()
+    expect(saveQAppCfgMock).not.toHaveBeenCalled()
   })
 
   it('clicking the quick app card body opens the quick app editor', async () => {

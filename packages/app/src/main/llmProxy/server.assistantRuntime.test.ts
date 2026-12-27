@@ -434,7 +434,6 @@ describe('LLM proxy server legacy compatibility', () => {
         expect.objectContaining({
           id: 'mcp.stdio-tools',
           metadata: expect.objectContaining({
-            command: 'secret-mcp-command',
             aliasPrefix: 'stdio',
             toolCount: 1
           }),
@@ -444,6 +443,8 @@ describe('LLM proxy server legacy compatibility', () => {
         })
       ])
     })
+    // How this computer starts its MCP servers is not for a remote caller.
+    expect(JSON.stringify(body)).not.toContain('secret-mcp-command')
   })
 
   it('publishes trusted Channel metadata without raw message content', async () => {

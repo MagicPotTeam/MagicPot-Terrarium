@@ -39,6 +39,8 @@ function createServerRegistry(
     svcHyper: async () => new (await import('./svcHyperImpl')).HyperSvcImpl(),
     svcComfy: async () => new (await import('./svcComfyImpl')).ComfySvcImpl(),
     svcComfyBatch: async () => new (await import('./svcComfyBatchImpl')).ComfyBatchSvcImpl(),
+    svcModelKeyConsent: async () =>
+      new (await import('./svcModelKeyConsentImpl')).ModelKeyConsentSvcImpl(),
     svcQApp: async () => new (await import('./svcQAppImpl')).QAppSvcImpl(),
     svcTargetScheme: async () => new (await import('./svcTargetSchemeImpl')).TargetSchemeSvcImpl(),
     svcProjectTrace: async () => new (await import('./svcProjectTraceImpl')).ProjectTraceSvcImpl(),

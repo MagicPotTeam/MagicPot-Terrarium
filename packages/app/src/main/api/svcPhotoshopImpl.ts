@@ -11,6 +11,7 @@ import {
   GetRealtimeGenerationStatusReq,
   GetRealtimeGenerationStatusResp
 } from '@shared/api/svcPhotoshop'
+import { describeFailure, historyForPage } from '../comfy/recordKeyExit'
 import { app, clipboard, nativeImage } from 'electron'
 import * as fs from 'fs/promises'
 import * as path from 'path'
@@ -20,6 +21,12 @@ import { promisify } from 'util'
 import * as os from 'os'
 import { getQueue } from '../queue/taskQueue'
 import { ComfyHttpCli } from '../comfy/http'
+import {
+  ModelKeyComfyUnreachableError,
+  ModelKeyNotSentError,
+  modelKeyGuard
+} from '../comfy/llmKeyGuard'
+import { mainText } from '../i18n/mainText'
 import { getJsonPath, setJsonPath } from '@shared/utils/jsonPath'
 import { Workflow, FileItem } from '@shared/comfy/types'
 import { fileItemToValue } from '@shared/comfy/funcs'
@@ -27,6 +34,8 @@ import { waitPromptId, ComfyCliWrapper } from '../comfy/logic'
 import * as crypto from 'crypto'
 import * as zlib from 'zlib'
 import { readTestUiEnv, resolveTestArtifactPath, resolveTestUiPolicy } from '../testUiPolicy'
+import { keySendAllowance, type KeySendAllowance } from '../comfy/llmKeyConsent'
+import type { ServiceInvocationContext } from '@shared/api/apiUtils/serviceInvocation'
 
 const inflateAsync = promisify(zlib.inflate)
 const execAsync = promisify(exec)
@@ -126,6 +135,8 @@ let realtimeGenerationConfig: {
   imageInputSlot: string
   outputNodeIds: string[]
   pollInterval: number
+  /** What the user allowed about model keys, until the live generation is stopped. */
+  keySend: KeySendAllowance
 } | null = null
 // Hash of the last input image, used to detect changes.
 let lastInputImageHash: string | null = null
@@ -142,6 +153,14 @@ let latestGeneratedResult: {
   history: import('@shared/comfy/types').ComfyHistory
   outputNodeIds: string[]
 } | null = null
+// Why a pass was not sent: what the renderer has yet to show, and what it was last told.
+let latestNotice: string | null = null
+let toldNotice: string | null = null
+
+const forgetNotice = (): void => {
+  latestNotice = null
+  toldNotice = null
+}
 
 export class PhotoshopSvcImpl implements PhotoshopSvc {
   private async ensurePhotoshopIsRunning(platform: NodeJS.Platform): Promise<void> {
@@ -1012,8 +1031,15 @@ export class PhotoshopSvcImpl implements PhotoshopSvc {
    * Start realtime generation.
    */
   startRealtimeGeneration = async (
-    req: StartRealtimeGenerationReq
+    req: StartRealtimeGenerationReq,
+    invocation?: ServiceInvocationContext
   ): Promise<StartRealtimeGenerationResp> => {
+    const keySend = keySendAllowance({
+      invocation,
+      request: req,
+      qAppKey: req.qAppKey,
+      consentId: req.keyConsentId
+    })
     try {
       // If realtime generation is already running, stop it before restarting.
       if (realtimeGenerationInterval) {
@@ -1029,7 +1055,8 @@ export class PhotoshopSvcImpl implements PhotoshopSvc {
         workflowTemplate,
         imageInputSlot: req.imageInputSlot,
         outputNodeIds: req.outputNodeIds,
-        pollInterval
+        pollInterval,
+        keySend
       }
 
       // Reset the last image hash so the first pass always runs.
@@ -1039,6 +1066,7 @@ export class PhotoshopSvcImpl implements PhotoshopSvc {
       // Clear cached renderer data.
       latestLoadedImage = null
       latestGeneratedResult = null
+      forgetNotice()
 
       // Start the polling loop.
       this.startRealtimeGenerationLoop()
@@ -1069,6 +1097,7 @@ export class PhotoshopSvcImpl implements PhotoshopSvc {
       isExecutingRealtimeGeneration = false // Reset the execution guard.
       latestLoadedImage = null // Clear cached renderer data.
       latestGeneratedResult = null // Clear cached renderer data.
+      forgetNotice()
     }
     return {
       success: true
@@ -1095,6 +1124,11 @@ export class PhotoshopSvcImpl implements PhotoshopSvc {
     if (latestGeneratedResult) {
       result.latestGeneratedResult = latestGeneratedResult
       latestGeneratedResult = null // Clear the cache to avoid duplicate updates.
+    }
+
+    if (latestNotice !== null) {
+      result.latestNotice = latestNotice
+      latestNotice = null
     }
 
     return result
@@ -1131,7 +1165,7 @@ export class PhotoshopSvcImpl implements PhotoshopSvc {
         // The queue is idle, so run realtime generation now.
         await this.executeRealtimeGeneration()
       } catch (error) {
-        console.error('[Realtime Generation] Execution failed:', error)
+        console.error('[Realtime Generation] Execution failed:', describeFailure(error))
         // Keep the loop alive and try again on the next tick.
       }
     }, realtimeGenerationConfig?.pollInterval || 2000)
@@ -1153,7 +1187,7 @@ export class PhotoshopSvcImpl implements PhotoshopSvc {
     // Mark execution as in progress.
     isExecutingRealtimeGeneration = true
 
-    const { workflowTemplate, imageInputSlot, outputNodeIds } = realtimeGenerationConfig
+    const { workflowTemplate, imageInputSlot, outputNodeIds, keySend } = realtimeGenerationConfig
 
     try {
       // 1. Read the current image from Photoshop.
@@ -1229,8 +1263,11 @@ export class PhotoshopSvcImpl implements PhotoshopSvc {
       console.log('[Realtime Generation] Submitting workflow...')
       const { prompt_id } = await cli.prompt({
         prompt: workflow,
-        client_id: crypto.randomUUID()
+        client_id: crypto.randomUUID(),
+        keySend
       })
+      // It was sent, so the next reason is news again.
+      forgetNotice()
 
       // 5. Wait for generation to complete.
       console.log('[Realtime Generation] Waiting for generation to complete...')
@@ -1243,17 +1280,32 @@ export class PhotoshopSvcImpl implements PhotoshopSvc {
         getQueue: (signal) => cli.getQueue(signal)
       }
 
+      let over = false
       const result = await waitPromptId(cliWrapper, prompt_id)
+        .then((done) => {
+          over = true
+          return done
+        })
+        .catch((error: unknown) => {
+          over = error instanceof Error && error.name === 'ComfyPromptVanishedError'
+          throw error
+        })
+        // The passphrases for this pass's model keys are taken back.
+        .finally(() => modelKeyGuard.end(prompt_id, over))
 
       if (result.status.status_str === 'error') {
-        console.error('[Realtime Generation] Generation failed:', result.status)
+        console.error(
+          `[Realtime Generation] Generation failed (${prompt_id}):`,
+          describeFailure(result.status)
+        )
         return
       }
 
       // 5.5 Cache the generated result for renderer updates.
       latestGeneratedResult = {
         promptId: prompt_id,
-        history: result,
+        // ComfyUI's entry carries the workflow; the page gets it without the keys.
+        history: historyForPage(result, [workflow]),
         outputNodeIds
       }
 
@@ -1279,7 +1331,16 @@ export class PhotoshopSvcImpl implements PhotoshopSvc {
 
       console.log('[Realtime Generation] Completed.')
     } catch (error) {
-      console.error('[Realtime Generation] Execution failed:', error)
+      console.error('[Realtime Generation] Execution failed:', describeFailure(error))
+      // The page says why nothing was sent: once, not on every pass.
+      if (error instanceof ModelKeyNotSentError && error.message !== toldNotice) {
+        toldNotice = error.message
+        // Here nobody sends again by hand: the next try comes with the next change of the picture.
+        latestNotice =
+          error instanceof ModelKeyComfyUnreachableError
+            ? mainText('comfyKeys.comfyUnreachableLive')
+            : error.message
+      }
       // Swallow the error so the polling loop can keep running.
     } finally {
       // Always clear the execution guard.

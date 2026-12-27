@@ -1,3 +1,4 @@
+import zlib from 'node:zlib'
 import fs from 'node:fs/promises'
 import fsSync from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -30,6 +31,16 @@ import {
 } from './batchRunner'
 import { ComfyBatchHttpError } from './batchHttp'
 import type { ComfyBatchHttpClient } from './batchHttp'
+import {
+  ModelKeyComfyUnreachableError,
+  ModelKeyConsentError,
+  ModelKeyNotProtectedError,
+  createModelKeyGuard,
+  modelKeyGuard
+} from './llmKeyGuard'
+import type { KeySendAllowance } from './llmKeyConsent'
+import type { Config } from '@shared/config/config'
+import { cleanOutputBytes, forgetKeysForTests, rememberKeys } from './llmKeyOutput'
 
 const temporaryDirectories: string[] = []
 
@@ -592,6 +603,52 @@ describe('Comfy batch paths and discovery', () => {
       failed: 1,
       failedFiles: ['broken.jpg']
     })
+  })
+
+  it('keeps a key that ComfyUI quotes out of the batch error', async () => {
+    const key = 'sk-fake-batch-0123456789'
+    const sourceDir = await createTempDir()
+    await fs.writeFile(path.join(sourceDir, 'broken.jpg'), 'broken')
+    const fakeClient = createFakeComfyClient({
+      history: async (promptId: string) => ({
+        [promptId]: {
+          prompt: [0, promptId, {}, { client_id: 'test' }, []],
+          outputs: {},
+          status: {
+            status_str: 'error',
+            completed: true,
+            messages: [
+              [
+                'execution_error',
+                {
+                  prompt_id: promptId,
+                  timestamp: Date.now(),
+                  node_id: '1',
+                  node_type: 'LoadImage',
+                  executed: [],
+                  exception_message: `invalid workflow node ${key}`,
+                  exception_type: 'TestError',
+                  traceback: [],
+                  current_inputs: { api_key: [key] },
+                  current_outputs: []
+                }
+              ]
+            ]
+          }
+        }
+      })
+    })
+    const runner = new ComfyBatchRunner(makeBatchRequest(sourceDir), [profile('one')], {
+      createClient: () => fakeClient
+    })
+    const cancelTimer = setTimeout(() => runner.cancel(), 250)
+
+    const result = await runner.run()
+    clearTimeout(cancelTimer)
+
+    expect(result.state).toBe('error')
+    expect(JSON.stringify(result)).toContain('invalid workflow node __MAGICPOT_KEY_REMOVED__')
+    expect(JSON.stringify(result)).not.toContain(key)
   })
 
   it('records non-retryable ComfyUI HTTP errors instead of retrying forever', async () => {
@@ -1638,5 +1695,416 @@ describe('ComfyBatchRunner resume and retry semantics', () => {
       'second.jpg',
       'third.jpg'
     ])
+  })
+})
+
+describe('Comfy batch takes back the passphrases for model keys', () => {
+  const run = async (overrides: FakeComfyClientOverrides, cancelAfterMs = 2_000) => {
+    const sourceDir = await createTempDir()
+    await fs.writeFile(path.join(sourceDir, 'one.jpg'), 'one')
+    const end = vi.spyOn(modelKeyGuard, 'end')
+    const sent: string[] = []
+    const prompt = overrides.prompt ?? (async (_w: Workflow, _c: string, id: string) => id)
+    const fake = createFakeComfyClient({
+      ...overrides,
+      prompt: async (workflow, clientId, promptId, signal) => {
+        sent.push(promptId)
+        return prompt(workflow, clientId, promptId, signal)
+      }
+    })
+    // Asked only after a send whose outcome is not known.
+    const admission = vi.fn(async () => ({ admitted: false, promptId: '' }))
+    const client = Object.assign(fake, {
+      cancelPrompt: async () => undefined,
+      waitForPromptAdmission: admission
+    })
+    const runner = new ComfyBatchRunner(makeBatchRequest(sourceDir), [profile('one')], {
+      createClient: () => client
+    })
+    const timer = setTimeout(() => runner.cancel(), cancelAfterMs)
+    const result = await runner.run()
+    clearTimeout(timer)
+    // Only the first word on a prompt counts.
+    const over = end.mock.calls.find((call) => call[0] === sent[0])?.[1]
+    return { result, sent, over, admission }
+  }
+
+  it('of an image that is done', async () => {
+    const { result, over } = await run({})
+    expect(result).toMatchObject({ success: 1 })
+    expect(over).toBe(true)
+  })
+
+  it('of an image whose output could not be kept: ComfyUI is done all the same', async () => {
+    const { result, over } = await run({ view: async () => new Uint8Array([1]) })
+    expect(result).toMatchObject({ success: 0 })
+    expect(over).toBe(true)
+  })
+
+  // Never a real key.
+  const key = 'sk-fake-0123456789abcdef'
+
+  /** What the batch saves, and what it records, where ComfyUI made a picture with such a chunk. */
+  const saved = async (type: string) => {
+    rememberKeys([key])
+    const data = Buffer.from(`${type}note\0${key}`, 'latin1')
+    const chunk = Buffer.alloc(data.length + 8)
+    chunk.writeUInt32BE(data.length - 4, 0)
+    data.copy(chunk, 4)
+    chunk.writeUInt32BE(zlib.crc32(data), data.length + 4)
+    const end = validPng.length - 12
+    const made = Buffer.concat([validPng.subarray(0, end), chunk, validPng.subarray(end)])
+    expect(made.includes(key)).toBe(true)
+    const fetched = await cleanOutputBytes(made, 'image/png', 'one.png')
+    const { result } = await run({ view: async () => fetched })
+    forgetKeysForTests()
+    const outputDir = result.outputDir ?? ''
+    const files = await fs.readdir(outputDir, { recursive: true })
+    const name = files.map(String).find((entry) => entry.endsWith('.png'))
+    const file = await fs.readFile(path.resolve(outputDir, name ?? ''))
+    return { result, file }
+  }
+
+  it('and saves the pictures without the key, with nothing to say', async () => {
+    const { result, file } = await saved('tEXt')
+    expect(file.includes(key)).toBe(false)
+    expect(result).toMatchObject({ success: 1 })
+    expect(result.mayHoldKeyFiles).toBeUndefined()
+  })
+
+  it('and records the saved pictures that may still hold a key', async () => {
+    // A chunk of an unknown kind, which the cleaner leaves as it is.
+    const { result, file } = await saved('prVt')
+    expect(file.includes(key)).toBe(true)
+    expect(result).toMatchObject({ success: 1, mayHoldKeyFiles: ['one.jpg'] })
+  })
+
+  it('of an image that ComfyUI reports as failed', async () => {
+    const { over } = await run(
+      {
+        history: async (promptId: string) => ({
+          [promptId]: {
+            outputs: {},
+            status: { status_str: 'error', completed: false, messages: [] }
+          }
+        })
+      } as never,
+      300
+    )
+    expect(over).toBe(true)
+  })
+
+  it('of an image cancelled while ComfyUI works on it', async () => {
+    const { result, over } = await run({ history: async () => ({}) }, 300)
+    expect(result).toMatchObject({ state: 'cancelled' })
+    expect(over).toBe(true)
+  })
+
+  it('keeps them when the history cannot be read', async () => {
+    const { over } = await run({
+      history: async () => {
+        throw new ComfyBatchHttpError('unreadable', false, 400)
+      }
+    })
+    expect(over).toBe(false)
+  })
+
+  it('tries an image again for as long as ComfyUI cannot be asked where it runs', async () => {
+    let refusals = 6
+    const { result, sent, admission } = await run(
+      {
+        prompt: async (_workflow: Workflow, _clientId: string, promptId: string) => {
+          if (refusals-- > 0) throw new ModelKeyComfyUnreachableError('Not sent: not now.')
+          return promptId
+        }
+      },
+      20_000
+    )
+    expect(sent).toHaveLength(7)
+    expect(admission).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ success: 1, failed: 0 })
+  })
+
+  it('gives an image to another instance when one cannot be asked where it runs', async () => {
+    const sourceDir = await createTempDir()
+    await fs.writeFile(path.join(sourceDir, 'one.jpg'), 'one')
+    const silent = vi.fn(async (): Promise<string> => {
+      throw new ModelKeyComfyUnreachableError('Not sent: not now.')
+    })
+    const clients = [createFakeComfyClient({ prompt: silent }), createFakeComfyClient()]
+    const runner = new ComfyBatchRunner(
+      makeBatchRequest(sourceDir),
+      [profile('silent'), profile('other')],
+      { createClient: (baseUrl) => clients[baseUrl.includes('silent') ? 0 : 1]! }
+    )
+    const timer = setTimeout(() => runner.cancel(), 10_000)
+    const result = await runner.run()
+    clearTimeout(timer)
+    expect(silent).toHaveBeenCalled()
+    expect(result).toMatchObject({ success: 1, failed: 0 })
+  })
+
+  it('sends an image once to a ComfyUI that has no leave for the key, then stops', async () => {
+    let times = 0
+    const { result, sent, admission } = await run({
+      prompt: async () => {
+        if (++times > 20) throw new ModelKeyNotProtectedError('Asked again and again.')
+        throw new ModelKeyConsentError('Not sent: no leave.')
+      }
+    })
+    expect(sent).toHaveLength(1)
+    expect(admission).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ state: 'error', success: 0, failed: 0, pending: 1 })
+    expect(result.error).toContain('Not sent: no leave.')
+  })
+
+  it('gives an image to another instance when one has no leave for the key', async () => {
+    const sourceDir = await createTempDir()
+    await fs.writeFile(path.join(sourceDir, 'one.jpg'), 'one')
+    const withheld = vi.fn(async (): Promise<string> => {
+      if (withheld.mock.calls.length > 20) throw new ModelKeyNotProtectedError('Again and again.')
+      throw new ModelKeyConsentError('Not sent: no leave.')
+    })
+    const clients = [createFakeComfyClient({ prompt: withheld }), createFakeComfyClient()]
+    const runner = new ComfyBatchRunner(
+      makeBatchRequest(sourceDir),
+      [profile('withheld'), profile('other')],
+      { createClient: (baseUrl) => clients[baseUrl.includes('withheld') ? 0 : 1]! }
+    )
+    const timer = setTimeout(() => runner.cancel(), 10_000)
+    const result = await runner.run()
+    clearTimeout(timer)
+    expect(withheld).toHaveBeenCalledTimes(1)
+    expect(result).toMatchObject({ success: 1, failed: 0 })
+  })
+
+  const sourceOf = async (count: number): Promise<string> => {
+    const sourceDir = await createTempDir()
+    for (let index = 0; index < count; index += 1)
+      await fs.writeFile(path.join(sourceDir, `${index}.jpg`), `${index}`)
+    return sourceDir
+  }
+
+  it('asks an instance without leave no more for the rest of the batch', async () => {
+    const withheld = vi.fn(async (): Promise<string> => {
+      if (withheld.mock.calls.length > 20) throw new ModelKeyNotProtectedError('Again and again.')
+      throw new ModelKeyConsentError('Not sent: no leave.')
+    })
+    const clients = [createFakeComfyClient({ prompt: withheld }), createFakeComfyClient()]
+    const runner = new ComfyBatchRunner(
+      makeBatchRequest(await sourceOf(12)),
+      [profile('withheld'), profile('other')],
+      { createClient: (baseUrl) => clients[baseUrl.includes('withheld') ? 0 : 1]! }
+    )
+    const timer = setTimeout(() => runner.cancel(), 30_000)
+    const result = await runner.run()
+    clearTimeout(timer)
+    expect(result).toMatchObject({ success: 12, failed: 0 })
+    // Only what was on its way to it before the first refusal came back.
+    expect(withheld.mock.calls.length).toBeLessThanOrEqual(3)
+  })
+
+  it('asks it again after a retry, with what was allowed before the retry', async () => {
+    const allowed: KeySendAllowance = {
+      standing: false,
+      once: [
+        {
+          comfyBaseUrl: 'http://first',
+          reasons: ['remote'],
+          modelConfigIds: [],
+          destinations: ['https://api.example.test:443']
+        }
+      ]
+    }
+    const given: unknown[] = []
+    const first = vi.fn(async (...call: Parameters<ComfyBatchHttpClient['prompt']>) => {
+      given.push(call[4])
+      if (given.length > 20) throw new ModelKeyNotProtectedError('Again and again.')
+      if (!call[4]?.once) throw new ModelKeyConsentError('Not sent: no leave.')
+      return call[2]
+    })
+    let open = (): void => undefined
+    const gate = new Promise<void>((resolve) => (open = resolve))
+    let sent = 0
+    const second = createFakeComfyClient({
+      prompt: async (_workflow, _clientId, promptId) => {
+        sent += 1
+        // The first one fails for good, so that there is something to retry.
+        if (sent === 1) throw new ModelKeyNotProtectedError('Not sent: the reason.')
+        await gate
+        return promptId
+      }
+    })
+    const clients = [createFakeComfyClient({ prompt: first }), second]
+    const runner = new ComfyBatchRunner(
+      makeBatchRequest(await sourceOf(8)),
+      [profile('first'), profile('second')],
+      { createClient: (baseUrl) => clients[baseUrl.includes('first') ? 0 : 1]! }
+    )
+    const timer = setTimeout(() => runner.cancel(), 30_000)
+    const running = runner.run()
+    await vi.waitFor(() => {
+      expect(runner.status.failed).toBe(1)
+      expect(first).toHaveBeenCalled()
+    })
+    const before = first.mock.calls.length
+    runner.retryFailedItems(allowed)
+    open()
+    const result = await running
+    clearTimeout(timer)
+    expect(first.mock.calls.length).toBeGreaterThan(before)
+    expect(given.at(-1)).toEqual(allowed)
+    expect(result).toMatchObject({ success: 8, failed: 0 })
+  })
+
+  it('fails an image whose key could not be kept, without sending it again', async () => {
+    const { result, sent, admission } = await run({
+      prompt: async () => {
+        throw new ModelKeyNotProtectedError('Not sent: the reason.')
+      }
+    })
+    expect(sent).toHaveLength(1)
+    expect(admission).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ success: 0, failed: 1 })
+  })
+})
+
+describe('Comfy batch and the leave about model keys', () => {
+  // Never a real key.
+  const key = 'sk-fake-0123456789abcdef'
+  const comfy = 'http://comfy.example.test:8188'
+  const llm = {
+    '1': {
+      class_type: 'LLM_api_loader',
+      inputs: { base_url: 'https://api.example.test/v1', api_key: key }
+    }
+  } as never as Workflow
+
+  /** A batch whose sending goes through the guard, as that of the real client does. */
+  const source = async () => {
+    const sourceDir = await createTempDir()
+    for (const name of ['one', 'two']) await fs.writeFile(path.join(sourceDir, `${name}.jpg`), name)
+    return sourceDir
+  }
+  const leave = (comfyBaseUrl = comfy): KeySendAllowance => ({
+    standing: false,
+    once: [
+      {
+        comfyBaseUrl,
+        reasons: ['remote'],
+        modelConfigIds: ['small'],
+        destinations: ['https://api.example.test:443']
+      }
+    ]
+  })
+  const run = async (
+    keySend?: KeySendAllowance,
+    options: {
+      sourceDir?: string
+      afterRestart?: boolean
+      profiles?: Array<ReturnType<typeof profile>>
+    } = {}
+  ) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const sourceDir = options.sourceDir ?? (await source())
+    let asked = 0
+    const guard = createModelKeyGuard({
+      fetch: async () => globalThis.fetch,
+      config: async () =>
+        ({
+          llm_config: {
+            api_profiles: [{ id: 'small', api_key: key, base_url: 'https://api.example.test/v1' }]
+          }
+        }) as never as Config,
+      sameMachine: { check: async () => 'elsewhere', forget: () => undefined }
+    })
+    const given: Workflow[] = []
+    const refusals: string[] = []
+    const clientFor = (baseUrl: string) =>
+      createFakeComfyClient({
+        prompt: async (_workflow, _clientId, promptId, _signal, allowed) => {
+          asked += 1
+          // A spin of microtasks would keep every timer out: stop it from here.
+          if (asked > 20) runner.cancel()
+          await guard
+            .submit({
+              workflow: llm,
+              comfyBaseUrl: baseUrl.includes('second') ? 'http://second.example.test:8188' : comfy,
+              keySend: allowed,
+              promptId,
+              idOf: () => promptId,
+              send: async (sent) => {
+                given.push(sent)
+                return {}
+              }
+            })
+            .catch((error: Error) => {
+              refusals.push(error.message)
+              throw error
+            })
+          return promptId
+        }
+      })
+    const runner = new ComfyBatchRunner(
+      makeBatchRequest(sourceDir),
+      options.profiles ?? [profile('one')],
+      {
+        createClient: clientFor,
+        keySend,
+        afterRestart: options.afterRestart
+      }
+    )
+    const timer = setTimeout(() => runner.cancel(), 10_000)
+    const result = await runner.run()
+    clearTimeout(timer)
+    await guard.close()
+    return { result, given, refusals, asked, sourceDir }
+  }
+
+  it('sends with the leave for this run', async () => {
+    const { result, given } = await run(leave())
+    expect(result).toMatchObject({ state: 'completed', success: 2, failed: 0 })
+    expect(JSON.stringify(given)).toContain(key)
+  })
+
+  it('stops without leave, fails no picture, and goes on when run again with leave', async () => {
+    const stopped = await run()
+    expect(stopped.given).toEqual([])
+    expect(stopped.result).toMatchObject({ state: 'error', success: 0, failed: 0, pending: 2 })
+    expect(stopped.result.failedFiles).toEqual([])
+    // The job center shows this text.
+    expect(stopped.result.error).toContain('The batch stopped')
+    expect(stopped.result.error).toContain('This ComfyUI runs on another computer.')
+    expect(stopped.result.error).not.toContain('restarted')
+    expect(stopped.result.error).not.toContain(key)
+    expect(stopped.asked).toBeLessThanOrEqual(2)
+
+    const again = await run(leave(), { sourceDir: stopped.sourceDir })
+    expect(again.result).toMatchObject({ state: 'completed', success: 2, failed: 0 })
+  })
+
+  it('says after a restart that it needs to be confirmed again', async () => {
+    const { result } = await run({ standing: false }, { afterRestart: true })
+    expect(result.error).toContain('MagicPot was restarted')
+    expect(result.error).toContain('This ComfyUI runs on another computer.')
+  })
+
+  const two = () => [
+    profile('one'),
+    { ...profile('second'), baseUrl: 'http://second.example.test:8188' }
+  ]
+
+  it('goes to the one instance that the key was allowed for', async () => {
+    const { result, given } = await run(leave('http://second.example.test:8188'), {
+      profiles: two()
+    })
+    expect(result).toMatchObject({ state: 'completed', success: 2, failed: 0 })
+    expect(given).toHaveLength(2)
+  })
+
+  it('stops after asking each instance once where none may have the key', async () => {
+    const { result, asked } = await run(undefined, { profiles: two() })
+    expect(result).toMatchObject({ state: 'error', success: 0, failed: 0, pending: 2 })
+    expect(asked).toBeLessThanOrEqual(4)
   })
 })

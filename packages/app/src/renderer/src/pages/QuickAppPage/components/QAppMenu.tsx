@@ -1,4 +1,5 @@
 import DeleteOutlined from '@mui/icons-material/DeleteOutlined'
+import { hasMaskedKey } from '@shared/comfy/maskedKey'
 import ExpandMore from '@mui/icons-material/ExpandMore'
 import ChevronRight from '@mui/icons-material/ChevronRight'
 import SearchIcon from '@mui/icons-material/Search'
@@ -64,10 +65,15 @@ import {
 } from '../hooks/qAppDropValidation'
 import { ProjectSelectorDialog } from './ProjectSelectorDialog'
 import QAppQuickCreateDialog from './QAppQuickCreateDialog'
+import QAppImportConflictDialog, {
+  type QAppImportChoice,
+  type QAppImportConflict
+} from './QAppImportConflictDialog'
 import QAppRenameDialog from './QAppRenameDialog'
 import { isRetiredBuiltinQAppKey, renameStoredQAppKey } from '../utils/qAppSelectionStorage'
 import {
   buildQAppQuickCreateDraft,
+  checkQAppQuickCreateName,
   QAppQuickCreateError,
   type QAppQuickCreateDraft
 } from './qAppQuickCreate'
@@ -1200,6 +1206,41 @@ export default function QAppMenu({
     [setCurrentQAppKey, compareWorkflows, currentQAppKey, notifyError, t]
   )
 
+  const [importConflict, setImportConflict] = useState<QAppImportConflict | null>(null)
+  const answerImportConflict = useRef<(choice: QAppImportChoice) => void>(() => undefined)
+
+  const handleImportChoice = useCallback((choice: QAppImportChoice) => {
+    setImportConflict(null)
+    answerImportConflict.current(choice)
+  }, [])
+
+  /** The key to import a package under: its own name, or what the user says when that is taken. */
+  const chooseImportKey = useCallback(async (name: string): Promise<string | null> => {
+    // Read afresh: the list on the screen may still be loading.
+    const { qApps } = await api().svcQApp.listQAppCfgs({})
+    const appKeys: string[] = []
+    const folderKeys: string[] = []
+    const collect = (items: QAppMenuItem[]) => {
+      for (const item of items) {
+        ;(item.isDirectory ? folderKeys : appKeys).push(item.key)
+        collect(item.children ?? [])
+      }
+    }
+    collect(qApps)
+
+    const check = checkQAppQuickCreateName(name, { appKeys, folderKeys })
+    if (!check.error?.startsWith('taken')) return name
+    const replaces =
+      check.error === 'taken'
+        ? appKeys.find((key) => key.toLowerCase() === check.key.toLowerCase())
+        : undefined
+    const choice = await new Promise<QAppImportChoice>((resolve) => {
+      answerImportConflict.current = resolve
+      setImportConflict({ name, replaces })
+    })
+    return choice?.key ?? null
+  }, [])
+
   // 导入 .mpqapp 文件（必须定义在 handleDrop 之前，避免 TDZ）
   const importQAppFile = useCallback(
     async (file: File) => {
@@ -1219,7 +1260,14 @@ export default function QAppMenu({
           notifyError(compatibilityError)
           return
         }
-        const name = parsedPackage.keyName || file.name.replace('.mpqapp', '')
+        if (hasMaskedKey(parsedPackage)) {
+          notifyError(t('qapp.create.save_key_removed'))
+          return
+        }
+        const name = await chooseImportKey(
+          parsedPackage.keyName || file.name.replace('.mpqapp', '')
+        )
+        if (name === null) return
         await api().svcQApp.saveQAppCfg({
           key: name,
           cfg: parsedPackage.cfg,
@@ -1230,13 +1278,19 @@ export default function QAppMenu({
         addToProjectSelection([name])
         await refreshTabs()
         setCurrentQAppKey(name)
-        notifySuccess(t('qapp.menu.imported', { name }))
+        // A package without a key, as an exported one is, does not run until it is given one.
+        const needsKey = await api()
+          .svcQApp.clearQAppKeys({ cfg: parsedPackage.cfg, workflow: parsedPackage.workflow })
+          .then((found) => found.lacksKey)
+          .catch(() => false)
+        notifySuccess(t(needsKey ? 'qapp.menu.imported_needs_key' : 'qapp.menu.imported', { name }))
       } catch {
         notifyError(t('qapp.menu.import_failed'))
       }
     },
     [
       addToProjectSelection,
+      chooseImportKey,
       notifyError,
       notifySuccess,
       packageVersion,
@@ -1273,7 +1327,9 @@ export default function QAppMenu({
             ? t('qapp.create.unsupported')
             : code === 'comfy_unavailable'
               ? t('qapp.create.comfy_unavailable')
-              : t('qapp.create.read_failed')
+              : code === 'keys_not_cleared'
+                ? t('qapp.create.keys_not_cleared')
+                : t('qapp.create.read_failed')
         )
       }
     },
@@ -1430,13 +1486,26 @@ export default function QAppMenu({
   const exportQApp = async (key: string) => {
     try {
       const { cfg, workflow, manifest } = await api().svcQApp.getQAppCfg({ key })
-      const exportName = manifest?.name || key.split('/').pop() || key
-      const data = {
-        ...createQAppPackagePayload({
+      const storedName = manifest?.name || key.split('/').pop() || key
+      // No key leaves with the file; what is saved on this computer stays as it is.
+      const cleared = await api()
+        .svcQApp.clearQAppKeys({
           cfg,
           workflow,
           manifest:
-            manifest || buildDefaultQAppManifest(exportName, buildEnv.env.packageVersion || '0.0.0')
+            manifest || buildDefaultQAppManifest(storedName, buildEnv.env.packageVersion || '0.0.0')
+        })
+        .catch(() => null)
+      if (!cleared) {
+        notifyError(t('qapp.menu.export_keys_failed'))
+        return
+      }
+      const exportName = cleared.manifest?.name || storedName
+      const data = {
+        ...createQAppPackagePayload({
+          cfg: cleared.cfg,
+          workflow: cleared.workflow,
+          manifest: cleared.manifest!
         }),
         name: exportName
       }
@@ -1450,7 +1519,11 @@ export default function QAppMenu({
       a.click()
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
-      notifySuccess(t('qapp.menu.exported', { name: data.name }))
+      notifySuccess(
+        t(cleared.removed > 0 ? 'qapp.menu.exported_keys_removed' : 'qapp.menu.exported', {
+          name: data.name
+        })
+      )
     } catch (err) {
       console.error('[QApp] 导出失败:', err)
       notifyError(t('qapp.menu.export_failed'))
@@ -1691,6 +1764,13 @@ export default function QAppMenu({
         existingFolderKeys={existingQAppFolderKeys}
         onClose={() => setQuickCreateDraft(null)}
         onSaved={(saved) => void handleQuickCreateSaved(saved)}
+      />
+
+      <QAppImportConflictDialog
+        conflict={importConflict}
+        existingKeys={existingQAppKeys}
+        existingFolderKeys={existingQAppFolderKeys}
+        onChoose={handleImportChoice}
       />
 
       <QAppRenameDialog

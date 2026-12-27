@@ -14,6 +14,22 @@ import { getConfiguredComfyProfiles } from './comfyInstancePool'
 
 const eventCenter = new EventCenter<ComfyEvent>()
 
+const LOGGED_FIELDS = ['prompt_id', 'node', 'node_id', 'node_type', 'exception_type']
+
+/**
+ * What is logged of an event. Not the event: the inputs of a node that failed, what nodes put out
+ * and the error texts can hold a model key, and main.log and the log panel keep what they are given.
+ */
+const logSummary = (event: JsonDict): Record<string, string> => {
+  const summary: Record<string, string> = { type: String(event.type) }
+  const data = event.data
+  if (typeof data !== 'object' || data === null) return summary
+  for (const [name, value] of Object.entries(data))
+    if (LOGGED_FIELDS.includes(name) && (typeof value === 'string' || typeof value === 'number'))
+      summary[name] = String(value)
+  return summary
+}
+
 type ComfyState = {
   lastMessage: JsonDict | null
 }
@@ -108,7 +124,7 @@ class ComfyStateManager {
         // duplicate status lines.
         const statusLogKey = data.type === 'status' ? JSON.stringify(data) : null
         if (statusLogKey === null || statusLogKey !== connection.lastStatusLogKey) {
-          console.log(`[ComfyUI State] received (${baseUrl})`, data)
+          console.log(`[ComfyUI State] received (${baseUrl})`, logSummary(data))
         }
         connection.lastStatusLogKey = statusLogKey
         this.comfyState.lastMessage = data
@@ -119,7 +135,8 @@ class ComfyStateManager {
           })
         }
       } catch (error) {
-        console.error('[ComfyUI State] error', error)
+        // The message of a parse error quotes the frame.
+        console.error('[ComfyUI State] error', error instanceof Error ? error.name : 'unknown')
       }
     }
 

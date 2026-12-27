@@ -1,9 +1,11 @@
+import { MASKED_KEY } from '@shared/comfy/maskedKey'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import QAppQuickCreateDialog from './QAppQuickCreateDialog'
 import type { QAppQuickCreateDraft } from './qAppQuickCreate'
 
-const { saveQAppCfgMock, clearCachedQAppStateMock } = vi.hoisted(() => ({
+const { saveQAppCfgMock, clearCachedQAppStateMock, notifyErrorMock } = vi.hoisted(() => ({
+  notifyErrorMock: vi.fn(),
   saveQAppCfgMock: vi.fn(),
   clearCachedQAppStateMock: vi.fn()
 }))
@@ -13,7 +15,7 @@ vi.mock('@renderer/utils/windowUtils', () => ({
 }))
 
 vi.mock('@renderer/hooks/useMessage', () => ({
-  useMessage: () => ({ notifyError: vi.fn(), notifySuccess: vi.fn() })
+  useMessage: () => ({ notifyError: notifyErrorMock, notifySuccess: vi.fn() })
 }))
 
 vi.mock('./QAppContext', () => ({ clearCachedQAppState: clearCachedQAppStateMock }))
@@ -90,6 +92,45 @@ describe('QAppQuickCreateDialog', () => {
 
     expect(within(dialog).getByText('qapp.create.name_invalid')).toBeTruthy()
     expect(save).toBeDisabled()
+  })
+
+  it('does not save a draft whose key was removed, and says why', () => {
+    render(
+      <QAppQuickCreateDialog
+        draft={{
+          ...draft,
+          workflow: { '1': { class_type: 'LlmNode', inputs: { api_key: MASKED_KEY } } }
+        }}
+        existingKeys={new Set()}
+        existingFolderKeys={new Set()}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'qapp.create.save' }))
+
+    expect(saveQAppCfgMock).not.toHaveBeenCalled()
+    expect(notifyErrorMock).toHaveBeenCalledWith('qapp.create.save_key_removed')
+  })
+
+  it('says where to give the app a key when it is left without one', () => {
+    const show = (needsKey: boolean) =>
+      render(
+        <QAppQuickCreateDialog
+          draft={{ ...draft, needsKey }}
+          existingKeys={new Set()}
+          existingFolderKeys={new Set()}
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+        />
+      )
+    const without = show(false)
+    expect(screen.queryByText('qapp.create.key_left_out')).toBeNull()
+    without.unmount()
+
+    show(true)
+    expect(screen.getByText('qapp.create.key_left_out')).toBeTruthy()
   })
 
   it('saves under the key the quick app list will show', async () => {

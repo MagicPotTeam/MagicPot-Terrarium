@@ -1,4 +1,5 @@
 import { Alert, Button, MenuItem, Paper, Select, Stack, Typography } from '@mui/material'
+import { hasMaskedKey } from '@shared/comfy/maskedKey'
 import { clearCachedQAppState, useQAppContext } from '../components/QAppContext'
 import { useMessage } from '@renderer/hooks/useMessage'
 import ModalLayout from '@renderer/components/ModalLayout'
@@ -115,6 +116,10 @@ export const ButtonQAppSave = ({
     const errorText = validate()
     if (errorText) {
       notifyError(errorText)
+      return
+    }
+    if (hasMaskedKey([qAppCfg, workflow])) {
+      notifyError(t('qapp.create.save_key_removed'))
       return
     }
 

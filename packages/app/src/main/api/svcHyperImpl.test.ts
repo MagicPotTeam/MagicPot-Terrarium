@@ -68,6 +68,7 @@ import {
   migrateLegacyAssistantImageFile,
   sanitizeSaveImageFileName
 } from './svcHyperImpl'
+import { createPortablePythonEnv } from '../config/portablePaths'
 
 const baseConfig = {
   use_remote_comfyui: false,
@@ -164,6 +165,30 @@ describe('HyperSvcImpl.startComfyUI', () => {
     )
     resolveSpawn?.()
     await Promise.all([first, second])
+  })
+})
+
+describe('HyperSvcImpl.startComfyUI proxy of the environment', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    getConfigMock.mockReturnValue(baseConfig)
+    getBuildEnvMock.mockReturnValue(windowsBuildEnv)
+    ensureVcRedistInstalledMock.mockResolvedValue('already-installed')
+  })
+
+  // Its nodes reach the model key relay on 127.0.0.1.
+  it('keeps loopback away from a proxy that the environment of ComfyUI names', async () => {
+    const svc = new HyperSvcImpl()
+    vi.spyOn(svc, 'comfyPortDetect').mockResolvedValue({ pid: 0 })
+    vi.mocked(createPortablePythonEnv).mockReturnValueOnce({ HTTPS_PROXY: 'http://proxy:1' })
+    spawnSubProcessMock.mockResolvedValue(undefined)
+
+    await svc.startComfyUI({}, { onData: vi.fn() })
+
+    expect(spawnSubProcessMock).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(spawnSubProcessMock.mock.calls[0])).toContain(
+      '"NO_PROXY":"127.0.0.1,localhost"'
+    )
   })
 })
 

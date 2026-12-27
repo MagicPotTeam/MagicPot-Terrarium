@@ -1,4 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { grantKeySendOnce } from '../comfy/llmKeyConsent'
+import {
+  clearMagicAgentTrustedRouteBindingsForTest,
+  registerMagicAgentTrustedRouteBinding
+} from '../magicAgentRuntime/trustedRouteBinding'
 import { DEFAULT_BUILD_ENV } from '@shared/config/buildEnv'
 import { DEFAULT_CONFIG, type Config } from '@shared/config/config'
 import type { ComfyBatchStatus, StartComfyBatchReq } from '@shared/api/svcComfyBatch'
@@ -11,6 +16,9 @@ import type { ComfyBatchRunnerOptions } from '../comfy/batchRunner'
 import { ComfyBatchRunner } from '../comfy/batchRunner'
 import { QAppFSCli } from '../qApp/fs'
 import { ComfyBatchSvcImpl } from './svcComfyBatchImpl'
+
+/** A leave for whatever address the workflow names: these tests are about something else. */
+const ANYWHERE = Object.assign([] as string[], { includes: () => true })
 
 vi.mock(import('../config/config'), () => ({
   getConfig: vi.fn(),
@@ -28,6 +36,13 @@ vi.mock(import('../comfy/batchRunner'), async (importOriginal) => ({
 
 vi.mock(import('../qApp/fs'), () => ({
   QAppFSCli: vi.fn()
+}))
+
+const { keyCheck } = vi.hoisted(() => ({ keyCheck: vi.fn() }))
+vi.mock('./svcModelKeyConsentImpl', () => ({
+  ModelKeyConsentSvcImpl: vi.fn(function MockConsents() {
+    return { check: keyCheck }
+  })
 }))
 
 const request: StartComfyBatchReq = {
@@ -119,6 +134,218 @@ describe('ComfyBatchSvcImpl live status', () => {
           }
         }
       } as never
+    })
+  })
+
+  describe('the leave about model keys', () => {
+    const url = 'file:///app/index.html'
+    const WINDOW = {
+      methodName: 'svcComfyBatch.start',
+      senderId: 7,
+      senderUrl: url,
+      frameUrl: url,
+      isMainFrame: true
+    }
+    const once = [
+      {
+        comfyBaseUrl: 'http://127.0.0.1:8188',
+        reasons: ['remote' as const],
+        modelConfigIds: ['small'],
+        destinations: ['https://api.example.test:443']
+      }
+    ]
+    let handed: ComfyBatchRunnerOptions[]
+
+    beforeEach(() => {
+      registerMagicAgentTrustedRouteBinding(7, undefined, {
+        trustedUrl: url,
+        trustedWebContents: { id: 7, isDestroyed: () => false } as never
+      })
+      handed = []
+      // Each batch ends at once, with one picture that failed and can be retried.
+      vi.mocked(ComfyBatchRunner).mockImplementation(
+        function MockRunner(_request, _profiles, options) {
+          handed.push(options!)
+          const jobId = options?.jobId || `leave-${handed.length}`
+          const done = {
+            ...status(jobId, 'completed'),
+            failed: 1,
+            failedFiles: ['one.jpg'],
+            finishedAt: Date.now()
+          }
+          return {
+            jobId,
+            status: done,
+            startingStatus: vi.fn(() => status(jobId, 'running')),
+            run: vi.fn(async () => done),
+            cancel: vi.fn()
+          } as never
+        }
+      )
+    })
+
+    afterEach(() => clearMagicAgentTrustedRouteBindingsForTest())
+
+    const finished = async (svc: ComfyBatchSvcImpl, jobId: string) =>
+      vi.waitFor(async () => expect((await svc.status({ jobId })).status.state).toBe('error'))
+
+    it('hands the runner what the user just allowed, again on a retry, and no other batch', async () => {
+      const svc = new ComfyBatchSvcImpl()
+      const keyConsentId = grantKeySendOnce('qapp', once)
+      const first = await svc.start({ ...request, keyConsentId }, WINDOW)
+      await finished(svc, first.status.jobId!)
+      expect(handed[0]!.keySend).toEqual({ qAppKey: 'qapp', standing: true, once })
+
+      // Until the run has wound up, a retry goes to the runner itself.
+      await vi.waitFor(() => svc.retryFailed({ jobId: first.status.jobId! }))
+      await vi.waitFor(() => expect(handed).toHaveLength(2))
+      expect(handed[1]!.keySend).toEqual({ qAppKey: 'qapp', standing: true, once })
+
+      await vi.waitFor(async () =>
+        expect((await svc.listJobs({})).jobs.every((job) => job.state === 'error')).toBe(true)
+      )
+      await svc.start({ ...request, sourceDir: '/tmp/other', keyConsentId }, WINDOW)
+      await vi.waitFor(() => expect(handed).toHaveLength(3))
+      expect(handed[2]!.keySend).toEqual({ qAppKey: 'qapp', standing: true })
+      // The stored file names no number that a submission could be given.
+      const stored = JSON.stringify(await readPersistedStore(dataDir))
+      expect(stored).not.toContain(keyConsentId)
+      expect(stored).not.toContain('"once"')
+      expect(stored).toContain('"standing":true')
+      expect(handed.map((one) => one.afterRestart)).toEqual([undefined, undefined, undefined])
+    })
+
+    it('takes what the user has just answered before a retry', async () => {
+      const svc = new ComfyBatchSvcImpl()
+      const started = await svc.start(request, WINDOW)
+      await finished(svc, started.status.jobId!)
+      // A number counts once: every try brings its own, as every click of the user does.
+      await vi.waitFor(() =>
+        svc.retryFailed(
+          { jobId: started.status.jobId!, keyConsentId: grantKeySendOnce('qapp', once) },
+          WINDOW
+        )
+      )
+      await vi.waitFor(() => expect(handed).toHaveLength(2))
+      expect(handed[1]!.keySend).toEqual({ qAppKey: 'qapp', standing: true, once })
+    })
+
+    it('hands what the user has just answered to a batch that is still running', async () => {
+      const retryFailedItems = vi.fn()
+      let finish = (): void => undefined
+      vi.mocked(ComfyBatchRunner).mockImplementationOnce(
+        function MockRunner(_request, _profiles, options) {
+          handed.push(options!)
+          const jobId = options?.jobId || 'live'
+          const now = { ...status(jobId, 'running'), failed: 1, failedFiles: ['one.jpg'] }
+          const done = { ...now, state: 'completed' as const, finishedAt: Date.now() }
+          retryFailedItems.mockReturnValue(now)
+          return {
+            jobId,
+            status: now,
+            startingStatus: vi.fn(() => now),
+            run: vi.fn(
+              () =>
+                new Promise<typeof done>((resolve) => {
+                  finish = () => {
+                    Object.assign(now, done)
+                    resolve(done)
+                  }
+                })
+            ),
+            cancel: vi.fn(),
+            retryFailedItems
+          } as never
+        }
+      )
+      const svc = new ComfyBatchSvcImpl()
+      const started = await svc.start(request, WINDOW)
+      const jobId = started.status.jobId!
+      await vi.waitFor(() => expect(handed).toHaveLength(1))
+      const keyConsentId = grantKeySendOnce('qapp', once)
+      await svc.retryFailed({ jobId, keyConsentId }, WINDOW)
+      expect(retryFailedItems).toHaveBeenCalledExactlyOnceWith({
+        qAppKey: 'qapp',
+        standing: true,
+        once
+      })
+
+      // Kept with the job too, for a later retry that brings no answer of its own.
+      finish()
+      await vi.waitFor(() => svc.retryFailed({ jobId }, WINDOW))
+      await vi.waitFor(() => expect(handed).toHaveLength(2))
+      expect(handed[1]!.keySend).toEqual({ qAppKey: 'qapp', standing: true, once })
+    })
+
+    it('asks before a retry with the workflow that it holds for the job', async () => {
+      const svc = new ComfyBatchSvcImpl()
+      const started = await svc.start(request, WINDOW)
+      await finished(svc, started.status.jobId!)
+      keyCheck.mockResolvedValue({ ask: { askId: 'q' } })
+      expect(await svc.checkRetryKeys({ jobId: started.status.jobId! }, WINDOW)).toEqual({
+        ask: { askId: 'q' }
+      })
+      expect(keyCheck).toHaveBeenCalledExactlyOnceWith(
+        { kind: 'batch', workflow: request.workflow, qAppKey: 'qapp' },
+        WINDOW
+      )
+      expect(await svc.checkRetryKeys({ jobId: 'none' }, WINDOW)).toEqual({})
+    })
+
+    it('counts an "always" for a retry by the user of a batch that code of main started', async () => {
+      const svc = new ComfyBatchSvcImpl()
+      const started = await svc.start(request)
+      await finished(svc, started.status.jobId!)
+      expect(handed[0]!.keySend).toEqual({ qAppKey: 'qapp', standing: false })
+      await vi.waitFor(() => svc.retryFailed({ jobId: started.status.jobId! }, WINDOW))
+      await vi.waitFor(() => expect(handed).toHaveLength(2))
+      expect(handed[1]!.keySend).toEqual({ qAppKey: 'qapp', standing: true })
+    })
+
+    it.each([
+      [
+        { qAppKey: 'qapp', standing: true },
+        { qAppKey: 'qapp', standing: true }
+      ],
+      [
+        {
+          qAppKey: 'qapp',
+          standing: false,
+          once: [
+            {
+              comfyBaseUrl: 'http://127.0.0.1:8188',
+              reasons: ['remote'],
+              modelConfigIds: [],
+              destinations: ANYWHERE
+            }
+          ]
+        },
+        { qAppKey: 'qapp', standing: false }
+      ],
+      ['yes, all of it', undefined]
+    ])('reads back %j with a stored batch', async (stored, expected) => {
+      await fs.writeFile(
+        path.join(dataDir, 'comfy-batch-jobs.json'),
+        JSON.stringify({
+          version: 2,
+          latestJobId: 'stored',
+          nextSequence: 2,
+          jobs: [
+            {
+              request,
+              keySend: stored,
+              status: status('stored', 'queued'),
+              submittedAt: 10,
+              sequence: 1
+            }
+          ]
+        }),
+        'utf8'
+      )
+      await new ComfyBatchSvcImpl().resumeRecoveredJobs()
+      await vi.waitFor(() => expect(handed).toHaveLength(1))
+      expect(handed[0]!.keySend).toEqual(expected)
+      expect(handed[0]!.afterRestart).toBe(true)
     })
   })
 
