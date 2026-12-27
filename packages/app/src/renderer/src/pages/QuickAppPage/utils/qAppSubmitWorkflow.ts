@@ -11,6 +11,8 @@ type BuildQAppSubmitWorkflowRequestOptions = {
   /** Defaults to false so consecutive quick-app generations keep local ComfyUI models warm. */
   cleanupAfterRun?: boolean
   extraData?: JsonDict
+  /** From `confirmModelKeys`. */
+  keyConsentId?: string
 }
 
 const cleanString = (value?: string | null): string | undefined => {
@@ -26,5 +28,6 @@ export const buildQAppSubmitWorkflowRequest = (
   ...(cleanString(options.clientId) ? { clientId: cleanString(options.clientId) } : {}),
   ...(cleanString(options.sessionKey) ? { sessionKey: cleanString(options.sessionKey) } : {}),
   cleanupAfterRun: options.cleanupAfterRun ?? false,
-  ...(options.extraData ? { extra_data: options.extraData } : {})
+  ...(options.extraData ? { extra_data: options.extraData } : {}),
+  ...(options.keyConsentId ? { keyConsentId: options.keyConsentId } : {})
 })

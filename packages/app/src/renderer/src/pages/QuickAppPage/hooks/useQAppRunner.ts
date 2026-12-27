@@ -28,6 +28,7 @@ import {
   checkQAppDependencies,
   hasBlockingQAppDependencyIssues
 } from '../utils/qAppDependencyCheck'
+import { confirmModelKeys } from '@renderer/components/modelKeyConfirm'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -368,9 +369,12 @@ export const useQAppRunner = (projectId?: string) => {
       setIsRunning(true)
 
       const workflow = await buildWorkflow()
+      const keys = await confirmModelKeys({ kind: 'task', workflow, qAppKey: currentQAppKey })
+      if (!keys.proceed) return
       const generationSessionId = readPendingQAppGenerationSessionId(currentQAppKey || '')
       const { prompt_id } = await api().svcComfy.submitWorkflow(
         buildQAppSubmitWorkflowRequest({
+          keyConsentId: keys.keyConsentId,
           prompt: workflow,
           qAppKey: currentQAppKey,
           clientId: submitClientId,

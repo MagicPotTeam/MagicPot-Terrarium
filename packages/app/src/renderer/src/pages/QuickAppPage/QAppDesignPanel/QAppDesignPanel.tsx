@@ -1,4 +1,5 @@
 /* eslint-disable react/prop-types */
+import { hasMaskedKey } from '@shared/comfy/maskedKey'
 import {
   Box,
   Stack,
@@ -444,21 +445,36 @@ const QAppDesignPanel: React.FC<QAppDesignPanelProps> = ({ initialLoadQAppKey })
   const applyImportedWorkflow = useCallback(
     async (loadedWorkflow: unknown) => {
       const resolved = await resolveImportedWorkflow(loadedWorkflow, { objectInfos })
+      // A picture or a file may be someone else's, as for a new quick app: only the keys in this
+      // computer's model configurations are taken in. Done on loading, so a key the user types into
+      // the designer afterwards, and a saved quick app, are never touched.
+      const own = await api()
+        .svcQApp.clearQAppKeys({
+          cfg: resolved.cfg,
+          workflow: resolved.workflow,
+          keepConfigured: true
+        })
+        .catch(() => null)
+      if (!own) {
+        notifyError(t('qapp.design.err_keys_not_cleared'))
+        return
+      }
 
-      setWorkflow(resolved.workflow)
-      setQAppCfg(resolved.cfg)
-      designState.loadFromCfg(resolved.cfg, resolved.workflow)
+      setWorkflow(own.workflow)
+      setQAppCfg(own.cfg)
+      designState.loadFromCfg(own.cfg, own.workflow)
       setDesignQAppKey(undefined)
-      setDesignQAppCategory(getQAppDesignCategory(undefined, resolved.cfg, resolved.workflow))
+      setDesignQAppCategory(getQAppDesignCategory(undefined, own.cfg, own.workflow))
 
       if (resolved.isAppMode && resolved.warnings.length > 0) {
         notifyWarning(t('qapp.design.import_app_mode_warning', { count: resolved.warnings.length }))
         console.warn('[QAppDesignPanel] APP Mode import warnings:', resolved.warnings)
       }
+      if (own.removed > 0) notifyWarning(t('qapp.create.key_left_out'))
 
       setIsPopUpOpen(true)
     },
-    [designState, notifyWarning, objectInfos, setQAppCfg, setWorkflow, t]
+    [designState, notifyError, notifyWarning, objectInfos, setQAppCfg, setWorkflow, t]
   )
 
   // ----------------------------------------------------------------
@@ -498,20 +514,7 @@ const QAppDesignPanel: React.FC<QAppDesignPanelProps> = ({ initialLoadQAppKey })
         }
       }
 
-      const resolved = await resolveImportedWorkflow(loadedWorkflow, { objectInfos })
-
-      setWorkflow(resolved.workflow)
-      setQAppCfg(resolved.cfg)
-      designState.loadFromCfg(resolved.cfg, resolved.workflow)
-      setDesignQAppKey(undefined)
-      setDesignQAppCategory(getQAppDesignCategory(undefined, resolved.cfg, resolved.workflow))
-
-      if (resolved.isAppMode && resolved.warnings.length > 0) {
-        notifyWarning(t('qapp.design.import_app_mode_warning', { count: resolved.warnings.length }))
-        console.warn('[QAppDesignPanel] APP Mode import warnings:', resolved.warnings)
-      }
-
-      setIsPopUpOpen(true)
+      await applyImportedWorkflow(loadedWorkflow)
     } catch (error) {
       console.error('Load file error:', error)
       notifyError(t('qapp.design.err_load_failed') + ': ' + String(error))
@@ -592,6 +595,11 @@ const QAppDesignPanel: React.FC<QAppDesignPanelProps> = ({ initialLoadQAppKey })
 
     try {
       const { cfg, workflow, manifest } = await api().svcQApp.getQAppCfg({ key: oldKey })
+      // Before the rename, so that nothing is left half done.
+      if (hasMaskedKey([cfg, workflow, manifest])) {
+        notifyError(t('qapp.create.save_key_removed'))
+        return
+      }
       if (nextKey !== oldKey) {
         await api().svcQApp.renameQAppCfg({ key: oldKey, name: trimmedName })
         renameCachedQAppState(oldKey, nextKey)

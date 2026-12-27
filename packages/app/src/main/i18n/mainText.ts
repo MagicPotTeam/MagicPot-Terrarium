@@ -41,6 +41,48 @@ const EN_US = {
     'message is still in the conversation.',
   'hang.wait': 'Wait',
   'hang.reload': 'Reload',
+  'comfyKeys.relayUnavailable':
+    'Not sent: MagicPot could not start the local relay that keeps your model key out of the picture. Restart MagicPot and try again.',
+  'comfyKeys.comfyUnreachable':
+    'Not sent: ComfyUI cannot be reached at the moment. Please try again later.',
+  'comfyKeys.comfyUnreachableLive':
+    'Not sent: ComfyUI cannot be reached at the moment. It is tried again when the picture changes.',
+  'comfyKeys.notAllowed':
+    'Not sent: your model key would be written into the pictures, and this has not been allowed. {why} Open the quick app, run it once and choose "Always send".',
+  'comfyKeys.notAllowedOnce':
+    'Not sent: your model key would be written into the pictures, and this has not been allowed. {why} Run it from its page and choose "Send this time".',
+  'comfyKeys.notAskedYet':
+    'Not sent: you were not asked about this ComfyUI just now, it did not answer then. {why} Run it once more.',
+  'comfyKeys.reason.join': '{first} {next}',
+  'comfyKeys.batch.stopped':
+    'The batch stopped, and the pictures that were not run are kept. {why} Click "Retry unfinished items" to confirm and go on.',
+  'comfyKeys.batch.afterRestart': 'MagicPot was restarted, so it needs your confirmation again.',
+  'comfyKeys.reason.remote': 'This ComfyUI runs on another computer.',
+  'comfyKeys.reason.untold': 'This ComfyUI does not say which computer it runs on.',
+  'comfyKeys.reason.azure': 'The key cannot be hidden for Azure yet.',
+  'comfyKeys.reason.unclear': 'MagicPot cannot tell where this key comes from or what it is for.',
+  'comfyKeys.reason.noAddress': 'This key has no model address.',
+  'comfyKeys.reason.shared': 'One value is used in two places.',
+  'comfyKeys.reason.short': 'This key is shorter than 8 characters.',
+  'comfyKeys.reason.addressRefused': 'This model address cannot be relayed.',
+  'comfyKeys.reason.proxy':
+    'The system proxy does not let 127.0.0.1 through, so ComfyUI cannot reach the relay that keeps the key out. Let 127.0.0.1 go direct in the proxy program, or turn the system proxy off.',
+  'comfyKeys.reason.otherAddress':
+    'The key would go to an address that is not the one in your model configuration.',
+  'comfyKeys.goesTo': 'The key would be sent to: {address}.',
+  'comfyKeys.goesUnknown': 'There is no telling where the key would be sent.',
+  'comfyKeys.goesMaybe': 'The key may be sent to {address}, or to some other address.',
+  'comfyKeys.notAllowedAddress':
+    'Not sent: your model key would go to an address that is not the one in your model configuration, and this has not been allowed. {where} Run it from its page and choose in the question, or add a model configuration for that address in Settings.',
+  'comfyKeys.oldRelayAddress':
+    'Not sent: the model address in this workflow is a temporary one that MagicPot gave out before. Choose a model configuration again.',
+  'comfyKeys.unaddressed':
+    'Nodes without a model address: {nodes}. With it filled in, the key can be protected.',
+  'comfyKeys.why.notWeb': 'The address is not a web address.',
+  'comfyKeys.why.scheme': 'Only http and https addresses can be relayed.',
+  'comfyKeys.why.credentials': 'The address holds a user name or password.',
+  'comfyKeys.why.query': 'The address has a ? or # part.',
+  'comfyKeys.why.shortKey': 'The key is too short.',
   'vcRedist.title': 'VC++ Runtime Required',
   'vcRedist.message': 'The built-in ComfyUI needs the Microsoft Visual C++ Redistributable x64',
   'vcRedist.detail':
@@ -60,6 +102,18 @@ const EN_US = {
   'comfy.lostContact':
     'Lost contact with ComfyUI. Check that it is still running, then run the task again.',
   'comfy.promptVanished': 'ComfyUI no longer has this task (it may have restarted). Run it again.',
+  'comfy.submissionUnknown':
+    'ComfyUI did not confirm the task, so it may be running. Look for {promptId} in the queue and history of that ComfyUI before you submit again.',
+  'comfy.taskFailed': 'The task failed.',
+  'comfy.maskedKeySubmitted':
+    'The key was removed from this record. Enter it again, or choose a model configuration.',
+  'comfy.recordNotShown': 'This record is not shown, because the keys in it could not be removed.',
+  'comfy.maskedKeySaved':
+    'Not saved: the key was removed from this content, so it would be saved without one. Use the original file or image instead.',
+  'mcp.connectionFailed':
+    'The connection failed. The reason was not sent to the remote computer; ask the assistant on the computer that runs MagicPot to check the MCP status.',
+  'comfy.keysNotCleared':
+    'Could not make sure the keys were removed from the quick app, so it was not handed on.',
   'kt.notInstalled':
     'KohakuTerrarium is not installed. Download the file of this version whose name ends in ' +
     '-kohakuterrarium.7z from {url} and extract it into the MagicPot folder (the one with ' +
@@ -100,6 +154,43 @@ const ZH_CN: Record<MainTextKey, string> = {
     '可以继续等待，或重新加载窗口。正在生成的回复会中断，不会自动重新发送；重新加载后请确认你最后发送的消息仍在对话中。',
   'hang.wait': '等待',
   'hang.reload': '重新加载',
+  'comfyKeys.relayUnavailable':
+    '没有提交：MagicPot 没能启动本机中转，模型密钥会被写进图片。请重启 MagicPot 后再试。',
+  'comfyKeys.comfyUnreachable': '没有提交：暂时连不上 ComfyUI，请稍后再试。',
+  'comfyKeys.comfyUnreachableLive': '没有提交：暂时连不上 ComfyUI。改动画面后会再试。',
+  'comfyKeys.notAllowed':
+    '没有提交：模型密钥会被写进图片，而这还没有得到允许。{why}请打开这个快应用运行一次，选"以后都照发"。',
+  'comfyKeys.notAllowedOnce':
+    '没有提交：模型密钥会被写进图片，而这还没有得到允许。{why}请在它的页面上运行，选"这次照发"。',
+  'comfyKeys.notAskedYet':
+    '没有提交：刚才提问时这台 ComfyUI 没有答话，没有问到它。{why}请再运行一次。',
+  'comfyKeys.reason.join': '{first}{next}',
+  'comfyKeys.batch.stopped': '批量已停下，没跑完的图片都还在。{why}点“重试未完成项”确认后接着跑。',
+  'comfyKeys.batch.afterRestart': '重启后需要你重新确认。',
+  'comfyKeys.reason.remote': '这台 ComfyUI 在另一台电脑上。',
+  'comfyKeys.reason.untold': '这台 ComfyUI 没有告诉 MagicPot 它在哪台机器上运行。',
+  'comfyKeys.reason.azure': 'Azure 的接口暂时没法替你藏住密钥。',
+  'comfyKeys.reason.unclear': 'MagicPot 看不准这个密钥从哪来、给谁用。',
+  'comfyKeys.reason.noAddress': '这个密钥没有配模型地址。',
+  'comfyKeys.reason.shared': '同一个值被两处共用。',
+  'comfyKeys.reason.short': '这个密钥不到 8 个字符。',
+  'comfyKeys.reason.addressRefused': '这个模型地址没法中转。',
+  'comfyKeys.reason.proxy':
+    '系统代理没有放行 127.0.0.1，ComfyUI 连不到代管密钥的中转。在代理软件里让 127.0.0.1 直连，或关掉系统代理。',
+  'comfyKeys.reason.otherAddress': '密钥要发去的地址和模型配置里的不一样。',
+  'comfyKeys.goesTo': '密钥会发给：{address}。',
+  'comfyKeys.goesUnknown': '看不出密钥会发到哪里。',
+  'comfyKeys.goesMaybe': '密钥可能会发给：{address}，也可能是别的地址。',
+  'comfyKeys.notAllowedAddress':
+    '没有发送：密钥要发去的地址和模型配置里的不一样，还没有得到允许。{where}请在快应用页面运行一次并在弹窗里选择，或者在设置里为这个地址添加模型配置。',
+  'comfyKeys.oldRelayAddress':
+    '没有发送：工作流里的模型地址是 MagicPot 以前的临时地址，请重新选模型配置。',
+  'comfyKeys.unaddressed': '没填模型地址的节点：{nodes}。填上地址就能走保护。',
+  'comfyKeys.why.notWeb': '地址不是网址。',
+  'comfyKeys.why.scheme': '只能中转 http 和 https 地址。',
+  'comfyKeys.why.credentials': '地址里带有用户名或密码。',
+  'comfyKeys.why.query': '地址里带有 ? 或 # 部分。',
+  'comfyKeys.why.shortKey': '密钥太短。',
   'vcRedist.title': '需要安装 VC++ 运行库',
   'vcRedist.message': '内置 ComfyUI 需要 Microsoft Visual C++ Redistributable x64',
   'vcRedist.detail':
@@ -115,6 +206,16 @@ const ZH_CN: Record<MainTextKey, string> = {
   'codexDevice.ok': '确定',
   'comfy.lostContact': '与 ComfyUI 失去连接。请确认 ComfyUI 仍在运行，然后重新运行任务。',
   'comfy.promptVanished': 'ComfyUI 中已没有这个任务（它可能已重启）。请重新运行。',
+  'comfy.submissionUnknown':
+    '没有收到 ComfyUI 的确认，任务可能已经在运行。请先到那台 ComfyUI 的队列和历史里找任务 {promptId}，确认没有再重新提交。',
+  'comfy.taskFailed': '任务失败。',
+  'comfy.maskedKeySubmitted': '记录里的密钥已去掉，请重新填写或选用模型配置。',
+  'comfy.recordNotShown': '记录里的密钥无法去掉，所以不显示这条记录。',
+  'comfy.maskedKeySaved':
+    '没有保存：这份内容里的密钥已被去掉，存下去会缺密钥。请换原来的文件或图片。',
+  'mcp.connectionFailed':
+    '连接出错。原因没有发给远程电脑，可以在运行 MagicPot 的电脑上让助手查 MCP 状态。',
+  'comfy.keysNotCleared': '无法确认快应用里的密钥已清干净，所以没有交出去。',
   'kt.notInstalled':
     '还没装 KohakuTerrarium。请到 {url} 下载同一版本里以 -kohakuterrarium.7z 结尾的包，解压到 MagicPot 所在的文件夹（有 magicpot.exe 的那个）。不想用可以在设置里关掉 KohakuTerrarium。',
   'kt.notInstalledFromSource':

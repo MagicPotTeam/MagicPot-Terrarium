@@ -147,6 +147,66 @@ describe('Photoshop realtime generation wait', () => {
     expect(status.latestGeneratedResult?.promptId).toBe(PROMPT_ID)
   })
 
+  it('gives the page the finished entry with no key in its workflow', async () => {
+    const key = 'sk-fake-realtime-result-01234'
+    comfy.history.mockResolvedValue({
+      [PROMPT_ID]: {
+        ...finishedEntry,
+        prompt: [0, PROMPT_ID, { '1': { class_type: 'LlmNode', inputs: { api_key: key } } }, {}, []]
+      }
+    } as unknown as ComfyHistoryResp)
+    comfy.getQueue.mockResolvedValue(queueWith(PROMPT_ID))
+
+    const done = startPass()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await done.pass
+    const status = await service.getRealtimeGenerationStatus({})
+
+    expect(JSON.stringify(status.latestGeneratedResult)).toContain('LlmNode')
+    expect(JSON.stringify(status)).not.toContain(key)
+  })
+
+  it('logs which node failed and none of what ComfyUI says of it', async () => {
+    const key = 'sk-fake-realtime-0123456789'
+    const told = {
+      prompt_id: PROMPT_ID,
+      node_id: '3',
+      node_type: 'LlmNode',
+      exception_type: 'ValueError',
+      exception_message: `401 for ${key}`,
+      current_inputs: { api_key: [key] }
+    }
+    comfy.history.mockResolvedValue({
+      [PROMPT_ID]: {
+        ...finishedEntry,
+        status: { status_str: 'error', completed: false, messages: [['execution_error', told]] }
+      }
+    } as unknown as ComfyHistoryResp)
+    comfy.getQueue.mockResolvedValue(queueWith(PROMPT_ID))
+
+    const failed = startPass()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await failed.pass
+    // And the other way a pass fails: ComfyUI refuses it.
+    comfy.prompt.mockRejectedValueOnce({
+      name: 'ComfyPostError',
+      status: 400,
+      payload: { error: { message: key }, node_errors: {} }
+    })
+    service.loadImageFromPhotoshop = vi.fn(async () => ({
+      image: photoshopImage(2),
+      fileName: 'ps.png'
+    }))
+    const refused = startPass()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await refused.pass
+
+    const logged = JSON.stringify(consoleError.mock.calls)
+    expect(logged).toContain('LlmNode')
+    expect(logged).toContain('ComfyPostError')
+    expect(logged).not.toContain(key)
+  })
+
   it('ends the pass when a restarted ComfyUI no longer has the prompt', async () => {
     // Down for a moment, then back without the prompt: history {} and a queue without it.
     comfy.history.mockImplementationOnce(historyDown).mockResolvedValue({})
@@ -158,7 +218,7 @@ describe('Photoshop realtime generation wait', () => {
     expect(state.settled).toBe(true)
     await pass
     expect(passFailure()).toMatchObject({
-      name: 'ComfyPromptVanishedError',
+      errorType: 'ComfyPromptVanishedError',
       promptId: PROMPT_ID
     })
     const status = await service.getRealtimeGenerationStatus({})

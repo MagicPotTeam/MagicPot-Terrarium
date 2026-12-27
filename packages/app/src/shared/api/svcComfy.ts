@@ -131,6 +131,8 @@ export type SubmitWorkflowReq = {
    */
   cleanupAfterRun?: boolean
   extra_data?: JsonDict
+  /** From `svcModelKeyConsent.answer`: what the user just allowed for this run. */
+  keyConsentId?: string
 }
 
 export type FreeMemoryReq = {

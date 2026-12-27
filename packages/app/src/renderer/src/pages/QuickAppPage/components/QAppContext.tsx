@@ -7,6 +7,8 @@ import { QAppCfg, QAppCfgInput } from '@shared/qApp/cfgTypes'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { getJsonPath } from '@shared/utils/jsonPath'
 import { valueToFileItem, fileItemToValue } from '@shared/comfy/funcs'
+import { hasMaskedKey } from '@shared/comfy/maskedKey'
+import { isRelayAddress, modelSlots, type ModelSlot } from '@shared/comfy/llmInputs'
 import { parseDeferredComfyImageInputValue } from '@shared/comfy/deferredImages'
 import { JsonDict } from '@shared/utils/utilTypes'
 import {
@@ -304,8 +306,9 @@ export const QAppContextProvider = ({
   >(undefined)
   const [submitClientId, setSubmitClientIdInternal] = useState<string | undefined>(undefined)
   const [submitSessionKey, setSubmitSessionKeyInternal] = useState<string | undefined>(undefined)
-  const { notifyError } = useMessage()
+  const { notifyError, notifyInfo } = useMessage()
   const notifyErrorRef = useRef(notifyError)
+  const notifyInfoRef = useRef(notifyInfo)
   const [formState, setFormState] = useState<Map<string, unknown>>(() =>
     getCachedOrPersistedQAppFormState(qAppKey)
   )
@@ -323,10 +326,18 @@ export const QAppContextProvider = ({
     ((sourceWorkflow: Workflow, cfg: QAppCfg | null) => void) | null
   >(null)
   const [isLoading, setIsLoading] = useState(false)
+  const formStateRef = useRef(formState)
+  /** Which filling of the form is the latest, so that a late answer changes nothing. */
+  const fillTurnRef = useRef(0)
+
+  useEffect(() => {
+    formStateRef.current = formState
+  }, [formState])
 
   useEffect(() => {
     notifyErrorRef.current = notifyError
-  }, [notifyError])
+    notifyInfoRef.current = notifyInfo
+  }, [notifyError, notifyInfo])
 
   useEffect(() => {
     return () => {
@@ -337,6 +348,7 @@ export const QAppContextProvider = ({
       scheduledPendingWorkflowRef.current = null
       scheduledPendingCfgRef.current = null
       pendingWorkflowRef.current = null
+      fillTurnRef.current += 1
     }
   }, [qAppKey])
 
@@ -436,6 +448,55 @@ export const QAppContextProvider = ({
       if (!cfg) {
         return
       }
+      // The address, key and name of a model are held back until it is known whose key the
+      // workflow has; the address of a stranger would otherwise get the key that is kept here.
+      const modelSlot = modelSlots(workflow)
+      const held: Array<ModelSlot & { key: string; value: unknown }> = []
+      const turn = (fillTurnRef.current += 1)
+      // A record has its keys taken out; what the form holds is kept where the record had one.
+      const fill = (key: string, value: unknown): void => {
+        const slot = modelSlot(key)
+        if (slot) held.push({ ...slot, key, value })
+        else if (!hasMaskedKey(value)) setFormStateValue(key, value)
+      }
+
+      /** A model's parts are taken together, and only from a workflow with a key of one's own. */
+      const fillModelParts = async (): Promise<void> => {
+        const own = new Set(
+          await api()
+            .svcQApp.ownLlmKeyNodes({
+              workflow: sourceWorkflow,
+              nodeIds: [...new Set(held.flatMap((part) => part.of))]
+            })
+            .then((answer) => answer.nodeIds)
+            .catch((error: unknown) => {
+              console.warn('[QAppContext] Cannot tell whose model key the workflow has:', error)
+              return []
+            })
+        )
+        if (turn !== fillTurnRef.current) return
+
+        let kept = false
+        for (const { key, value, of, address } of held) {
+          if (of.every((id) => own.has(id))) {
+            if (!hasMaskedKey(value)) setFormStateValue(key, value)
+          } else if (
+            address &&
+            typeof value === 'string' &&
+            value.trim() !== '' &&
+            !isRelayAddress(value)
+          ) {
+            let present = formStateRef.current.get(key)
+            try {
+              if (present === undefined && workflow) present = getJsonPath(key, workflow)
+            } catch {
+              // The quick app's own workflow has nothing there.
+            }
+            kept ||= value !== present
+          }
+        }
+        if (kept) notifyInfoRef.current(i18next.t('qapp.execute.model_not_filled'))
+      }
 
       // 遍历所有输入项，从工作流中提取参数值
       for (const input of cfg.inputs) {
@@ -466,7 +527,7 @@ export const QAppContextProvider = ({
                 if (typeof value === 'string' && value.trim()) {
                   const deferredImage = parseDeferredComfyImageInputValue(value)
                   console.log(`[fillParamsFromWorkflow] 设置图片原值 ${inputCfg.slot}:`, value)
-                  setFormStateValue(inputCfg.slot, value)
+                  fill(inputCfg.slot, value)
 
                   if (!deferredImage) {
                     // 然后异步尝试重新上传图片
@@ -500,7 +561,7 @@ export const QAppContextProvider = ({
                             `[fillParamsFromWorkflow] 图片上传成功，更新值 ${inputCfg.slot}:`,
                             newValue
                           )
-                          setFormStateValue(inputCfg.slot, newValue)
+                          fill(inputCfg.slot, newValue)
                         }
                       } catch (error) {
                         // 如果获取或上传失败，保持原值不变（已经在上面设置了）
@@ -517,15 +578,15 @@ export const QAppContextProvider = ({
                     `[fillParamsFromWorkflow] 图片值为数组（节点输出）${inputCfg.slot}:`,
                     value
                   )
-                  setFormStateValue(inputCfg.slot, value)
+                  fill(inputCfg.slot, value)
                 } else {
                   // 其他情况，直接设置值
                   console.log(`[fillParamsFromWorkflow] 图片值其他格式 ${inputCfg.slot}:`, value)
-                  setFormStateValue(inputCfg.slot, value)
+                  fill(inputCfg.slot, value)
                 }
               } else {
                 // 非图片输入，直接设置值
-                setFormStateValue(inputCfg.slot, value)
+                fill(inputCfg.slot, value)
               }
             }
           } catch (error) {
@@ -541,10 +602,10 @@ export const QAppContextProvider = ({
               const width = getJsonPath(inputCfg.widthSlot, sourceWorkflow)
               const height = getJsonPath(inputCfg.heightSlot, sourceWorkflow)
               if (width !== undefined) {
-                setFormStateValue(inputCfg.widthSlot, width)
+                fill(inputCfg.widthSlot, width)
               }
               if (height !== undefined) {
-                setFormStateValue(inputCfg.heightSlot, height)
+                fill(inputCfg.heightSlot, height)
               }
             } catch (error) {
               console.warn(`无法从工作流中提取图片尺寸参数:`, error)
@@ -557,10 +618,10 @@ export const QAppContextProvider = ({
                 const width = nodeValueObj.width
                 const height = nodeValueObj.height
                 if (width !== undefined) {
-                  setFormStateValue(`${inputCfg.nodeSlot}.width`, width)
+                  fill(`${inputCfg.nodeSlot}.width`, width)
                 }
                 if (height !== undefined) {
-                  setFormStateValue(`${inputCfg.nodeSlot}.height`, height)
+                  fill(`${inputCfg.nodeSlot}.height`, height)
                 }
               }
             } catch (error) {
@@ -576,7 +637,7 @@ export const QAppContextProvider = ({
               try {
                 const value = getJsonPath(inputCfg.modelNameSlot, sourceWorkflow)
                 if (value !== undefined) {
-                  setFormStateValue(inputCfg.modelNameSlot, value)
+                  fill(inputCfg.modelNameSlot, value)
                 }
               } catch (error) {
                 console.warn(`无法从工作流中提取模型名称:`, error)
@@ -586,7 +647,7 @@ export const QAppContextProvider = ({
               try {
                 const value = getJsonPath(inputCfg.baseUrlSlot, sourceWorkflow)
                 if (value !== undefined) {
-                  setFormStateValue(inputCfg.baseUrlSlot, value)
+                  fill(inputCfg.baseUrlSlot, value)
                 }
               } catch (error) {
                 console.warn(`无法从工作流中提取基础URL:`, error)
@@ -596,7 +657,7 @@ export const QAppContextProvider = ({
               try {
                 const value = getJsonPath(inputCfg.apiKeySlot, sourceWorkflow)
                 if (value !== undefined) {
-                  setFormStateValue(inputCfg.apiKeySlot, value)
+                  fill(inputCfg.apiKeySlot, value)
                 }
               } catch (error) {
                 console.warn(`无法从工作流中提取API密钥:`, error)
@@ -615,13 +676,13 @@ export const QAppContextProvider = ({
                 const baseUrl = nodeValueObj.base_url
                 const apiKey = nodeValueObj.api_key
                 if (modelName !== undefined) {
-                  setFormStateValue(`${inputCfg.nodeSlot}.model_name`, modelName)
+                  fill(`${inputCfg.nodeSlot}.model_name`, modelName)
                 }
                 if (baseUrl !== undefined) {
-                  setFormStateValue(`${inputCfg.nodeSlot}.base_url`, baseUrl)
+                  fill(`${inputCfg.nodeSlot}.base_url`, baseUrl)
                 }
                 if (apiKey !== undefined) {
-                  setFormStateValue(`${inputCfg.nodeSlot}.api_key`, apiKey)
+                  fill(`${inputCfg.nodeSlot}.api_key`, apiKey)
                 }
               }
             } catch (error) {
@@ -673,15 +734,17 @@ export const QAppContextProvider = ({
                 `[fillParamsFromWorkflow] 提取到 ${loraConfigs.length} 个 LoRA:`,
                 loraConfigs.map((l) => l.lora_name)
               )
-              setFormStateValue(formKey, loraConfigs)
+              fill(formKey, loraConfigs)
             }
           } catch (error) {
             console.warn(`无法从工作流中提取LoRA参数:`, error)
           }
         }
       }
+
+      if (held.length > 0) void fillModelParts()
     },
-    [setFormStateValue]
+    [setFormStateValue, workflow]
   )
 
   // 使用useEffect更新ref，避免在渲染期间直接赋值
@@ -770,6 +833,9 @@ export const QAppContextProvider = ({
           const remoteRes = await fetchRemoteQAppCfg(serverOrigin, qAppKey, stateResp.config)
           resCfg = remoteRes.cfg
           resWorkflow = remoteRes.workflow
+          // The remote computer keeps its keys to itself.
+          if (!cancelled && (remoteRes.keysRemoved ?? 0) > 0)
+            notifyInfoRef.current(i18next.t('qapp.execute.remote_keys_not_sent'))
         } else {
           const res = await api().svcQApp.getQAppCfg({ key: qAppKey })
           resCfg = res.cfg

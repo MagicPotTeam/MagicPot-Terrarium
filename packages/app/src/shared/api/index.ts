@@ -2,6 +2,7 @@ import { ApiDefSheet } from './apiUtils/serviceDefSheet'
 import { AdobeBridgeSvc, adobeBridgeSvcDef } from './svcAdobeBridge'
 import { ComfySvc, comfySvcDef } from './svcComfy'
 import { ComfyBatchSvc, comfyBatchSvcDef } from './svcComfyBatch'
+import { ModelKeyConsentSvc, modelKeyConsentSvcDef } from './svcModelKeyConsent'
 import { CanvasThumbnailSvc, canvasThumbnailSvcDef } from './svcCanvasThumbnail'
 import { ProjectTraceSvc, projectTraceSvcDef } from './svcProjectTrace'
 import { TargetSchemeSvc, targetSchemeSvcDef } from './svcTargetScheme'
@@ -35,6 +36,7 @@ export type BaseApi = {
   svcCustomSkill: CustomSkillSvc
   svcComfy: ComfySvc
   svcComfyBatch: ComfyBatchSvc
+  svcModelKeyConsent: ModelKeyConsentSvc
   svcCanvasThumbnail: CanvasThumbnailSvc
   svcProjectTrace: ProjectTraceSvc
   svcPysssss: PysssssSvc
@@ -65,6 +67,7 @@ export const apiDef: ApiDefSheet<Api> = {
   svcCustomSkill: customSkillSvcDef,
   svcComfy: comfySvcDef,
   svcComfyBatch: comfyBatchSvcDef,
+  svcModelKeyConsent: modelKeyConsentSvcDef,
   svcCanvasThumbnail: canvasThumbnailSvcDef,
   svcProjectTrace: projectTraceSvcDef,
   svcPysssss: pysssssSvcDef,

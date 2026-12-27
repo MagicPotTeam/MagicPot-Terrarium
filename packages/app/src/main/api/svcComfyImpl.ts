@@ -49,6 +49,7 @@ import {
   getTaskByPromptId,
   Task
 } from '../queue/taskQueue'
+import { describeFailure, foreignQueueItem, historyForPage } from '../comfy/recordKeyExit'
 import { listenComfyEvent } from '../comfy/state'
 import { comfyEventToTaskEvent, extractPromptId, taskToComfyQueueItem } from '../queue/convert'
 import { sleep } from '@shared/utils/utilFuncs'
@@ -68,6 +69,10 @@ import {
   importManagedMediaStream,
   ManagedMediaImportError
 } from '../llmProxy/managedMediaStore'
+import { keySendAllowance, type KeySendAllowance } from '../comfy/llmKeyConsent'
+import { scrubEventKeys } from '../comfy/llmKeyOutput'
+import { getConfig } from '../config/config'
+import type { ServiceInvocationContext } from '@shared/api/apiUtils/serviceInvocation'
 
 const COMFY_OUTPUT_IMPORT_TIMEOUT_MS = 30_000
 const COMFY_TASK_SCOPE_PATTERN = /^[a-z0-9_](?:[a-z0-9._-]{0,126}[a-z0-9_])?$/u
@@ -355,6 +360,9 @@ async function withComfyInstanceFailover<T>(
  * 否则在其他地方调用时，this 会指向错误
  */
 
+/** What the user allowed about model keys, for the requests that were made here. */
+const keySendOfRequest = new WeakMap<PostPromptReq, KeySendAllowance>()
+
 export class ComfySvcImpl implements ComfySvc {
   private readonly defaultCli = () => new ComfyHttpCli()
   private cli = this.defaultCli
@@ -390,6 +398,9 @@ export class ComfySvcImpl implements ComfySvc {
     }
   }
   postPrompt = async (req: PostPromptReq): Promise<PostPromptResp> => {
+    // Only for a request that `submitWorkflow` made: what a caller sends here carries no leave to
+    // give a model key as it is.
+    const keySend = keySendOfRequest.get(req)
     const id = addTask({
       id: '', // 占位
       type: 'comfy_prompt',
@@ -399,6 +410,7 @@ export class ComfySvcImpl implements ComfySvc {
       payload: req.prompt,
       extra_data: req.extra_data,
       cleanupAfterRun: req.cleanupAfterRun === true,
+      ...(keySend ? { keySend } : {}),
       result: null
     })
     return { prompt_id: id }
@@ -425,16 +437,16 @@ export class ComfySvcImpl implements ComfySvc {
         ;(task.result.prompt[2] as Record<string, unknown>).__qAppKey__ = qAppKey
       }
       return {
-        [task.id]: task.result
+        [task.id]: historyForPage(task.result, [task.payload, task.extra_data])
       }
     }
 
     // 兜个底，理论上 taskQueue 中已处理，不会走到这里
     if (status === 'completed' || status === 'error') {
-      console.error(`[ComfySvcImpl] ${task.id} unknown error:`, task.result)
+      console.error(`[ComfySvcImpl] ${task.id} unknown error:`, describeFailure(task.result))
       return {
         [task.id]: {
-          prompt: [0, task.prompt_id ?? '', task.payload, { client_id: task.client_id }, []],
+          prompt: [0, task.prompt_id ?? '', {}, { client_id: task.client_id }, []],
           outputs: {},
           status: {
             status_str: 'error',
@@ -513,7 +525,8 @@ export class ComfySvcImpl implements ComfySvc {
           const taskEvent = comfyEventToTaskEvent(event)
           resp.onData({
             type: taskEvent.type,
-            data: taskEvent.data
+            // An execution error carries the inputs of the node that failed.
+            data: scrubEventKeys(taskEvent.data, getConfig)
           })
         },
         onEnd: () => {
@@ -527,7 +540,17 @@ export class ComfySvcImpl implements ComfySvc {
   // 以下为便利包装，底层套用上面的 ComfyUI API
   //////////////////////
 
-  submitWorkflow = async (req: SubmitWorkflowReq): Promise<SubmitWorkflowResp> => {
+  submitWorkflow = async (
+    req: SubmitWorkflowReq,
+    invocation?: ServiceInvocationContext
+  ): Promise<SubmitWorkflowResp> => {
+    // Before anything is awaited: it is this request that may be marked.
+    const keySend = keySendAllowance({
+      invocation,
+      request: req,
+      qAppKey: req.qAppKey,
+      consentId: req.keyConsentId
+    })
     const workflowClientId = resolveWorkflowClientId(req)
 
     // 处理缺失的 LoRA：获取可用 LoRA 列表，绕过不存在的 LoRA 节点
@@ -545,12 +568,14 @@ export class ComfySvcImpl implements ComfySvc {
       }
     }
 
-    const res = await this.postPrompt({
+    const request: PostPromptReq = {
       prompt: processedPrompt,
       client_id: workflowClientId,
       ...(req.cleanupAfterRun === true ? { cleanupAfterRun: true } : {}),
       extra_data: req.extra_data
-    })
+    }
+    keySendOfRequest.set(request, keySend)
+    const res = await this.postPrompt(request)
     // Store qAppKey separately (not in workflow) for later retrieval
     if (req.qAppKey) {
       storeTaskQAppKey(res.prompt_id, req.qAppKey)
@@ -648,8 +673,8 @@ export class ComfySvcImpl implements ComfySvc {
       )
 
       resp.onData({
-        queue_running: [...internalRunning, ...comfyRunning],
-        queue_pending: [...internalPending, ...comfyPending],
+        queue_running: [...internalRunning, ...comfyRunning.map(foreignQueueItem)],
+        queue_pending: [...internalPending, ...comfyPending.map(foreignQueueItem)],
         queue_error: internalQueueState.error
           .slice(errorLength > 3 ? errorLength - 3 : 0)
           .map((task, index) => taskToComfyQueueItem(task, index)) // 只显示最新的三个

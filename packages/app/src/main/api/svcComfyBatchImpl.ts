@@ -28,6 +28,7 @@ import type {
   StartComfyBatchReq,
   StartComfyBatchResp
 } from '@shared/api/svcComfyBatch'
+import type { CheckModelKeysResp } from '@shared/api/svcModelKeyConsent'
 import { ConfigUtils } from '@shared/config/configUtils'
 import { normalizeQAppBatchConfig } from '@shared/qApp/batchConfig'
 import { getBuildEnv } from '../config/buildEnv'
@@ -42,6 +43,13 @@ import {
 } from '../comfy/batchRunner'
 import { getComfyInstancePool } from '../comfy/comfyInstancePool'
 import { QAppFSCli } from '../qApp/fs'
+import {
+  keySendAllowance,
+  readKeySendAllowance,
+  storedKeySendAllowance,
+  type KeySendAllowance
+} from '../comfy/llmKeyConsent'
+import type { ServiceInvocationContext } from '@shared/api/apiUtils/serviceInvocation'
 
 const IDLE_STATUS: ComfyBatchStatus = {
   state: 'idle',
@@ -56,6 +64,8 @@ const IDLE_STATUS: ComfyBatchStatus = {
 
 type JobRecord = {
   request: StartComfyBatchReq
+  /** What the user allowed about model keys for this batch. */
+  keySend?: KeySendAllowance
   runKey?: string
   runner?: ComfyBatchRunner
   status: ComfyBatchStatus
@@ -63,6 +73,8 @@ type JobRecord = {
   sequence: number
   cancelRequested: boolean
   cancelRequestedAt?: number
+  /** Taken up again from disk, where "this time" answers about model keys are not kept. */
+  afterRestart?: boolean
   runActive: boolean
   invalid?: boolean
   retryOf?: string
@@ -70,6 +82,7 @@ type JobRecord = {
 
 type PersistedJob = {
   request?: StartComfyBatchReq
+  keySend?: unknown
   runKey?: string
   status?: ComfyBatchStatus
   submittedAt?: number
@@ -479,7 +492,10 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
     return [...this.jobs.values()]
       .sort((left, right) => left.sequence - right.sequence || left.submittedAt - right.submittedAt)
       .map((record) => ({
+        // The request holds the workflow, and so a model key that stands in it, as it is: this
+        // file is not yet encrypted.
         request: cloneJson(record.request),
+        keySend: storedKeySendAllowance(record.keySend),
         runKey: record.runKey,
         status: this.liveStatus(record),
         submittedAt: record.submittedAt,
@@ -741,6 +757,7 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
         }
         const record: JobRecord = {
           request,
+          keySend: readKeySendAllowance(item.keySend),
           runKey,
           status: normalizedStatus,
           submittedAt,
@@ -748,6 +765,7 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
           cancelRequested,
           cancelRequestedAt: finiteNumber(item.cancelRequestedAt, 0) || undefined,
           runActive: false,
+          afterRestart: true,
           invalid: malformed || !validRequest,
           retryOf: typeof item.retryOf === 'string' ? item.retryOf : undefined
         }
@@ -906,7 +924,8 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
   private async enqueue(
     request: StartComfyBatchReq,
     retryOf?: string,
-    runKey?: string
+    runKey?: string,
+    keySend?: KeySendAllowance
   ): Promise<ComfyBatchStatus> {
     const snapshot = cloneJson(request)
     const now = Date.now()
@@ -932,6 +951,7 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
     }
     const record: JobRecord = {
       request: snapshot,
+      keySend,
       runKey: resolvedRunKey,
       runner: undefined,
       status,
@@ -988,6 +1008,8 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
       runner = new ComfyBatchRunner(cloneJson(record.request), profiles, {
         jobId: nextId,
         runKey: record.runKey,
+        keySend: record.keySend,
+        afterRestart: record.afterRestart,
         getProfiles: () => configuredProfiles(),
         deleteUploadedInput: createLocalComfyBatchInputCleaner(),
         onStatus: (status) => {
@@ -1193,14 +1215,23 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
     }
   }
 
-  start = async (req: StartComfyBatchReq): Promise<StartComfyBatchResp> => {
+  start = async (
+    req: StartComfyBatchReq,
+    invocation?: ServiceInvocationContext
+  ): Promise<StartComfyBatchResp> => {
+    const keySend = keySendAllowance({
+      invocation,
+      request: req,
+      qAppKey: req.qAppKey,
+      consentId: req.keyConsentId
+    })
     // Clone before entering the serialized async operation. The caller may
     // reuse or mutate its workflow while QApp validation is awaiting I/O.
-    const snapshot = cloneJson(req)
+    const { keyConsentId: _used, ...snapshot } = cloneJson(req)
     return this.serialize(async () => {
       await this.ensureRestored()
       await this.validateRequestBindings(snapshot)
-      return { status: await this.enqueue(snapshot) }
+      return { status: await this.enqueue(snapshot, undefined, undefined, keySend) }
     })
   }
 
@@ -1211,16 +1242,37 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
     return { status: record ? this.liveStatus(record) : cloneJson(IDLE_STATUS) }
   }
 
-  retryFailed = async (req: RetryFailedComfyBatchReq): Promise<RetryFailedComfyBatchResp> =>
+  retryFailed = async (
+    req: RetryFailedComfyBatchReq,
+    invocation?: ServiceInvocationContext
+  ): Promise<RetryFailedComfyBatchResp> =>
     this.serialize(async () => {
       await this.ensureRestored()
       const previous = this.jobs.get(req.jobId)
       if (!previous) throw new Error(`Batch job not found: ${req.jobId}`)
       if (previous.invalid) throw new Error('Malformed persisted batch job cannot be retried')
       const status = this.liveStatus(previous)
+      // What was allowed for the job still holds, with what the user has just answered before
+      // retrying, and an "always" given since then where it is the user who retries.
+      const keySendNow = (): KeySendAllowance => {
+        const given = keySendAllowance({
+          invocation,
+          request: req,
+          qAppKey: previous.request.qAppKey,
+          consentId: req.keyConsentId
+        })
+        const once = given.once ?? previous.keySend?.once
+        return {
+          qAppKey: previous.request.qAppKey,
+          standing: previous.keySend?.standing === true || given.standing,
+          ...(once ? { once } : {})
+        }
+      }
       if (previous.runActive && previous.runner) {
         if (status.failed <= 0) throw new Error('No failed batch items to retry')
-        const retryStatus = previous.runner.retryFailedItems()
+        const keySend = keySendNow()
+        const retryStatus = previous.runner.retryFailedItems(keySend)
+        previous.keySend = keySend
         this.setRecordStatus(previous, retryStatus)
         await this.persistJobs()
         return { status: this.liveStatus(previous) }
@@ -1238,7 +1290,7 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
       }
       const snapshot = cloneJson(previous.request)
       await this.validateRequestBindings(snapshot)
-      const retryStatus = await this.enqueue(snapshot, req.jobId, previous.runKey)
+      const retryStatus = await this.enqueue(snapshot, req.jobId, previous.runKey, keySendNow())
 
       // A retry is a continuation of the failed batch, not a second history
       // entry that should remain visible beside it. The new descriptor is
@@ -1248,6 +1300,25 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
       await this.persistJobs()
       return { status: retryStatus }
     })
+
+  /** The question about model keys that a retry of this job needs, if it needs one. */
+  checkRetryKeys = async (
+    req: RetryFailedComfyBatchReq,
+    invocation?: ServiceInvocationContext
+  ): Promise<CheckModelKeysResp> => {
+    await this.ensureRestored()
+    const record = this.jobs.get(req.jobId)
+    if (!record || record.invalid) return {}
+    const { ModelKeyConsentSvcImpl } = await import('./svcModelKeyConsentImpl')
+    return new ModelKeyConsentSvcImpl().check(
+      {
+        kind: 'batch',
+        workflow: record.request.workflow,
+        qAppKey: record.request.qAppKey
+      },
+      invocation
+    )
+  }
 
   reorder = async (req: ReorderComfyBatchReq): Promise<ReorderComfyBatchResp> =>
     this.serialize(async () => {

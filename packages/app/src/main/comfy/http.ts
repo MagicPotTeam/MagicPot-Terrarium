@@ -17,6 +17,9 @@ import {
   waitForPromptAdmission
 } from './batchHttp'
 import type { ComfyPromptQueue } from './batchHttp'
+import type { KeySendAllowance } from './llmKeyConsent'
+import { modelKeyGuard } from './llmKeyGuard'
+import { cleanOutputBytes, cleanOutputResponse, mimeTypeOf, scrubKeys } from './llmKeyOutput'
 
 export const COMFY_PROCESS_TRANSPORT_CLIENT_ID = `magicpot-main-${process.pid}`
 
@@ -83,6 +86,11 @@ export class ComfyHttpCli {
       normalizeComfyHttpClientId(options.clientId) || COMFY_PROCESS_TRANSPORT_CLIENT_ID
     this.baseUrlOverride = options.baseUrl?.trim() || undefined
     this.configUtils = new ConfigUtils(this.config, this.buildEnv, path)
+  }
+
+  /** The address it sends to, as it is judged where model keys are concerned. */
+  get address(): string {
+    return this.host()
   }
 
   private host(): string {
@@ -179,20 +187,29 @@ export class ComfyHttpCli {
     return this.get<ObjectInfoMap>('/object_info', signal, COMFY_HTTP_TIMEOUTS_MS.objectInfo)
   }
 
-  async prompt(req: PostPromptReq): Promise<PostPromptResp> {
+  async prompt(req: PostPromptReq & { keySend?: KeySendAllowance }): Promise<PostPromptResp> {
     // A timeout here leaves the outcome unknown; the task queue resolves it through
     // the admission check and never submits the prompt a second time.
-    const response = await this.post(
-      '/prompt',
-      {
-        prompt: req.prompt,
-        client_id: req.client_id,
-        extra_data: req.extra_data,
-        ...(req.prompt_id ? { prompt_id: req.prompt_id } : {})
-      },
-      true,
-      COMFY_HTTP_TIMEOUTS_MS.prompt
-    )
+    // Model keys leave as passphrases of the relay; the caller's workflow keeps them.
+    const response = await modelKeyGuard.submit({
+      workflow: req.prompt,
+      comfyBaseUrl: this.host(),
+      keySend: req.keySend,
+      promptId: req.prompt_id || undefined,
+      send: (workflow) =>
+        this.post(
+          '/prompt',
+          {
+            prompt: workflow,
+            client_id: req.client_id,
+            extra_data: req.extra_data,
+            ...(req.prompt_id ? { prompt_id: req.prompt_id } : {})
+          },
+          true,
+          COMFY_HTTP_TIMEOUTS_MS.prompt
+        ),
+      idOf: (sent) => (sent as { prompt_id?: string } | null)?.prompt_id
+    })
     if (!response || typeof response !== 'object' || !('prompt_id' in response)) {
       throw new Error(`prompt_id is null: ${JSON.stringify(response)}`)
     }
@@ -203,7 +220,9 @@ export class ComfyHttpCli {
   }
 
   async history(promptId: string, signal?: AbortSignal): Promise<ComfyHistoryResp> {
-    return this.get<ComfyHistoryResp>(`/history/${promptId}`, signal, COMFY_HTTP_TIMEOUTS_MS.json)
+    return scrubKeys(
+      await this.get<ComfyHistoryResp>(`/history/${promptId}`, signal, COMFY_HTTP_TIMEOUTS_MS.json)
+    )
   }
 
   async promptAdmission(
@@ -285,7 +304,11 @@ export class ComfyHttpCli {
       subfolder: meta.subfolder ?? '',
       type: meta.type ?? ''
     })
-    return this.getBinary(`/view?${params.toString()}`)
+    return cleanOutputBytes(
+      await this.getBinary(`/view?${params.toString()}`),
+      mimeTypeOf(meta.filename),
+      meta.filename ?? ''
+    )
   }
 
   async viewResponse(meta: FileItem, signal?: AbortSignal): Promise<Response> {
@@ -294,10 +317,11 @@ export class ComfyHttpCli {
       subfolder: meta.subfolder ?? '',
       type: meta.type ?? ''
     })
-    return fetch(this.url(`/view?${params.toString()}`), {
+    const response = await fetch(this.url(`/view?${params.toString()}`), {
       signal,
       redirect: 'manual'
     })
+    return cleanOutputResponse(response, meta.filename ?? '')
   }
 
   /**
@@ -352,7 +376,7 @@ export class ComfyHttpCli {
 
   async viewImage(name: string): Promise<Uint8Array> {
     name = encodeURIComponent(name)
-    return this.getBinary(`/pysssss/view/${name}`)
+    return cleanOutputBytes(await this.getBinary(`/pysssss/view/${name}`), mimeTypeOf(name), name)
   }
 
   /**

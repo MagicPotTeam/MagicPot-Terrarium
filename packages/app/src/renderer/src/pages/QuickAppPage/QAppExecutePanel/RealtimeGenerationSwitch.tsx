@@ -11,6 +11,7 @@ import { transformResults } from '../ResultList/resultTransformers'
 import { dispatchQAppResultsToCanvas } from '../utils/qAppCanvasDispatch'
 import { readPendingQAppGenerationSessionId } from '../utils/qAppTaskPackBridge'
 import { valueToFileItem } from '@shared/comfy/funcs'
+import { confirmModelKeys } from '@renderer/components/modelKeyConfirm'
 
 type RealtimeGenerationSwitchProps = {
   isConnected: boolean
@@ -49,6 +50,9 @@ const RealtimeGenerationSwitch: React.FC<RealtimeGenerationSwitchProps> = ({
         const status = await api().svcPhotoshop.getRealtimeGenerationStatus({})
         if (disposed) return
         setIsRunning(status.isRunning)
+
+        // 这一轮没有提交的原因：主进程对同一原因只给一次
+        if (status.latestNotice) notifyError(status.latestNotice)
 
         // 处理最新加载的图像（更新输入框）
         if (status.latestLoadedImage) {
@@ -100,7 +104,7 @@ const RealtimeGenerationSwitch: React.FC<RealtimeGenerationSwitchProps> = ({
       disposed = true
       clearInterval(interval)
     }
-  }, [appendResults, currentQAppKey, setFormStateValue])
+  }, [appendResults, currentQAppKey, notifyError, setFormStateValue])
 
   // 查找图像输入节点
   const findImageInputSlot = (): string | null => {
@@ -135,7 +139,17 @@ const RealtimeGenerationSwitch: React.FC<RealtimeGenerationSwitchProps> = ({
         // 构建工作流模板（不包含图像输入，因为图像会从 Photoshop 读取）
         const workflowTemplate = await buildWorkflow()
 
+        // Asked once, as it is switched on.
+        const keys = await confirmModelKeys({
+          kind: 'live',
+          workflow: workflowTemplate,
+          qAppKey: currentQAppKey
+        })
+        if (!keys.proceed) return
+
         const result = await api().svcPhotoshop.startRealtimeGeneration({
+          qAppKey: currentQAppKey,
+          keyConsentId: keys.keyConsentId,
           workflowTemplate: JSON.stringify(workflowTemplate),
           imageInputSlot,
           outputNodeIds,

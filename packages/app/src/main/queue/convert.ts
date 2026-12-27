@@ -1,6 +1,7 @@
 import { QueueItem as ComfyQueueItem } from '@shared/comfy/types'
 import { ComfyEvent } from '@shared/comfy/events'
 import { getTaskByPromptId, Task, TaskQueueState, TaskStatus } from './taskQueue'
+import { queueWorkflow } from '../comfy/recordKeyExit'
 
 type ComfyEventWithPromptId = Extract<ComfyEvent, { data: { prompt_id: string } }>
 
@@ -55,7 +56,7 @@ export const taskToComfyQueueItem = (task: Task, index: number): ComfyQueueItem 
   return [
     index,
     task.id,
-    task.payload,
+    queueWorkflow(task.payload),
     { client_id: task.client_id, created_at: task.created_at },
     [] // 这里应该是输出节点的 Id ，但不知怎么取，且暂时不用，先空着
   ]

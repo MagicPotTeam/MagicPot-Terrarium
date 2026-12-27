@@ -3,6 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod/v4'
 import { Config } from '@shared/config/config'
 import { buildMagicPotAppCatalogSnapshot } from '@shared/app/catalog'
+import { catalogForRemote, statusForRemote } from './forRemote'
 import {
   MAGICPOT_CHAT_APPS_RESOURCE_URI,
   MAGICPOT_CHAT_TOOLS_RESOURCE_URI,
@@ -249,7 +250,8 @@ export const createMagicPotMcpServer = ({
     } catch (error) {
       console.warn('[magicpot.mcp] Failed to collect runtime-enriched app catalog snapshot:', error)
     }
-    return buildMagicPotAppCatalogSnapshot(resolveConfig(), { runtimeStatus })
+    // Read by whoever connects over MCP, so every use of it goes without what is only for here.
+    return catalogForRemote(buildMagicPotAppCatalogSnapshot(resolveConfig(), { runtimeStatus }))
   }
 
   server.registerTool(
@@ -838,7 +840,7 @@ export const createMagicPotMcpServer = ({
       annotations: READ_ONLY_TOOL_ANNOTATIONS
     },
     async () => {
-      const status = await getMcpRuntimeStatus(resolveConfig())
+      const status = statusForRemote(await getMcpRuntimeStatus(resolveConfig()))
       return toTextToolResponse({
         content: JSON.stringify(status, null, 2),
         metadata: status as unknown as Record<string, unknown>
@@ -1094,7 +1096,11 @@ export const createMagicPotMcpServer = ({
           {
             uri: 'magicpot://mcp/status',
             mimeType: 'application/json',
-            text: JSON.stringify(await getMcpRuntimeStatus(resolveConfig()), null, 2)
+            text: JSON.stringify(
+              statusForRemote(await getMcpRuntimeStatus(resolveConfig())),
+              null,
+              2
+            )
           }
         ]
       })

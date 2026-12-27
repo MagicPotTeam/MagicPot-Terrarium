@@ -41,6 +41,10 @@ export type StartRealtimeGenerationReq = {
   outputNodeIds: string[]
   /** 轮询间隔（毫秒），默认 2000 */
   pollInterval?: number
+  /** 当前快应用，长期许可按它查 */
+  qAppKey?: string
+  /** `svcModelKeyConsent.answer` 给的编号：用户刚刚同意的那一次 */
+  keyConsentId?: string
 }
 
 export type StartRealtimeGenerationResp = {
@@ -78,6 +82,8 @@ export type GetRealtimeGenerationStatusResp = {
     /** 输出节点 ID 列表 */
     outputNodeIds: string[]
   }
+  /** 一轮没有提交的原因（给用户看的话）。同一原因只给一次，发出去之后再失败才会再给 */
+  latestNotice?: string
 }
 
 export type PhotoshopSvc = {

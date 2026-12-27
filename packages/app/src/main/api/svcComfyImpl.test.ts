@@ -4,6 +4,11 @@ import { COMFY_EVENT_CLIENT_ID_ALL } from '@shared/api/svcComfy'
 import type { ComfyHttpCli } from '../comfy/http'
 import type { Task, TaskQueueState } from '../queue/taskQueue'
 import { ComfySvcImpl } from './svcComfyImpl'
+import { getConfig } from '../config/config'
+import {
+  clearMagicAgentTrustedRouteBindingsForTest,
+  registerMagicAgentTrustedRouteBinding
+} from '../magicAgentRuntime/trustedRouteBinding'
 
 const {
   addTaskMock,
@@ -445,6 +450,63 @@ describe('ComfySvcImpl', () => {
     })
   })
 
+  describe('what goes to the page of a task', () => {
+    const key = 'sk-fake-comfy-0123456789'
+    const graph = { '1': { class_type: 'LlmNode', inputs: { api_key: key } } }
+    const task = (result: unknown) => ({
+      id: 'task-1',
+      client_id: 'c',
+      prompt_id: 'p',
+      payload: graph,
+      result
+    })
+
+    it('is a history with no key in it', async () => {
+      getTaskMock.mockReturnValueOnce([
+        'completed',
+        task({
+          prompt: [0, 'p', structuredClone(graph), { client_id: 'c' }, []],
+          outputs: {},
+          status: { status_str: 'success', completed: true, messages: [] }
+        })
+      ] as never)
+
+      const told = JSON.stringify(await new ComfySvcImpl().getHistory({ prompt_id: 'task-1' }))
+
+      expect(told).toContain('LlmNode')
+      expect(told).not.toContain(key)
+    })
+
+    it('has neither workflow nor words when a failed task left no result', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      getTaskMock.mockReturnValueOnce(['error', task(null)] as never)
+
+      const told = JSON.stringify(await new ComfySvcImpl().getHistory({ prompt_id: 'task-1' }))
+
+      expect(told).toContain('"status_str":"error"')
+      expect(told).not.toContain(key)
+      expect(JSON.stringify(logged.mock.calls)).not.toContain(key)
+      logged.mockRestore()
+    })
+
+    it('is ComfyUI’s own queue without the keys in it', async () => {
+      const svc = new ComfySvcImpl()
+      const other = [0, 'other', graph, { client_id: 'x', api_key_comfy_org: key }, []]
+      setComfyCli(svc, {
+        getQueue: vi.fn().mockResolvedValue({ queue_running: [other], queue_pending: [other] })
+      } as never)
+      const seen: unknown[] = []
+
+      await svc.watchQueue({}, {
+        onData: (data: unknown) => seen.push(data),
+        abortReceiver: { isAborted: () => seen.length > 0 }
+      } as never)
+
+      expect(JSON.stringify(seen)).toContain('other')
+      expect(JSON.stringify(seen)).not.toContain(key)
+    })
+  })
+
   describe('getQueue', () => {
     it('includes recent internal task errors for the unified task center', async () => {
       getQueueMock.mockReturnValueOnce({
@@ -491,6 +553,37 @@ describe('ComfySvcImpl', () => {
 
       expect(objectInfoMock).not.toHaveBeenCalled()
       expect(postPromptSpy).toHaveBeenCalledOnce()
+    })
+
+    it('takes leave about model keys from where a submission comes from, not from its words', async () => {
+      const url = 'file:///app/index.html'
+      registerMagicAgentTrustedRouteBinding(7, undefined, {
+        trustedUrl: url,
+        trustedWebContents: { id: 7, isDestroyed: () => false } as never
+      })
+      const svc = new ComfySvcImpl()
+      const request = () => ({ prompt: {} as Workflow, qAppKey: 'app' })
+      const queued = () => (addTaskMock.mock.calls.at(-1) as unknown as [Task])[0].keySend
+
+      await svc.submitWorkflow(request(), {
+        methodName: 'svcComfy.submitWorkflow',
+        senderId: 7,
+        senderUrl: url,
+        frameUrl: url,
+        isMainFrame: true
+      })
+      expect(queued()).toEqual({ qAppKey: 'app', standing: true })
+      // Code of main with a workflow of its own.
+      await svc.submitWorkflow(request())
+      expect(queued()).toEqual({ qAppKey: 'app', standing: false })
+      // What a caller writes into a request counts for nothing.
+      await svc.postPrompt({
+        prompt: {} as Workflow,
+        client_id: 'c',
+        keySend: { standing: true }
+      } as never)
+      expect(queued()).toBeUndefined()
+      clearMagicAgentTrustedRouteBindingsForTest()
     })
 
     it('falls back to the shared session key when no explicit client id is provided', async () => {
@@ -815,6 +908,39 @@ describe('ComfySvcImpl', () => {
   })
 
   describe('connectWs', () => {
+    it('gives the page no key of a failed node, configured ones included', async () => {
+      // Never a real key.
+      const configured = 'sk-fake-configured-only-000'
+      vi.mocked(getConfig).mockReturnValueOnce({
+        llm_config: { api_profiles: [{ id: 'a', api_key: configured }] }
+      } as never)
+      const svc = new ComfySvcImpl()
+      const onData = vi.fn()
+      const connectPromise = svc.connectWs({ client_id: COMFY_EVENT_CLIENT_ID_ALL }, {
+        onData
+      } as never)
+
+      emitComfyEvent({
+        type: 'execution_error',
+        data: {
+          prompt_id: 'external-prompt',
+          exception_message: `bad ${configured}`,
+          current_inputs: { api_key: ['words that are no key'] }
+        }
+      })
+
+      expect(onData.mock.calls[0]?.[0]).toEqual({
+        type: 'execution_error',
+        data: {
+          prompt_id: 'external-prompt',
+          exception_message: 'bad ',
+          current_inputs: { api_key: [''] }
+        }
+      })
+      listenComfyEventMock.mock.calls[0]?.[0]?.onEnd()
+      await connectPromise
+    })
+
     it('forwards all events for the shared wildcard stream', async () => {
       const svc = new ComfySvcImpl()
       const onData = vi.fn()

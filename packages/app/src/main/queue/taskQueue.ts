@@ -16,6 +16,14 @@ import { fileItemToValue } from '@shared/comfy/funcs'
 import { readTestUiEnv, resolveTestArtifactPath, resolveTestUiPolicy } from '../testUiPolicy'
 import { getUiLanguage, mainText, type MainTextKey } from '../i18n/mainText'
 import { findTaskInBuckets } from './taskMemorySourceUtils'
+import { describeFailure, maskForRecord } from '../comfy/recordKeyExit'
+import {
+  ModelKeyComfyUnreachableError,
+  ModelKeyConsentError,
+  ModelKeyNotSentError,
+  modelKeyGuard
+} from '../comfy/llmKeyGuard'
+import type { KeySendAllowance } from '../comfy/llmKeyConsent'
 
 const MAX_RETAINED_TASKS_PER_STATUS = 200
 
@@ -29,6 +37,8 @@ export type Task = {
   submissionOutcome?: 'unknown' | 'admitted'
   payload: Workflow
   extra_data?: JsonDict
+  /** What the user allowed about model keys for this task. Made in main. */
+  keySend?: KeySendAllowance
   cleanupAfterRun?: boolean
   /** Base URL selected by the instance pool while the task is running. */
   comfyInstanceBaseUrl?: string
@@ -231,10 +241,19 @@ async function persistComfyTaskFailureArchive(task: Task, error: unknown): Promi
   }
 
   await fs.mkdir(outputPath, { recursive: true })
-  await Promise.all([
-    fs.writeFile(path.join(outputPath, 'workflow.json'), safeJsonStringify(task.payload), 'utf8'),
-    fs.writeFile(path.join(outputPath, 'error.json'), safeJsonStringify(payload), 'utf8')
-  ])
+  const write = (name: string, value: unknown): Promise<void> =>
+    fs.writeFile(path.join(outputPath, name), safeJsonStringify(value), 'utf8')
+  // As one record, so that a key learnt from the workflow is taken out of the error too.
+  const shown = maskForRecord({ workflow: task.payload, details: payload })?.value
+  if (!shown) {
+    await write('error.json', {
+      runId,
+      taskId: task.id,
+      note: 'The keys in this record could not be taken out, so it was not written.'
+    })
+    return
+  }
+  await Promise.all([write('workflow.json', shown.workflow), write('error.json', shown.details)])
 }
 
 export type TaskQueueState = {
@@ -408,17 +427,20 @@ class TaskMemorySource implements QueueSource<Task> {
     } else if (isComfyPromptLostError(error)) {
       // executeTask logged error.message; the user reads the localized reason.
       item.result = createExecutionErrorResult(item, error, describeComfyPromptLostError(error))
+    } else if (error instanceof ModelKeyNotSentError) {
+      // Why nothing was sent: the message names neither a key nor an address.
+      item.result = createExecutionErrorResult(item, error, error.message)
     } else {
-      console.error(`[TaskQueue] ${item.id} unknown error:`, error)
-      item.result = {
-        prompt: [0, item.prompt_id ?? '', item.payload, { client_id: item.client_id }, []],
-        outputs: {},
-        status: {
-          status_str: 'error',
-          completed: false,
-          messages: []
-        }
-      }
+      console.error(`[TaskQueue] ${item.id} unknown error:`, describeFailure(error))
+      // The message is kept as it is: history takes the keys out when it is read.
+      const known = error instanceof Error ? error : new Error()
+      item.result = createExecutionErrorResult(
+        item,
+        known,
+        error instanceof ComfySubmissionOutcomeUnknownError
+          ? mainText('comfy.submissionUnknown', { promptId: error.promptId }, getUiLanguage())
+          : known.message || mainText('comfy.taskFailed', undefined, getUiLanguage())
+      )
     }
     void persistComfyTaskFailureArchive(item, error).catch((archiveError) => {
       console.warn(`[TaskQueue] Failed to archive ComfyUI failure for ${item.id}:`, archiveError)
@@ -596,7 +618,34 @@ const waitForAdmissionAfterSubmitFailure = async (
   return cli.waitForPromptAdmission(promptId, undefined, 5_000)
 }
 
+/** Runs the task on one instance, and takes back the passphrases for its model keys. */
 async function executeTaskOnInstance(
+  task: Task,
+  instance: ComfyPoolInstance,
+  requestedPromptId: string,
+  cancelSignal?: AbortSignal
+): Promise<{ task: Task; cli: ComfyHttpCli }> {
+  // Whether ComfyUI is known to be done with the task, or never to have had it.
+  let over = false
+  try {
+    const done = await runTaskOnInstance(task, instance, requestedPromptId, cancelSignal)
+    over = true
+    return done
+  } catch (error) {
+    over =
+      isTaskResultError(error) ||
+      isTaskCancelledError(error) ||
+      error instanceof RetryableComfyInstanceError ||
+      cancelSignal?.aborted === true ||
+      taskSource.getTask(task.id)[0] !== 'running' ||
+      (error instanceof Error && error.name === 'ComfyPromptVanishedError')
+    throw error
+  } finally {
+    modelKeyGuard.end(requestedPromptId, over)
+  }
+}
+
+async function runTaskOnInstance(
   task: Task,
   instance: ComfyPoolInstance,
   requestedPromptId: string,
@@ -627,10 +676,16 @@ async function executeTaskOnInstance(
       // WebSocket listener continues to receive task progress events.
       client_id: COMFY_PROCESS_TRANSPORT_CLIENT_ID,
       prompt_id: requestedPromptId,
-      extra_data: task.extra_data
+      extra_data: task.extra_data,
+      keySend: task.keySend
     })
     promptId = res.prompt_id
   } catch (error) {
+    // Nothing was sent, for a reason that may not hold at another instance: another may take it.
+    if (error instanceof ModelKeyComfyUnreachableError || error instanceof ModelKeyConsentError)
+      throw new RetryableComfyInstanceError(error)
+    // Nothing was sent, and another instance would not change that.
+    if (error instanceof ModelKeyNotSentError) throw error
     if (!isRetryableComfyEndpointError(error)) throw error
     if (isDefinitivelyUnreachableComfyInstance(error)) {
       throw new RetryableComfyInstanceError(error)
@@ -760,7 +815,7 @@ async function executeTask(task: Task): Promise<Task> {
       throw error
     }
 
-    console.error(`[TaskQueue] ${task.id} unknown error:`, error)
+    console.error(`[TaskQueue] ${task.id} unknown error:`, describeFailure(error))
     throw error
   } finally {
     if (selectedCli && task.submissionOutcome !== 'unknown') {

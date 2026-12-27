@@ -11,6 +11,7 @@ import { ServerStreaming } from '@shared/api/apiUtils/streaming'
 import { getBuildEnv } from '../config/buildEnv'
 import { getConfig } from '../config/config'
 import { createPortablePythonEnv } from '../config/portablePaths'
+import { keepLoopbackDirect } from '../comfy/loopbackProxy'
 import { ensureVcRedistInstalled } from '../system/vcRedist'
 import { getUiLanguage, mainText } from '../i18n/mainText'
 import {
@@ -571,7 +572,7 @@ export class HyperSvcImpl implements HyperSvc {
       command: pythonCmd,
       args: args,
       cwd: comfyUIDir,
-      env: createPortablePythonEnv(buildEnv.pathMap.data),
+      env: keepLoopbackDirect(createPortablePythonEnv(buildEnv.pathMap.data)),
       hooks: {
         afterStart: (gotPid) => {
           pid = gotPid

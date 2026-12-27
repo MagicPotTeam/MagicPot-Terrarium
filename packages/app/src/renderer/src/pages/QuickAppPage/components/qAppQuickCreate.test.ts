@@ -1,9 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { getObjectInfoMock } = vi.hoisted(() => ({ getObjectInfoMock: vi.fn() }))
+const { getObjectInfoMock, clearQAppKeysMock } = vi.hoisted(() => ({
+  getObjectInfoMock: vi.fn(),
+  clearQAppKeysMock: vi.fn()
+}))
 
 vi.mock('@renderer/utils/windowUtils', () => ({
-  api: () => ({ svcComfy: { getObjectInfo: getObjectInfoMock } })
+  api: () => ({
+    svcComfy: { getObjectInfo: getObjectInfoMock },
+    svcQApp: { clearQAppKeys: clearQAppKeysMock }
+  })
 }))
 
 const labels = {
@@ -24,9 +30,43 @@ const load = () => import('./qAppQuickCreate')
 beforeEach(() => {
   vi.resetModules()
   getObjectInfoMock.mockReset().mockRejectedValue(new Error('ComfyUI is not connected'))
+  clearQAppKeysMock.mockReset().mockImplementation(async (req) => ({
+    cfg: req.cfg,
+    workflow: req.workflow,
+    removed: 0,
+    needsKey: false
+  }))
 })
 
 describe('buildQAppQuickCreateDraft', () => {
+  const llm = { '1': { class_type: 'LlmNode', inputs: { api_key: 'sk-fake-0123456789' } } }
+  const build = async () => {
+    const { buildQAppQuickCreateDraft } = await load()
+    return buildQAppQuickCreateDraft(jsonFile(llm), { labels, fallbackCategory: 'image' })
+  }
+
+  it('drafts what is left after the keys that are not the user’s own are taken out', async () => {
+    clearQAppKeysMock.mockImplementation(async (req) => ({
+      cfg: req.cfg,
+      workflow: { '1': { class_type: 'LlmNode', inputs: { api_key: '' } } },
+      removed: 1,
+      needsKey: true
+    }))
+
+    const draft = await build()
+
+    expect(clearQAppKeysMock).toHaveBeenCalledWith(
+      expect.objectContaining({ workflow: llm, keepConfigured: true })
+    )
+    expect(draft.workflow['1']!.inputs).toEqual({ api_key: '' })
+    expect(draft.needsKey).toBe(true)
+  })
+
+  it('makes no draft when the keys cannot be dealt with', async () => {
+    clearQAppKeysMock.mockRejectedValue(new Error('no'))
+    await expect(build()).rejects.toMatchObject({ code: 'keys_not_cleared' })
+  })
+
   it('says ComfyUI is needed for an editor workflow it cannot read without it', async () => {
     const { buildQAppQuickCreateDraft } = await load()
     const editorWorkflow = {

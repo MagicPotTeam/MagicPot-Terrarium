@@ -16,6 +16,7 @@ import { detectManagedComfyProcess } from './components/managedComfyDetectionCoo
 import MagicAgentApprovalCenter from './components/MagicAgentApprovalCenter'
 import RendererRecoveryNotice from './components/RendererRecoveryNotice'
 import ConfigRecoveryNotice from './components/ConfigRecoveryNotice'
+import ModelKeyDialog from './components/ModelKeyDialog'
 import { ensureComfyBatchJobStore } from './pages/QuickAppPage/QAppExecutePanel/comfyBatchJobState'
 import { useComfyEventCallback } from './hooks/useComfyEvent'
 import { handleComfyExecutionActivityEvent } from './utils/comfyExecutionActivity'
@@ -287,6 +288,7 @@ function App(): React.JSX.Element {
         </ComfyBatchJobCenterBoundary>
         <RendererRecoveryNotice />
         <ConfigRecoveryNotice />
+        <ModelKeyDialog />
         <Layout />
       </HashRouter>
     </DndProvider>

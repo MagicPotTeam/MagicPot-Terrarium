@@ -5,6 +5,7 @@ import { normalizeQAppBatchConfig } from '@shared/qApp/batchConfig'
 import { inferQAppCategory, type QAppCategory } from '@shared/qApp/category'
 import { guessQAppInputs, type GuessQAppInputLabels } from '@shared/qApp/guessQAppInputs'
 import { extractWorkflowFromImage } from '@renderer/utils/fileUtils'
+import { api } from '@renderer/utils/windowUtils'
 import {
   loadObjectInfosIfAvailable,
   resolveImportedWorkflow,
@@ -17,14 +18,17 @@ export type QAppQuickCreateDraft = {
   cfg: QAppCfg
   name: string
   category: QAppCategory
+  /** A node is left without its key, so the app does not run until it is given one. */
+  needsKey?: boolean
 }
 
 /**
  * Why no draft could be made: `unsupported` for a file of the wrong kind, `comfy_unavailable` for
  * a workflow that can only be read with ComfyUI connected, `read_failed` when the file holds no
- * workflow.
+ * workflow. `keys_not_cleared` when the keys in it could not be dealt with.
  */
-export type QAppQuickCreateErrorCode = 'unsupported' | 'read_failed' | 'comfy_unavailable'
+export type QAppQuickCreateErrorCode =
+  'unsupported' | 'read_failed' | 'comfy_unavailable' | 'keys_not_cleared'
 
 export class QAppQuickCreateError extends Error {
   constructor(readonly code: QAppQuickCreateErrorCode) {
@@ -100,11 +104,21 @@ export async function buildQAppQuickCreateDraft(
     cfg = normalizeQAppBatchConfig(guessed, resolved.workflow, objectInfos).cfg
   }
 
+  // A picture or a file may be someone else's: a key of theirs is not to be saved, and used,
+  // without anyone noticing. What is in this computer's model configurations is the user's own
+  // and stays.
+  const own = await api()
+    .svcQApp.clearQAppKeys({ cfg, workflow: resolved.workflow, keepConfigured: true })
+    .catch(() => {
+      throw new QAppQuickCreateError('keys_not_cleared')
+    })
+
   const name = baseName(file.name)
-  const inferred = inferQAppCategory({ cfg, workflow: resolved.workflow, name })
+  const inferred = inferQAppCategory({ cfg: own.cfg, workflow: own.workflow, name })
   return {
-    workflow: resolved.workflow,
-    cfg,
+    workflow: own.workflow,
+    cfg: own.cfg,
+    needsKey: own.needsKey,
     name,
     // Inference only ever says "image" when it finds no stronger signal, so keep the open tab then.
     category: inferred === 'image' ? options.fallbackCategory : inferred

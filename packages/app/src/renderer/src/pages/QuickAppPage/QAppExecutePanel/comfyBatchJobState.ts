@@ -4,6 +4,7 @@ import type { GetQueueResp } from '@shared/api/svcComfy'
 import type { ComfyBatchStatus } from '@shared/api/svcComfyBatch'
 import type { QueueAnimationStates } from '@renderer/components/sidePanelQueueUtils'
 import { api } from '@renderer/utils/windowUtils'
+import { confirmBatchRetryKeys } from '@renderer/components/modelKeyConfirm'
 
 const POLL_INTERVAL_MS = 850
 const IDLE_POLL_INTERVAL_MS = 2_000
@@ -355,8 +356,13 @@ export const reorderComfyBatchJob = async (
   return result.status
 }
 
-export const retryComfyBatchJob = async (jobId: string): Promise<ComfyBatchStatus> => {
-  const result = await api().svcComfyBatch.retryFailed({ jobId })
+export const retryComfyBatchJob = async (jobId: string): Promise<ComfyBatchStatus | undefined> => {
+  const keys = await confirmBatchRetryKeys(jobId)
+  if (!keys.proceed) return snapshot.jobs.find((job) => job.jobId === jobId)
+  const result = await api().svcComfyBatch.retryFailed({
+    jobId,
+    ...(keys.keyConsentId ? { keyConsentId: keys.keyConsentId } : {})
+  })
   // Seed the local store before refreshing so a transient refresh failure does
   // not lose the newly-created retry descriptor.
   mergeJob(result.status)

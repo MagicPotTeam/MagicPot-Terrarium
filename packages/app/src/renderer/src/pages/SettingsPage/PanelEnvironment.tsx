@@ -61,6 +61,7 @@ import {
   setComfyBatchProfileSnapshot,
   subscribeComfyBatchProfiles
 } from '../QuickAppPage/QAppExecutePanel/comfyBatchProfileState'
+import ModelKeyConsents from './ModelKeyConsents'
 
 type BilingualText = (fallbackChinese: string, fallbackEnglish: string) => string
 
@@ -858,6 +859,7 @@ const PanelEnvironment: React.FC<PanelProps> = ({ settingsValue, saveSettings }:
           />
           <AgentShellSettings settingsValue={settingsValue} saveSettings={saveSettings} />
           <AgentKohakuTerrariumSettings settingsValue={settingsValue} saveSettings={saveSettings} />
+          <ModelKeyConsents />
         </SettingSection>
 
         <SettingSection title={t('environment.skills_title')}>

@@ -7,6 +7,7 @@ import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { QAppValidationOptions, useQAppContext } from '../components/QAppContext'
 import { openComfyBatchJob, upsertComfyBatchJob } from './comfyBatchJobState'
+import { confirmModelKeys } from '@renderer/components/modelKeyConfirm'
 
 type BatchProcessButtonProps = {
   imageInputSlot: string
@@ -36,10 +37,16 @@ const BatchProcessButton = ({
       })
       if (selection.canceled || !selection.filePaths[0]) return
 
+      const workflow = await buildWorkflow()
+      // Asked once, before the first picture, for the whole batch.
+      const keys = await confirmModelKeys({ kind: 'batch', workflow, qAppKey: currentQAppKey })
+      if (!keys.proceed) return
+
       const result = await api().svcComfyBatch.start({
         sourceDir: selection.filePaths[0],
         qAppKey: currentQAppKey,
-        workflow: await buildWorkflow(),
+        keyConsentId: keys.keyConsentId,
+        workflow,
         imageInputSlot,
         outputNodeIds
       })

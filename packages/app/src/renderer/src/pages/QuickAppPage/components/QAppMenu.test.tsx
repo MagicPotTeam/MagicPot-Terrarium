@@ -1,3 +1,4 @@
+import { MASKED_KEY } from '@shared/comfy/maskedKey'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ThemeProvider } from '@mui/material'
@@ -13,12 +14,13 @@ const deleteQAppMock = vi.fn(() => Promise.resolve({ success: true }))
 const saveQAppCfgMock = vi.fn()
 const renameQAppCfgMock = vi.fn()
 const getObjectInfoMock = vi.fn()
-const { mockLayoutState, notifyErrorMock } = vi.hoisted(() => ({
+const { mockLayoutState, notifyErrorMock, notifySuccessMock } = vi.hoisted(() => ({
   mockLayoutState: {
     openTabs: [] as unknown[],
     activeTabId: undefined as string | undefined
   },
-  notifyErrorMock: vi.fn()
+  notifyErrorMock: vi.fn(),
+  notifySuccessMock: vi.fn()
 }))
 
 const alphaItem = {
@@ -78,6 +80,18 @@ const createDeferred = <T,>() => {
   return { promise, resolve }
 }
 
+const clearQAppKeysMock = vi.hoisted(() => vi.fn())
+const passKeys = async (req: { cfg: unknown; workflow: unknown }) => ({
+  cfg: req.cfg,
+  workflow: req.workflow,
+  removed: 0,
+  needsKey: false,
+  lacksKey: false
+})
+beforeEach(() => {
+  clearQAppKeysMock.mockReset().mockImplementation(passKeys)
+})
+
 vi.mock('react-router-dom', () => ({
   useNavigate: () => navigateMock
 }))
@@ -85,7 +99,7 @@ vi.mock('react-router-dom', () => ({
 vi.mock('@renderer/hooks/useMessage', () => ({
   useMessage: () => ({
     notifyError: notifyErrorMock,
-    notifySuccess: vi.fn()
+    notifySuccess: notifySuccessMock
   })
 }))
 
@@ -119,7 +133,8 @@ vi.mock('@renderer/utils/windowUtils', () => ({
       getQAppCfg: getQAppCfgMock,
       saveQAppCfg: saveQAppCfgMock,
       deleteQApp: deleteQAppMock,
-      renameQAppCfg: renameQAppCfgMock
+      renameQAppCfg: renameQAppCfgMock,
+      clearQAppKeys: clearQAppKeysMock
     },
     svcComfy: {
       getObjectInfo: getObjectInfoMock
@@ -213,6 +228,7 @@ beforeEach(() => {
   // ComfyUI is not connected unless a test says otherwise.
   getObjectInfoMock.mockReset().mockRejectedValue(new Error('ComfyUI is not connected'))
   notifyErrorMock.mockReset()
+  notifySuccessMock.mockReset()
   mockLayoutState.openTabs = []
   mockLayoutState.activeTabId = undefined
   localStorage.clear()
@@ -433,7 +449,8 @@ describe('QAppMenu quick create', () => {
       cfg: { icon: '', inputs: [], autoInputs: [] },
       workflow: img2imgWorkflow
     }
-    listQApps('bundled-app')
+    // Listed once it is saved.
+    saveQAppCfgMock.mockImplementationOnce(async () => listQApps('bundled-app'))
     const json = JSON.stringify(bundle)
     // jsdom's File has no text().
     pickQuickCreateFile(
@@ -443,6 +460,126 @@ describe('QAppMenu quick create', () => {
     expect(await screen.findByText('bundled-app')).toBeTruthy()
     expect(saveQAppCfgMock).toHaveBeenCalledWith(expect.objectContaining({ key: 'bundled-app' }))
     expect(JSON.parse(savedProjectSelection() ?? '[]')).toEqual(['alpha', 'bundled-app'])
+  })
+
+  it('does not import a .mpqapp whose key was removed', async () => {
+    renderMenu()
+    expect(await screen.findByText('alpha')).toBeTruthy()
+
+    const json = JSON.stringify({
+      magic: 'MAGICPOT_QAPP',
+      version: 1,
+      name: 'bundled-app',
+      cfg: { icon: '', inputs: [], autoInputs: [] },
+      workflow: { '1': { class_type: 'LlmNode', inputs: { api_key: MASKED_KEY } } }
+    })
+    const file = Object.assign(new File([json], 'bundled-app.mpqapp'), { text: async () => json })
+    pickQuickCreateFile(file)
+
+    await waitFor(() =>
+      expect(notifyErrorMock).toHaveBeenCalledWith('qapp.create.save_key_removed')
+    )
+    expect(saveQAppCfgMock).not.toHaveBeenCalled()
+  })
+
+  const packageFile = (name: string, inputs: Record<string, unknown> = {}) => {
+    const json = JSON.stringify({
+      magic: 'MAGICPOT_QAPP',
+      version: 1,
+      name,
+      cfg: { icon: '', inputs: [], autoInputs: [] },
+      workflow: { '1': { class_type: 'LlmNode', inputs } }
+    })
+    // jsdom's File has no text().
+    return Object.assign(new File([json], `${name}.mpqapp`), { text: async () => json })
+  }
+  const importOverAlpha = async () => {
+    renderMenu()
+    expect(await screen.findByText('alpha')).toBeTruthy()
+    pickQuickCreateFile(packageFile('alpha'))
+    return screen.findByRole('dialog', { name: 'qapp.menu.import_taken_title' })
+  }
+
+  it.each([
+    ['says a package without a key needs one', true, 'qapp.menu.imported_needs_key'],
+    ['says only that it is imported otherwise', false, 'qapp.menu.imported']
+  ])('%s', async (_what, lacksKey, message) => {
+    clearQAppKeysMock.mockImplementation(async (req) => ({ ...(await passKeys(req)), lacksKey }))
+    renderMenu()
+    expect(await screen.findByText('alpha')).toBeTruthy()
+
+    pickQuickCreateFile(packageFile('incoming'))
+
+    await waitFor(() => expect(notifySuccessMock).toHaveBeenCalledWith(message))
+  })
+
+  it('asks before a package goes over a quick app, and offers a free name first', async () => {
+    const dialog = await importOverAlpha()
+    expect(saveQAppCfgMock).not.toHaveBeenCalled()
+    expect(within(dialog).getByText('qapp.menu.import_overwrite_warning')).toBeTruthy()
+
+    fireEvent.keyDown(within(dialog).getByLabelText('qapp.create.name'), { key: 'Enter' })
+
+    await waitFor(() => expect(saveQAppCfgMock).toHaveBeenCalledTimes(1))
+    expect(saveQAppCfgMock).toHaveBeenCalledWith(expect.objectContaining({ key: 'alpha (2)' }))
+  })
+
+  it('writes over the quick app only when told to', async () => {
+    const dialog = await importOverAlpha()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'qapp.menu.import_overwrite' }))
+
+    await waitFor(() => expect(saveQAppCfgMock).toHaveBeenCalledTimes(1))
+    expect(saveQAppCfgMock).toHaveBeenCalledWith(expect.objectContaining({ key: 'alpha' }))
+  })
+
+  it('writes nothing when the import is called off', async () => {
+    const dialog = await importOverAlpha()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'qapp.create.cancel' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(saveQAppCfgMock).not.toHaveBeenCalled()
+  })
+
+  it('exports what the main process cleared of keys, and nothing when it could not', async () => {
+    const blobs: Blob[] = []
+    URL.createObjectURL = vi.fn((blob: Blob) => (blobs.push(blob), 'blob:x')) as never
+    URL.revokeObjectURL = vi.fn()
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    getQAppCfgMock.mockResolvedValue({
+      cfg: { icon: '', inputs: [] },
+      workflow: { '1': { class_type: 'LlmNode', inputs: { api_key: 'sk-fake-local' } } }
+    })
+    clearQAppKeysMock.mockImplementation(async (req) => ({
+      ...req,
+      workflow: { '1': { class_type: 'LlmNode', inputs: { api_key: '' } } },
+      removed: 1,
+      needsKey: true
+    }))
+    const exportAlpha = async () => {
+      fireEvent.contextMenu(await screen.findByText('alpha'))
+      fireEvent.click(await screen.findByText('qapp.menu.export'))
+    }
+    renderMenu()
+
+    await exportAlpha()
+    await waitFor(() => expect(blobs).toHaveLength(1))
+    const text = await new Promise<string>((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.readAsText(blobs[0]!)
+    })
+    expect(text).not.toContain('sk-fake-local')
+    expect(clearQAppKeysMock.mock.calls[0]![0]).not.toHaveProperty('keepConfigured')
+
+    clearQAppKeysMock.mockRejectedValue(new Error('no'))
+    await exportAlpha()
+    await waitFor(() =>
+      expect(notifyErrorMock).toHaveBeenCalledWith('qapp.menu.export_keys_failed')
+    )
+    expect(blobs).toHaveLength(1)
+    click.mockRestore()
   })
 
   it('adds the quick apps saved in the designer to the project list', async () => {

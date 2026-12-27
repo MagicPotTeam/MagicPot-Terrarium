@@ -1,4 +1,8 @@
 import fs from 'node:fs/promises'
+import { hasMaskedKey } from '@shared/comfy/maskedKey'
+import { configuredModelKeys } from '../comfy/llmKeySwap'
+import { cleanConnections } from '../mcp/failureText'
+import { maskRecordKeys } from '../comfy/recordKeyMask'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Config } from '@shared/config/config'
@@ -14,6 +18,7 @@ import type {
   MagicAgentCreativeToolDependencies
 } from './tools/types'
 import { realPath } from '../utils/realPath'
+import { markSavedQuickAppRequest } from '../comfy/llmKeyConsent'
 
 const MAX_JSON_BYTES = 4 * 1024 * 1024
 const MAX_HEADER_BYTES = 64 * 1024
@@ -422,6 +427,18 @@ export function createProductionCreativeToolDependencies(
     }
     return result
   }
+  /** What a tool returns goes to the model's provider, so no key may be in it. */
+  const forModel = async <T>(
+    record: T,
+    context: MagicAgentCreativeToolContext | undefined,
+    what: string
+  ): Promise<T> => {
+    const config = context?.config ?? (await ports.getConfig())
+    const shown = maskRecordKeys(record, { configured: configuredModelKeys(config) })
+    checkAbort(context)
+    if (!shown) throw new Error(`${what} is not shown: the keys in it could not be removed.`)
+    return shown.value
+  }
   const submit = async (
     args: Record<string, unknown>,
     context?: MagicAgentCreativeToolContext,
@@ -430,8 +447,10 @@ export function createProductionCreativeToolDependencies(
     checkAbort(context)
     let workflow: unknown = args.workflow ?? args.prompt
     const qAppKey = args.qAppKey === undefined ? '' : safeRelativeId(args.qAppKey, 'qAppKey')
-    if (workflow === undefined && qAppKey)
-      workflow = (await (await ports.qapp()).getQAppCfg({ key: qAppKey })).workflow
+    // An "always" of the user for a quick app counts for the workflow that is saved in it, not for
+    // one that the caller brought along under its name.
+    const saved = workflow === undefined && qAppKey !== ''
+    if (saved) workflow = (await (await ports.qapp()).getQAppCfg({ key: qAppKey })).workflow
     if (workflow === undefined && args.workflowId !== undefined) {
       const { directories } = await settings(context)
       if (!directories.workflow) throw new Error('No workflow directory is configured.')
@@ -445,6 +464,13 @@ export function createProductionCreativeToolDependencies(
       )
       workflow = parseJson(source.data)
     }
+    if (hasMaskedKey(workflow))
+      throw new Error(
+        'This workflow was read from a record whose keys were removed, so it cannot be submitted. ' +
+          'Submit the saved quick app by its key: pass qAppKey and no workflow. Do not fill in a ' +
+          'key yourself and do not ask the user for one. If it is not a saved quick app, ask the ' +
+          'user to run it from MagicPot.'
+      )
     const prompt = executableWorkflow(workflow)
     checkAbort(context)
     const request: SubmitWorkflowReq = {
@@ -452,6 +478,7 @@ export function createProductionCreativeToolDependencies(
       ...(qAppKey ? { qAppKey } : {}),
       ...(context?.sessionKey ? { sessionKey: context.sessionKey } : {})
     }
+    if (saved) markSavedQuickAppRequest(request)
     const service = await ports.comfy()
     checkAbort(context)
     const response = await service.submitWorkflow(request)
@@ -512,8 +539,7 @@ export function createProductionCreativeToolDependencies(
     comfyQueue: async (_args, context) => {
       checkAbort(context)
       const result = await (await ports.comfy()).getQueue({})
-      checkAbort(context)
-      return { scope: 'magicpot', ...result }
+      return { scope: 'magicpot', ...(await forModel(result, context, 'The queue')) }
     },
     comfySubmitWorkflow: submit,
     imageCreate: (args, context) => submit(args, context, 'image'),
@@ -541,8 +567,7 @@ export function createProductionCreativeToolDependencies(
     qappGet: async (args, context) => {
       checkAbort(context)
       const result = await (await ports.qapp()).getQAppCfg({ key: safeRelativeId(args.key, 'key') })
-      checkAbort(context)
-      return result
+      return forModel(result, context, 'The quick app')
     },
     canvasStatus: async (args, context) => {
       const { directories } = await settings(context)
@@ -723,8 +748,9 @@ export function createProductionCreativeToolDependencies(
     mcpStatus: async (_args, context) => {
       checkAbort(context)
       const manager = await ports.mcp()
+      const config = context?.config ?? (await ports.getConfig())
       return {
-        connections: manager.listConnections(),
+        connections: cleanConnections(manager.listConnections(), config),
         tools: manager
           .listToolsSnapshot()
           .map((tool) => ({ name: tool.name, description: tool.description }))

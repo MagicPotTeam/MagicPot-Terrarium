@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
+import { hasMaskedKey } from '@shared/comfy/maskedKey'
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -82,6 +84,10 @@ export default function QAppQuickCreateDialog({
 
   const save = async (openDesigner: boolean) => {
     if (!draft || nameError || saving) return
+    if (hasMaskedKey([draft.cfg, draft.workflow])) {
+      notifyError(t('qapp.create.save_key_removed'))
+      return
+    }
     setSaving(true)
     try {
       await api().svcQApp.saveQAppCfg({
@@ -104,6 +110,7 @@ export default function QAppQuickCreateDialog({
       <DialogTitle sx={{ fontSize: 16, fontWeight: 600 }}>{t('qapp.create.title')}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
+          {draft?.needsKey && <Alert severity="info">{t('qapp.create.key_left_out')}</Alert>}
           <TextField
             label={t('qapp.create.name')}
             value={name}

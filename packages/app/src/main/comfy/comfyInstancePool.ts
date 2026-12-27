@@ -8,6 +8,7 @@ import { normalizeComfyBatchBaseUrl } from './batchHttp'
 import { findNotInstalledNodeInfo } from '@shared/comfy/funcs'
 import type { ObjectInfoMap, Workflow } from '@shared/comfy/types'
 import path from 'node:path'
+import { sameMachine } from './comfySameMachine'
 
 const DEFAULT_CACHE_TTL_MS = 5_000
 const INSTANCE_PROBE_TIMEOUT_MS = 8_000
@@ -146,10 +147,11 @@ export class ComfyInstancePool {
         }
       })
     )
-    for (const probe of probes) {
-      if (probe.status !== 'fulfilled' || !probe.value) continue
-      instances.push(probe.value)
-    }
+    probes.forEach((probe, at) => {
+      if (probe.status === 'fulfilled' && probe.value) instances.push(probe.value)
+      // It was not there; where the one that comes back runs is asked anew.
+      else sameMachine.forget(enabledProfiles[at]!.baseUrl)
+    })
 
     this.cached = { expiresAt: now + this.cacheTtlMs, instances }
     if (instances.length === 0) {
@@ -227,6 +229,7 @@ export class ComfyInstancePool {
   }
 
   invalidate(): void {
+    sameMachine.forget()
     this.cached = null
     this.preferredBaseUrl = null
   }
