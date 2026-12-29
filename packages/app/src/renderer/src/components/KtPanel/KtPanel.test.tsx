@@ -179,6 +179,20 @@ describe('KtPanel', () => {
     expect(frame().style.pointerEvents).toBe('')
   })
 
+  it('takes the mouse again when a drag ends without a mouseup', () => {
+    render(panel())
+    streams[0]!.emit(opened())
+    // A drag of the browser ends with dragend, or with drop and then dragend; no mouseup comes.
+    fireEvent.mouseDown(document.body)
+    expect(frame().style.pointerEvents).toBe('none')
+    fireEvent.dragEnd(document.body)
+    expect(frame().style.pointerEvents).toBe('')
+    fireEvent.mouseDown(document.body)
+    expect(frame().style.pointerEvents).toBe('none')
+    fireEvent.drop(document.body)
+    expect(frame().style.pointerEvents).toBe('')
+  })
+
   it('is where the canvas may drop a picture, while loading and when open', () => {
     const view = render(panel())
     const root = (): Element | null =>

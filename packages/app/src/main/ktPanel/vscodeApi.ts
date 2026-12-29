@@ -108,6 +108,41 @@ const never = (): typeof nothing => nothing
 const isOnAnotherComputer = (filePath: string): boolean =>
   /^[\\/]{2}/.test(path.normalize(filePath))
 
+// A link may point at a link: this many are followed before the path is given up.
+const MAX_LINKS = 40
+
+/**
+ * Where `filePath` ends once every link on it is followed, read from the links alone: `lstat`
+ * looks at a path without going through it, and `readlink` reads the link's own text, so the
+ * computer a link points at is never asked. `realpath` would ask it, which for a share of
+ * another computer sends it the user's credentials. The path is made absolute and plain first,
+ * since `lstat` of a path with a link in its middle follows that link. `lookAt` sees every path
+ * before anything is read below it, and what it throws is thrown as is. An error of `lstat`, a
+ * missing file for one, is thrown as is too.
+ */
+export async function ktPanelLinkEnd(
+  filePath: string,
+  lookAt: (at: string) => void,
+  io: Pick<typeof fs, 'lstat' | 'readlink'> = fs
+): Promise<string> {
+  let followed = 0
+  walk: for (let current = path.resolve(filePath); ;) {
+    lookAt(current)
+    const { root } = path.parse(current)
+    const segments = current.slice(root.length).split(path.sep).filter(Boolean)
+    let at = root
+    for (const [index, segment] of segments.entries()) {
+      at = path.join(at, segment)
+      if (!(await io.lstat(at)).isSymbolicLink()) continue
+      if (++followed > MAX_LINKS) throw new Error('KT panel file is out of reach')
+      const target = path.resolve(path.dirname(at), await io.readlink(at))
+      current = path.join(target, ...segments.slice(index + 1))
+      continue walk
+    }
+    return current
+  }
+}
+
 export function createVsCode(options: Options) {
   const { ui, isClosed, workDir } = options
   const commands = new Map<string, (...args: unknown[]) => unknown>()
@@ -140,8 +175,15 @@ export function createVsCode(options: Options) {
   }
   const openDocument = async (uri: PanelUri): Promise<void> => {
     const filePath = reachable(uri.fsPath)
-    // A colon after the drive names another stream of a file.
-    const real = filePath.slice(2).includes(':') ? undefined : await fs.realpath(filePath)
+    // A colon after the drive names another stream of a file, on the path and on a link's end.
+    const end = filePath.slice(2).includes(':')
+      ? undefined
+      : await ktPanelLinkEnd(filePath, reachable)
+    // Only the name on disk is wanted here, not the links: `end` has none left and was reached
+    // through `reachable`, so this asks no other computer. A short name like MACRO~1.DOC must not
+    // pass the list below for a `.docm`.
+    const real =
+      end === undefined || end.slice(2).includes(':') ? undefined : await fs.realpath(end)
     const opens = real !== undefined && DOCUMENTS.has(path.extname(real).toLowerCase())
     // The extension takes a failure as "not opened", and the page then shows the file itself.
     if (!opens || isClosed() || !(await ui.openFile?.(real)))
@@ -184,7 +226,7 @@ export function createVsCode(options: Options) {
       },
       fs: surface('workspace.fs', {
         stat: async (uri: PanelUri) => ({
-          type: (await fs.stat(reachable(uri.fsPath))).isDirectory() ? 2 : 1
+          type: (await fs.stat(await ktPanelLinkEnd(uri.fsPath, reachable))).isDirectory() ? 2 : 1
         }),
         writeFile: async (uri: PanelUri, data: Uint8Array) => {
           if (!isClosed()) await fs.writeFile(uri.fsPath, data)

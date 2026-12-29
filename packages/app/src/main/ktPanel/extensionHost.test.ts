@@ -305,6 +305,25 @@ describe.runIf(extensionDir)('the unchanged extension 3.0.0 with a fake gateway'
     expect(value.ui.openFile).toHaveBeenCalledTimes(2)
   })
 
+  it('opens a document behind a folder link of the project by where the link ends, on this computer', async () => {
+    const { host, value, storage, found } = await start()
+    const work = path.join(storage, 'work')
+    const elsewhere = path.join(storage, 'elsewhere')
+    await fsp.mkdir(elsewhere)
+    await fsp.writeFile(path.join(elsewhere, 'note.txt'), 'x')
+    // A junction needs no privilege on Windows, unlike a link to a file.
+    await fsp.symlink(elsewhere, path.join(work, 'link'), 'junction')
+    host.receive({
+      kt: 'show-file',
+      id: 1,
+      path: path.join(work, 'link', 'note.txt'),
+      line: 3,
+      endLine: 4
+    })
+    expect((await found({ kt: 'answer', id: 1 })).value).toBe(true)
+    expect(value.ui.openFile.mock.calls).toEqual([[path.join(elsewhere, 'note.txt')]])
+  })
+
   it('saves where the user chooses, and says once that there are no tabs', async () => {
     const { host, value, storage } = await start()
     const target = path.join(storage, 'saved.txt')

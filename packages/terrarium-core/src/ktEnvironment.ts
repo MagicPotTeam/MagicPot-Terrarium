@@ -62,6 +62,13 @@ function readLocalPathFolders(parentEnv: NodeJS.ProcessEnv): string[] {
     .filter((folder) => /^[A-Za-z]:[\\/]/.test(folder))
 }
 
+/** A folder as it is compared with others: `C:\Tools\` and `C:\Tools` are the same one. */
+function withoutTrailingSeparators(folder: string): string {
+  let end = folder.length
+  while (end > 0 && (folder[end - 1] === '\\' || folder[end - 1] === '/')) end -= 1
+  return folder.slice(0, end)
+}
+
 function readParentVariable(parentEnv: NodeJS.ProcessEnv, name: string): string {
   const direct = parentEnv[name]
   if (typeof direct === 'string' && direct.trim() !== '') {
@@ -250,7 +257,7 @@ export function createKtEnvironment(input: KtEnvironmentInput): Record<string, s
     systemRoot,
     ...readLocalPathFolders(input.parentEnv)
   ]) {
-    const key = folder.replace(/[\\/]+$/, '').toUpperCase()
+    const key = withoutTrailingSeparators(folder).toUpperCase()
     if (!searched.has(key)) searched.set(key, folder)
   }
 

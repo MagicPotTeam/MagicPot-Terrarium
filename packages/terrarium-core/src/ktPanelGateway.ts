@@ -2376,20 +2376,21 @@ export async function startKtPanelGateway(deps: GatewayDeps): Promise<KtPanelGat
 
   /**
    * A terminal opens in the folder the creature works in, which for one that joined later can be
-   * another than that of its session.
+   * another than that of its session. That folder is returned.
    */
   const assertWorksHere = async (
     from: Run,
     sessionId: string,
     creatureId: string,
     refusal = 'A terminal can only be opened in the folder of this project.'
-  ): Promise<void> => {
+  ): Promise<string> => {
     await assertOwn(from, sessionId)
     const session = await activeSession(from, sessionId)
     const creatures = Array.isArray(session?.creatures) ? session.creatures.filter(isRecord) : []
     const pwd = creatures.find((item) => item.creature_id === creatureId)?.pwd
     if (typeof pwd !== 'string' || !(await insidePlace(pwd, await options.workDir())))
       throw new KtPanelRefusal(404, refusal)
+    return pwd
   }
 
   /**
@@ -3654,7 +3655,7 @@ export async function startKtPanelGateway(deps: GatewayDeps): Promise<KtPanelGat
         const { creatureId } = await findCreature(from, route.sessionId, route.creatureId)
         // KohakuTerrarium writes into the folder that the agent works in, which a team may have
         // set to another than that of the conversation. It never writes over a file that is there.
-        await assertWorksHere(
+        const pwd = await assertWorksHere(
           from,
           route.sessionId,
           creatureId,
@@ -3663,7 +3664,8 @@ export async function startKtPanelGateway(deps: GatewayDeps): Promise<KtPanelGat
             : 'This agent does not work in the folder of this project, so no file is saved there.'
         )
         const workDir = await options.workDir()
-        const folder = path.join(workDir, 'attachments')
+        // The file goes to the attachments of the folder that the agent works in.
+        const folder = path.join(pwd, 'attachments')
         const there = await lstat(folder).then(
           () => true,
           () => false

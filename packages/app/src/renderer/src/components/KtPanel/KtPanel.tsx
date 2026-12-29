@@ -124,6 +124,7 @@ const KtPanel: React.FC<{ projectId: string }> = ({ projectId }) => {
   }, [origin, loaded, theme])
 
   // A frame keeps the mouse for itself, so a drag that began outside would stop at its edge.
+  // A drag of the browser ends with drop and dragend and no mouseup, so those give the mouse back.
   useEffect(() => {
     const letThrough = (through: boolean) => (): void => {
       if (frameRef.current) frameRef.current.style.pointerEvents = through ? 'none' : ''
@@ -132,10 +133,14 @@ const KtPanel: React.FC<{ projectId: string }> = ({ projectId }) => {
     const onUp = letThrough(false)
     window.addEventListener('mousedown', onDown, true)
     window.addEventListener('mouseup', onUp, true)
+    window.addEventListener('dragend', onUp, true)
+    window.addEventListener('drop', onUp, true)
     window.addEventListener('blur', onUp)
     return () => {
       window.removeEventListener('mousedown', onDown, true)
       window.removeEventListener('mouseup', onUp, true)
+      window.removeEventListener('dragend', onUp, true)
+      window.removeEventListener('drop', onUp, true)
       window.removeEventListener('blur', onUp)
     }
   }, [])

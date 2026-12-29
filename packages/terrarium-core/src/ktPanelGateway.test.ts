@@ -35,8 +35,14 @@ vi.mock('node:fs/promises', async () => {
   return { ...promises, default: promises }
 })
 
-const WORK_DIR = 'C:/trusted/work'
-const CONFIG_PATH = 'C:/trusted/creature'
+// Where the folders of these cases begin: a drive on Windows, the root elsewhere, so that they are
+// absolute wherever the cases run.
+const DRIVE = process.platform === 'win32' ? 'C:' : ''
+const WORK_DIR = `${DRIVE}/trusted/work`
+// What the notes of this project are kept under: its folder, in small letters on Windows alone.
+const PROJECT_KEY =
+  process.platform === 'win32' ? path.resolve(WORK_DIR).toLowerCase() : path.resolve(WORK_DIR)
+const CONFIG_PATH = `${DRIVE}/trusted/creature`
 const NAME = 'VS Code Session'
 const SESSION = 's1'
 const CREATURE = 'general_1234abcd'
@@ -152,11 +158,11 @@ async function startFakeKt() {
   const hang = { gets: false }
   const sessions = new Map([
     [SESSION, sessionValue()],
-    [OTHER_SESSION, sessionValue(OTHER_SESSION, OTHER_CREATURE, 'C:/another/project')]
+    [OTHER_SESSION, sessionValue(OTHER_SESSION, OTHER_CREATURE, `${DRIVE}/another/project`)]
   ])
   const openRows: Record<string, unknown>[] = [
     { session_id: SESSION, saved_name: CREATURE, pwd: WORK_DIR },
-    { session_id: OTHER_SESSION, saved_name: OTHER_CREATURE, pwd: 'C:/another/project' }
+    { session_id: OTHER_SESSION, saved_name: OTHER_CREATURE, pwd: `${DRIVE}/another/project` }
   ]
   /**
    * Who is cut off when an agent is removed: they go on in a session of another id, which says
@@ -224,8 +230,9 @@ async function startFakeKt() {
           }
           if (hang.gets && record.method === 'GET') return
           const stream = streams.get(`${record.method} ${record.path}`)
-          if (stream !== undefined) return stream(response)
-          hooks.get(`${record.method} ${record.path}`)?.(record.body)
+          if (typeof stream === 'function') return stream(response)
+          const hook = hooks.get(`${record.method} ${record.path}`)
+          if (typeof hook === 'function') hook(record.body)
           const reply = replies.get(`${record.method} ${record.path}`)
           if (reply !== undefined) {
             await reply.wait
@@ -657,7 +664,7 @@ describe('KtPanelGateway authentication and forwarding', () => {
 
   it('returns 404 for unlisted HTTP and WS routes without contacting KT', async () => {
     const f = await fixture()
-    for (const path of ['/api/files/browse?path=C:/', '/api/configs', '/api/settings/keys']) {
+    for (const path of [`/api/files/browse?path=${DRIVE}/`, '/api/configs', '/api/settings/keys']) {
       expect((await f.request(path)).status).toBe(404)
     }
     const page = pageFor(f.gateway, '/ws/not-allowed')
@@ -691,7 +698,7 @@ describe('KtPanelGateway authentication and forwarding', () => {
         'content-type': 'image/png',
         'content-length': String(PNG.length),
         'set-cookie': 'do-not-copy=1',
-        'x-private-path': 'C:/elsewhere/pixel.png'
+        'x-private-path': `${DRIVE}/elsewhere/pixel.png`
       }
     })
     const reply = await f.request(path)
@@ -786,16 +793,16 @@ describe('KtPanelGateway session creation and project ownership', () => {
     async (failure) => {
       const f = await fixture()
       if (failure === 'profile registration') {
-        f.profiles.set.mockRejectedValueOnce(new Error('C:/elsewhere/model-profiles.yaml'))
+        f.profiles.set.mockRejectedValueOnce(new Error(`${DRIVE}/elsewhere/model-profiles.yaml`))
       } else if (failure === 'session check') {
         f.kt.replies.set(`GET ${ACTIVE}`, {
           status: 500,
-          value: { detail: 'C:/elsewhere/session.json' }
+          value: { detail: `${DRIVE}/elsewhere/session.json` }
         })
       } else {
         f.kt.replies.set(`POST ${ROOT}/model`, {
           status: 500,
-          value: { detail: 'C:/elsewhere/model.yaml' }
+          value: { detail: `${DRIVE}/elsewhere/model.yaml` }
         })
       }
       const reply = await f.post('/api/sessions/active/creature')
@@ -804,7 +811,7 @@ describe('KtPanelGateway session creation and project ownership', () => {
       expect(await reply.json()).toEqual({
         detail:
           failure === 'session check'
-            ? 'C:/elsewhere/session.json'
+            ? `${DRIVE}/elsewhere/session.json`
             : failure === 'model switch'
               ? expect.any(String)
               : FAILED
@@ -1130,7 +1137,7 @@ describe('KtPanelGateway names, saved media and graph', () => {
         type: 'snapshot',
         snapshot: {
           graphs: [
-            { graph_id: OTHER_SESSION, pwd: 'C:/another/project' },
+            { graph_id: OTHER_SESSION, pwd: `${DRIVE}/another/project` },
             { graph_id: SESSION, pwd: WORK_DIR }
           ]
         }
@@ -1161,7 +1168,7 @@ describe('KtPanelGateway turn admission and lifetime', () => {
     },
     {
       label: 'unavailable',
-      reply: { status: 500, value: { detail: 'C:/elsewhere/plugin.json' } },
+      reply: { status: 500, value: { detail: `${DRIVE}/elsewhere/plugin.json` } },
       content: FAILED
     },
     { label: 'invalid', reply: { text: 'not-json' }, content: FAILED }
@@ -1553,7 +1560,7 @@ describe('KtPanelGateway turn admission and lifetime', () => {
     expect(f.canvasCalls.has(CREATURE)).toBe(true)
     const next = await f.restart()
     expect(next.running.generation).toBe(2)
-    next.kt.sessions.set(SESSION, sessionValue(SESSION, CREATURE, 'C:/another/project'))
+    next.kt.sessions.set(SESSION, sessionValue(SESSION, CREATURE, `${DRIVE}/another/project`))
     next.kt.openRows.splice(0)
     const listed = await f.request('/api/sessions/open')
     expect(listed.status).toBe(200)
@@ -1620,14 +1627,14 @@ describe('KtPanelGateway what may be typed', () => {
       target: NAME,
       event_id: 'c_1',
       language: 'zh-CN',
-      content: [{ type: 'text', text: '//PWD C:/another/project' }]
+      content: [{ type: 'text', text: `//PWD ${DRIVE}/another/project` }]
     })
     await vi.waitFor(() =>
       expect(page.frames).toContainEqual(
         expect.objectContaining({
           type: 'activity',
           activity_type: 'command_error',
-          command: '//PWD C:/another/project',
+          command: `//PWD ${DRIVE}/another/project`,
           detail: expect.stringContaining('MagicPot 里不能用 /pwd'),
           source: NAME,
           pending_id: 'c_1'
@@ -1660,9 +1667,9 @@ describe('KtPanelGateway what may be typed', () => {
     const f = await fixture()
     inventory(f)
     for (const [url, body] of [
-      [`${ROOT}/input`, { content: '/workspace C:/x' }],
-      [`${ROOT}/messages/0/edit`, { content: '/workspace C:/x' }],
-      [`${ROOT}/command`, { command: 'workspace', args: 'C:/x' }]
+      [`${ROOT}/input`, { content: `/workspace ${DRIVE}/x` }],
+      [`${ROOT}/messages/0/edit`, { content: `/workspace ${DRIVE}/x` }],
+      [`${ROOT}/command`, { command: 'workspace', args: `${DRIVE}/x` }]
     ] as const) {
       const reply = await f.post(url, body)
       expect(reply.status).toBe(404)
@@ -1688,7 +1695,7 @@ describe('KtPanelGateway what the page starts with', () => {
     f.kt.replies.set('GET /api/configs/creatures', { value: [] })
     const creatures = await (await f.request('/api/configs/creatures')).json()
     expect(creatures).toEqual([expect.objectContaining({ name: 'MagicPot Agent' })])
-    expect(JSON.stringify(creatures)).not.toContain('C:/')
+    expect(JSON.stringify(creatures)).not.toContain(`${DRIVE}/trusted`)
     expect(await (await f.request('/api/configs/server-info')).json()).toEqual(
       // The page starts a conversation in one of these, which must all be the project's.
       expect.objectContaining({ cwd: WORK_DIR, workdir: WORK_DIR, last_workdir: WORK_DIR })
@@ -1700,7 +1707,7 @@ describe('KtPanelGateway what the page starts with', () => {
 
   it('lists and filters by the project', async () => {
     const f = await fixture()
-    const other = { id: 'b', pwd: 'C:/another/project' }
+    const other = { id: 'b', pwd: `${DRIVE}/another/project` }
     const own = { id: 'a', pwd: WORK_DIR, name: 'saved' }
     f.kt.replies.set('GET /api/sessions/active', {
       value: [{ session_id: SESSION }, { session_id: OTHER_SESSION }]
@@ -1714,7 +1721,7 @@ describe('KtPanelGateway what the page starts with', () => {
         projects: {
           projects: [
             { id: '1', path: WORK_DIR },
-            { id: '2', path: 'C:/another/project' }
+            { id: '2', path: `${DRIVE}/another/project` }
           ],
           unassigned: { session_count: 9 }
         },
@@ -1773,9 +1780,9 @@ describe('KtPanelGateway what the page starts with', () => {
   it('opens no file outside the folder of the project', async () => {
     const f = await fixture()
     for (const url of [
-      '/api/files/raw?path=C:/secret',
+      `/api/files/raw?path=${DRIVE}/secret`,
       '/api/files/read?path=..%2F..%2Fsecret',
-      '/api/files/tree?root=C:/'
+      `/api/files/tree?root=${DRIVE}/`
     ])
       expect((await f.request(url)).status).toBe(404)
     expect(f.kt.requests.filter(({ path }) => path.startsWith('/api/files'))).toEqual([])
@@ -1853,7 +1860,7 @@ describe('KtPanelGateway what it keeps to itself', () => {
 
   it('reads every page of the saved conversations to find those of the project', async () => {
     const f = await fixture()
-    const other = { name: 'other', pwd: 'C:/another/project' }
+    const other = { name: 'other', pwd: `${DRIVE}/another/project` }
     const own = { name: 'old', pwd: WORK_DIR }
     f.kt.replies.set('GET /api/sessions?offset=0&limit=500', {
       value: { sessions: Array.from({ length: 500 }, () => other), total: 501 }
@@ -1874,7 +1881,7 @@ describe('KtPanelGateway what it keeps to itself', () => {
   // machine, so this one is given longer.
   it('says that only the newest saved conversations were looked through', async () => {
     const f = await fixture({ language: 'zh-CN' })
-    const other = { name: 'other', pwd: 'C:/another/project' }
+    const other = { name: 'other', pwd: `${DRIVE}/another/project` }
     const full = { value: { sessions: Array.from({ length: 500 }, () => other) } }
     for (let offset = 0; offset < 20_000; offset += 500)
       f.kt.replies.set(`GET /api/sessions?offset=${offset}&limit=500`, full)
@@ -1891,13 +1898,13 @@ describe('KtPanelGateway buttons that change things', () => {
   const OWN = { id: 'a', saved_name: 'mine', runtime_id: SESSION, pwd: WORK_DIR }
   const prepared = (f: Awaited<ReturnType<typeof fixture>>): void => {
     f.kt.replies.set('GET /api/sessions/open', {
-      value: [OWN, { id: 'b', saved_name: 'theirs', pwd: 'C:/another/project' }]
+      value: [OWN, { id: 'b', saved_name: 'theirs', pwd: `${DRIVE}/another/project` }]
     })
     f.kt.replies.set('GET /api/sessions?offset=0&limit=500', {
       value: {
         sessions: [
           { name: 'old', pwd: WORK_DIR },
-          { name: 'foreign', pwd: 'C:/another/project' }
+          { name: 'foreign', pwd: `${DRIVE}/another/project` }
         ]
       }
     })
@@ -2057,10 +2064,10 @@ describe('KtPanelGateway buttons that change things', () => {
   it('changes no file outside the folder of the project', async () => {
     const f = await fixture()
     for (const [url, body] of [
-      ['/api/files/write', { path: 'C:/secret', content: 'x' }],
+      ['/api/files/write', { path: `${DRIVE}/secret`, content: 'x' }],
       ['/api/files/write', { path: '../../secret', content: 'x' }],
-      ['/api/files/mkdir', { path: 'C:/another/project/new' }],
-      ['/api/files/rename', { old_path: 'a', new_path: 'C:/a' }],
+      ['/api/files/mkdir', { path: `${DRIVE}/another/project/new` }],
+      ['/api/files/rename', { old_path: 'a', new_path: `${DRIVE}/a` }],
       ['/api/files/delete', { path: '.' }],
       ['/api/files/upload?path=C%3A%2Fsecret', {}]
     ] as const)
@@ -2097,7 +2104,7 @@ describe('KtPanelGateway agents that are not the one of MagicPot', () => {
   /** A second creature of the same session, made from another configuration. */
   const joined = (
     f: Awaited<ReturnType<typeof fixture>>,
-    made: string | undefined = 'C:/another/creature'
+    made: string | undefined = `${DRIVE}/another/creature`
   ) => {
     f.kt.sessions.get(SESSION)!.creatures.push({
       creature_id: OTHER,
@@ -2116,7 +2123,7 @@ describe('KtPanelGateway agents that are not the one of MagicPot', () => {
   }
 
   it.each([
-    ['another configuration', 'C:/another/creature'],
+    ['another configuration', `${DRIVE}/another/creature`],
     ['a configuration that KT does not tell', '']
   ])('gets a model and no turn of MagicPot, with %s', async (_what, made) => {
     const f = await fixture()
@@ -2203,7 +2210,7 @@ describe('KtPanelGateway terminal', () => {
   /** The folders of the project and of another one, in the file system in memory. */
   const folders = async (): Promise<void> => {
     const { vol } = await import('memfs')
-    for (const folder of [`${WORK_DIR}/sub`, 'C:/another/project']) {
+    for (const folder of [`${WORK_DIR}/sub`, `${DRIVE}/another/project`]) {
       vol.mkdirSync(folder, { recursive: true })
     }
   }
@@ -2224,7 +2231,7 @@ describe('KtPanelGateway terminal', () => {
     await vi.waitFor(() =>
       expect(f.kt.wsRequests.map(({ path: at }) => at)).toEqual([pty(CREATURE)])
     )
-    page.send({ type: 'input', data: 'dir\r', cwd: 'C:/' })
+    page.send({ type: 'input', data: 'dir\r', cwd: `${DRIVE}/` })
     page.send({ type: 'resize', rows: 30, cols: 100 })
     for (const other of [
       { type: 'kill' },
@@ -2258,8 +2265,8 @@ describe('KtPanelGateway terminal', () => {
   })
 
   it.each([
-    ['a conversation of another project', OTHER_SESSION, 'C:/another/project'],
-    ['a creature that works outside the project', SESSION, 'C:/another/project'],
+    ['a conversation of another project', OTHER_SESSION, `${DRIVE}/another/project`],
+    ['a creature that works outside the project', SESSION, `${DRIVE}/another/project`],
     ['a creature whose folder KT does not tell', SESSION, '']
   ])('is refused for %s', async (_what, session, pwd) => {
     await folders()
@@ -2402,7 +2409,7 @@ describe('KtPanelGateway a team of agents', () => {
       name: 'worker',
       is_processing: false,
       model: OTHER,
-      config_ref: 'C:/another/creature',
+      config_ref: `${DRIVE}/another/creature`,
       ...over
     })
   }
@@ -2432,10 +2439,10 @@ describe('KtPanelGateway a team of agents', () => {
 
   it('reads the note file again, once it can be, before it readies a newcomer', async () => {
     const { vol } = await import('memfs')
-    const file = 'C:/trusted/panel-programs.json'
-    const kept = JSON.stringify({ [path.resolve(WORK_DIR).toLowerCase()]: { programs: [OTHER] } })
+    const file = `${DRIVE}/trusted/panel-programs.json`
+    const kept = JSON.stringify({ [PROJECT_KEY]: { programs: [OTHER] } })
     const was = vol.existsSync(file) ? vol.readFileSync(file) : undefined
-    vol.mkdirSync('C:/trusted', { recursive: true })
+    vol.mkdirSync(`${DRIVE}/trusted`, { recursive: true })
     vol.writeFileSync(file, kept)
     // A folder in its place: it cannot be read while the run begins.
     vol.rmSync(file)
@@ -2577,7 +2584,7 @@ describe('KtPanelGateway a team of agents', () => {
     name,
     is_processing: false,
     model: id,
-    config_ref: 'C:/another/creature'
+    config_ref: `${DRIVE}/another/creature`
   })
   const asksNothing = (f: Fixture, id: string, session = SESSION): void => {
     f.kt.replies.set(`GET /api/sessions/${session}/creatures/${id}/asking`, {
@@ -2598,7 +2605,7 @@ describe('KtPanelGateway a team of agents', () => {
       f.kt.sessions.set(TEAM, {
         session_id: TEAM,
         pwd: WORK_DIR,
-        config_path: 'C:/another/team',
+        config_path: `${DRIVE}/another/team`,
         creatures: ids.map((id) => agent(id))
       })
     })
@@ -2628,7 +2635,10 @@ describe('KtPanelGateway a team of agents', () => {
     f.kt.hooks.set(`POST ${ACTIVE}/creatures`, () => joins(f))
     asksNothing(f, OTHER)
     const add = () =>
-      send(f, 'POST', `${ACTIVE}/creatures`, { name: 'worker', config_path: 'C:/another/creature' })
+      send(f, 'POST', `${ACTIVE}/creatures`, {
+        name: 'worker',
+        config_path: `${DRIVE}/another/creature`
+      })
     return { f, add }
   }
 
@@ -2760,7 +2770,7 @@ describe('KtPanelGateway a team of agents', () => {
 
   it.each([
     ['of this project', WORK_DIR, 200],
-    ['of another project', 'C:/another/project', 404]
+    ['of another project', `${DRIVE}/another/project`, 404]
   ])('goes by the list of open ones for a part %s', async (_, pwd, status) => {
     const f = await fixture()
     f.kt.sessions.set(PART, { session_id: PART, pwd: '', creatures: [agent(OTHER)] })
@@ -2852,7 +2862,7 @@ describe('KtPanelGateway a team of agents', () => {
     const made = {
       session_id: TEAM,
       pwd: WORK_DIR,
-      config_path: 'C:/another/creature',
+      config_path: `${DRIVE}/another/creature`,
       creatures: [agent(OTHER, 'worker')]
     }
     f.kt.replies.set(MAKE, { value: made })
@@ -3024,9 +3034,12 @@ describe('KtPanelGateway a team of agents', () => {
       [`${ACTIVE}/creatures`, { name: 'a', config_path: '../kt/creature' }],
       [`${ACTIVE}/creatures`, { name: 'a', config_path: '\\\\evil\\share\\x' }],
       [`${ACTIVE}/creatures`, { name: 'a', config_yaml: 'base_config: x' }],
-      [`${ACTIVE}/creatures`, { name: 'a', config_path: 'C:/x', more: [{ config_yaml: 'y' }] }],
+      [
+        `${ACTIVE}/creatures`,
+        { name: 'a', config_path: `${DRIVE}/x`, more: [{ config_yaml: 'y' }] }
+      ],
       [`${ACTIVE}/recipes`, { config_path: CONFIG_PATH }],
-      [`${ACTIVE}/creatures`, { name: NAME, config_path: 'C:/another/creature' }]
+      [`${ACTIVE}/creatures`, { name: NAME, config_path: `${DRIVE}/another/creature` }]
     ] as const)
       expect((await send(f, 'POST', url, body)).status).toBe(404)
     expect(writes(f)).toEqual([])
@@ -3034,7 +3047,7 @@ describe('KtPanelGateway a team of agents', () => {
       (
         await send(f, 'POST', `${ACTIVE}/creatures?wait=false`, {
           name: 'worker',
-          config_path: 'C:/another/creature',
+          config_path: `${DRIVE}/another/creature`,
           on_node: '_host'
         })
       ).status
@@ -3046,7 +3059,7 @@ describe('KtPanelGateway a team of agents', () => {
       {
         name: 'worker',
         on_node: '_host',
-        config_path: 'C:/another/creature',
+        config_path: `${DRIVE}/another/creature`,
         listen_channels: [],
         send_channels: [],
         llm: 'magicpot/agent'
@@ -3128,10 +3141,10 @@ describe('KtPanelGateway Gems', () => {
     })
   const prepared = async (f: Awaited<ReturnType<typeof fixture>>): Promise<void> => {
     const { vol } = await import('memfs')
-    for (const folder of [WORK_DIR, 'C:/another/project'])
+    for (const folder of [WORK_DIR, `${DRIVE}/another/project`])
       vol.mkdirSync(folder, { recursive: true })
     const own = { id: 'mine', looks_after: [WORK_DIR] }
-    const theirs = { id: 'theirs', looks_after: ['C:/another/project'] }
+    const theirs = { id: 'theirs', looks_after: [`${DRIVE}/another/project`] }
     const wide = { id: 'wide', looks_after: [] }
     f.kt.replies.set(`GET ${G}`, { value: [own, theirs, wide] })
     for (const gem of [own, theirs, wide]) f.kt.replies.set(`GET ${G}/${gem.id}`, { value: gem })
@@ -3167,7 +3180,7 @@ describe('KtPanelGateway Gems', () => {
       expect((await send(f, 'POST', G, { name: 'g', creature })).status).toBe(404)
     expect(writes(f)).toEqual([])
     f.kt.replies.set(`POST ${G}`, { value: { id: 'new' } })
-    for (const looks_after of [['C:/'], [WORK_DIR, 'C:/another/project'], ['work']])
+    for (const looks_after of [[`${DRIVE}/`], [WORK_DIR, `${DRIVE}/another/project`], ['work']])
       expect(
         (await send(f, 'POST', G, { name: 'g', creature: 'helper', looks_after })).status
       ).not.toBe(200)
@@ -3276,7 +3289,7 @@ describe('KtPanelGateway extension packages', () => {
     const failed = await send(f, 'POST', '/api/registry/install', { url: 'https://x/a.git' })
     expect(failed.status).toBe(400)
     expect(await failed.json()).toEqual({ detail: 'Install failed: no such thing …' })
-    for (const url of ['C:/x', 'file:///x', 'git@h:a'])
+    for (const url of [`${DRIVE}/x`, 'file:///x', 'git@h:a'])
       expect((await send(f, 'POST', '/api/registry/install', { url })).status).toBe(404)
     expect(writes(f).map(({ body }) => body)).toEqual([{ url: 'https://x/a.git' }])
   })
@@ -3876,7 +3889,7 @@ describe('KtPanelGateway after a canvas call has failed', () => {
       name: 'worker',
       is_processing: false,
       model: 'worker_0badcafe',
-      config_ref: 'C:/another/creature'
+      config_ref: `${DRIVE}/another/creature`
     })
     f.kt.tell({ type: 'creature_added', graph_id: SESSION, creature_id: 'worker_0badcafe' })
     await vi.waitFor(() =>
@@ -4099,7 +4112,7 @@ describe('KtPanelGateway after a canvas call has failed', () => {
 })
 
 describe('KtPanelGateway an agent of someone else that acts without asking', () => {
-  const ELSE = 'C:/another/creature'
+  const ELSE = `${DRIVE}/another/creature`
   const off = { asks: false, whose: 'start', settings: true }
   const started = async (asking: unknown, yes: boolean) => {
     const f = await fixture({ language: 'zh-CN' })
@@ -4305,7 +4318,7 @@ describe('KtPanelGateway agents of other programs', () => {
         is_processing: false,
         model: 'x',
         llm_name: String((body as { llm: string }).llm),
-        config_ref: 'C:/another/creature'
+        config_ref: `${DRIVE}/another/creature`
       })
     })
     expect((await send(f, PREPARE, {})).status).toBe(200)
@@ -4340,7 +4353,7 @@ describe('KtPanelGateway agents of other programs', () => {
 
   it.each([
     ['a model that was not offered', 'codex/three', CODEX],
-    ['another creature', 'codex/one', 'C:/another/creature'],
+    ['another creature', 'codex/one', `${DRIVE}/another/creature`],
     ['another program', 'agy/one', CODEX]
   ])('refuses %s, and puts no other model in its place', async (_what, llm, config) => {
     const f = await fixture()
@@ -4359,14 +4372,14 @@ describe('KtPanelGateway agents of other programs', () => {
       is_processing: false,
       model: 'x',
       llm_name: 'codex/one',
-      config_ref: 'C:/another/creature',
+      config_ref: `${DRIVE}/another/creature`,
       ...over
     })
     /** MagicPot is opened again: it knows the agent as one of Codex, and has no yes for it. */
     const reopened = async (yes: boolean) => {
       // What an earlier test has written down about these ids is not this one's.
       const { vol } = await import('memfs')
-      vol.rmSync('C:/trusted/panel-programs.json', { force: true })
+      vol.rmSync(`${DRIVE}/trusted/panel-programs.json`, { force: true })
       const before = await fixture()
       await prepared(before)
       expect((await add(before, 'codex/one')).status).toBe(200)
@@ -4533,7 +4546,7 @@ describe('KtPanelGateway agents of other programs', () => {
       const t = await reopened(false)
       const second = `${NEW.slice(0, -1)}f`
       t.f.kt.sessions.get(SESSION)!.creatures.push(member({ creature_id: second, name: 'other' }))
-      const written = 'C:/trusted/panel-programs.json'
+      const written = `${DRIVE}/trusted/panel-programs.json`
       const { vol } = await import('memfs')
       const kept = JSON.parse(String(vol.readFileSync(written, 'utf8'))) as Record<
         string,
@@ -4570,7 +4583,7 @@ describe('KtPanelGateway agents of other programs', () => {
       const creatures = t.f.kt.sessions.get(SESSION)!.creatures
       creatures.splice(1, 0, member({ creature_id: second, name: 'other' }))
       const { vol } = await import('memfs')
-      const written = 'C:/trusted/panel-programs.json'
+      const written = `${DRIVE}/trusted/panel-programs.json`
       const kept = JSON.parse(String(vol.readFileSync(written, 'utf8'))) as Record<
         string,
         { programs: string[] }
@@ -4595,7 +4608,7 @@ describe('KtPanelGateway agents of other programs', () => {
       const OPEN = '/api/sessions/old/resume'
       const INDEX = 'GET /api/sessions/old/history'
       const PREFLIGHT = 'POST /api/sessions/old/resume/preflight'
-      const NOTED = 'C:/trusted/panel-programs.json'
+      const NOTED = `${DRIVE}/trusted/panel-programs.json`
       const SECOND = 'second_00c0dec5'
       const THIRD = 'third_00c0dec5'
       /** The list of members as it is saved, with the model each was made with. */
@@ -4608,7 +4621,7 @@ describe('KtPanelGateway agents of other programs', () => {
                 ([creature_id, name, llm]) => ({
                   creature_id,
                   name,
-                  config_ref: 'C:/another/creature',
+                  config_ref: `${DRIVE}/another/creature`,
                   config_snapshot: { llm_profile: llm }
                 })
               )
@@ -4770,7 +4783,7 @@ describe('KtPanelGateway agents of other programs', () => {
       })
 
       it.each([
-        ['KohakuTerrarium fails to look', { status: 500, value: { detail: 'C:/private' } }],
+        ['KohakuTerrarium fails to look', { status: 500, value: { detail: `${DRIVE}/private` } }],
         ['it finds no such conversation', { status: 404, value: { detail: 'no' } }],
         ['it lists no members', { value: { legacy: true, ready: true, members: [], gaps: [] } }]
       ])('does not open it where %s', async (_, reply) => {
@@ -4969,7 +4982,7 @@ describe('KtPanelGateway agents of other programs', () => {
       const second = `${NEW.slice(0, -1)}f`
       t.f.kt.sessions.get(SESSION)!.creatures.push(member({ creature_id: second, name: 'other' }))
       const { vol } = await import('memfs')
-      const written = 'C:/trusted/panel-programs.json'
+      const written = `${DRIVE}/trusted/panel-programs.json`
       const kept = JSON.parse(String(vol.readFileSync(written, 'utf8'))) as Record<
         string,
         { programs: string[] }
@@ -5121,7 +5134,7 @@ describe('KtPanelGateway agents of other programs', () => {
       t.f.kt.replies.set(`GET ${AT}/triggers`, { value: timed })
       expect((await t.f.post(`${AT}/command`, { command: 'status' })).status).toBeLessThan(500)
       const { vol } = await import('memfs')
-      const file = 'C:/trusted/panel-programs.json'
+      const file = `${DRIVE}/trusted/panel-programs.json`
       const kept = String(vol.readFileSync(file, 'utf8'))
       vol.rmSync(file)
       vol.mkdirSync(file)
@@ -5135,7 +5148,7 @@ describe('KtPanelGateway agents of other programs', () => {
     it('reads the note file again, once it can be, before a task is added', async () => {
       const t = await reopened(false)
       const { vol } = await import('memfs')
-      const file = 'C:/trusted/panel-programs.json'
+      const file = `${DRIVE}/trusted/panel-programs.json`
       const kept = String(vol.readFileSync(file, 'utf8'))
       vol.rmSync(file)
       vol.mkdirSync(file)
@@ -5150,7 +5163,7 @@ describe('KtPanelGateway agents of other programs', () => {
     it('reads the note file again before it asks whose account an agent is on', async () => {
       const t = await reopened(false)
       const { vol } = await import('memfs')
-      const file = 'C:/trusted/panel-programs.json'
+      const file = `${DRIVE}/trusted/panel-programs.json`
       const kept = String(vol.readFileSync(file, 'utf8'))
       vol.rmSync(file)
       vol.mkdirSync(file)
@@ -5244,8 +5257,8 @@ describe('KtPanelGateway agents of other programs', () => {
     it('adds no scheduled task where the file that keeps track of them cannot be read', async () => {
       const t = await reopened(false)
       const { vol } = await import('memfs')
-      vol.rmSync('C:/trusted/panel-programs.json', { force: true })
-      vol.mkdirSync('C:/trusted/panel-programs.json', { recursive: true })
+      vol.rmSync(`${DRIVE}/trusted/panel-programs.json`, { force: true })
+      vol.mkdirSync(`${DRIVE}/trusted/panel-programs.json`, { recursive: true })
       try {
         t.f.kt.replies.set(`POST ${AT}/triggers`, { value: { trigger_id: 't_1' } })
         const answer = await t.f.post(`${AT}/triggers`, { prompt: 'go', every_minutes: 5 })
@@ -5255,7 +5268,7 @@ describe('KtPanelGateway agents of other programs', () => {
           t.f.kt.requests.filter((r) => r.method === 'POST' && r.path === `${AT}/triggers`)
         ).toEqual([])
       } finally {
-        vol.rmdirSync('C:/trusted/panel-programs.json')
+        vol.rmdirSync(`${DRIVE}/trusted/panel-programs.json`)
       }
     })
 
@@ -5280,7 +5293,7 @@ describe('KtPanelGateway agents of other programs', () => {
 
     it('says that it could not be stopped where KohakuTerrarium does not stop it', async () => {
       const t = await reopened(false)
-      t.f.kt.replies.set(`POST ${AT}/stop`, { status: 500, value: { detail: 'C:/private' } })
+      t.f.kt.replies.set(`POST ${AT}/stop`, { status: 500, value: { detail: `${DRIVE}/private` } })
       expect(await (await t.write()).text()).toContain('没能停住')
       t.f.kt.replies.set(`POST ${AT}/stop`, { value: { waiting: ['elsewhere'] } })
       expect(await (await t.write()).text()).toContain('没能停住')
@@ -5352,7 +5365,7 @@ describe('KtPanelGateway agents of other programs', () => {
       })
       const adding = send(t.f, `${ACTIVE}/creatures`, {
         name: 'extra',
-        config_path: 'C:/another/creature'
+        config_path: `${DRIVE}/another/creature`
       })
       await vi.waitFor(() =>
         expect(t.f.kt.requests.some(({ path: at }) => at === `${ACTIVE}/creatures`)).toBe(true)
@@ -5406,7 +5419,7 @@ describe('KtPanelGateway agents of other programs', () => {
       is_processing: false,
       model: 'x',
       llm_name: 'codex/one',
-      config_ref: 'C:/another/creature'
+      config_ref: `${DRIVE}/another/creature`
     })
     f.kt.tell({ type: 'creature_added', graph_id: SESSION, creature_id: STRAY })
     const stop = `/api/sessions/${SESSION}/creatures/${STRAY}/stop`
@@ -5430,7 +5443,7 @@ describe('KtPanelGateway agents of other programs', () => {
       is_processing: false,
       model: 'x',
       llm_name: 'codex/one',
-      config_ref: 'C:/another/creature'
+      config_ref: `${DRIVE}/another/creature`
     })
     f.kt.tell({ type: 'creature_added', graph_id: SESSION, creature_id: STRAY })
     // Asked again when the fake still tells the old name; KohakuTerrarium would tell the new one.
@@ -5445,7 +5458,7 @@ describe('KtPanelGateway agents of other programs', () => {
     expect((await add(f, 'codex/one')).status).toBe(200)
     const { vol } = await import('memfs')
     const written = JSON.parse(
-      String(vol.readFileSync('C:/trusted/panel-programs.json', 'utf8'))
+      String(vol.readFileSync(`${DRIVE}/trusted/panel-programs.json`, 'utf8'))
     ) as Record<string, { programs: string[] }>
     expect(Object.values(written).flatMap(({ programs }) => programs)).toContain(NEW)
     // KohakuTerrarium runs again and still has the agent with its model.
@@ -5456,7 +5469,7 @@ describe('KtPanelGateway agents of other programs', () => {
       is_processing: false,
       model: 'x',
       llm_name: 'codex/one',
-      config_ref: 'C:/another/creature'
+      config_ref: `${DRIVE}/another/creature`
     }
     next.kt.sessions.get(SESSION)!.creatures.push(agent)
     const at = `/api/sessions/${SESSION}/creatures/${NEW}`
@@ -5501,7 +5514,7 @@ describe('KtPanelGateway one connection for a whole session', () => {
       name: 'trial-helper',
       is_processing: false,
       model: 'x',
-      config_ref: 'C:/another/creature'
+      config_ref: `${DRIVE}/another/creature`
     })
     const page = pageFor(f.gateway)
     await page.opened
@@ -5646,7 +5659,7 @@ describe('KtPanelGateway one connection for a whole session', () => {
 })
 
 describe('KtPanelGateway the model the user chose', () => {
-  const FILE = 'C:/trusted/panel-programs.json'
+  const FILE = `${DRIVE}/trusted/panel-programs.json`
   const SECOND = 'magicpot/Second model'
   type Fixture = Awaited<ReturnType<typeof fixture>>
   const send = (f: Fixture, method: string, url: string, body: unknown) =>
@@ -5743,18 +5756,18 @@ describe('KtPanelGateway the model the user chose', () => {
     const f = await two()
     const { vol } = await import('memfs')
     vol.mkdirSync(WORK_DIR, { recursive: true })
-    vol.mkdirSync('C:/trusted', { recursive: true })
+    vol.mkdirSync(`${DRIVE}/trusted`, { recursive: true })
     vol.writeFileSync(
       FILE,
       JSON.stringify({
-        [path.resolve(WORK_DIR).toLowerCase()]: { models: { 'gem:keeper': 'profile-two' } }
+        [PROJECT_KEY]: { models: { 'gem:keeper': 'profile-two' } }
       })
     )
     const agent = 'gem_0badf00d'
     f.kt.replies.set('GET /api/gems', {
       value: [
         { id: 'keeper', creature_id: agent, looks_after: [WORK_DIR] },
-        { id: 'theirs', creature_id: 'gem_00000000', looks_after: ['C:/another/project'] }
+        { id: 'theirs', creature_id: 'gem_00000000', looks_after: [`${DRIVE}/another/project`] }
       ]
     })
     // The panel is open: the gateway has looked at KohakuTerrarium once.
@@ -5876,7 +5889,7 @@ describe('KtPanelGateway the model the user chose', () => {
   ])('holds the yes to a Gem only for what it was made with: %s', async (_, change, woken) => {
     const t = await madeGem(true)
     if ('creature' in change) {
-      const listed = [{ name: 'general', path: 'C:/kt/creatures/general' }]
+      const listed = [{ name: 'general', path: `${DRIVE}/kt/creatures/general` }]
       t.f.kt.replies.set('GET /api/configs/creatures', { value: listed })
       change = { creature: 'general' } as never
     }
@@ -5898,7 +5911,7 @@ describe('KtPanelGateway the model the user chose', () => {
     vol.mkdirSync(WORK_DIR, { recursive: true })
     const confirm = vi.fn(async (_question: unknown) => false)
     f.options.confirm = confirm
-    const listed = [{ name: 'general', path: 'C:/kt/creatures/general' }]
+    const listed = [{ name: 'general', path: `${DRIVE}/kt/creatures/general` }]
     f.kt.replies.set('GET /api/configs/creatures', { value: listed })
     f.kt.replies.set('POST /api/gems', { value: { id: 'other', looks_after: [WORK_DIR] } })
     await send(f, 'POST', '/api/gems', { name: 'other', creature: 'general' })
@@ -5943,7 +5956,7 @@ describe('KtPanelGateway folders and lists that the page names', () => {
     })
   const folders = async (): Promise<void> => {
     const { vol } = await import('memfs')
-    for (const folder of [`${WORK_DIR}/part`, 'C:/another/project'])
+    for (const folder of [`${WORK_DIR}/part`, `${DRIVE}/another/project`])
       vol.mkdirSync(folder, { recursive: true })
   }
   const posted = (f: Awaited<ReturnType<typeof fixture>>) =>
@@ -5957,7 +5970,7 @@ describe('KtPanelGateway folders and lists that the page names', () => {
     })
     const create = (body: Record<string, unknown>) =>
       send(f, '/api/sessions/active/agents', { config_path: 'magicpot', ...body })
-    for (const body of [{ pwd: 'C:/another/project' }, { pwd: 'part' }, { on_node: 'other' }])
+    for (const body of [{ pwd: `${DRIVE}/another/project` }, { pwd: 'part' }, { on_node: 'other' }])
       expect((await create(body)).status).toBe(404)
     expect(posted(f)).toEqual([])
     expect((await create({ pwd: `${WORK_DIR}/part` })).status).toBe(200)
@@ -5969,12 +5982,12 @@ describe('KtPanelGateway folders and lists that the page names', () => {
     await folders()
     const { vol } = await import('memfs')
     // A link in the project that leads out of it.
-    vol.symlinkSync('C:/another/project', `${WORK_DIR}/out`)
+    vol.symlinkSync(`${DRIVE}/another/project`, `${WORK_DIR}/out`)
     const at = `/api/sessions/${OTHER_SESSION}/creatures/${OTHER_CREATURE}/history`
     const other = f.kt.sessions.get(OTHER_SESSION)!
-    vol.mkdirSync('C:/another/project/deeper', { recursive: true })
+    vol.mkdirSync(`${DRIVE}/another/project/deeper`, { recursive: true })
     for (const pwd of [
-      'C:/another/project',
+      `${DRIVE}/another/project`,
       `${WORK_DIR}-more`,
       `${WORK_DIR}2`,
       `${WORK_DIR}/out`,
@@ -6000,7 +6013,7 @@ describe('KtPanelGateway folders and lists that the page names', () => {
     const f = await fixture()
     await folders()
     const { vol } = await import('memfs')
-    vol.symlinkSync('C:/another/project', `${WORK_DIR}/away`)
+    vol.symlinkSync(`${DRIVE}/another/project`, `${WORK_DIR}/away`)
     const create = await send(f, '/api/sessions/active/agents', {
       config_path: 'magicpot',
       pwd: `${WORK_DIR}/away`
@@ -6020,10 +6033,10 @@ describe('KtPanelGateway folders and lists that the page names', () => {
     const url = '/api/sessions/old/resume/preflight'
     f.kt.replies.set(`POST ${url}`, { value: { ready: true } })
     for (const body of [
-      { pwd: 'C:/another/project' },
-      { workspace_overrides: { g: 'C:/another/project' } },
-      { member_workspace_overrides: { s: { g: 'C:/another/project' } } },
-      { member_pwd_overrides: { s: 'C:/another/project' } },
+      { pwd: `${DRIVE}/another/project` },
+      { workspace_overrides: { g: `${DRIVE}/another/project` } },
+      { member_workspace_overrides: { s: { g: `${DRIVE}/another/project` } } },
+      { member_pwd_overrides: { s: `${DRIVE}/another/project` } },
       { on_node: 'other' },
       { members: [{ sid: 's', on_node: 'other' }] },
       { pwd: `${WORK_DIR}/\${KT_AUTH_HOST_TOKEN}` },
@@ -6048,7 +6061,7 @@ describe('KtPanelGateway folders and lists that the page names', () => {
         sessions: [
           { name: 'old', pwd: WORK_DIR },
           { name: 'second', pwd: WORK_DIR },
-          { name: 'theirs_1234', pwd: 'C:/another/project' }
+          { name: 'theirs_1234', pwd: `${DRIVE}/another/project` }
         ],
         total: 3
       }
@@ -6113,11 +6126,11 @@ describe('KtPanelGateway folders and lists that the page names', () => {
 })
 
 describe('KtPanelGateway a member whose id is only a name', () => {
-  const FILE = 'C:/trusted/panel-programs.json'
-  const project = (): string => path.resolve(WORK_DIR).toLowerCase()
+  const FILE = `${DRIVE}/trusted/panel-programs.json`
+  const project = (): string => PROJECT_KEY
   const written = async (models: Record<string, string>): Promise<void> => {
     const { vol } = await import('memfs')
-    vol.mkdirSync('C:/trusted', { recursive: true })
+    vol.mkdirSync(`${DRIVE}/trusted`, { recursive: true })
     // A case before may have left a folder in its place.
     if (vol.existsSync(FILE) && vol.statSync(FILE).isDirectory()) vol.rmdirSync(FILE)
     vol.writeFileSync(FILE, JSON.stringify({ [project()]: { models } }))
@@ -6371,7 +6384,7 @@ describe('KtPanelGateway when the files of the MagicPot agent were changed', () 
       name: 'helper',
       is_processing: false,
       model: OTHER,
-      config_ref: 'C:/another/creature'
+      config_ref: `${DRIVE}/another/creature`
     })
     state.changed = true
     expect((await say(f, 'HELLO', OTHER)).status).toBe(200)
@@ -6470,18 +6483,18 @@ describe('KtPanelGateway and the files of an agent', () => {
     const f = await fixture(language === undefined ? {} : { language })
     const { vol } = await import('memfs')
     // The files of an earlier case stay, and a link of one would be met again.
-    for (const place of [FOLDER, `${WORK_DIR}/part`, 'C:/elsewhere'])
+    for (const place of [FOLDER, `${WORK_DIR}/part`, `${DRIVE}/elsewhere`])
       vol.rmSync(place, { recursive: true, force: true })
-    for (const place of [FOLDER, `${WORK_DIR}/part/attachments`, 'C:/elsewhere'])
+    for (const place of [FOLDER, `${WORK_DIR}/part/attachments`, `${DRIVE}/elsewhere`])
       vol.mkdirSync(place, { recursive: true })
     for (const file of [
       `${FOLDER}/big.bin`,
       `${WORK_DIR}/part/attachments/sub.bin`,
       `${WORK_DIR}/secret.txt`,
-      'C:/elsewhere/other.bin'
+      `${DRIVE}/elsewhere/other.bin`
     ])
       vol.writeFileSync(file, 'x')
-    vol.symlinkSync('C:/elsewhere/other.bin', `${FOLDER}/link.bin`)
+    vol.symlinkSync(`${DRIVE}/elsewhere/other.bin`, `${FOLDER}/link.bin`)
     Object.assign(f.kt.sessions.get(SESSION)!.creatures[0]!, { pwd })
     f.kt.replies.set(`POST ${ROOT}/input`, { value: { status: 'sent' } })
     return f
@@ -6496,7 +6509,9 @@ describe('KtPanelGateway and the files of an agent', () => {
     posted(f)
       .filter(({ path: at }) => at === `${ROOT}/input` || at.endsWith('/edit'))
       .map(({ body }) => (body as Sent).content[0]!.file.path)
-  const COPY = /^C:[\\/]trusted[\\/]sent-files[\\/][0-9a-f]{16}[\\/][0-9a-f]{32}[\\/]big\.bin$/
+  const COPY = new RegExp(
+    `^${DRIVE}[\\\\/]trusted[\\\\/]sent-files[\\\\/][0-9a-f]{16}[\\\\/][0-9a-f]{32}[\\\\/]big\\.bin$`
+  )
 
   it('passes on a copy of a file of the attachments folder, which MagicPot keeps', async () => {
     const f = await prepared()
@@ -6506,7 +6521,7 @@ describe('KtPanelGateway and the files of an agent', () => {
     expect(copy).toMatch(COPY)
     const { vol } = await import('memfs')
     vol.rmSync(FOLDER, { recursive: true, force: true })
-    vol.symlinkSync('C:/elsewhere', FOLDER)
+    vol.symlinkSync(`${DRIVE}/elsewhere`, FOLDER)
     expect(vol.readFileSync(copy!, 'utf8')).toBe('x')
   })
 
@@ -6516,7 +6531,7 @@ describe('KtPanelGateway and the files of an agent', () => {
     Object.assign(f.firstRun, { turnEvents: false })
     const { vol } = await import('memfs')
     // Those of the cases before stay.
-    vol.rmSync('C:/trusted/sent-files', { recursive: true, force: true })
+    vol.rmSync(`${DRIVE}/trusted/sent-files`, { recursive: true, force: true })
     const reply = await f.post(`${ROOT}/input`, { content: named(`${FOLDER}/big.bin`) })
     expect(reply.status).toBe(200)
     expect(sentPaths(f)).toEqual([`${FOLDER}/big.bin`])
@@ -6524,7 +6539,7 @@ describe('KtPanelGateway and the files of an agent', () => {
     // Checked the same way all the same.
     const refused = await f.post(`${ROOT}/input`, { content: named(`${FOLDER}/link.bin`) })
     expect(refused.status).toBe(404)
-    expect(vol.existsSync('C:/trusted/sent-files')).toBe(false)
+    expect(vol.existsSync(`${DRIVE}/trusted/sent-files`)).toBe(false)
   })
 
   it('takes the copy again when an edited message names it', async () => {
@@ -6549,7 +6564,7 @@ describe('KtPanelGateway and the files of an agent', () => {
     vol.writeFileSync(theirs, 'y')
     const before = f.kt.requests.length
     expect((await read(theirs)).status).toBe(404)
-    expect((await read('C:/trusted/panel-programs.json')).status).toBe(404)
+    expect((await read(`${DRIVE}/trusted/panel-programs.json`)).status).toBe(404)
     expect(f.kt.requests).toHaveLength(before)
     await read(copy!)
     expect(f.kt.requests.at(-1)!.path.startsWith('/api/files/read?path=')).toBe(true)
@@ -6566,13 +6581,15 @@ describe('KtPanelGateway and the files of an agent', () => {
   it.each([
     `${WORK_DIR}/secret.txt`,
     `${FOLDER}/../secret.txt`,
-    'C:/elsewhere/other.bin',
+    `${DRIVE}/elsewhere/other.bin`,
     `${FOLDER}/link.bin`,
     'attachments/big.bin',
     '//other-server/share/attachments/big.bin',
     FOLDER,
-    `${FOLDER}/big.bin:hidden`,
-    `${FOLDER}/big.bin::$DATA`
+    // Another stream of a file. Only Windows has those: elsewhere the colon is a letter of a name.
+    ...(process.platform === 'win32'
+      ? [`${FOLDER}/big.bin:hidden`, `${FOLDER}/big.bin::$DATA`]
+      : [])
   ])('sends nothing that names %s', async (file) => {
     const f = await prepared()
     for (const [url, body] of [
@@ -6593,7 +6610,7 @@ describe('KtPanelGateway and the files of an agent', () => {
     const f = await prepared()
     const { vol } = await import('memfs')
     vol.rmSync(FOLDER, { recursive: true, force: true })
-    vol.symlinkSync('C:/elsewhere', FOLDER)
+    vol.symlinkSync(`${DRIVE}/elsewhere`, FOLDER)
     const reply = await f.post(`${ROOT}/input`, { content: named(`${FOLDER}/other.bin`) })
     expect(reply.status).toBe(404)
     expect(posted(f)).toEqual([])
@@ -6665,7 +6682,7 @@ describe('KtPanelGateway and the files of an agent', () => {
   })
 
   it('saves no file of an agent that works outside the project, in either folder', async () => {
-    const f = await prepared('C:/elsewhere')
+    const f = await prepared(`${DRIVE}/elsewhere`)
     for (const folder of ['.', 'attachments']) {
       const reply = await save(f, 'a.md', folder)
       expect([folder, reply.status, await reply.json()]).toEqual([
@@ -6678,6 +6695,26 @@ describe('KtPanelGateway and the files of an agent', () => {
       ])
     }
     expect(posted(f)).toEqual([])
+  })
+
+  it('saves no file of an agent that works in a folder of the project whose attachments lead out', async () => {
+    const f = await prepared(`${WORK_DIR}/part`)
+    const { vol } = await import('memfs')
+    vol.rmSync(`${WORK_DIR}/part/attachments`, { recursive: true, force: true })
+    vol.symlinkSync(`${DRIVE}/elsewhere`, `${WORK_DIR}/part/attachments`)
+    const reply = await save(f, 'a.md', 'attachments')
+    expect([reply.status, await reply.json()]).toEqual([
+      404,
+      { detail: 'The attachments folder leads out of this project.' }
+    ])
+    expect(posted(f)).toEqual([])
+  })
+
+  it('saves a file in the attachments of an agent that works in a folder of the project', async () => {
+    const f = await prepared(`${WORK_DIR}/part`)
+    f.kt.replies.set(`POST ${sentTo('a.md', 'attachments')}`, { value: { success: true } })
+    expect((await save(f, 'a.md', 'attachments')).status).toBe(200)
+    expect(posted(f).map(({ path: at }) => at)).toEqual([sentTo('a.md', 'attachments')])
   })
 
   it('says in Chinese why the agent of MagicPot is not added twice', async () => {
@@ -6708,7 +6745,7 @@ describe('KtPanelGateway and the files of an agent', () => {
 describe('KtPanelGateway and what the tools of an agent show', () => {
   type Fixture = Awaited<ReturnType<typeof fixture>>
   const NOTES = `${ROOT}/memory`
-  const FORMER = { name: 'other-project', folder: 'C:/elsewhere/other-project', notes: 3 }
+  const FORMER = { name: 'other-project', folder: `${DRIVE}/elsewhere/other-project`, notes: 3 }
   const notes = (former: unknown) => ({ notes: [], gone: [], team: false, kept: { former } })
   const prepared = async (memory: unknown, language = 'zh-CN'): Promise<Fixture> => {
     const f = await fixture({ language })
@@ -6789,7 +6826,7 @@ describe('KtPanelGateway and what the tools of an agent show', () => {
 
   it('shows no notes of an agent that works outside the project', async () => {
     const f = await prepared(notes([]))
-    Object.assign(f.kt.sessions.get(SESSION)!.creatures[0]!, { pwd: 'C:/another/project' })
+    Object.assign(f.kt.sessions.get(SESSION)!.creatures[0]!, { pwd: `${DRIVE}/another/project` })
     const reply = await f.request(NOTES)
     expect(reply.status).toBe(404)
     expect(f.kt.requests.filter(({ path: at }) => at === NOTES)).toEqual([])
@@ -6886,10 +6923,10 @@ describe('KtPanelGateway and what is told of the files of the computer', () => {
   const prepared = async (): Promise<Fixture> => {
     const f = await fixture({ language: 'zh-CN' })
     const { vol } = await import('memfs')
-    for (const place of [`${WORK_DIR}/src`, 'C:/elsewhere'])
+    for (const place of [`${WORK_DIR}/src`, `${DRIVE}/elsewhere`])
       vol.mkdirSync(place, { recursive: true })
     vol.writeFileSync(`${WORK_DIR}/src/a.ts`, 'x')
-    vol.writeFileSync('C:/elsewhere/other.txt', 'x')
+    vol.writeFileSync(`${DRIVE}/elsewhere/other.txt`, 'x')
     Object.assign(f.kt.sessions.get(SESSION)!.creatures[0]!, { pwd: WORK_DIR })
     f.kt.replies.set(`POST ${ROOT}/input`, { value: { status: 'sent' } })
     return f
@@ -6913,7 +6950,7 @@ describe('KtPanelGateway and what is told of the files of the computer', () => {
       })
     expect((await send({}, 'none')).viewing).toEqual({})
     for (const [at, viewing] of [
-      { path: 'C:/elsewhere/other.txt', text: 'secret' },
+      { path: `${DRIVE}/elsewhere/other.txt`, text: 'secret' },
       { path: '../../elsewhere/other.txt' },
       { path: 'src/a.ts', machine: 'other' }
     ].entries()) {
@@ -6925,7 +6962,7 @@ describe('KtPanelGateway and what is told of the files of the computer', () => {
     // The first two name one file: it is said once for it, and once for that of the other computer.
     expect(notices).toHaveLength(2)
     // Once for one file.
-    await send({ path: 'C:/elsewhere/other.txt' }, 'again')
+    await send({ path: `${DRIVE}/elsewhere/other.txt` }, 'again')
     expect(
       page.frames.filter((frame) => JSON.stringify(frame).includes('不在本项目里'))
     ).toHaveLength(2)
@@ -6934,15 +6971,15 @@ describe('KtPanelGateway and what is told of the files of the computer', () => {
   it('gives the users of a server their files only inside the project and MagicPot’s own', async () => {
     const f = await prepared()
     const { vol } = await import('memfs')
-    vol.mkdirSync('C:/trusted/packages/p', { recursive: true })
-    vol.writeFileSync('C:/trusted/packages/p/config.yaml', 'x')
+    vol.mkdirSync(`${DRIVE}/trusted/packages/p`, { recursive: true })
+    vol.writeFileSync(`${DRIVE}/trusted/packages/p/config.yaml`, 'x')
     vol.writeFileSync(`${WORK_DIR}/config.yaml`, 'x')
     const user = (path_: string) => ({ name: 'c', kind: 'creature', path: path_ })
     f.kt.replies.set('GET /api/settings/mcp/mine/usage', {
       value: [
         user(`${WORK_DIR}/config.yaml`),
-        user('C:/trusted/packages/p/config.yaml'),
-        user('C:/elsewhere/other.txt'),
+        user(`${DRIVE}/trusted/packages/p/config.yaml`),
+        user(`${DRIVE}/elsewhere/other.txt`),
         user('D:/another/config.yaml')
       ]
     })
@@ -6951,7 +6988,7 @@ describe('KtPanelGateway and what is told of the files of the computer', () => {
     }[]
     expect(shown.map((one) => one.path)).toEqual([
       `${WORK_DIR}/config.yaml`,
-      'C:/trusted/packages/p/config.yaml',
+      `${DRIVE}/trusted/packages/p/config.yaml`,
       'other.txt #1',
       'config.yaml #2'
     ])
@@ -7316,7 +7353,7 @@ describe('KtPanelGateway and the viewer of a saved conversation', () => {
   it('reads none of a saved conversation of another project, and sends nothing of it', async () => {
     const f = await fixture({ language: 'zh-CN' })
     f.options.confirm = vi.fn(async () => true)
-    list(f, 'C:/another/project')
+    list(f, `${DRIVE}/another/project`)
     for (const read of READS) f.kt.replies.set(`GET ${OLD}${read}`, { value: { said: read } })
     for (const read of READS) {
       const reply = await f.request(`${OLD}${read}`)
@@ -7452,7 +7489,7 @@ describe('KtPanelGateway and the go-on of all that one restart cut off', () => {
   const SECOND = 'general_0000bbbb'
   const RESTART = '9f3a1c0d7e5b2a48'
   const ID = `cut_off:${RESTART}`
-  const ELSEWHERE = 'C:/another/creature'
+  const ELSEWHERE = `${DRIVE}/another/creature`
   type Member = Session['creatures'][number] & {
     turn: { cut_off: boolean; restart: { id: string; at: number; crashed: boolean } }
   }
