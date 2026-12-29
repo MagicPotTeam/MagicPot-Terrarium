@@ -67,6 +67,7 @@ const COMMON_KEYS = [
   'KT_AUTH_HOST_TOKEN',
   'KT_AUTH_LOOPBACK_BYPASS',
   'KT_AUTO_RESUME',
+  'KT_NODE_PROCESS',
   'KT_SESSION_SUMMARY_SOURCE',
   'KT_LOG_STDERR',
   'MAGICPOT_KT_MODEL_URL',
@@ -143,8 +144,10 @@ describe('ktEnvironment (win32)', () => {
       platform: 'win32'
     })
     expect(args).toEqual([
-      '-m',
-      'kohakuterrarium.serving.desktop.server',
+      '-c',
+      expect.stringContaining('kohakuterrarium.serving.desktop.server'),
+      // The agent's folder, whose code START_SERVER loads from the sources only.
+      'C:\\Users\\tester\\MagicPot\\kt\\creature',
       '--source',
       '--port',
       '23456',
@@ -153,6 +156,34 @@ describe('ktEnvironment (win32)', () => {
       '--parent-pid',
       '7890'
     ])
+    // The key is out of the environment before anything of KohakuTerrarium runs.
+    const steps = args[1]!.split('\n')
+    const taken = steps.findIndex((step) =>
+      step.includes("os.environ.pop('MAGICPOT_KT_TICKET_KEY'")
+    )
+    const started = steps.findIndex((step) => step.startsWith('runpy.run_module('))
+    expect(taken).toBeGreaterThan(-1)
+    expect(started).toBe(steps.length - 1)
+    expect(taken).toBeLessThan(started)
+    const kohaku = steps.findIndex((step) => step.includes('from kohakuterrarium'))
+    expect(kohaku).toBeGreaterThan(taken)
+    // The gate compares with the canvas address of the start; both guards stand before KT's code.
+    const remembered = steps.indexOf(
+      "kept.canvas_url = os.environ.get('MAGICPOT_KT_CANVAS_URL', '')"
+    )
+    expect(remembered).toBeGreaterThan(-1)
+    expect(remembered).toBeLessThan(kohaku)
+    const sources = steps.indexOf('importlib.machinery.SourceFileLoader.get_code = get_code')
+    expect(sources).toBeGreaterThan(steps.indexOf('own = sys.argv.pop(1)'))
+    expect(sources).toBeLessThan(kohaku)
+    // No browser is opened from there. Not looked for in the current folder, so after that is out.
+    const quiet = steps.findIndex((step) => step.startsWith('webbrowser.open = '))
+    expect(quiet).toBeGreaterThan(steps.findIndex((step) => step.startsWith('sys.path[:] = ')))
+    expect(quiet).toBeLessThan(started)
+    // The release is named again at the end before the libraries of packages are put behind it.
+    const named = steps.indexOf("sys.path.append(os.path.join(source, '.'))")
+    expect(named).toBeGreaterThan(taken)
+    expect(named).toBeLessThan(steps.findIndex((step) => step.includes('activate_package_deps(')))
     expect(() => createKtStartArgs({ directories, port: 0, parentPid: 1 })).toThrow(/port/)
     expect(() => createKtStartArgs({ directories, port: 70000, parentPid: 1 })).toThrow(/port/)
     expect(() => createKtStartArgs({ directories, port: 1234, parentPid: 0 })).toThrow(/parentPid/)
@@ -197,6 +228,7 @@ describe('ktEnvironment (win32)', () => {
     expect(env.KT_AUTH_HOST_TOKEN).toBe(input.hostToken)
     expect(env.KT_AUTH_LOOPBACK_BYPASS).toBe('false')
     expect(env.KT_AUTO_RESUME).toBe('0')
+    expect(env.KT_NODE_PROCESS).toBe('same')
     expect(env.KT_SESSION_SUMMARY_SOURCE).toBe('heuristic')
     expect(env.KT_LOG_STDERR).toBe('1')
     expect(env.MAGICPOT_KT_MODEL_URL).toBe(input.modelUrl)
@@ -272,6 +304,27 @@ describe('ktEnvironment (linux)', () => {
     expect(args[stateIndex + 1]).toBe('/home/tester/.config/MagicPot/kt/config/state.json')
   })
 
+  it("puts the user's own programs behind those of Windows, without network and relative folders", () => {
+    const parentEnv: NodeJS.ProcessEnv = {
+      ...WINDOWS_PARENT_ENV,
+      Path: [
+        'C:\\Program Files\\Git\\cmd',
+        '"D:\\Tools\\node"',
+        '',
+        '.',
+        'node_modules\\.bin',
+        '\\\\server\\share\\bin',
+        'c:\\testwindows\\system32\\',
+        'C:\\Program Files\\Git\\cmd\\'
+      ].join(';')
+    }
+    const env = createKtEnvironment({ ...makeWindowsInput(), parentEnv })
+    expect(env.PATH).toBe(
+      'C:\\TestWindows\\System32;C:\\TestWindows;C:\\Program Files\\Git\\cmd;D:\\Tools\\node'
+    )
+    expect(env).not.toHaveProperty('Path')
+  })
+
   it('omits Windows-only variables and uses POSIX PATH on linux', () => {
     const input = makeLinuxInput()
     const env = createKtEnvironment(input)
@@ -297,6 +350,7 @@ describe('ktEnvironment (linux)', () => {
     expect(env.KT_AUTH_HOST_TOKEN).toBe(input.hostToken)
     expect(env.KT_AUTH_LOOPBACK_BYPASS).toBe('false')
     expect(env.KT_AUTO_RESUME).toBe('0')
+    expect(env.KT_NODE_PROCESS).toBe('same')
     expect(env.KT_SESSION_SUMMARY_SOURCE).toBe('heuristic')
     expect(env.KT_LOG_STDERR).toBe('1')
     expect(env.MAGICPOT_KT_MODEL_URL).toBe(input.modelUrl)
@@ -357,6 +411,8 @@ describe('ktEnvironment (shared validation)', () => {
     expect(mcp).toContain('- name: magicpot')
     expect(mcp).toContain('transport: streamable_http')
     expect(mcp).toContain('url: ${MAGICPOT_KT_CANVAS_URL}')
+    // Enough for a first start on a busy computer, where loading the client took 76 s.
+    expect(mcp).toMatch(/^ {2}connect_timeout: 120$/m)
     expect(mcp).toContain('Authorization: "Bearer ${MAGICPOT_KT_CANVAS_TOKEN}"')
     expect(mcp).not.toContain('model-token-value')
     expect(mcp).not.toContain('canvas-token-value')
@@ -367,7 +423,10 @@ describe('ktEnvironment (shared validation)', () => {
     expect(profiles).toContain('api_key_env: MAGICPOT_KT_MODEL_TOKEN')
     expect(profiles).toContain('api_dialect: generic')
     expect(profiles).toContain('model: magicpot-agent')
-    expect(profiles).not.toContain('model: magicpot/agent')
+    expect(profiles).not.toMatch(/^ +model: magicpot\/agent$/m)
+    expect(profiles).toMatch(/^default_model: magicpot\/agent$/m)
+    // Those of the conversations are written behind it.
+    expect(profiles).toMatch(/\npresets:\n {2}magicpot:\n {4}agent:\n {6}model: magicpot-agent\n$/)
     expect(profiles).not.toContain('model-token-value')
     expect(profiles).not.toContain('host-token-value')
   })

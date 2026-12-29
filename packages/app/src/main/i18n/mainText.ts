@@ -123,7 +123,40 @@ const EN_US = {
     '(git submodule update --init vendor/kohakuterrarium) and a Python 3.13 virtual environment ' +
     '(venv) with the packages of scripts/kt-python/requirements.lock, a list for Windows only. ' +
     'Give the full path of the python.exe in that environment in the environment variable ' +
-    'MAGICPOT_KT_PYTHON, then restart MagicPot. Or turn KohakuTerrarium off in Settings.'
+    'MAGICPOT_KT_PYTHON, then restart MagicPot. Or turn KohakuTerrarium off in Settings.',
+  'ktPanel.deletePearl.message':
+    'Delete the KohakuTerrarium pearl “{name}”?\nAll its versions are removed. This cannot be undone.',
+  'ktPanel.deletePearl.confirm': 'Delete',
+  'ktPanel.deletePearl.untitled': '(untitled)',
+  'ktPanel.unasked.doesNot':
+    'The agent "{name}" ({from}) writes files and runs commands without asking you. Use it all the same?',
+  'ktPanel.unasked.partly':
+    'The agent "{name}" ({from}) does some things without asking you. Use it all the same?',
+  'ktPanel.unasked.unknown':
+    'Whether the agent "{name}" ({from}) asks you before it acts could not be found out. Use it all the same?',
+  'ktPanel.unasked.tools':
+    'The agent "{name}" ({from}) does these without asking you: {tools}. Use it all the same?',
+  'ktPanel.unasked.program':
+    'Whether an agent on your {program} account asks before it acts is up to {program}; MagicPot cannot control it. Use it all the same?',
+  'ktPanel.unasked.use': 'Use anyway',
+  'ktPanel.unasked.closes':
+    'Cancel leaves this conversation unopened. The conversation and its scheduled tasks are kept.',
+  'ktPanel.unasked.gem': 'If you cancel, the Gem is kept but does not run.',
+  'ktPanel.openLink.message': 'Open this address in your browser?\n\nSite: {site}\n\n{address}',
+  'ktPanel.openLink.more': '… ({count} more characters are not shown)',
+  'ktPanel.openLink.confirm': 'Open',
+  'ktPanel.openLink.paused': 'Opening addresses is paused for 1 minute.',
+  'ktPanel.openLink.ownScreens':
+    "This extension's own screens cannot be shown in MagicPot; its tools work as usual.",
+  // Red notes of the page when a turn of the panel is stopped by a failure. The reason itself is
+  // for the model and for the panel; what the user did themselves gets no note.
+  'ktPanel.toast.maybeSubmitted':
+    'An operation may already have been submitted and charged. Check its result in the panel before running it again.',
+  'ktPanel.toast.expired': 'An operation got no confirmation in time and was not run.',
+  'ktPanel.toast.toolLimit':
+    'The turn used too many tools and was stopped. Send another message to go on.',
+  'ktPanel.toast.stopped':
+    'An operation in the panel failed, so its turn was stopped. The reason is in the panel.'
 } as const satisfies Record<string, string>
 
 export type MainTextKey = keyof typeof EN_US
@@ -219,7 +252,30 @@ const ZH_CN: Record<MainTextKey, string> = {
   'kt.notInstalled':
     '还没装 KohakuTerrarium。请到 {url} 下载同一版本里以 -kohakuterrarium.7z 结尾的包，解压到 MagicPot 所在的文件夹（有 magicpot.exe 的那个）。不想用可以在设置里关掉 KohakuTerrarium。',
   'kt.notInstalledFromSource':
-    '从源码运行时要用 KohakuTerrarium，需要先拉取 vendor/kohakuterrarium 子仓（git submodule update --init vendor/kohakuterrarium），再用 Python 3.13 建一个虚拟环境（venv），在里面装好 scripts/kt-python/requirements.lock 里的依赖（这份清单只适用于 Windows），把环境变量 MAGICPOT_KT_PYTHON 设成虚拟环境里 python.exe 的完整路径，然后重新启动 MagicPot。不想用可以在设置里关掉 KohakuTerrarium。'
+    '从源码运行时要用 KohakuTerrarium，需要先拉取 vendor/kohakuterrarium 子仓（git submodule update --init vendor/kohakuterrarium），再用 Python 3.13 建一个虚拟环境（venv），在里面装好 scripts/kt-python/requirements.lock 里的依赖（这份清单只适用于 Windows），把环境变量 MAGICPOT_KT_PYTHON 设成虚拟环境里 python.exe 的完整路径，然后重新启动 MagicPot。不想用可以在设置里关掉 KohakuTerrarium。',
+  'ktPanel.deletePearl.message':
+    '要删除 KohakuTerrarium 的珍珠「{name}」吗？\n它的所有版本都会删除，无法恢复。',
+  'ktPanel.deletePearl.confirm': '删除',
+  'ktPanel.deletePearl.untitled': '（未命名）',
+  'ktPanel.unasked.doesNot': '智能体“{name}”（{from}）写文件、运行命令前不会问你。仍然使用吗？',
+  'ktPanel.unasked.partly': '智能体“{name}”（{from}）有些操作动手前不会问你。仍然使用吗？',
+  'ktPanel.unasked.unknown': '没法确认智能体“{name}”（{from}）动手前会不会问你。仍然使用吗？',
+  'ktPanel.unasked.tools': '智能体“{name}”（{from}）动手前不会问你这些操作：{tools}。仍然使用吗？',
+  'ktPanel.unasked.program':
+    '用 {program} 账号跑的智能体，动手前问不问由 {program} 自己决定，MagicPot 管不到。仍然使用吗？',
+  'ktPanel.unasked.use': '仍然使用',
+  'ktPanel.unasked.closes': '点“取消”就不打开这个对话；对话和定时任务都还在。',
+  'ktPanel.unasked.gem': '点“取消”，这个 Gem 会留着，但不会运行。',
+  'ktPanel.openLink.message': '要用系统浏览器打开这个网址吗？\n\n网站：{site}\n\n{address}',
+  'ktPanel.openLink.more': '……（还有 {count} 个字符没有显示）',
+  'ktPanel.openLink.confirm': '打开',
+  'ktPanel.openLink.paused': '已暂停打开网址 1 分钟。',
+  'ktPanel.openLink.ownScreens': '这个扩展的界面在 MagicPot 里看不了，它的工具照常能用。',
+  'ktPanel.toast.maybeSubmitted':
+    '有一项操作可能已经提交并扣费，请先到面板里查看结果，不要直接重做。',
+  'ktPanel.toast.expired': '有一项操作没等到你确认，没有执行。',
+  'ktPanel.toast.toolLimit': '这一轮用的工具次数太多，已经停下；需要的话再发一条消息。',
+  'ktPanel.toast.stopped': '面板里有一项操作失败，这一轮已停下，原因写在面板里。'
 }
 
 export const MAIN_TEXT: Readonly<Record<UiLanguage, Readonly<Record<MainTextKey, string>>>> = {

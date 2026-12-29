@@ -1,11 +1,18 @@
 import React from 'react'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_CONFIG, type Config } from '@shared/config/config'
 import type { DeepPartial } from '@shared/utils/utilTypes'
 import AgentKohakuTerrariumSettings from './AgentKohakuTerrariumSettings'
 
+const mocks = vi.hoisted(() => ({ api: vi.fn(), status: vi.fn() }))
+
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('@renderer/utils/windowUtils', () => ({ api: mocks.api }))
+
+const OLD_LIMITS = 'environment.agent_kt.warning'
+const NEW_LIMITS = 'environment.agent_kt.warning_new_panel'
+const answered = () => act(() => new Promise((done) => setTimeout(done, 0)))
 
 const Harness = ({
   spy,
@@ -40,13 +47,15 @@ describe('agent KohakuTerrarium settings', () => {
   const fetchSpy = vi.fn()
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchSpy)
+    mocks.api.mockReturnValue({ svcKtPanel: { status: mocks.status } })
+    mocks.status.mockResolvedValue({ available: false, newPanel: false })
   })
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.clearAllMocks()
   })
 
-  it('defaults off and neither switches on nor probes KohakuTerrarium', () => {
+  it('defaults off and neither switches on nor starts anything', () => {
     const spy = vi.fn()
     render(<Harness spy={spy} initial={structuredClone(DEFAULT_CONFIG)} />)
     expect(screen.getByRole('switch', { name: 'environment.agent_kt.enable' })).not.toBeChecked()
@@ -88,6 +97,38 @@ describe('agent KohakuTerrarium settings', () => {
       })
     })
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('tells the limits of the new panel when the app holds it, with the switch off too', async () => {
+    mocks.status.mockResolvedValue({ available: false, newPanel: true })
+    render(<Harness spy={vi.fn()} initial={withSwitch(false)} />)
+    // Until the answer is there, the text of the old panel stands.
+    expect(screen.getByText(OLD_LIMITS)).toBeTruthy()
+    await answered()
+    expect(screen.getByText(NEW_LIMITS)).toBeTruthy()
+    expect(screen.queryByText(OLD_LIMITS)).toBeNull()
+    expect(mocks.status).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells the limits of the old panel when the app holds no new one', async () => {
+    mocks.status.mockResolvedValue({ available: true, newPanel: false })
+    render(<Harness spy={vi.fn()} initial={withSwitch(true)} />)
+    await answered()
+    expect(mocks.status).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(OLD_LIMITS)).toBeTruthy()
+    expect(screen.queryByText(NEW_LIMITS)).toBeNull()
+  })
+
+  it.each([
+    ['the question fails', () => mocks.status.mockRejectedValue(new Error('no disk'))],
+    ['there is no one to ask', () => mocks.api.mockReturnValue({})],
+    ['no answer comes', () => mocks.status.mockReturnValue(new Promise(() => undefined))]
+  ])('keeps the text of the old panel when %s', async (_name, arrange) => {
+    arrange()
+    render(<Harness spy={vi.fn()} initial={withSwitch(true)} />)
+    await answered()
+    expect(screen.getByText(OLD_LIMITS)).toBeTruthy()
+    expect(screen.queryByText(NEW_LIMITS)).toBeNull()
   })
 
   it('preserves the other project_trace_config fields untouched on save', () => {

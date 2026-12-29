@@ -18,6 +18,10 @@ type TreeEntry = Readonly<{ kind: 'directory' }> | Readonly<{ kind: 'file'; data
 
 const REQUIRED_SOURCE_FILES = ['config.yaml', 'magicpot_gate.py']
 
+/** Another program may hold a file for a moment, as a scanner of viruses does. */
+const READ_AGAIN_MS = [50, 200, 800]
+const HELD_CODES: ReadonlySet<string> = new Set(['EBUSY', 'EPERM', 'EACCES', 'EMFILE'])
+
 function errorCode(error: unknown): string | null {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const code = error.code
@@ -28,6 +32,22 @@ function errorCode(error: unknown): string | null {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * The file operation, tried again while the file is held. Only the operation: what it found, such
+ * as other content, a file too many or a link, is told at once.
+ */
+async function patiently<T>(operation: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await operation()
+    } catch (error) {
+      const wait = READ_AGAIN_MS[attempt]
+      if (wait === undefined || !HELD_CODES.has(errorCode(error) ?? '')) throw error
+      await new Promise((resolve) => setTimeout(resolve, wait))
+    }
+  }
 }
 
 function pathError(action: string, targetPath: string, error?: unknown): Error {
@@ -44,7 +64,7 @@ function requireText(value: string, name: string): string {
 
 async function lstatPath(targetPath: string): Promise<Stats | null> {
   try {
-    return await fs.lstat(targetPath)
+    return await patiently(() => fs.lstat(targetPath))
   } catch (error) {
     const code = errorCode(error)
     if (code === 'ENOENT' || code === 'ENOTDIR') return null
@@ -54,7 +74,7 @@ async function lstatPath(targetPath: string): Promise<Stats | null> {
 
 async function readdirPath(dirPath: string): Promise<string[]> {
   try {
-    return await fs.readdir(dirPath)
+    return await patiently(() => fs.readdir(dirPath))
   } catch (error) {
     throw pathError('Read directory', dirPath, error)
   }
@@ -62,7 +82,7 @@ async function readdirPath(dirPath: string): Promise<string[]> {
 
 async function readFileAt(filePath: string): Promise<Buffer> {
   try {
-    return await fs.readFile(filePath)
+    return await patiently(() => fs.readFile(filePath))
   } catch (error) {
     throw pathError('Read file', filePath, error)
   }
@@ -70,7 +90,7 @@ async function readFileAt(filePath: string): Promise<Buffer> {
 
 async function writeFileAt(filePath: string, data: Buffer): Promise<void> {
   try {
-    await fs.writeFile(filePath, data)
+    await patiently(() => fs.writeFile(filePath, data))
   } catch (error) {
     throw pathError('Write file', filePath, error)
   }
@@ -78,7 +98,7 @@ async function writeFileAt(filePath: string, data: Buffer): Promise<void> {
 
 async function mkdirAt(dirPath: string, recursive: boolean): Promise<void> {
   try {
-    await fs.mkdir(dirPath, { recursive })
+    await patiently(() => fs.mkdir(dirPath, { recursive }))
   } catch (error) {
     throw pathError('Create directory', dirPath, error)
   }
@@ -86,7 +106,7 @@ async function mkdirAt(dirPath: string, recursive: boolean): Promise<void> {
 
 async function unlinkAt(filePath: string): Promise<void> {
   try {
-    await fs.unlink(filePath)
+    await patiently(() => fs.unlink(filePath))
   } catch (error) {
     throw pathError('Remove file', filePath, error)
   }
@@ -94,25 +114,27 @@ async function unlinkAt(filePath: string): Promise<void> {
 
 async function rmdirAt(dirPath: string): Promise<void> {
   try {
-    await fs.rmdir(dirPath)
+    await patiently(() => fs.rmdir(dirPath))
   } catch (error) {
     throw pathError('Remove directory', dirPath, error)
   }
 }
 
-async function removeLinkAt(linkPath: string): Promise<void> {
+/** A link to a folder is removed as a folder where unlink says no. */
+async function unlinkOrRmdir(linkPath: string): Promise<void> {
   try {
     await fs.unlink(linkPath)
   } catch (error) {
     const code = errorCode(error)
-    if (code === 'EPERM' || code === 'EISDIR' || code === 'ENOTEMPTY') {
-      try {
-        await fs.rmdir(linkPath)
-        return
-      } catch (fallbackError) {
-        throw pathError('Remove link', linkPath, fallbackError)
-      }
-    }
+    if (code !== 'EPERM' && code !== 'EISDIR' && code !== 'ENOTEMPTY') throw error
+    await fs.rmdir(linkPath)
+  }
+}
+
+async function removeLinkAt(linkPath: string): Promise<void> {
+  try {
+    await patiently(() => unlinkOrRmdir(linkPath))
+  } catch (error) {
     throw pathError('Remove link', linkPath, error)
   }
 }
@@ -380,7 +402,8 @@ function compareTrees(
 }
 
 /**
- * 返回 <userDataDir>/kt/creature。必须在 KT 启动前调用。
+ * 返回 <userDataDir>/kt/creature，内容与随包的智能体完全一致，做不到就抛错。
+ * 在 KT 启动前、新建对话前、恢复保存的对话前调用。
  */
 export async function syncKtCreature(options: {
   sourceDir: string
@@ -424,4 +447,24 @@ export async function syncKtCreature(options: {
   compareTrees(verifiedSource.entries, verifiedTarget, targetDir)
 
   return targetDir
+}
+
+/**
+ * 只读核对 <userDataDir>/kt/creature：仍与随包的智能体完全一致返回 null，否则返回原因
+ * （读不了也算）。给开画布轮次用：KT 自己恢复的对话不经过上面的重拷。
+ */
+export async function findKtCreatureChange(options: {
+  sourceDir: string
+  userDataDir: string
+}): Promise<string | null> {
+  try {
+    const sourceTree = await readSourceTree(requireText(options.sourceDir, 'sourceDir'))
+    const ktDir = path.join(requireText(options.userDataDir, 'userDataDir'), 'kt')
+    if ((await lstatPath(ktDir))?.isSymbolicLink()) return `KT directory is a link: ${ktDir}`
+    const targetDir = path.join(ktDir, 'creature')
+    compareTrees(sourceTree.entries, await readTargetTree(targetDir), targetDir)
+    return null
+  } catch (error) {
+    return errorMessage(error)
+  }
 }

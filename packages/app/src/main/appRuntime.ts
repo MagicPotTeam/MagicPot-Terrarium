@@ -18,6 +18,11 @@ import {
 } from './reportBundles/reportBundleRegistry'
 import { resolveMainWindowRendererUrl } from './mainWindow'
 import {
+  KT_PANEL_PRIVILEGES,
+  KT_PANEL_SCHEME,
+  registerKtPanelProtocol
+} from './ktPanel/panelProtocol'
+import {
   installSessionPermissionPolicy,
   resolveConfiguredComfyOrigin
 } from './sessionPermissionPolicy'
@@ -132,6 +137,10 @@ function registerLocalMediaScheme(): void {
         supportFetchAPI: true,
         stream: true
       }
+    },
+    {
+      scheme: KT_PANEL_SCHEME,
+      privileges: KT_PANEL_PRIVILEGES
     }
   ])
 }
@@ -244,6 +253,15 @@ function configureDefaultSession(): void {
 
 export function initializeMainProcessRuntime(getMainWindow: () => BrowserWindow | null): void {
   app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled')
+  // A frame of another origin cannot take the focus by itself, so that an app in the
+  // KohakuTerrarium panel cannot pass for one the user clicked. A frame that may says so with
+  // `allow`. Chromium has not switched this on for everyone, so its name may change.
+  app.commandLine.appendSwitch('enable-blink-features', 'BlockingFocusWithoutUserActivation')
+  // No name is resolved ahead of its use: with `<link rel="dns-prefetch">` an app in the panel
+  // could carry what it knows out in a host name, past every content security policy.
+  // `preconnect` sends nothing only because nothing here listens to the session's `preconnect`
+  // event; a listener that connects would open this way out again.
+  app.commandLine.appendSwitch('blink-settings', 'dnsPrefetchingEnabled=false')
   if (/^(1|true|yes)$/i.test(`${process.env.MAGICPOT_REAL_BOARD_SOFTWARE_GL || ''}`.trim())) {
     app.commandLine.appendSwitch('disable-gpu')
     app.commandLine.appendSwitch('disable-gpu-compositing')
@@ -262,8 +280,9 @@ export async function setupReadyAppRuntime(): Promise<void> {
   setLocalMediaGrantExcludedFolders([app.getPath('userData')])
   initializeReportBundleRegistry({ userDataDir: app.getPath('userData') })
   app.on('will-quit', flushReportBundleRegistry)
+  registerKtPanelProtocol()
   protocol.handle('local-media', handleLocalMediaRequest)
-  console.log('[App] local-media:// 协议已注册')
+  console.log('[App] local-media:// 和 kt-panel:// 协议已注册')
 
   Menu.setApplicationMenu(null)
   electronApp.setAppUserModelId('com.electron')

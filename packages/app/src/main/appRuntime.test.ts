@@ -128,20 +128,53 @@ describe('appRuntime local-media protocol helpers', () => {
     vi.mocked(net.fetch).mockReset()
   })
 
+  it('stops a frame of another origin from taking the focus by itself', () => {
+    // The calls of the tests before would be counted with this one.
+    vi.mocked(app.commandLine.appendSwitch).mockClear()
+    initializeMainProcessRuntime(() => null)
+
+    // Both stay: the one switches off, the other on, and neither replaces the other.
+    const switches = vi.mocked(app.commandLine.appendSwitch).mock.calls
+    expect(switches).toContainEqual(['enable-blink-features', 'BlockingFocusWithoutUserActivation'])
+    expect(switches.filter(([name]) => name === 'enable-blink-features')).toHaveLength(1)
+    expect(switches).toContainEqual(['disable-blink-features', 'AutomationControlled'])
+  })
+
+  it('resolves no name ahead of its use, so that no app can carry data out in one', () => {
+    // The calls of the tests before would be counted with this one.
+    vi.mocked(app.commandLine.appendSwitch).mockClear()
+    initializeMainProcessRuntime(() => null)
+
+    const switches = vi.mocked(app.commandLine.appendSwitch).mock.calls
+    expect(switches.filter(([name]) => name === 'blink-settings')).toEqual([
+      ['blink-settings', 'dnsPrefetchingEnabled=false']
+    ])
+  })
+
   it('registers local-media as a CORS-enabled privileged scheme without bypassing CSP', () => {
     initializeMainProcessRuntime(() => null)
 
     expect(protocol.registerSchemesAsPrivileged).toHaveBeenCalledWith([
-      expect.objectContaining({
+      {
         scheme: 'local-media',
-        privileges: expect.objectContaining({
-          corsEnabled: true,
-          secure: true,
+        privileges: {
           standard: true,
+          secure: true,
+          corsEnabled: true,
           supportFetchAPI: true,
           stream: true
-        })
-      })
+        }
+      },
+      {
+        scheme: 'kt-panel',
+        privileges: {
+          standard: true,
+          secure: true,
+          supportFetchAPI: true,
+          corsEnabled: true,
+          stream: true
+        }
+      }
     ])
     expect(
       (

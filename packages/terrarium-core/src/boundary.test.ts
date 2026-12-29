@@ -43,7 +43,9 @@ const namedModules = (source: string): string[] => {
 
 const isAllowed = (specifier: string, from: string): boolean => {
   if (specifier.startsWith('node:') || builtinModules.includes(specifier)) return true
-  if (specifier === 'ws' || specifier.startsWith('@modelcontextprotocol/sdk/')) return true
+  // Libraries the package declares: none of them reaches the application.
+  if (specifier === 'ws' || specifier === 'yaml') return true
+  if (specifier.startsWith('@modelcontextprotocol/sdk/')) return true
   if (!specifier.startsWith('.')) return false
   return !path.relative(packageDir, path.resolve(path.dirname(from), specifier)).startsWith('..')
 }
@@ -52,7 +54,7 @@ const refused = (source: string, from: string): string[] =>
   namedModules(source).filter((specifier) => !isAllowed(specifier, from))
 
 describe('terrarium-core boundary', () => {
-  it('names nothing but node, ws, the MCP SDK and its own files', () => {
+  it('names nothing but node, ws, yaml, the MCP SDK and its own files', () => {
     expect(sourceFiles).toContain('index.ts')
     const outside = sourceFiles.flatMap((name) => {
       const file = path.join(sourceDir, name)

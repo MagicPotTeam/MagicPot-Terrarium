@@ -47,25 +47,26 @@ function renderProfiles(entries: ReadonlyMap<string, number>): string {
   return output
 }
 
-async function writeProfilesFile(filePath: string, content: string): Promise<void> {
+/** Puts a new file in the place of the old one in one step: no start finds half of it. */
+export async function replaceFile(
+  filePath: string,
+  content: string,
+  what = 'model profiles'
+): Promise<void> {
   const directory = path.dirname(filePath)
   try {
     await mkdir(directory, { recursive: true })
   } catch (error) {
-    throw new Error(
-      `Unable to create model profiles directory ${directory}: ${errorMessage(error)}`
-    )
+    throw new Error(`Unable to create ${what} directory ${directory}: ${errorMessage(error)}`)
   }
 
   const tempPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`
   let renamed = false
   try {
     try {
-      await writeFile(tempPath, content, 'utf8')
+      await writeFile(tempPath, content, { encoding: 'utf8', mode: 0o600 })
     } catch (error) {
-      throw new Error(
-        `Unable to write temporary model profiles file ${tempPath}: ${errorMessage(error)}`
-      )
+      throw new Error(`Unable to write temporary ${what} file ${tempPath}: ${errorMessage(error)}`)
     }
 
     let lastError: unknown = null
@@ -86,7 +87,7 @@ async function writeProfilesFile(filePath: string, content: string): Promise<voi
         await delay(RENAME_RETRY_DELAY_MS * attempt)
       }
     }
-    throw new Error(`Unable to replace model profiles file ${filePath}: ${errorMessage(lastError)}`)
+    throw new Error(`Unable to replace ${what} file ${filePath}: ${errorMessage(lastError)}`)
   } finally {
     if (!renamed) {
       try {
@@ -130,7 +131,7 @@ export class KtModelProfiles {
       const next = new Map(this.entries)
       next.set(creatureId, contextTokens)
       const content = renderProfiles(next)
-      await writeProfilesFile(this.filePath, content)
+      await replaceFile(this.filePath, content)
       this.entries = next
     })
   }

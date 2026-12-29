@@ -235,12 +235,17 @@ export default defineConfig((configEnv) => ({
     build: {
       watch: devRebuildWatch(),
       rollupOptions: {
-        input: resolve('packages/app/src/preload/index.ts'),
+        // Two files: index.js requires mainFrame.js for the page of a window only, so that nothing
+        // of it runs in the frames inside one (preload/index.ts).
+        input: {
+          index: resolve('packages/app/src/preload/index.ts'),
+          mainFrame: resolve('packages/app/src/preload/mainFrame.ts')
+        },
         onwarn(warning, warn) {
           if (!isBundledZodAnnotationWarning(warning)) warn(warning)
         },
         output: {
-          inlineDynamicImports: true
+          entryFileNames: '[name].js'
         }
       }
     }

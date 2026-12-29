@@ -1689,6 +1689,15 @@ const getScopedApiProfiles = (
 ): LLMAPIProfile[] =>
   profileScope === 'qapp' ? getQAppApiProfiles(config) : config.llm_config.api_profiles
 
+/** The models an Agent conversation can be answered with, the default one first. */
+export const agentConversationProfiles = (config: Config): LLMAPIProfile[] =>
+  getScopedApiProfiles(config).filter(
+    (profile) =>
+      isRunnableProfile(profile) &&
+      !isBigModelOcrProfile(profile) &&
+      !resolveTaggerRuntimeDescriptor(profile)
+  )
+
 const isGenericQAppTextProfile = (profile: LLMAPIProfile): boolean => !profile.is_vision_model
 
 const getDefaultScopedApiProfile = (

@@ -119,6 +119,10 @@ class FakeRuntime {
   closeImpl: (() => Promise<void>) | null = null
   ensureCalls = 0
   closeCalls = 0
+  /** What the two looks after the agent's folder answer; written to the log only when asked for. */
+  restoreImpl: () => Promise<void> = async () => undefined
+  troubleImpl: () => Promise<string | null> = async () => null
+  logCreature = false
   readonly relay: KtModelRelay
   readonly canvas: KtCanvasServer
   private readonly log: string[]
@@ -154,6 +158,7 @@ class FakeRuntime {
           end()
         }
       },
+      cancelCall: (conversationId, job) => realCanvas.cancelCall(conversationId, job),
       close: () => realCanvas.close()
     }
     this.currentClient = new FakeClient('g1', log)
@@ -170,7 +175,20 @@ class FakeRuntime {
       creaturePath: this.creaturePath,
       client: this.currentClient,
       relay: this.relay,
-      canvas: this.canvas
+      canvas: this.canvas,
+      ownLibraries: false,
+      turnEvents: true,
+      spawnJoins: true,
+      mergeByCreature: true,
+      sourceVersion: '2.2.7',
+      restoreCreature: () => {
+        if (this.logCreature) this.log.push('runtime:restoreCreature')
+        return this.restoreImpl()
+      },
+      creatureTrouble: () => {
+        if (this.logCreature) this.log.push('runtime:creatureTrouble')
+        return this.troubleImpl()
+      }
     })
   }
 
@@ -1196,5 +1214,113 @@ describe('KtAgent', () => {
       harness.agent.runTurn(makeTurn(harness, new AbortController(), { userKeys: ['u1', 'u2'] }))
     )
     expect(error instanceof Error ? error.message : '').toBe('KT agent is closed.')
+  })
+})
+
+describe("KtAgent and a changed agent's folder", () => {
+  const CHANGED = 'the files were changed, restart MagicPot'
+  const first = (harness: Harness) =>
+    harness.agent.runTurn(makeTurn(harness, new AbortController(), { userKeys: ['u1'] }))
+  const second = (harness: Harness) =>
+    harness.agent.runTurn(makeTurn(harness, new AbortController(), { userKeys: ['u1', 'u2'] }))
+  /** Nothing that would reach the canvas or the model. */
+  const reached = (log: string[]): string[] =>
+    log.filter((entry) => /^(canvas:openTurn|relay:setRoute|client:g\d:runTurn)/.test(entry))
+  const messageOf = async (action: Promise<unknown>): Promise<string> => {
+    const error = await failureOf(action)
+    return error instanceof Error ? error.message : String(error)
+  }
+
+  it('restores before a conversation is made or continued, and looks before every turn', async () => {
+    const harness = await createHarness()
+    harness.runtime.logCreature = true
+    const steps = (): string[] =>
+      harness.log.filter((entry) =>
+        /^(runtime:(restore|creature)|client:g\d:(create|resume|runTurn)|canvas:openTurn)/.test(
+          entry
+        )
+      )
+
+    await first(harness)
+    expect(steps()).toEqual([
+      'runtime:restoreCreature',
+      'runtime:creatureTrouble',
+      'client:g1:create',
+      'runtime:creatureTrouble',
+      'canvas:openTurn:creature-1',
+      'client:g1:runTurn:creature-1'
+    ])
+
+    harness.log.length = 0
+    await second(harness)
+    expect(steps()).toEqual([
+      'runtime:creatureTrouble',
+      'canvas:openTurn:creature-1',
+      'client:g1:runTurn:creature-1'
+    ])
+
+    harness.runtime.setGeneration(2)
+    harness.log.length = 0
+    await harness.agent.runTurn(
+      makeTurn(harness, new AbortController(), { userKeys: ['u1', 'u2', 'u3'] })
+    )
+    expect(steps()).toEqual([
+      'runtime:restoreCreature',
+      'runtime:creatureTrouble',
+      'client:g2:resume:creature-1',
+      'runtime:creatureTrouble',
+      'canvas:openTurn:creature-1',
+      'client:g2:runTurn:creature-1'
+    ])
+  })
+
+  it('makes no conversation and asks no model when the folder was changed', async () => {
+    const harness = await createHarness()
+    harness.runtime.troubleImpl = async () => CHANGED
+    expect(await messageOf(first(harness))).toBe(CHANGED)
+    expect(harness.log.filter((entry) => entry.startsWith('client:'))).toEqual([])
+    expect(reached(harness.log)).toEqual([])
+  })
+
+  it('refuses the next turn of an open conversation before the canvas and the model', async () => {
+    const harness = await createHarness()
+    await first(harness)
+    harness.log.length = 0
+    harness.runtime.troubleImpl = async () => CHANGED
+    expect(await messageOf(second(harness))).toBe(CHANGED)
+    expect(reached(harness.log)).toEqual([])
+    expect(harness.log).not.toContain('conversations:delivered:creature-1')
+  })
+
+  it('does not continue a conversation when the folder cannot be put back', async () => {
+    const harness = await createHarness()
+    await first(harness)
+    harness.runtime.setGeneration(2)
+    harness.log.length = 0
+    harness.runtime.restoreImpl = async () => {
+      throw new Error('could not be restored')
+    }
+    expect(await messageOf(second(harness))).toBe('could not be restored')
+    expect(harness.log.filter((entry) => entry.startsWith('client:'))).toEqual([])
+    expect(reached(harness.log)).toEqual([])
+  })
+
+  it('is cancelled, not refused, when it is stopped during the look', async () => {
+    const harness = await createHarness()
+    await first(harness)
+    harness.log.length = 0
+    const answer = deferred<string | null>()
+    let asked = false
+    harness.runtime.troubleImpl = () => {
+      asked = true
+      return answer.promise
+    }
+    const controller = new AbortController()
+    const turn = harness.agent.runTurn(makeTurn(harness, controller, { userKeys: ['u1', 'u2'] }))
+    await vi.waitFor(() => expect(asked).toBe(true))
+    controller.abort()
+    expect(await turn).toBe('cancelled')
+    answer.resolve(CHANGED)
+    expect(reached(harness.log)).toEqual([])
   })
 })

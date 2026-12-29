@@ -80,6 +80,7 @@ function createServerRegistry(
     svcDuplicateCheck: async () =>
       new (await import('./svcDuplicateCheckImpl')).DuplicateCheckSvcImpl(),
     svcAppUpdate: async () => new (await import('./svcAppUpdateImpl')).AppUpdateSvcImpl(),
+    svcKtPanel: async () => new (await import('./svcKtPanelImpl')).KtPanelSvcImpl(),
     svcMagicAgentPlatform: async () => {
       const [{ MagicAgentPlatformSvcImpl }, { createInstalledCatalogReadDelegate }] =
         await Promise.all([

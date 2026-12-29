@@ -2,7 +2,9 @@ import type { KtCanvasCall } from './ktCanvasServer'
 import type { KtConfirmRequest, KtContentPart, KtConversation, KtTurnEvent } from './ktClient'
 import { KtConversations } from './ktConversations'
 import { KtModelProfiles } from './ktModelProfiles'
+import { createKtPanelStops, type KtPanelStops } from './ktPanelStops'
 import type { KtModelRoute } from './ktModelRelay'
+import { startKtPanelGateway, type KtPanelGateway, type KtPanelOptions } from './ktPanelGateway'
 import type { KtRunning, KtRuntime } from './ktRuntime'
 
 const DEFAULT_STOP_GRACE_MS = 1000
@@ -87,11 +89,14 @@ async function waitStep<T>(promise: Promise<T>, signal: AbortSignal): Promise<St
 export class KtAgent {
   private readonly conversations: KtConversations
   private readonly profiles: KtModelProfiles
+  private readonly panelStops: KtPanelStops
   private readonly runtime: Pick<KtRuntime, 'ensure' | 'close'>
   private readonly stopGraceMs: number
   private readonly active = new Map<string, ActiveTurn>()
   private readonly pendingCleanup = new Map<string, Promise<void>>()
   private readonly opened = new Map<string, OpenedConversation>()
+  private readonly panels = new Set<KtPanelGateway>()
+  private readonly panelModels = new Map<string, string>()
   private closed = false
   private closePromise: Promise<void> | null = null
 
@@ -102,8 +107,28 @@ export class KtAgent {
   }) {
     this.conversations = new KtConversations(options.userDataDir)
     this.profiles = new KtModelProfiles(options.userDataDir)
+    this.panelStops = createKtPanelStops(options.userDataDir)
     this.runtime = options.runtime
     this.stopGraceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS
+  }
+
+  /** For the page of KohakuTerrarium's own extension, which runs its turns by itself. */
+  async openPanel(options: KtPanelOptions): Promise<KtPanelGateway> {
+    if (this.closed) throw new Error(CLOSED_ERROR)
+    const gateway = await startKtPanelGateway({
+      ensure: () => this.runtime.ensure(),
+      profiles: this.profiles,
+      options,
+      chosen: this.panelModels,
+      stops: this.panelStops,
+      stopGraceMs: this.stopGraceMs
+    })
+    if (this.closed) {
+      await gateway.close()
+      throw new Error(CLOSED_ERROR)
+    }
+    this.panels.add(gateway)
+    return gateway
   }
 
   runTurn(turn: KtAgentTurn): Promise<'completed' | 'cancelled'> {
@@ -142,7 +167,9 @@ export class KtAgent {
     this.closed = true
     const active = [...this.active.values()]
     for (const entry of active) entry.stop()
+    const panels = [...this.panels].map((panel) => panel.close().catch(() => undefined))
     this.closePromise = (async () => {
+      await Promise.all(panels)
       await Promise.all(
         active.map((entry) =>
           entry.done.then(
@@ -197,6 +224,23 @@ export class KtAgent {
     return { cancelled: false, value: outcome.value }
   }
 
+  /**
+   * False when the turn was cancelled meanwhile. Throws what the user is to read when the agent's
+   * folder was changed during this run of KohakuTerrarium: no canvas turn then, and no model request.
+   */
+  private async passCreatureCheck(
+    conversationId: string,
+    running: KtRunning,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    if (signal.aborted) return false
+    const troublePromise = invokeOperation(() => running.creatureTrouble())
+    const trouble = await this.waitBackgroundStep(conversationId, troublePromise, signal)
+    if (trouble.cancelled) return false
+    if (trouble.value !== null) throw new Error(trouble.value)
+    return true
+  }
+
   private async executeTurn(
     turn: KtAgentTurn,
     signal: AbortSignal
@@ -231,6 +275,18 @@ export class KtAgent {
 
       let conversation: KtConversation
 
+      const opened = this.opened.get(turn.conversationId)
+      if (plan.kind === 'create' || opened?.generation !== running.generation) {
+        // A conversation is made or continued, and loads the agent's folder as it is then.
+        const restorePromise = invokeOperation(() => running.restoreCreature())
+        const restored = await this.waitBackgroundStep(turn.conversationId, restorePromise, signal)
+        if (restored.cancelled) return 'cancelled'
+        // Refused before anything is made: KT would keep a conversation that nobody can use.
+        if (!(await this.passCreatureCheck(turn.conversationId, running, signal))) {
+          return 'cancelled'
+        }
+      }
+
       if (plan.kind === 'create') {
         const createPromise = invokeOperation(() =>
           running.client.create({ configPath: running.creaturePath, workDir: turn.workDir })
@@ -263,7 +319,6 @@ export class KtAgent {
           contextTokens: prepared.contextTokens
         })
       } else {
-        const opened = this.opened.get(turn.conversationId)
         if (opened !== undefined && opened.generation === running.generation) {
           conversation = opened.conversation
           if (opened.contextTokens !== prepared.contextTokens) {
@@ -330,6 +385,9 @@ export class KtAgent {
           })
         }
       }
+
+      // Before every turn of the canvas, also in a conversation that was loaded long ago.
+      if (!(await this.passCreatureCheck(turn.conversationId, running, signal))) return 'cancelled'
 
       if (signal.aborted) return 'cancelled'
       running.relay.setRoute(conversation.creatureId, prepared.model)

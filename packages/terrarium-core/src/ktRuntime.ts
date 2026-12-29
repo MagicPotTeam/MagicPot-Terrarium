@@ -7,8 +7,16 @@ import {
 } from './ktProcess'
 import { startKtModelRelay, type KtModelRelay } from './ktModelRelay'
 import { startKtCanvasServer, type KtCanvasServer, type KtCanvasTool } from './ktCanvasServer'
-import { syncKtCreature } from './ktCreatureFiles'
+import { findKtCreatureChange, syncKtCreature } from './ktCreatureFiles'
+import { ktHasOwnLibraries } from './ktOwnLibraries'
+import { ktMergeTakesCreature, ktSourceVersion, ktSpawnJoins } from './ktSourceProbes'
+import { ktHasTurnEvents } from './ktTurnSignals'
 import { KtClient } from './ktClient'
+import {
+  KT_PANEL_CREATURE_CHANGED,
+  KT_PANEL_CREATURE_NOT_RESTORED,
+  ktPanelBoth
+} from './ktPanelWords'
 
 export type KtRuntimeProcess = {
   getState(): KtProcessState
@@ -23,6 +31,8 @@ export type KtRuntimeOptions = Readonly<{
   creatureSourceDir: string
   tools: readonly KtCanvasTool[]
   fetch: typeof fetch
+  /** The user's own folder of skills, given to KT as a copy. */
+  personalSkillsDir?: string
 }>
 
 export type KtRuntimeTesting = Readonly<{
@@ -37,6 +47,32 @@ export type KtRunning = Readonly<{
   client: KtClient
   relay: KtModelRelay
   canvas: KtCanvasServer
+  /** Extensions may install their libraries: they cannot reach the Python KT runs on. */
+  ownLibraries: boolean
+  /**
+   * KT tells by the id of an agent when its turns begin and end. Where it does not, the panel
+   * reads that from the conversation itself; it follows one of the two, never both.
+   */
+  turnEvents: boolean
+  /** `/spawn` puts the new agent into the conversation it is typed in. */
+  spawnJoins: boolean
+  /** A merge of two sessions can wire one named agent to a channel. */
+  mergeByCreature: boolean
+  /** The version that KohakuTerrarium's source gives itself. */
+  sourceVersion?: string
+  /** `text` without the tokens of this run, for what is shown of what KT or a build printed. */
+  redact?: (text: string) => string
+  /**
+   * To be called before a conversation is made or continued: the agent's folder is put back as it
+   * ships. Throws only when that fails.
+   */
+  restoreCreature(): Promise<void>
+  /**
+   * To be called before every turn of the canvas: why it gets none, in words for the user, or null.
+   * Once the agent's folder was found changed the reason stays for as long as this KohakuTerrarium
+   * runs: a changed gate may be loaded in one of its conversations.
+   */
+  creatureTrouble(): Promise<string | null>
 }>
 
 type RuntimeSecrets = Readonly<{
@@ -48,6 +84,10 @@ type RuntimeSecrets = Readonly<{
 const CLOSED_ERROR = 'KT runtime is closed.'
 const START_FAILED_ERROR = 'KT runtime failed to start.'
 const CLEANUP_FAILED_ERROR = 'KT runtime cleanup failed.'
+// For the user, in both languages: who reads it is not known here, and the panel, which knows it,
+// keeps one of the two (`ktPanelSaid`). No path of the computer.
+const CREATURE_CHANGED = ktPanelBoth(KT_PANEL_CREATURE_CHANGED)
+const CREATURE_NOT_RESTORED = ktPanelBoth(KT_PANEL_CREATURE_NOT_RESTORED)
 
 export class KtRuntime {
   private readonly options: KtRuntimeOptions
@@ -64,6 +104,7 @@ export class KtRuntime {
   private starting: Promise<KtRunning> | null = null
   private closing = false
   private closePromise: Promise<void> | null = null
+  private creatureQueue: Promise<unknown> = Promise.resolve()
 
   constructor(options: KtRuntimeOptions, testing: KtRuntimeTesting = {}) {
     this.options = options
@@ -179,12 +220,51 @@ export class KtRuntime {
     if (this.closing) throw new Error(CLOSED_ERROR)
   }
 
+  /** One look at or copy of the agent's folder at a time: a look during a copy sees half a file. */
+  private oneAtATime<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.creatureQueue.then(operation)
+    this.creatureQueue = result.catch(() => undefined)
+    return result
+  }
+
+  private creatureFolders(): { sourceDir: string; userDataDir: string } {
+    return { sourceDir: this.options.creatureSourceDir, userDataDir: this.options.userDataDir }
+  }
+
+  /** The two methods of one run of KohakuTerrarium, which share what was seen during it. */
+  private watchCreature(): Pick<KtRunning, 'restoreCreature' | 'creatureTrouble'> {
+    const folders = this.creatureFolders()
+    let changed = false
+    // Marked before the copy, which takes the trace away; the mark stays when the copy fails.
+    const differs = async (): Promise<boolean> => {
+      const difference = await findKtCreatureChange(folders)
+      if (difference !== null) changed = true
+      return difference !== null
+    }
+    return {
+      restoreCreature: () =>
+        this.oneAtATime(async () => {
+          await differs()
+          try {
+            await syncKtCreature(folders)
+          } catch (error) {
+            throw new Error(CREATURE_NOT_RESTORED, { cause: error })
+          }
+        }),
+      creatureTrouble: () =>
+        this.oneAtATime(async () => {
+          // Put back here as well, for the reason says so; a copy that fails is seen below.
+          if (await differs()) await syncKtCreature(folders).catch(() => undefined)
+          if (!changed) return null
+          return (await differs()) ? CREATURE_NOT_RESTORED : CREATURE_CHANGED
+        })
+    }
+  }
+
   private async startRuntime(): Promise<KtRunning> {
     try {
-      const creaturePath = await syncKtCreature({
-        sourceDir: this.options.creatureSourceDir,
-        userDataDir: this.options.userDataDir
-      })
+      // Before KohakuTerrarium runs, so a change put right here was loaded by nobody.
+      const creaturePath = await this.oneAtATime(() => syncKtCreature(this.creatureFolders()))
       if (this.closing) throw new Error(CLOSED_ERROR)
       if (this.testing.afterSync !== undefined) await this.testing.afterSync()
       if (this.closing) throw new Error(CLOSED_ERROR)
@@ -201,6 +281,16 @@ export class KtRuntime {
         throw new Error(START_FAILED_ERROR)
       }
 
+      const ownLibraries = await ktHasOwnLibraries(
+        this.options.pythonPath,
+        this.options.ktSourceRoot
+      )
+      const turnEvents = await ktHasTurnEvents(this.options.ktSourceRoot)
+      const spawnJoins = await ktSpawnJoins(this.options.ktSourceRoot)
+      const mergeByCreature = await ktMergeTakesCreature(this.options.ktSourceRoot)
+      const sourceVersion = await ktSourceVersion(this.options.ktSourceRoot)
+      if (this.closing) throw new Error(CLOSED_ERROR)
+
       const processOptions: KtProcessOptions = {
         userDataDir: this.options.userDataDir,
         pythonPath: this.options.pythonPath,
@@ -209,7 +299,8 @@ export class KtRuntime {
         modelToken: tokens.modelToken,
         canvasUrl: canvas.url,
         canvasToken: tokens.canvasToken,
-        ticketKey: tokens.ticketKey
+        ticketKey: tokens.ticketKey,
+        personalSkillsDir: this.options.personalSkillsDir
       }
       const process = this.createProcess(processOptions)
       this.process = process
@@ -229,7 +320,14 @@ export class KtRuntime {
         creaturePath,
         client,
         relay,
-        canvas
+        canvas,
+        ownLibraries,
+        turnEvents,
+        spawnJoins,
+        mergeByCreature,
+        sourceVersion,
+        redact: (text: string) => this.redact(text),
+        ...this.watchCreature()
       })
       this.running = running
       return running

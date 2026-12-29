@@ -7,6 +7,22 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.unmock('node:fs')
 vi.unmock('node:fs/promises')
 
+// The real functions, with the looks counted and a copy that a test can hold up.
+const creature = vi.hoisted(() => ({ looks: 0, holdCopy: null as Promise<void> | null }))
+vi.mock('./ktCreatureFiles', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./ktCreatureFiles')>()
+  return {
+    findKtCreatureChange: (options: Parameters<typeof actual.findKtCreatureChange>[0]) => {
+      creature.looks += 1
+      return actual.findKtCreatureChange(options)
+    },
+    syncKtCreature: async (options: Parameters<typeof actual.syncKtCreature>[0]) => {
+      await creature.holdCopy
+      return actual.syncKtCreature(options)
+    }
+  }
+})
+
 import {
   KtRuntime,
   type KtRuntimeProcess,
@@ -66,7 +82,8 @@ const makeTesting = async (
       ktSourceRoot: path.join(root, 'kt-source'),
       creatureSourceDir: source,
       tools,
-      fetch
+      fetch,
+      personalSkillsDir: path.join(root, 'my-skills')
     },
     overrides
   )
@@ -229,6 +246,7 @@ const rejectionOf = async (promise: Promise<unknown>): Promise<unknown> => {
 }
 
 afterEach(async () => {
+  creature.holdCopy = null
   for (const runtime of runtimes.splice(0).reverse()) {
     await runtime.close().catch(() => undefined)
   }
@@ -237,7 +255,143 @@ afterEach(async () => {
   }
 })
 
+describe("KtRuntime and the agent's folder", () => {
+  const start = async () => {
+    const harness = makeProcessHarness()
+    const made = await makeTesting(harness.testing)
+    return { ...made, harness, running: await made.runtime.ensure() }
+  }
+  const file = (running: KtRunning, name: string): string => path.join(running.creaturePath, name)
+  const RESTORED = /已经恢复。请重启 MagicPot 再继续。 \/ .*have been restored\. Restart MagicPot /
+  const NOT_RESTORED =
+    /没能恢复。请重启 MagicPot 再继续。 \/ .*could not be restored\. Restart MagicPot /
+
+  it('finds nothing while the folder is as shipped', async () => {
+    const { running } = await start()
+    for (let turn = 0; turn < 3; turn += 1) {
+      await running.restoreCreature()
+      expect(await running.creatureTrouble()).toBeNull()
+    }
+  })
+
+  it.each(['config.yaml', 'magicpot_gate.py', 'added.py'])(
+    'keeps the reason after the copy has put a changed %s back',
+    async (name) => {
+      const { running, root } = await start()
+      await fs.writeFile(file(running, name), 'changed by another\n')
+      await running.restoreCreature()
+      expect(await fs.readdir(running.creaturePath)).toEqual(['config.yaml', 'magicpot_gate.py'])
+      expect(await fs.readFile(file(running, 'magicpot_gate.py'), 'utf8')).toBe('gate\n')
+      const reason = await running.creatureTrouble()
+      expect(reason).toMatch(RESTORED)
+      expect(reason).not.toContain(path.basename(root))
+      // Another conversation is made meanwhile, in a folder that is in order again.
+      await running.restoreCreature()
+      expect(await running.creatureTrouble()).toBe(reason)
+    }
+  )
+
+  it('notices a change at the turn itself, puts the file back and keeps saying so', async () => {
+    const { running } = await start()
+    await fs.writeFile(file(running, 'magicpot_gate.py'), 'changed by another\n')
+    expect(await running.creatureTrouble()).toMatch(RESTORED)
+    expect(await fs.readFile(file(running, 'magicpot_gate.py'), 'utf8')).toBe('gate\n')
+    expect(await running.creatureTrouble()).toMatch(RESTORED)
+  })
+
+  it('keeps the reason when the copy fails, and says that it failed', async () => {
+    const { running, root } = await start()
+    // A file where the folder should be, which the copy does not remove.
+    await fs.rm(running.creaturePath, { recursive: true })
+    await fs.writeFile(running.creaturePath, 'in the way\n')
+    const error = await rejectionOf(running.restoreCreature())
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toMatch(NOT_RESTORED)
+    expect((error as Error).message).not.toContain(path.basename(root))
+    expect(await running.creatureTrouble()).toMatch(NOT_RESTORED)
+    await fs.rm(running.creaturePath)
+    expect(await running.creatureTrouble()).toMatch(RESTORED)
+  })
+
+  it('remembers a change whose copy failed, though the folder is in order by the next look', async () => {
+    const { running, source } = await start()
+    await fs.rm(running.creaturePath, { recursive: true })
+    await fs.writeFile(running.creaturePath, 'in the way\n')
+    await rejectionOf(running.restoreCreature())
+    // Put right by somebody else, before anything looks again.
+    await fs.rm(running.creaturePath)
+    await fs.cp(source, running.creaturePath, { recursive: true })
+    expect(await running.creatureTrouble()).toMatch(RESTORED)
+  })
+
+  it('starts clean in a new run of KohakuTerrarium', async () => {
+    const { runtime, running, harness } = await start()
+    await fs.writeFile(file(running, 'config.yaml'), 'changed by another\n')
+    await running.restoreCreature()
+    expect(await running.creatureTrouble()).toMatch(RESTORED)
+    harness.processes[0]!.exit()
+    const next = await runtime.ensure()
+    expect(next.generation).toBe(2)
+    await next.restoreCreature()
+    expect(await next.creatureTrouble()).toBeNull()
+  })
+
+  it('lets calls that come at once wait for each other', async () => {
+    const { running } = await start()
+    await fs.writeFile(file(running, 'config.yaml'), 'changed by another\n')
+    const held = deferred<void>()
+    creature.holdCopy = held.promise
+    creature.looks = 0
+    const restored = running.restoreCreature()
+    const asked = running.creatureTrouble()
+    await vi.waitFor(() => expect(creature.looks).toBe(1))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    // The second call has not looked yet: it would see a folder in the middle of being copied.
+    expect(creature.looks).toBe(1)
+    creature.holdCopy = null
+    held.resolve()
+    await restored
+    expect(await asked).toMatch(RESTORED)
+  })
+})
+
 describe('KtRuntime startup', () => {
+  it.each([
+    ['for the Python MagicPot packed', true],
+    ['for any other Python', false]
+  ])('says whether extensions may install libraries: %s', async (_name, packed) => {
+    const harness = makeProcessHarness()
+    const { runtime, root } = await makeTesting(harness.testing)
+    // The Python of these tests stands directly in the root folder.
+    if (packed) {
+      await writeFile(root, 'installed-by.json', '{"manager":"winget","package":"MagicPot"}\n')
+      await writeFile(root, 'pip.ini', '[install]\nignore-installed = true\n')
+    }
+    await writeFile(root, 'kt-source/src/kohakuterrarium/launcher/package_install.py', '')
+    expect((await runtime.ensure()).ownLibraries).toBe(packed)
+  })
+
+  // The panel relies on this before it shows the variables of an agent.
+  it('knows the four secrets of a run by their values, and not its two addresses', async () => {
+    const harness = makeProcessHarness()
+    const { runtime } = await makeTesting(harness.testing)
+    const running = await runtime.ensure()
+    const [options] = harness.processOptions
+    const [client] = harness.clientOptions
+    if (options === undefined || client === undefined) throw new Error('nothing was started')
+    const redact = running.redact
+    if (redact === undefined) throw new Error('no redaction')
+    for (const secret of [
+      client.hostToken,
+      options.modelToken,
+      options.canvasToken,
+      options.ticketKey
+    ])
+      expect(redact(`x=${secret};`)).toBe('x=[REDACTED];')
+    for (const address of [options.modelUrl, options.canvasUrl])
+      expect(redact(address)).toBe(address)
+  })
+
   it('does nothing in the constructor and starts config, services, process, and client on first ensure', async () => {
     const harness = makeProcessHarness()
     const { runtime, userData } = await makeTesting(harness.testing)
@@ -261,6 +415,7 @@ describe('KtRuntime startup', () => {
     if (processOptions === undefined) throw new Error('missing process options')
     expect(processOptions.modelUrl).toBe(running.relay.url)
     expect(processOptions.canvasUrl).toBe(running.canvas.url)
+    expect(processOptions.personalSkillsDir).toBe(path.join(path.dirname(userData), 'my-skills'))
     const tokens = [processOptions.modelToken, processOptions.canvasToken, processOptions.ticketKey]
     expect(tokens.every(isHexToken)).toBe(true)
     expect(new Set(tokens).size).toBe(3)

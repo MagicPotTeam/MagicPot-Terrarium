@@ -4,13 +4,37 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 
 export type KtModelRoute = { endpoint: string; apiKey: string; model: string }
 
+type RouteAdmission = {
+  /** Asked for a request that names this conversation as its model. */
+  beforeRequest?(info: { hasTools: boolean; signal: AbortSignal }): Promise<void>
+  /**
+   * Asked for a request that was only found by its cache key: one of this conversation before it
+   * has its own model name, or of another agent in it. So only what must stop everything is asked.
+   */
+  beforeBorrowed?(): Promise<void>
+}
+
 export type KtModelRelay = {
   url: string
-  setRoute(conversationId: string, route: KtModelRoute | null): void
+  setRoute(conversationId: string, route: KtModelRoute | null, admission?: RouteAdmission): void
+  /**
+   * Is asked about a request that no route is known for, which may be one of an agent that asks
+   * before anything has readied it, and can give it its route. Returns how to stop being asked.
+   */
+  onUnknown?(resolve: (ids: readonly string[]) => Promise<void>): () => void
   close(): Promise<void>
 }
 
-type StoredRoute = Readonly<{ endpoint: string; apiKey: string; model: string }>
+/** How long a request waits for its route to be laid. */
+const RESOLVE_WAIT_MS = 15_000
+/**
+ * KohakuTerrarium shows this to the user, mostly for a Gem of a project whose panel was not
+ * opened. It names no id, folder or other project.
+ */
+const UNKNOWN_CONVERSATION =
+  "MagicPot does not know this conversation. If it belongs to another project, open that project's Agent panel first. / MagicPot 不认识这个对话。如果它属于别的项目，请先打开那个项目的 Agent 面板。"
+
+type StoredRoute = Readonly<KtModelRoute & RouteAdmission>
 type ActiveRequest = Readonly<{ abort: AbortController; response: http.ServerResponse }>
 type BodyReadResult = { kind: 'ok'; bytes: Buffer } | { kind: 'too-large' } | { kind: 'aborted' }
 
@@ -207,6 +231,7 @@ export const startKtModelRelay = async (options: {
     return timingSafeEqual(actual, expectedAuthHash)
   }
 
+  const resolvers = new Set<(ids: readonly string[]) => Promise<void>>()
   const routes = new Map<string, StoredRoute>()
   const active = new Set<ActiveRequest>()
   const activeByConversation = new Map<string, Set<ActiveRequest>>()
@@ -260,19 +285,32 @@ export const startKtModelRelay = async (options: {
       return
     }
 
-    let conversationId: unknown
-    if (Object.hasOwn(parsed, 'prompt_cache_key')) {
-      conversationId = parsed.prompt_cache_key
-    } else {
-      conversationId = parsed.model
+    // The model of a request names its conversation: each one is given its own. What has none with
+    // a route is found by the id of its session, which is that of the first agent in it. That can
+    // be another agent of the session or a fork of the conversation, so such a request gets the
+    // model, and is not admitted as a turn of the one whose route it uses.
+    const { model } = parsed
+    const ids = [model, parsed.prompt_cache_key].filter(
+      (id): id is string => typeof id === 'string' && id.length > 0
+    )
+    if (resolvers.size > 0 && !ids.some((id) => routes.has(id))) {
+      let done!: () => void
+      const waited = new Promise<void>((resolve) => (done = resolve))
+      const timer = setTimeout(done, RESOLVE_WAIT_MS)
+      await Promise.race([Promise.allSettled([...resolvers].map((ask) => ask(ids))), waited])
+      clearTimeout(timer)
+      if (closing || response.destroyed) return
     }
+    const named = typeof model === 'string' && routes.has(model)
+    const borrowed = !named && Object.hasOwn(parsed, 'prompt_cache_key')
+    const conversationId: unknown = borrowed ? parsed.prompt_cache_key : model
     if (typeof conversationId !== 'string' || conversationId.length === 0) {
-      sendJson(response, 403, 'Unknown conversation.')
+      sendJson(response, 403, UNKNOWN_CONVERSATION)
       return
     }
-    const route = routes.get(conversationId)
+    let route = routes.get(conversationId)
     if (route === undefined) {
-      sendJson(response, 403, 'Unknown conversation.')
+      sendJson(response, 403, UNKNOWN_CONVERSATION)
       return
     }
 
@@ -295,6 +333,43 @@ export const startKtModelRelay = async (options: {
 
     try {
       if (abort.signal.aborted || response.destroyed) return
+      const admit = borrowed ? route.beforeBorrowed : route.beforeRequest
+      if (admit !== undefined) {
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const onAbort = (): void => resolve()
+            abort.signal.addEventListener('abort', onAbort, { once: true })
+            const admission = Promise.resolve().then(() =>
+              admit({
+                hasTools: Array.isArray(parsed.tools) && parsed.tools.length > 0,
+                signal: abort.signal
+              })
+            )
+            void admission.then(
+              () => {
+                abort.signal.removeEventListener('abort', onAbort)
+                resolve()
+              },
+              () => {
+                abort.signal.removeEventListener('abort', onAbort)
+                reject(new Error('Model request was not permitted.'))
+              }
+            )
+          })
+        } catch {
+          if (!abort.signal.aborted && !clientClosed && !closing) {
+            sendJson(response, 403, 'Model request was not permitted.')
+          }
+          return
+        }
+        if (abort.signal.aborted || clientClosed || closing || response.destroyed) return
+        route = routes.get(conversationId)
+        if (route === undefined) {
+          sendJson(response, 403, UNKNOWN_CONVERSATION)
+          return
+        }
+      }
+      if (abort.signal.aborted || clientClosed || closing || response.destroyed) return
       const forwarded: Record<string, unknown> = { ...parsed, model: route.model }
       delete forwarded.prompt_cache_key
       delete forwarded.max_tokens
@@ -469,7 +544,14 @@ export const startKtModelRelay = async (options: {
 
   return {
     url: `http://127.0.0.1:${address.port}/v1`,
-    setRoute(conversationId: string, route: KtModelRoute | null): void {
+    onUnknown(resolve): () => void {
+      resolvers.add(resolve)
+      return () => {
+        resolvers.delete(resolve)
+      }
+    },
+
+    setRoute(conversationId: string, route: KtModelRoute | null, admission?: RouteAdmission): void {
       if (route === null) {
         routes.delete(conversationId)
         const requests = activeByConversation.get(conversationId)
@@ -485,7 +567,13 @@ export const startKtModelRelay = async (options: {
       routes.set(conversationId, {
         endpoint: route.endpoint,
         apiKey: route.apiKey,
-        model: route.model
+        model: route.model,
+        ...(admission?.beforeRequest === undefined
+          ? {}
+          : { beforeRequest: admission.beforeRequest }),
+        ...(admission?.beforeBorrowed === undefined
+          ? {}
+          : { beforeBorrowed: admission.beforeBorrowed })
       })
     },
     close

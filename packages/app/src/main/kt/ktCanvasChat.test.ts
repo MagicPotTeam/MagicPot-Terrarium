@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { ChatAttachment, LLMChatReq } from '@shared/api/svcLLMProxy'
 import type { LLMDeltaEvent } from '@shared/llm/types'
 import { CANVAS_CREATIVE_TOOL_NAMES } from '../api/canvasCreativeTools'
+import { requiresCreativeMutationAuthorization } from '../magicAgentRuntime/tools/helpers'
+import { createMagicAgentCreativeToolRegistry } from '../magicAgentRuntime/tools/registry'
+import { ktCanvasToolsThatOnlyRead } from './ktCanvasTools'
 import { AssistantToolResultError } from '../assistantRuntime/toolFailure'
 import type { AssistantRoute, AssistantRunToolProvider } from '../assistantRuntime/types'
 import type { KtAgent } from '@magicpot/terrarium-core'
@@ -181,11 +184,30 @@ const statuses = (deltas: LLMDeltaEvent[]): string[] =>
 const mutating = ['comfyui.workflow.submit', 'canvas.export', 'image.create', 'video.create']
 
 describe('runKtCanvasChat', () => {
+  // KohakuTerrarium asks nothing about a call of the canvas, so MagicPot's own asking is all there
+  // is. A tool that is added must be put into one of the two lists, with its asking checked below.
   it('splits all canvas tools into eleven that only look and five that act', () => {
     expect(KT_VIEW_ONLY_CANVAS_TOOLS).toHaveLength(11)
     expect([...KT_VIEW_ONLY_CANVAS_TOOLS, ...mutating, 'asset.import'].sort()).toEqual(
       [...CANVAS_CREATIVE_TOOL_NAMES].sort()
     )
+  })
+
+  it('tells KohakuTerrarium that only reads what only looks and asks nothing here', () => {
+    const marked = ktCanvasToolsThatOnlyRead()
+    const definitions = createMagicAgentCreativeToolRegistry().listTools({})
+    const asks = (name: string): boolean => {
+      const definition = definitions.find((tool) => tool.name === name)
+      if (definition === undefined) throw new Error(`no tool ${name}`)
+      return requiresCreativeMutationAuthorization(definition)
+    }
+    for (const name of [...mutating, 'asset.import']) {
+      expect([name, asks(name), marked.has(name)]).toEqual([name, true, false])
+    }
+    expect([...marked].sort()).toEqual([...KT_VIEW_ONLY_CANVAS_TOOLS].sort())
+    expect(marked).toHaveProperty('size', 11)
+    // One that asks nothing but that nobody listed: as a tool that is added later.
+    expect([asks('project.trace.list'), marked.has('project.trace.list')]).toEqual([false, false])
   })
 
   it('restores attachments, finds the work dir and only then starts a turn', async () => {

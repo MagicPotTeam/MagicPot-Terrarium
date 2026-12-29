@@ -21,6 +21,11 @@ const pythonSha256 =
 
 const ktSourceDir = path.join(repoRoot, 'vendor', 'kohakuterrarium')
 const requirementsLockPath = path.join(scriptDir, 'kt-python', 'requirements.lock')
+// The license texts of the new panel that ship with the app (scripts/build-kt-panel-licenses.mjs).
+const ktPanelNoticesPath = path.join(
+  repoRoot,
+  'packages/runtime-assets/resources/licenses/THIRD_PARTY_KT_PANEL.txt'
+)
 
 const defaultCacheRoot = path.join(repoRoot, '.cache', 'kt-python')
 const defaultOutRoot = path.join(repoRoot, '.staging', 'embedded')
@@ -229,6 +234,15 @@ function isCacheArtifact(relativePath) {
   return excludedPathPatterns.some((pattern) => pattern.test(relativePath))
 }
 
+// What KohakuTerrarium and pip read beside the packed Python. With them the libraries of KT's
+// extensions go into KT's data folder, and pip never removes one of KT's own to make room.
+// packages/terrarium-core/src/ktOwnLibraries.ts looks for exactly these.
+function writeOwnLibraryMarks(pythonDir) {
+  const mark = { manager: 'winget', package: 'MagicPot' }
+  fs.writeFileSync(path.join(pythonDir, 'installed-by.json'), `${JSON.stringify(mark)}\n`)
+  fs.writeFileSync(path.join(pythonDir, 'pip.ini'), '[install]\nignore-installed = true\n')
+}
+
 function writeManifest(outRoot, pythonDir, ktDir) {
   const entries = []
   for (const [root, label] of [
@@ -314,6 +328,78 @@ function verifyKtSourceTree(sourceDir) {
   requiredFile(path.join(sourceDir, 'LICENSE'), 'KT license file')
 }
 
+// The new panel is the page of KohakuTerrarium's VS Code extension, as the KT source holds it.
+// Nothing of it is built or downloaded here, and no version of it is named.
+const ktExtensionRequired = ['dist/extension.cjs', 'dist/bridge.js', 'dist/page/index.html']
+const ktExtensionParts =
+  /^(?:dist|media|l10n)\/|^package\.json$|^(?:licen[sc]e|notice|copying|third[-_]?party)[^/]*$/i
+// What the extension's own .vscodeignore leaves out of those parts.
+const ktExtensionLeftOut =
+  /(?:^|\/)(?:node_modules|\.tmp[^/]*)(?:\/|$)|^media\/store\/|^dist\/page\/ext-shared\/testing\/|\.(?:map|log|tmp)$/i
+
+/** The license texts that ship with the app must be those of the panel that is packed. */
+function verifyKtPanelNotices(extensionDir, noticesPath) {
+  const read = (take) => {
+    try {
+      return take()
+    } catch {
+      return undefined
+    }
+  }
+  const panel = read(
+    () => JSON.parse(fs.readFileSync(path.join(extensionDir, 'package.json'), 'utf8')).version
+  )
+  const texts = read(
+    () =>
+      /适用于 KohakuTerrarium VS Code 扩展 ([^\s。]+)。/.exec(
+        fs.readFileSync(noticesPath, 'utf8')
+      )[1]
+  )
+  if (typeof panel === 'string' && panel === texts) return
+  throw new Error(
+    `新面板和随应用带的许可原文对不上：面板版本 ${panel ?? '读不出'}，许可原文版本 ${texts ?? '读不出'}（${noticesPath}）。` +
+      '请先重跑 scripts/build-kt-panel-licenses.mjs <KT 源码> <KT 源码>/extensions/vscode，再打包。'
+  )
+}
+
+/** True when the source holds the built panel, false when it holds none; half of one stops. */
+function verifyKtExtension(sourceDir, noticesPath) {
+  const extensionDir = path.join(sourceDir, 'extensions', 'vscode')
+  const missing = ktExtensionRequired.filter(
+    (file) => !fs.statSync(path.join(extensionDir, file), { throwIfNoEntry: false })?.isFile()
+  )
+  if (missing.length === ktExtensionRequired.length) return false
+  if (missing.length > 0) {
+    throw new Error(
+      `Only part of the new panel is built in ${extensionDir}; missing: ${missing.join(', ')}`
+    )
+  }
+  requiredFile(path.join(extensionDir, 'package.json'), 'KT extension package.json')
+  verifyKtPanelNotices(extensionDir, noticesPath)
+  return true
+}
+
+export function stageKtExtension(sourceDir, ktDir, noticesPath = ktPanelNoticesPath) {
+  const present = verifyKtExtension(sourceDir, noticesPath)
+  // What an earlier run staged must not stay.
+  removeTree(path.join(ktDir, 'extensions'))
+  if (!present) {
+    runLog('不含新面板，应用会用旧面板 (the KT source has no built extensions/vscode)')
+    return false
+  }
+  const extensionDir = path.join(sourceDir, 'extensions', 'vscode')
+  copyTree({
+    sourceDir: extensionDir,
+    destinationDir: path.join(ktDir, 'extensions', 'vscode'),
+    label: 'KT VS Code extension (the new panel)',
+    shouldCopy: (sourcePath) => {
+      const relative = toPosix(path.relative(extensionDir, sourcePath))
+      return ktExtensionParts.test(relative) && !ktExtensionLeftOut.test(relative)
+    }
+  })
+  return true
+}
+
 export function resolveKtPythonLayout(options = {}) {
   const outRoot = path.resolve(options.outRoot ?? process.env[KT_OUT_OVERRIDE] ?? defaultOutRoot)
   const cacheRoot = path.resolve(
@@ -340,6 +426,9 @@ export async function prepareEmbeddedKt(options = {}) {
   const sourceDir = options.ktSourceDir ?? ktSourceDir
   const requirements = options.requirementsLockPath ?? requirementsLockPath
   verifyKtSourceTree(sourceDir)
+  const noticesPath = options.ktPanelNoticesPath ?? ktPanelNoticesPath
+  // Before anything is downloaded or installed.
+  verifyKtExtension(sourceDir, noticesPath)
   requiredFile(requirements, 'KT requirements lock')
 
   const layout = resolveKtPythonLayout(options)
@@ -370,6 +459,9 @@ export async function prepareEmbeddedKt(options = {}) {
     shouldCopy: (sourcePath) => !isCacheArtifact(toPosix(path.relative(sourceDir, sourcePath)))
   })
   fs.copyFileSync(path.join(sourceDir, 'LICENSE'), path.join(layout.ktDir, 'LICENSE'))
+  stageKtExtension(sourceDir, layout.ktDir, noticesPath)
+  // Only now: the install above must not read this pip.ini.
+  writeOwnLibraryMarks(layout.pythonDir)
 
   const manifest = writeManifest(layout.outRoot, layout.pythonDir, layout.ktDir)
   const licenses = collectThirdPartyLicenses(layout.pythonDir, layout.licenseInventoryPath)

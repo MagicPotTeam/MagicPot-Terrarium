@@ -5,6 +5,10 @@ import { createProductionCreativeToolDependencies } from '../magicAgentRuntime/p
 import { createMagicAgentCreativeToolRegistry } from '../magicAgentRuntime/tools/registry'
 import type { MagicAgentCreativeToolDependencies } from '../magicAgentRuntime/tools/types'
 
+/** A failure of which it is certain that nothing was submitted. */
+const unsubmitted = (message: string): Error =>
+  Object.assign(new Error(message), { notSubmitted: true })
+
 // Deliberate desktop-thread surface, not every tool the platform happens to register.
 // In particular, terminal, MCP dispatch and cross-session project traces are not admitted here.
 export const CANVAS_CREATIVE_TOOL_NAMES = [
@@ -32,6 +36,8 @@ export const CANVAS_CREATIVE_TOOL_NAMES = [
 export function createCanvasCreativeToolProvider(options: {
   route: AgentRouteLike
   assertInvocation: (name: string) => void
+  /** Called once a confirmation has been given, right before what it was asked for runs. */
+  onApproved?: (name: string) => void
   dependencies?: Partial<MagicAgentCreativeToolDependencies>
 }): AssistantRunToolProvider {
   const route = Object.freeze(normalizeAgentRoute(options.route)) as AssistantRoute
@@ -46,9 +52,7 @@ export function createCanvasCreativeToolProvider(options: {
     .filter((tool) => allowed.has(tool.name) && tool.status === 'available')
   // Trusted, bundled schemas only. Never coerce or silently remove model arguments.
   const ajv = new Ajv({ strict: false, allErrors: false, ownProperties: true })
-  const validators = new Map(
-    definitions.map((tool) => [tool.name, ajv.compile(tool.inputSchema)])
-  )
+  const validators = new Map(definitions.map((tool) => [tool.name, ajv.compile(tool.inputSchema)]))
   return {
     listTools: () =>
       definitions.map(({ name, description, inputSchema }) => ({
@@ -64,10 +68,13 @@ export function createCanvasCreativeToolProvider(options: {
       options.assertInvocation(name)
       const serialized = JSON.stringify(args)
       if (Buffer.byteLength(serialized, 'utf8') > 512 * 1024)
-        throw new Error('Creative tool arguments exceed the byte limit.')
+        throw unsubmitted('Creative tool arguments exceed the byte limit.')
       const snapshot = JSON.parse(serialized) as Record<string, unknown>
       if (!validators.get(name)!(snapshot))
-        throw new Error(`Invalid arguments for Agent tool "${name}".`)
+        throw unsubmitted(`Invalid arguments for Agent tool "${name}".`)
+      // The registry turns what is thrown into a sentence. A confirmation that did not come is
+      // known to have submitted nothing, and its code says whether the user refused it.
+      let unapproved: unknown
       const result = await registry.dispatch(name, snapshot, {
         dependencies,
         route,
@@ -76,17 +83,28 @@ export function createCanvasCreativeToolProvider(options: {
         authorizeMutation: async (request) => {
           context.signal?.throwIfAborted()
           options.assertInvocation(name)
-          const { requestCreativeToolApproval } = await import(
-            '../magicAgentRuntime/creativeToolApproval'
-          )
-          await requestCreativeToolApproval({ ...request, route, signal: context.signal })
+          const { requestCreativeToolApproval } =
+            await import('../magicAgentRuntime/creativeToolApproval')
+          try {
+            await requestCreativeToolApproval({ ...request, route, signal: context.signal })
+          } catch (error) {
+            unapproved = error
+            throw error
+          }
           context.signal?.throwIfAborted()
           // Approval can outlive its renderer or request. Recheck before any side effect.
           options.assertInvocation(name)
+          options.onApproved?.(name)
         }
       })
-      if (!result.ok)
-        throw new Error(result.error || result.unavailableReason || 'Creative tool failed.')
+      if (!result.ok) {
+        const failed = new Error(
+          result.error || result.unavailableReason || 'Creative tool failed.'
+        )
+        if (unapproved === undefined) throw failed
+        const { code } = unapproved as { code?: unknown }
+        throw Object.assign(failed, { code, notSubmitted: true })
+      }
       return {
         content: JSON.stringify(result.data ?? null),
         metadata: { source: 'canvas-creative-tool', toolName: name }
