@@ -15,6 +15,11 @@ export type KtCanvasTool = {
   name: string
   description: string
   inputSchema: Record<string, unknown>
+  /**
+   * Set for a tool that changes nothing. It is told to KohakuTerrarium, which then asks nothing of
+   * its own before a call. Only for a tool that MagicPot runs without asking too.
+   */
+  readOnly?: boolean
 }
 
 export type KtCanvasCall = (
@@ -27,15 +32,28 @@ export type KtCanvasServer = {
   /** 例如 http://127.0.0.1:34567/mcp */
   url: string
   /** 开始一轮。返回的函数结束这一轮，可重复调用。 */
-  openTurn(conversationId: string, callTool: KtCanvasCall): () => void
+  /** `cutOffSaid` is asked what a call is told that the end of the turn cuts off. */
+  openTurn(
+    conversationId: string,
+    callTool: KtCanvasCall,
+    cutOffSaid?: (callSignal: AbortSignal) => string | undefined
+  ): () => void
+  /**
+   * Cuts off the one call that KohakuTerrarium knows by this id, and leaves the turn open. Returns
+   * what KohakuTerrarium is told of it; undefined where no such call waits for an answer.
+   */
+  cancelCall(conversationId: string, job: string): string | undefined
   close(): Promise<void>
 }
 
 type Turn = {
   conversationId: string
   callTool: KtCanvasCall
+  cutOffSaid?: (callSignal: AbortSignal) => string | undefined
   controller: AbortController
   open: boolean
+  /** By KohakuTerrarium's id of the call, how to cancel one that has not been answered. */
+  calls: Map<string, () => string>
 }
 
 type CanvasContext = {
@@ -54,6 +72,8 @@ type CanvasContext = {
 type Ticket = Readonly<{
   conversation: string
   args: Record<string, unknown>
+  /** KohakuTerrarium's id of the call. A gate that does not sign it leaves it out. */
+  job?: string
 }>
 
 type CanvasToolResult = {
@@ -103,9 +123,9 @@ function invalidCanvasCall(): CanvasToolResult {
   }
 }
 
-function turnEndedResult(): CanvasToolResult {
+function turnEndedResult(said?: string): CanvasToolResult {
   return {
-    content: [{ type: 'text', text: TURN_ENDED_TEXT }],
+    content: [{ type: 'text', text: said ?? TURN_ENDED_TEXT }],
     isError: true
   }
 }
@@ -223,7 +243,7 @@ function openTicket(context: CanvasContext, toolName: string, sealed: unknown): 
   if (tool !== toolName) return null
   if (context.usedNonces.has(nonce)) return null
   context.usedNonces.add(nonce)
-  return { conversation, args }
+  return { conversation, args, ...(nonEmptyString(parsed.job) ? { job: parsed.job } : {}) }
 }
 
 function endTurn(context: CanvasContext, turn: Turn): void {
@@ -240,7 +260,8 @@ function invokeTurnCall(
   turn: Turn,
   name: string,
   args: Record<string, unknown>,
-  httpSignal: AbortSignal
+  httpSignal: AbortSignal,
+  job?: string
 ): Promise<CanvasToolResult> {
   const callController = new AbortController()
   const turnSignal = turn.controller.signal
@@ -253,17 +274,27 @@ function invokeTurnCall(
     const finish = (result: CanvasToolResult): void => {
       if (settled) return
       settled = true
+      if (job !== undefined && turn.calls.get(job) === onCancelled) turn.calls.delete(job)
       turnSignal.removeEventListener('abort', onTurnEnded)
       httpSignal.removeEventListener('abort', onHttpAborted)
       resolve(result)
     }
     const onTurnEnded = (): void => {
       abortCall()
-      finish(turnEndedResult())
+      finish(turnEndedResult(turn.cutOffSaid?.(callController.signal)))
     }
     const onHttpAborted = (): void => {
       abortCall()
       finish(turnEndedResult())
+    }
+    const onCancelled = (): string => {
+      // The reason tells the handler that this is neither a failure nor the end of the turn.
+      callController.abort(
+        Object.assign(new Error('The user cancelled this call.'), { ktCancelled: true })
+      )
+      const said = turn.cutOffSaid?.(callController.signal) ?? TURN_ENDED_TEXT
+      finish(turnEndedResult(said))
+      return said
     }
 
     if (httpSignal.aborted) {
@@ -276,6 +307,7 @@ function invokeTurnCall(
     }
     turnSignal.addEventListener('abort', onTurnEnded, { once: true })
     httpSignal.addEventListener('abort', onHttpAborted, { once: true })
+    if (job !== undefined) turn.calls.set(job, onCancelled)
 
     let callPromise: Promise<string>
     try {
@@ -311,7 +343,7 @@ function handleToolCall(
   if (turn === undefined || !turn.open || turn.controller.signal.aborted) {
     return invalidCanvasCall()
   }
-  return invokeTurnCall(context, turn, name, ticket.args, httpSignal)
+  return invokeTurnCall(context, turn, name, ticket.args, httpSignal, ticket.job)
 }
 
 function createMcpServer(context: CanvasContext, httpSignal: AbortSignal): Server {
@@ -323,7 +355,8 @@ function createMcpServer(context: CanvasContext, httpSignal: AbortSignal): Serve
     tools: context.tools.map((tool) => ({
       name: tool.name,
       description: redact(tool.description, context.secrets),
-      inputSchema: { ...tool.inputSchema, type: 'object' as const }
+      inputSchema: { ...tool.inputSchema, type: 'object' as const },
+      ...(tool.readOnly === true ? { annotations: { readOnlyHint: true } } : {})
     }))
   }))
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -529,7 +562,11 @@ export async function startKtCanvasServer(options: {
     return closePromise
   }
 
-  const openTurn = (conversationId: string, callTool: KtCanvasCall): (() => void) => {
+  const openTurn = (
+    conversationId: string,
+    callTool: KtCanvasCall,
+    cutOffSaid?: (callSignal: AbortSignal) => string | undefined
+  ): (() => void) => {
     if (context.closed) {
       throw new Error('KT canvas server is closed.')
     }
@@ -545,8 +582,10 @@ export async function startKtCanvasServer(options: {
     const turn: Turn = {
       conversationId,
       callTool,
+      cutOffSaid,
       controller: new AbortController(),
-      open: true
+      open: true,
+      calls: new Map()
     }
     context.turns.set(conversationId, turn)
     return () => {
@@ -557,6 +596,7 @@ export async function startKtCanvasServer(options: {
   return {
     url,
     openTurn,
+    cancelCall: (conversationId, job) => context.turns.get(conversationId)?.calls.get(job)?.(),
     close
   }
 }

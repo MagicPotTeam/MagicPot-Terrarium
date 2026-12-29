@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.unmock('node:fs')
 vi.unmock('node:fs/promises')
 
-import { syncKtCreature } from './ktCreatureFiles'
+import { findKtCreatureChange, syncKtCreature } from './ktCreatureFiles'
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url))
 const REAL_CREATURE_DIR = path.resolve(TEST_DIR, '../../runtime-assets/resources/kt/creature')
@@ -118,6 +118,8 @@ async function createJunction(targetDir: string, linkPath: string): Promise<void
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks()
+  vi.useRealTimers()
   for (const root of tempRoots.splice(0)) {
     try {
       await fs.rm(root, { recursive: true, force: true })
@@ -125,6 +127,114 @@ afterEach(async () => {
       // Best-effort cleanup of test temp directories.
     }
   }
+})
+
+type Held = 'lstat' | 'readdir' | 'readFile' | 'writeFile' | 'unlink' | 'rmdir'
+
+/** `method` fails `times` times for this path, as when another program holds it; then it works. */
+function hold(method: Held, target: string, times: number, code = 'EBUSY'): { tries: number } {
+  const real = (fs[method] as (...args: unknown[]) => Promise<unknown>).bind(fs)
+  const seen = { tries: 0 }
+  vi.spyOn(fs, method).mockImplementation((async (asked: unknown, ...rest: unknown[]) => {
+    if (path.resolve(String(asked)) === path.resolve(target)) {
+      seen.tries += 1
+      if (seen.tries <= times) throw Object.assign(new Error(`${code}: held`), { code })
+    }
+    return real(asked, ...rest)
+  }) as never)
+  return seen
+}
+
+describe('a file that another program holds', () => {
+  const synced = async () => {
+    const workspace = await createWorkspace({ 'sub/nested.txt': 'source nested\n' })
+    const asked = { sourceDir: workspace.source, userDataDir: workspace.userData }
+    await syncKtCreature(asked)
+    return { workspace, asked, gate: relPath(workspace.target, 'magicpot_gate.py') }
+  }
+
+  it.each(['EBUSY', 'EPERM', 'EACCES', 'EMFILE'])(
+    'is no change when it is let go in time: %s',
+    async (code) => {
+      const { asked, gate } = await synced()
+      const seen = hold('readFile', gate, 3, code)
+      expect(await findKtCreatureChange(asked)).toBeNull()
+      expect(seen.tries).toBe(4)
+    }
+  )
+
+  it.each<[Held, string]>([
+    ['lstat', 'magicpot_gate.py'],
+    ['readdir', 'sub']
+  ])('is no change either when it is %s that is refused for a moment', async (method, name) => {
+    const { workspace, asked } = await synced()
+    const seen = hold(method, relPath(workspace.target, name), 2)
+    expect(await findKtCreatureChange(asked)).toBeNull()
+    expect(seen.tries).toBeGreaterThan(2)
+  })
+
+  it('counts as changed when it stays held', async () => {
+    const { asked, gate } = await synced()
+    const seen = hold('readFile', gate, Infinity)
+    expect(await findKtCreatureChange(asked)).toContain('EBUSY')
+    expect(seen.tries).toBe(4)
+  })
+
+  it('is not asked again for an error that is not of this kind', async () => {
+    const { asked, gate } = await synced()
+    const seen = hold('readFile', gate, Infinity, 'EIO')
+    expect(await findKtCreatureChange(asked)).toContain('EIO')
+    expect(seen.tries).toBe(1)
+  })
+
+  it.each<[string, (workspace: Workspace) => Promise<unknown>]>([
+    ['different content', (w) => writeFileRel(w.target, 'magicpot_gate.py', 'gate: other\n')],
+    ['a file too many', (w) => writeFileRel(w.target, 'added.py', 'x\n')],
+    ['a file missing', (w) => fs.rm(relPath(w.target, 'magicpot_gate.py'))],
+    ['a link', (w) => createJunction(w.source, path.join(w.target, 'linked'))]
+  ])('nothing is waited for to tell of %s', async (_what, change) => {
+    const { workspace, asked } = await synced()
+    await change(workspace)
+    // A wait would never end: the clock stands still.
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    expect(await findKtCreatureChange(asked)).not.toBeNull()
+  })
+
+  it('still tells of different content when the file was held for a moment', async () => {
+    const { asked, gate } = await synced()
+    await fs.writeFile(gate, 'gate: other\n')
+    hold('readFile', gate, 2)
+    expect(await findKtCreatureChange(asked)).toContain('different content')
+  })
+
+  it('is written when it is let go in time, and is an error when it is not', async () => {
+    const { asked, gate } = await synced()
+    await fs.writeFile(gate, 'gate: other\n')
+    const seen = hold('writeFile', gate, 2)
+    await syncKtCreature(asked)
+    expect(seen.tries).toBe(3)
+    expect(await fs.readFile(gate, 'utf8')).toBe('gate: source\n')
+
+    vi.restoreAllMocks()
+    await fs.writeFile(gate, 'gate: other\n')
+    hold('writeFile', gate, Infinity)
+    expect(await failureMessage(() => syncKtCreature(asked))).toContain('EBUSY')
+  })
+
+  it('does not keep an added file or folder from being removed', async () => {
+    const { workspace, asked } = await synced()
+    await writeFileRel(workspace.target, 'old/added.py', 'x\n')
+    const file = hold('unlink', relPath(workspace.target, 'old/added.py'), 2)
+    await syncKtCreature(asked)
+    expect(file.tries).toBe(3)
+
+    vi.restoreAllMocks()
+    await makeDirectoryRel(workspace.target, 'old')
+    const folder = hold('rmdir', relPath(workspace.target, 'old'), 2)
+    await syncKtCreature(asked)
+    expect(folder.tries).toBe(3)
+    expect(await findKtCreatureChange(asked)).toBeNull()
+  })
 })
 
 describe('syncKtCreature', () => {
@@ -326,6 +436,52 @@ describe('syncKtCreature', () => {
     )
     expect(message).toMatch(/verification/)
     expect(message).toContain(path.join(workspace.target, 'magicpot_gate.py'))
+  })
+
+  // Seven workspaces are made, synced and looked at file by file: slow on a full machine, so
+  // this one is given longer.
+  it('tells what differs without changing it, and nothing after a sync', async () => {
+    const changes: ReadonlyArray<readonly [string, (workspace: Workspace) => Promise<unknown>]> = [
+      ['config.yaml', (w) => writeFileRel(w.target, 'config.yaml', 'config: other\n')],
+      ['added.py', (w) => writeFileRel(w.target, 'added.py', 'x\n')],
+      ['__pycache__', (w) => writeFileRel(w.target, '__pycache__/magicpot_gate.pyc', 'x')],
+      ['custom', (w) => makeDirectoryRel(w.target, 'custom')],
+      ['magicpot_gate.py', (w) => fs.rm(relPath(w.target, 'magicpot_gate.py'))],
+      ['linked', (w) => createJunction(w.source, path.join(w.target, 'linked'))],
+      ['creature', (w) => fs.rm(w.target, { recursive: true, force: true })]
+    ]
+    for (const [named, change] of changes) {
+      const workspace = await createWorkspace()
+      const asked = { sourceDir: workspace.source, userDataDir: workspace.userData }
+      await syncKtCreature(asked)
+      expect(await findKtCreatureChange(asked)).toBeNull()
+
+      await change(workspace)
+      const look = async (): Promise<Record<string, string> | null> =>
+        (await pathExists(workspace.target)) ? snapshotTree(workspace.target) : null
+      const before = await look()
+      expect(await findKtCreatureChange(asked)).toContain(named)
+      expect(await look()).toEqual(before)
+
+      await syncKtCreature(asked)
+      expect(await findKtCreatureChange(asked)).toBeNull()
+    }
+  }, 30_000)
+
+  it('counts a linked kt directory and an unreadable source as different', async () => {
+    const workspace = await createWorkspace()
+    const outside = path.join(workspace.root, 'outside-kt')
+    await writeFileRel(outside, 'creature/config.yaml', 'config: source\n')
+    await writeFileRel(outside, 'creature/magicpot_gate.py', 'gate: source\n')
+    await createJunction(outside, path.join(workspace.userData, 'kt'))
+    expect(
+      await findKtCreatureChange({ sourceDir: workspace.source, userDataDir: workspace.userData })
+    ).toMatch(/link/)
+
+    const gone = path.join(workspace.root, 'gone')
+    expect(
+      await findKtCreatureChange({ sourceDir: gone, userDataDir: workspace.userData })
+    ).toContain(gone)
   })
 
   it('syncs the real runtime-assets creature files byte-for-byte', async () => {

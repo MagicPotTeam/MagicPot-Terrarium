@@ -2,6 +2,7 @@ import http from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { WebSocket, WebSocketServer } from 'ws'
 import {
+  createKtTransport,
   KtClient,
   type KtConfirmRequest,
   type KtContentPart,
@@ -401,10 +402,16 @@ const startFakeKt = async (hostToken: string): Promise<FakeKt> => {
   return fake
 }
 
-const makeClient = (fake: FakeKt, token: string, stopTimeoutMs?: number): KtClient => {
+const makeClient = (
+  fake: FakeKt,
+  token: string,
+  stopTimeoutMs?: number,
+  busyWaitMs = 250
+): KtClient => {
   const client = new KtClient({
     baseUrl: fake.baseUrl,
     hostToken: token,
+    busyWaitMs,
     ...(stopTimeoutMs === undefined ? {} : { stopTimeoutMs })
   })
   clients.push(client)
@@ -488,6 +495,14 @@ describe('KtClient HTTP and WebSocket basics', () => {
     fake.replies.resume = { status: 404, body: { detail: 'not found' } }
     await expect(client.resume('c1')).rejects.toThrow('KT request failed (404).')
 
+    // Why a plugin was refused reaches the user; nothing else that KT says does.
+    const refusal =
+      'MagicPot 没有启动这个智能体：原因。 / MagicPot did not start this agent: the reason.'
+    fake.replies.resume = { status: 400, body: { detail: refusal } }
+    await expect(client.resume('c1')).rejects.toThrow(refusal)
+    fake.replies.resume = { status: 400, body: { detail: `C:\\secret ${refusal}` } }
+    await expect(client.resume('c1')).rejects.toThrow('KT request failed (400).')
+
     fake.replies.create = { status: 200, body: { session_id: 's1', creatures: [] } }
     await expect(client.create({ configPath: '/c', workDir: '/w' })).rejects.toThrow(
       'KT response was invalid.'
@@ -522,6 +537,102 @@ describe('KtClient HTTP and WebSocket basics', () => {
     fake.send('c1', { type: 'idle' })
     await expect(run).resolves.toBe('completed')
     expect(events).toEqual([])
+  })
+})
+
+describe('KtClient what the user types', () => {
+  const run = async (content: KtContentPart[]): Promise<unknown> => {
+    const token = 'host-token-slash'
+    const fake = await startFakeKt(token)
+    const client = makeClient(fake, token)
+    const turn = client.runTurn({
+      conversation: { sessionId: 's1', creatureId: 'c1' },
+      content,
+      signal: new AbortController().signal,
+      onEvent: () => undefined,
+      confirm: async () => false
+    })
+    await fake.waitForInput('c1')
+    fake.send('c1', { type: 'processing_start' })
+    fake.send('c1', { type: 'idle' })
+    await turn
+    const sent = fake.clientMessages.find((item) => own(item.value, 'type') === 'input')
+    return sent === undefined ? undefined : own(sent.value, 'content')
+  }
+
+  it.each(['/workspace C:\\other', '/goal do it', '/plugin disable magicpot_gate', '//help'])(
+    'is never sent in the form that KohakuTerrarium runs as a command: %s',
+    async (text) => {
+      expect(await run([{ type: 'text', text }])).toEqual([{ type: 'text', text: ` ${text}` }])
+    }
+  )
+
+  it('is sent as it is otherwise', async () => {
+    const plain: KtContentPart[] = [{ type: 'text', text: 'see /workspace' }]
+    expect(await run(plain)).toEqual(plain)
+    const two: KtContentPart[] = [
+      { type: 'text', text: '/workspace x' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }
+    ]
+    expect(await run(two)).toEqual(two)
+  })
+})
+
+describe('KtClient transport', () => {
+  it('sends bytes as they are and everything else as JSON', async () => {
+    const received: { type?: string; body: Buffer }[] = []
+    const server = http.createServer((request, response) => {
+      const chunks: Buffer[] = []
+      request.on('data', (chunk: Buffer) => chunks.push(chunk))
+      request.on('end', () => {
+        received.push({ type: request.headers['content-type'], body: Buffer.concat(chunks) })
+        response.end('{}')
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const address = server.address()
+      const port = typeof address === 'object' && address !== null ? address.port : 0
+      const client = new KtClient({ baseUrl: `http://127.0.0.1:${port}`, hostToken: 't' })
+      const transport = createKtTransport(client)
+      const bytes = Buffer.from([0, 255, 13, 10])
+      await (await transport.request('POST', '/api/a', { body: bytes })).text()
+      await (await transport.request('POST', '/api/b', { body: { a: 'b' } })).text()
+      expect(received).toEqual([
+        { type: 'application/octet-stream', body: bytes },
+        { type: 'application/json', body: Buffer.from('{"a":"b"}') }
+      ])
+    } finally {
+      server.closeAllConnections()
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('does not reuse a connection: each request comes on one of its own', async () => {
+    let connections = 0
+    const seen: { connection: string | undefined }[] = []
+    const server = http.createServer((request, response) => {
+      seen.push({ connection: request.headers.connection })
+      request.resume()
+      request.on('end', () => response.end('{}'))
+    })
+    server.on('connection', () => (connections += 1))
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const address = server.address()
+      const port = typeof address === 'object' && address !== null ? address.port : 0
+      const client = new KtClient({ baseUrl: `http://127.0.0.1:${port}`, hostToken: 't' })
+      const transport = createKtTransport(client)
+      await (await transport.request('GET', '/api/a')).text()
+      await (await transport.request('GET', '/api/b')).text()
+      // KohakuTerrarium closes an idle connection after five seconds without saying so. One that
+      // is reused may be closed already, and the request fails with "socket hang up".
+      expect(seen).toEqual([{ connection: 'close' }, { connection: 'close' }])
+      expect(connections).toBe(2)
+    } finally {
+      server.closeAllConnections()
+      await new Promise((resolve) => server.close(resolve))
+    }
   })
 })
 
@@ -580,6 +691,64 @@ describe('KtClient preflight checks', () => {
     expect(fake.clientMessages).toHaveLength(0)
     const stopRequest = fake.httpRequests.find((item) => item.url.endsWith('/interrupt'))
     expect(stopRequest?.token).toBe(token)
+  })
+
+  const busyState: HttpReply = {
+    status: 200,
+    body: { creatures: [{ creature_id: 'c1', is_processing: true }] }
+  }
+  const freeState: HttpReply = {
+    status: 200,
+    body: { creatures: [{ creature_id: 'c1', is_processing: false }] }
+  }
+  const stateAsked = (fake: FakeKt): number =>
+    fake.httpRequests.filter((item) => item.url === '/api/sessions/active/s1').length
+
+  it('waits for a turn that KT still counts, and then sends once', async () => {
+    const token = 'host-token-late'
+    const fake = await startFakeKt(token)
+    fake.replies.state = busyState
+    const client = makeClient(fake, token, undefined, 3000)
+    const run = client.runTurn({
+      conversation: { sessionId: 's1', creatureId: 'c1' },
+      content: [{ type: 'text', text: 'next' }],
+      signal: new AbortController().signal,
+      onEvent: () => undefined,
+      confirm: async () => false
+    })
+    await fake.waitForHttp((item) => item.url === '/api/sessions/active/s1')
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    expect(fake.wsRequests).toHaveLength(0)
+    fake.replies.state = freeState
+    await fake.waitForInput('c1')
+    fake.send('c1', { type: 'processing_start' })
+    fake.send('c1', { type: 'idle' })
+    await expect(run).resolves.toBe('completed')
+    expect(fake.clientMessages).toHaveLength(1)
+    expect(fake.stopRequests).toBe(0)
+    expect(stateAsked(fake)).toBeGreaterThanOrEqual(3)
+  })
+
+  it('ends the wait at once when the user stops', async () => {
+    const token = 'host-token-stop-waiting'
+    const fake = await startFakeKt(token)
+    fake.replies.state = busyState
+    const client = makeClient(fake, token, undefined, 60_000)
+    const abort = new AbortController()
+    const run = client.runTurn({
+      conversation: { sessionId: 's1', creatureId: 'c1' },
+      content: [{ type: 'text', text: 'never' }],
+      signal: abort.signal,
+      onEvent: () => undefined,
+      confirm: async () => false
+    })
+    await fake.waitForHttp((item) => item.url === '/api/sessions/active/s1')
+    const from = Date.now()
+    abort.abort()
+    await expect(run).resolves.toBe('cancelled')
+    expect(Date.now() - from).toBeLessThan(1000)
+    expect(fake.clientMessages).toHaveLength(0)
+    expect(fake.stopRequests).toBe(0)
   })
 
   it('fails closed when the state response is malformed or the state query fails', async () => {

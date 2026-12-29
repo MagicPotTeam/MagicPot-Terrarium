@@ -15,3 +15,6 @@ tsconfig.*.json
 
 # Deterministic connectivity probe; verified by build-figplugin-bridge-readiness.mjs.
 ../../packages/figplugin-hosts/shared/bridge-readiness.js
+
+# License files of other packages, kept byte for byte as the npm registry gave them.
+../../scripts/licenses/kt-panel

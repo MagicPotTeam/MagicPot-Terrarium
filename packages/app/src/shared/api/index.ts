@@ -25,6 +25,7 @@ import { AppUpdateSvc, appUpdateSvcDef } from './svcAppUpdate'
 import { MagicAgentPlatformSvc, magicAgentPlatformSvcDef } from './svcMagicAgentPlatform'
 import { ManagedMediaSvc, managedMediaSvcDef } from './svcManagedMedia'
 import { ReportBundlesSvc, reportBundlesSvcDef } from './svcReportBundles'
+import { KtPanelSvc, ktPanelSvcDef } from './svcKtPanel'
 import { apiExtensionDef, type ApiExtensionServices } from './extensionServices'
 
 export type BaseApi = {
@@ -54,6 +55,7 @@ export type BaseApi = {
   svcMagicAgentPlatform: MagicAgentPlatformSvc
   svcManagedMedia: ManagedMediaSvc
   svcReportBundles: ReportBundlesSvc
+  svcKtPanel: KtPanelSvc
 }
 
 export type Api = BaseApi & ApiExtensionServices
@@ -85,5 +87,6 @@ export const apiDef: ApiDefSheet<Api> = {
   svcMagicAgentPlatform: magicAgentPlatformSvcDef,
   svcManagedMedia: managedMediaSvcDef,
   svcReportBundles: reportBundlesSvcDef,
+  svcKtPanel: ktPanelSvcDef,
   ...apiExtensionDef
 }

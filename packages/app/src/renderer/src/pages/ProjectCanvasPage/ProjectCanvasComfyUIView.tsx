@@ -129,7 +129,8 @@ export default function ProjectCanvasComfyUIView({ active }: ProjectCanvasComfyU
           key={`${origin}#${frameKey}`}
           title="ComfyUI"
           src={origin}
-          allow="clipboard-read; clipboard-write; fullscreen"
+          // The last one so that ComfyUI, which is the user's own, can focus as it did.
+          allow="clipboard-read; clipboard-write; fullscreen; focus-without-user-activation"
           sx={{
             display: 'block',
             flex: 1,

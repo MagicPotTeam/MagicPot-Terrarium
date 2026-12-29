@@ -15,10 +15,7 @@ import { attachRendererDiagnostics } from './rendererDiagnostics'
 import { getAuthoritativeMainWindow, winController } from './winControls'
 import { attachWindowStatePersistence, readWindowState, type WindowState } from './windowState'
 import { normalizeAllowedExternalUrl } from './utils/externalUrl'
-import {
-  isAllowedSubframeNavigation,
-  isTrustedRendererNavigation
-} from './utils/rendererNavigation'
+import { isTrustedRendererNavigation } from './utils/rendererNavigation'
 import { authorizeScopedLocalMediaPath } from './localMediaAccess'
 import { getLocalMediaTempRootPath } from './localMediaAllowedRoots'
 import {
@@ -28,6 +25,7 @@ import {
 import { CANVAS_DRAG_TEMP_ROOT_REFUSED, writeCanvasSystemDragFiles } from './canvasSystemDragFiles'
 import { installInstalledCatalogReadBinding } from './magicAgentRuntime/installedCatalogReadBinding'
 import { installStartupStorageReadBinding } from './storageMetadata/startupStorageReadBinding'
+import { installKtPanelFrameNavigation } from './ktPanel/frameNavigation'
 import {
   registerMagicAgentTrustedRouteBinding,
   unregisterMagicAgentTrustedRouteBinding
@@ -190,6 +188,9 @@ export function createMainWindow(onCreated?: (window: BrowserWindow) => void): B
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      // So that the preload script also runs in the frames inside, where it gives nothing of
+      // MagicPot and takes WebRTC away (preload/index.ts). It runs there with Node behind it.
+      nodeIntegrationInSubFrames: true,
       webviewTag: false,
       backgroundThrottling: !testUiPolicy.hideWindow,
       devTools: !app.isPackaged
@@ -254,17 +255,9 @@ export function createMainWindow(onCreated?: (window: BrowserWindow) => void): B
       console.warn('[App] blocked untrusted renderer navigation:', url)
     })
 
-    // Frames (the canvas's ComfyUI page and what it embeds) may load web pages and inline
-    // documents only: never a local file, local-media: or a protocol the operating system opens
-    // (search-ms:, ms-*:). The main frame is will-navigate's.
-    mainWindow.webContents.on('will-frame-navigate', (details) => {
-      if (details.isMainFrame || isAllowedSubframeNavigation(details.url)) {
-        return
-      }
-
-      details.preventDefault()
-      console.warn('[App] blocked frame navigation:', details.url.slice(0, 300))
-    })
+    // Panel frames (and their children) never leave a live panel document, redirects included.
+    // Ordinary frames, such as ComfyUI, retain their existing navigation policy.
+    installKtPanelFrameNavigation(mainWindow.webContents)
 
     mainWindow.webContents.setWindowOpenHandler((details) => {
       try {

@@ -264,6 +264,16 @@ describe('createMainWindow teardown', () => {
     expect(events.map((event) => window.webContents.listenerCount(event))).toEqual(before)
   })
 
+  it('runs the preload script in its frames too, with the page still isolated from it', () => {
+    createMainWindow()
+    expect(vi.mocked(BrowserWindow).mock.calls[0]?.[0]?.webPreferences).toMatchObject({
+      nodeIntegrationInSubFrames: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    })
+  })
+
   it('paints the dark theme background, never white, while no page is shown', async () => {
     createMainWindow()
     const options = vi.mocked(BrowserWindow).mock.calls[0]?.[0]

@@ -92,10 +92,11 @@ export async function findKtInstallation(
 async function createKtAgent(): Promise<KtAgent> {
   const installation = await findKtInstallation()
   const userDataDir = app.getPath('userData')
-  const [core, toolsModule, fetchModule] = await Promise.all([
+  const [core, toolsModule, fetchModule, canvasModule] = await Promise.all([
     import('@magicpot/terrarium-core'),
     import('../api/canvasCreativeTools'),
-    import('../llmProxy/electronRequestFetch')
+    import('../llmProxy/electronRequestFetch'),
+    import('./ktCanvasTools')
   ])
   // The same network as the current agent, so that the system proxy applies here too.
   const modelFetch = fetchModule.createMainProcessElectronFetch()
@@ -117,6 +118,7 @@ async function createKtAgent(): Promise<KtAgent> {
   const expectedNames = toolsModule.CANVAS_CREATIVE_TOOL_NAMES
   if (listed.length !== expectedNames.length) throw new Error(TOOLS_INCOMPLETE_ERROR)
   const byName = new Map(listed.map((tool) => [tool.name, tool]))
+  const onlyRead = canvasModule.ktCanvasToolsThatOnlyRead()
   const tools = expectedNames.map((name) => {
     const tool = byName.get(name)
     if (
@@ -132,7 +134,8 @@ async function createKtAgent(): Promise<KtAgent> {
     return {
       name: tool.name,
       description: tool.description,
-      inputSchema: structuredClone(tool.inputSchema)
+      inputSchema: structuredClone(tool.inputSchema),
+      ...(onlyRead.has(tool.name) ? { readOnly: true } : {})
     }
   })
 
@@ -142,7 +145,9 @@ async function createKtAgent(): Promise<KtAgent> {
     ktSourceRoot: installation.ktSourceRoot,
     creatureSourceDir: installation.creatureSourceDir,
     tools,
-    fetch: modelFetch
+    fetch: modelFetch,
+    // The user's own KT skills. Only this folder: KT's home stays MagicPot's.
+    personalSkillsDir: path.join(app.getPath('home'), '.kohakuterrarium', 'skills')
   })
   return new core.KtAgent({ userDataDir, runtime })
 }

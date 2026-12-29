@@ -214,7 +214,14 @@ test('import is inert; preload exposes only the fixed request channel and enable
   assert.equal(h.importedElectron(), 0)
   assert.equal(h.spawnCalls.length, 0)
   let exposed, invoked
-  vm.runInNewContext(h.exports.createIsolatedCppPreviewPreloadSource({ enabled: true }), {
+  const source = h.exports.createIsolatedCppPreviewPreloadSource({ enabled: true })
+  // In a frame inside a window it does not so much as load Electron.
+  vm.runInNewContext(source, {
+    process: { isMainFrame: false },
+    require: () => assert.fail('a frame inside a window gets no bridge')
+  })
+  vm.runInNewContext(source, {
+    process: { isMainFrame: true },
     require(name) {
       assert.equal(name, 'electron')
       return {

@@ -1068,12 +1068,45 @@ describe('KtModelRelay route removal interrupts active requests', () => {
       request.end(']}')
     })
     expect(result.status).toBe(403)
-    expect(result.text).toContain('Unknown conversation.')
+    expect(result.text).toContain('MagicPot does not know this conversation.')
     expect(upstreamCalls).toBe(0)
   })
 })
 
 describe('KtModelRelay model-based conversation lookup', () => {
+  it('asks the one admission for a named request and the other for a borrowed one', async () => {
+    const upstream = await startUpstream((request, response) => {
+      void readRequestBody(request).then(() => {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end('{}')
+      })
+    })
+    const relay = await startRelay('t')
+    const asked: string[] = []
+    let refuse = false
+    relay.setRoute(
+      'conv-1',
+      {
+        endpoint: `http://127.0.0.1:${upstream.port}/v1/chat/completions`,
+        apiKey: 'k',
+        model: 'm'
+      },
+      {
+        beforeRequest: async () => void asked.push('named'),
+        beforeBorrowed: async () => {
+          asked.push('borrowed')
+          if (refuse) throw new Error('no')
+        }
+      }
+    )
+    const borrowed = () => post(relay, 't', { model: 'agent', prompt_cache_key: 'conv-1' })
+    expect((await post(relay, 't', { model: 'conv-1' })).status).toBe(200)
+    expect((await borrowed()).status).toBe(200)
+    refuse = true
+    expect((await borrowed()).status).toBe(403)
+    expect(asked).toEqual(['named', 'borrowed', 'borrowed'])
+  })
+
   it('accepts requests without prompt_cache_key when model names a known conversation', async () => {
     const recorded: Array<{ headers: http.IncomingHttpHeaders; body: string }> = []
     const upstream = await startUpstream((request, response) => {
@@ -1111,7 +1144,7 @@ describe('KtModelRelay model-based conversation lookup', () => {
     })
   })
 
-  it('rejects unknown or invalid model lookup and never falls back when prompt_cache_key is unknown', async () => {
+  it('rejects a request that neither names a conversation nor belongs to a known session', async () => {
     let upstreamCalls = 0
     const upstream = await startUpstream((_request, response) => {
       upstreamCalls += 1
@@ -1129,16 +1162,58 @@ describe('KtModelRelay model-based conversation lookup', () => {
       {},
       { model: '' },
       { model: 12 },
-      { prompt_cache_key: 'missing', model: 'conv-1' },
-      { prompt_cache_key: '', model: 'conv-1' },
-      { prompt_cache_key: null, model: 'conv-1' }
+      { prompt_cache_key: 'missing', model: 'agent' },
+      { prompt_cache_key: '', model: 'agent' },
+      { prompt_cache_key: null, model: 'agent' }
     ]
     for (const body of bodies) {
       const response = await post(relay, 't', body)
       expect(response.status).toBe(403)
-      expect(await response.json()).toEqual({ error: { message: 'Unknown conversation.' } })
+      expect(await response.json()).toEqual({
+        error: {
+          message: expect.stringMatching(
+            /^MagicPot does not know this conversation\. .* \/ MagicPot 不认识这个对话。/
+          )
+        }
+      })
     }
     expect(upstreamCalls).toBe(0)
+  })
+
+  it('takes a request for the conversation its model names, and admits it there only', async () => {
+    const served: string[] = []
+    const upstream = await startUpstream((request, response) => {
+      void readRequestBody(request).then(() => {
+        served.push(String(request.headers.authorization))
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end('{}')
+      })
+    })
+    const relay = await startRelay('t')
+    const admitted: string[] = []
+    for (const id of ['first', 'second'])
+      relay.setRoute(
+        id,
+        {
+          endpoint: `http://127.0.0.1:${upstream.port}/v1/chat/completions`,
+          apiKey: `key-of-${id}`,
+          model: 'm'
+        },
+        { beforeRequest: async () => void admitted.push(id) }
+      )
+    // A second agent of the session, or a fork: it sends the id of the first as its cache key.
+    await post(relay, 't', { model: 'second', prompt_cache_key: 'first', messages: [] })
+    expect(admitted).toEqual(['second'])
+    expect(served).toEqual(['Bearer key-of-second'])
+    // One that has no route of its own yet gets the model and opens no turn of the first.
+    const early = await post(relay, 't', {
+      model: 'agent',
+      prompt_cache_key: 'first',
+      messages: []
+    })
+    expect(early.status).toBe(200)
+    expect(admitted).toEqual(['second'])
+    expect(served).toEqual(['Bearer key-of-second', 'Bearer key-of-first'])
   })
 
   it('routes two conversations identified by model to their own upstreams', async () => {

@@ -95,6 +95,7 @@ function writePythonStub(root, sitePackagesSource, outRoot) {
       `const pythonDir = ${staged}`,
       'fs.cpSync(sitePackagesSource, path.join(pythonDir, "Lib", "site-packages"), { recursive: true })',
       'fs.writeFileSync(path.join(pythonDir, "pip-args.json"), JSON.stringify(process.argv.slice(2)))',
+      'fs.writeFileSync(path.join(pythonDir, "beside-pip.json"), JSON.stringify(fs.readdirSync(pythonDir)))',
       'fs.writeFileSync(path.join(pythonDir, "python.exe"), "stub-python")'
     ].join('\n')
   )
@@ -189,8 +190,23 @@ windowsOnly('prepareEmbeddedKt', { timeout: 60_000 }, () => {
       cacheRoot: workspace.cacheRoot,
       pythonCommand: process.execPath,
       pythonCommandArgs: [scriptPath],
+      // The license texts of the made-up extension of these tests. A test that brings its own
+      // has written them already, so they are not written over.
+      ...('ktPanelNoticesPath' in overrides
+        ? {}
+        : {
+            ktPanelNoticesPath: writeNotices(
+              workspace,
+              '适用于 KohakuTerrarium VS Code 扩展 9.9.9。'
+            )
+          }),
       ...overrides
     })
+  }
+
+  function writeNotices(workspace, content) {
+    writeFile(workspace.root, 'notices.txt', `KohakuTerrarium 面板：第三方许可原文\n${content}\n`)
+    return path.join(workspace.root, 'notices.txt')
   }
 
   it('stages the runtime, the KT source without caches, the manifest and the licenses', async () => {
@@ -245,6 +261,142 @@ windowsOnly('prepareEmbeddedKt', { timeout: 60_000 }, () => {
     expect(inventory).toContain('BSD License')
     expect(inventory).toContain('licenses/COPYING')
     expect(inventory).toContain('LICENSE.txt')
+  })
+
+  // An extension as its build leaves it, beside what must stay behind.
+  const builtExtension = {
+    'dist/extension.cjs': 'extension',
+    'dist/bridge.js': 'bridge',
+    'dist/page/index.html': '<html></html>',
+    'dist/page/assets/app-abc.js': 'app',
+    'media/kohaku-icon.png': 'icon',
+    'l10n/bundle.l10n.zh-cn.json': '{}',
+    'package.json': '{"version":"9.9.9"}',
+    LICENSE: 'EXTENSION LICENSE'
+  }
+  const leftBehind = {
+    'dist/extension.cjs.map': 'map',
+    'dist/page/ext-shared/testing/sdk-mock.js': 'mock',
+    'dist/node_modules/x/index.js': 'x',
+    'dist/web.log': 'log',
+    'media/store/shot.png': 'shot',
+    'node_modules/ws/index.js': 'ws',
+    'src/extension.cjs': 'source',
+    'test/page.test.mjs': 'test',
+    'scripts/build.cjs': 'build',
+    'README.md': 'readme',
+    'package-lock.json': '{}'
+  }
+  const putExtension = (workspace, files) => {
+    for (const [file, content] of Object.entries(files))
+      writeFile(workspace.ktSourceDir, `extensions/vscode/${file}`, content)
+  }
+  const staged = (result) =>
+    collectRelativePaths(result.ktDir)
+      .filter((file) => file.startsWith('extensions/'))
+      .map((file) => file.slice('extensions/vscode/'.length))
+      .sort()
+  const logged = () => console.log.mock.calls.flat().join('\n')
+
+  it('stages the built extension, and nothing else of its folder, into the manifest', async () => {
+    const workspace = createWorkspace()
+    putExtension(workspace, { ...builtExtension, ...leftBehind })
+    const result = await runPrepare(workspace)
+
+    expect(staged(result)).toEqual(Object.keys(builtExtension).sort())
+    const manifest = fs.readFileSync(result.manifestPath, 'utf8')
+    for (const file of Object.keys(builtExtension))
+      expect(manifest).toContain(`kohakuterrarium/extensions/vscode/${file}:`)
+    expect(manifest).not.toContain('extensions/vscode/src/')
+  })
+
+  it('packs as before from a source without a built panel, says so, and keeps no old one', async () => {
+    const workspace = createWorkspace()
+    putExtension(workspace, builtExtension)
+    await runPrepare(workspace)
+    fs.rmSync(path.join(workspace.ktSourceDir, 'extensions', 'vscode', 'dist'), { recursive: true })
+
+    vi.spyOn(console, 'log')
+    const result = await runPrepare(workspace)
+    expect(staged(result)).toEqual([])
+    expect(fs.existsSync(path.join(result.ktDir, 'extensions'))).toBe(false)
+    expect(logged()).toContain('不含新面板，应用会用旧面板')
+    expect(fs.readFileSync(result.manifestPath, 'utf8')).not.toContain('extensions/')
+    vi.restoreAllMocks()
+  })
+
+  it.each(['dist/extension.cjs', 'dist/bridge.js', 'dist/page/index.html', 'package.json'])(
+    'stops before anything is fetched when half a panel is built: no %s',
+    async (file) => {
+      const workspace = createWorkspace()
+      putExtension(workspace, builtExtension)
+      fs.rmSync(path.join(workspace.ktSourceDir, 'extensions', 'vscode', file))
+      await expect(runPrepare(workspace)).rejects.toThrow(
+        file === 'package.json' ? 'KT extension package.json' : `missing: ${file}`
+      )
+      expect(fs.existsSync(workspace.outRoot)).toBe(false)
+    }
+  )
+
+  it.each([
+    ['the texts are of another version', {}, '适用于 KohakuTerrarium VS Code 扩展 9.9.8。'],
+    ['the texts say no version', {}, '适用于一个面板。'],
+    ['the panel says no version', { 'package.json': '{}' }, undefined],
+    ['its package.json cannot be read', { 'package.json': '{' }, undefined],
+    [
+      'its version is no text',
+      { 'package.json': '{"version":9}' },
+      '适用于 KohakuTerrarium VS Code 扩展 9。'
+    ]
+  ])('stops before anything is fetched when %s', async (_name, files, notices) => {
+    const workspace = createWorkspace()
+    putExtension(workspace, { ...builtExtension, ...files })
+    const overrides = notices ? { ktPanelNoticesPath: writeNotices(workspace, notices) } : {}
+    await expect(runPrepare(workspace, overrides)).rejects.toThrow(
+      'scripts/build-kt-panel-licenses.mjs'
+    )
+    expect(fs.existsSync(workspace.outRoot)).toBe(false)
+  })
+
+  it('holds the panel against the license texts the app ships, unless told otherwise', async () => {
+    const shipped = path.join(
+      repoRoot,
+      'packages/runtime-assets/resources/licenses/THIRD_PARTY_KT_PANEL.txt'
+    )
+    const [, version] = /扩展 ([\d.]+)。/.exec(fs.readFileSync(shipped, 'utf8'))
+    const workspace = createWorkspace()
+    putExtension(workspace, builtExtension)
+    await expect(runPrepare(workspace, { ktPanelNoticesPath: undefined })).rejects.toThrow(
+      `面板版本 9.9.9，许可原文版本 ${version}（${shipped}）`
+    )
+    putExtension(workspace, { 'package.json': JSON.stringify({ version }) })
+    const result = await runPrepare(workspace, { ktPanelNoticesPath: undefined })
+    expect(staged(result)).toContain('dist/extension.cjs')
+  })
+
+  it('asks for no license texts when there is no new panel', async () => {
+    const workspace = createWorkspace()
+    const result = await runPrepare(workspace, {
+      ktPanelNoticesPath: path.join(workspace.root, 'none.txt')
+    })
+    expect(staged(result)).toEqual([])
+  })
+
+  it('marks the Python so that the libraries of extensions go into the data folder', async () => {
+    const workspace = createWorkspace()
+    const result = await runPrepare(workspace)
+    const read = (name) => fs.readFileSync(path.join(result.pythonDir, name), 'utf8')
+
+    expect(JSON.parse(read('installed-by.json'))).toEqual({
+      manager: 'winget',
+      package: 'MagicPot'
+    })
+    expect(read('pip.ini')).toBe('[install]\nignore-installed = true\n')
+    const manifest = fs.readFileSync(result.manifestPath, 'utf8').split('\n')
+    for (const name of ['installed-by.json', 'pip.ini'])
+      expect(manifest.some((line) => line.startsWith(`kt_python/${name}:`))).toBe(true)
+    // The stub notes what stands beside it when pip is run: its own pip.ini is not there yet.
+    expect(JSON.parse(read('beside-pip.json'))).not.toContain('pip.ini')
   })
 
   it('produces the identical tree when run twice over the same inputs', async () => {

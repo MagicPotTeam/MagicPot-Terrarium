@@ -72,6 +72,11 @@ describe('ProjectCanvasComfyUIView', () => {
     await waitFor(() => expect(frame()).not.toBeNull())
     const shown = frame()
     expect(shown).toHaveAttribute('src', ORIGIN)
+    // Without the last one a frame of another origin cannot focus itself (main/appRuntime.ts).
+    expect(shown).toHaveAttribute(
+      'allow',
+      'clipboard-read; clipboard-write; fullscreen; focus-without-user-activation'
+    )
     expect(h.fetch).toHaveBeenCalledWith(ORIGIN, expect.objectContaining({ mode: 'no-cors' }))
 
     rerender(<ProjectCanvasComfyUIView active={false} />)

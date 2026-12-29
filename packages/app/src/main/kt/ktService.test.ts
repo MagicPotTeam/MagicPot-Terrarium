@@ -83,7 +83,8 @@ const control = vi.hoisted(() => {
 const electronFetch = vi.hoisted(() => vi.fn())
 vi.mock('electron', () => ({
   app: {
-    getPath: () => control.userDataDir
+    getPath: (name: string) =>
+      name === 'home' ? `${control.userDataDir}-home` : control.userDataDir
   },
   net: { fetch: electronFetch }
 }))
@@ -548,6 +549,10 @@ describe('Kt service lifecycle', () => {
     const options = control.runtimeOptions[0]
     if (options === undefined) throw new Error('missing runtime options')
     expect(options.userDataDir).toBe(control.userDataDir)
+    // The user's own folder of skills, and only that one.
+    expect(options.personalSkillsDir).toBe(
+      path.join(`${control.userDataDir}-home`, '.kohakuterrarium', 'skills')
+    )
     expect(options.pythonPath).toBe(fixture.pythonPath)
     expect(options.ktSourceRoot).toBe(path.join(fixture.projectRoot, 'vendor', 'kohakuterrarium'))
     expect(options.creatureSourceDir).toBe(path.join(fixture.resourceRoot, 'kt', 'creature'))
@@ -587,6 +592,23 @@ describe('Kt service lifecycle', () => {
       names.push(name)
     }
     expect(names).toEqual([...actual.CANVAS_CREATIVE_TOOL_NAMES])
+    // Marked as only reading: the ones that only look. Never one that the user is asked about.
+    const marked = tools.filter(isRecord).filter((item) => 'readOnly' in item)
+    expect(marked.map((item) => [item.name, item.readOnly])).toEqual(
+      names
+        .filter(
+          (name) =>
+            ![
+              'comfyui.workflow.submit',
+              'canvas.export',
+              'image.create',
+              'video.create',
+              'asset.import'
+            ].includes(name)
+        )
+        .map((name) => [name, true])
+    )
+    expect(marked).toHaveLength(11)
     const assertion = control.providerAssertions[0]
     expect(assertion).toBeTypeOf('function')
     if (assertion === undefined) throw new Error('missing assertInvocation')

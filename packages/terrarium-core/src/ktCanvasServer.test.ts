@@ -290,6 +290,50 @@ describe('KtCanvasServer', () => {
     expect(JSON.stringify(exportTool.inputSchema)).toContain('format')
   })
 
+  it('says that a tool only reads for the ones marked so, and nothing of the others', async () => {
+    const server = await startCanvas({
+      tools: [
+        { ...TOOLS[0]!, readOnly: true },
+        TOOLS[1]!,
+        { name: 'canvas.other', description: 'x', inputSchema: {}, readOnly: false }
+      ]
+    })
+    const client = await connectClient(server)
+    const listed = await client.listTools()
+    expect(listed.tools.map((tool) => [tool.name, tool.annotations])).toEqual([
+      ['canvas.status', { readOnlyHint: true }],
+      ['canvas.export', undefined],
+      ['canvas.other', undefined]
+    ])
+  })
+
+  it.each([
+    ['what the panel gives', 'THE-CALL-WAS-CUT', 'THE-CALL-WAS-CUT'],
+    ['the plain words', undefined, 'Canvas call ended.']
+  ])('tells a call that the end of the turn cuts off %s', async (_what, said, told) => {
+    const server = await startCanvas()
+    let began!: () => void
+    const running = new Promise<void>((resolve) => (began = resolve))
+    const endTurn = server.openTurn(
+      'magicpot_1a2b3c4d',
+      () => {
+        began()
+        return new Promise<string>(() => undefined)
+      },
+      said === undefined ? undefined : () => said
+    )
+    const client = await connectClient(server)
+    const calling = client.callTool({
+      name: 'canvas.export',
+      arguments: { body: SAMPLE_BODY, mac: SAMPLE_MAC }
+    })
+    await running
+    endTurn()
+    const result = await calling
+    expect(result.isError).toBe(true)
+    expect(resultText(result)).toBe(told)
+  })
+
   it('accepts the fixed Python-signed sample ticket with Chinese text and spaces intact', async () => {
     const server = await startCanvas()
     const received: Array<{ name: string; args: Record<string, unknown> }> = []
@@ -642,5 +686,84 @@ describe('KtCanvasServer', () => {
       probe.listen(port, '127.0.0.1', () => resolve())
     })
     netServers.push(probe)
+  })
+})
+
+describe('cancelling one call', () => {
+  const named = (job: string | undefined, args: Record<string, unknown> = {}) =>
+    signBody(
+      JSON.stringify({
+        conversation: CONVERSATION,
+        tool: 'canvas.export',
+        args,
+        nonce: randomUUID(),
+        ...(job === undefined ? {} : { job })
+      })
+    )
+  const running = async () => {
+    const server = await startCanvas()
+    const signals: AbortSignal[] = []
+    const ends: Array<(text: string) => void> = []
+    const close = server.openTurn(
+      CONVERSATION,
+      (_name, _args, signal) => {
+        signals.push(signal)
+        return new Promise<string>((resolve) => ends.push(resolve))
+      },
+      (signal) => `told ${(signal.reason as { ktCancelled?: boolean }).ktCancelled === true}`
+    )
+    const client = await connectClient(server)
+    /** Waits until the call has arrived, not until it is answered. */
+    const open = async (job: string | undefined) => {
+      const before = signals.length
+      const answer = client
+        .callTool({ name: 'canvas.export', arguments: named(job) })
+        .then((result) => resultText(result))
+      await vi.waitFor(() => expect(signals).toHaveLength(before + 1))
+      return { answer }
+    }
+    return { server, client, signals, ends, open, close }
+  }
+
+  it('cuts off that call only and leaves the turn open', async () => {
+    const t = await running()
+    const first = await t.open('job_1')
+    const second = await t.open('job_2')
+    expect(t.server.cancelCall(CONVERSATION, 'job_2')).toBe('told true')
+    expect(t.signals.map((signal) => signal.aborted)).toEqual([false, true])
+    await expect(second.answer).resolves.toBe('told true')
+    const third = await t.open('job_3')
+    t.ends[0]!('first')
+    t.ends[2]!('third')
+    await expect(first.answer).resolves.toBe('first')
+    await expect(third.answer).resolves.toBe('third')
+  })
+
+  it('knows none that has been answered, nor one of another conversation', async () => {
+    const t = await running()
+    const first = await t.open('job_1')
+    expect(t.server.cancelCall('another', 'job_1')).toBeUndefined()
+    t.ends[0]!('done')
+    await first.answer
+    expect(t.server.cancelCall(CONVERSATION, 'job_1')).toBeUndefined()
+    expect(t.signals[0]!.aborted).toBe(false)
+  })
+
+  it('takes a ticket without the id of the call, and has nothing to cancel it by', async () => {
+    const t = await running()
+    const first = await t.open(undefined)
+    t.ends[0]!('done')
+    await expect(first.answer).resolves.toBe('done')
+  })
+
+  it('refuses a ticket whose id of the call was added or changed', async () => {
+    const t = await running()
+    const signed = named('job_1')
+    const changed = { body: signed.body.replace('job_1', 'job_2'), mac: signed.mac }
+    await expectInvalidCall(t.client, 'canvas.export', changed)
+    const without = named(undefined)
+    const added = { body: without.body.replace(/}$/, ',"job":"job_2"}'), mac: without.mac }
+    await expectInvalidCall(t.client, 'canvas.export', added)
+    expect(t.signals).toHaveLength(0)
   })
 })

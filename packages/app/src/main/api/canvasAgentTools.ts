@@ -75,6 +75,8 @@ type InvocationScope = {
   active: boolean
   owner: object
   signal?: AbortSignal
+  /** Told when the user has confirmed what this call is about to do. */
+  approved?: () => void
 }
 const invocationScope = new AsyncLocalStorage<InvocationScope | undefined>()
 const routeKey = (route: AgentRouteLike): string => getAgentSessionKey(normalizeAgentRoute(route))
@@ -88,7 +90,13 @@ export type CanvasReadAdmission = {
   ): Promise<T>
 }
 export type CanvasToolAdmission = {
-  run<T>(tool: string, signal: AbortSignal | undefined, operation: () => Promise<T>): Promise<T>
+  run<T>(
+    tool: string,
+    signal: AbortSignal | undefined,
+    operation: () => Promise<T>,
+    /** Called when a confirmation that the operation asks for has been given. */
+    approved?: () => void
+  ): Promise<T>
 }
 
 /** No serializable request flag or model-provided metadata can create this scope. */
@@ -1172,6 +1180,80 @@ export function prepareCanvasAgentTools<T extends LLMChatReq>(
     processes?.release(false)
     subagents?.dispose()
     interactions?.dispose()
+    throw error
+  }
+}
+
+/**
+ * The canvas tools of one turn in the KohakuTerrarium panel. KohakuTerrarium keeps those
+ * conversations, so there is no chat request to prepare here. The window, the project and every
+ * single call are checked as in a chat turn.
+ */
+export function prepareKtPanelCanvas(
+  scope: AgentThreadInteractionScope,
+  invocation: ServiceInvocationContext
+): {
+  signal: AbortSignal
+  admission: CanvasToolAdmission
+  toolProvider: AssistantRunToolProvider
+  dispose: () => void
+} {
+  const lease = agentThreadInteractions.createScoped(scope, invocation)
+  if (!lease) throw new Error('KohakuTerrarium is only available in an open project.')
+  try {
+    const route = Object.freeze(normalizeAgentRoute(scope.route))
+    const key = routeKey(route)
+    const owner = {}
+    const toolProvider = createCanvasCreativeToolProvider({
+      route,
+      assertInvocation: (tool) => {
+        lease.assertLive()
+        if (
+          invocationScope.getStore()?.owner !== owner ||
+          !isCanvasApprovalToolInvocation(route, tool)
+        )
+          throw new Error('Tool requires a live Agent thread invocation.')
+      },
+      onApproved: () => {
+        const call = invocationScope.getStore()
+        if (call?.owner === owner) call.approved?.()
+      }
+    })
+    const names = new Set(toolProvider.listTools().map((tool) => tool.name))
+    return {
+      signal: lease.signal,
+      toolProvider,
+      dispose: () => lease.dispose(),
+      admission: {
+        async run<T>(
+          tool: string,
+          signal: AbortSignal | undefined,
+          operation: () => Promise<T>,
+          approved?: () => void
+        ): Promise<T> {
+          signal?.throwIfAborted()
+          lease.assertLive()
+          if (!names.has(tool)) throw new Error('Tool is not available to KohakuTerrarium.')
+          const call: InvocationScope = {
+            routeKey: key,
+            tool,
+            signal,
+            active: true,
+            owner,
+            approved
+          }
+          return invocationScope.run(call, async () => {
+            try {
+              return await operation()
+            } finally {
+              call.active = false
+            }
+          })
+        }
+      }
+    }
+  } catch (error) {
+    lease.dispose()
     throw error
   }
 }

@@ -14,6 +14,7 @@ MagicPot 是一个基于 Electron 的 AI 工作台。它把 AI 对话、ComfyUI 
 - **Model Browser**：在配置了 ComfyUI 目录后浏览模型和相关文件。
 - **Settings**：配置 Python、ComfyUI、LLM、MCP、插件、主题和应用行为。
 - **Logs / Terminal**：查看应用日志、ComfyUI 运行状态和诊断信息。
+- **KohakuTerrarium 面板（试用）**：默认关闭，在设置里打开后，右侧 Agent 面板改用 KohakuTerrarium 的界面，可以用终端、多个智能体、MCP 服务器和定时任务。打开前请先看[能做什么、会先问什么和有哪些限制](docs/kt-panel.md)。
 
 ## 技术栈
 
@@ -39,7 +40,7 @@ MagicPot 是一个基于 Electron 的 AI 工作台。它把 AI 对话、ComfyUI 
 
 `pure` 模式需要用户自行准备可运行的 Python 与 ComfyUI。`embedded` 模式会把 Python 与 ComfyUI 一并打包，但目前 Windows embedded Python 的准备脚本只支持 Windows。
 
-KohakuTerrarium 不在任何一个安装包里。每次发布另外提供一个 `magicpot-<版本>-<时间>-kohakuterrarium.7z`，里面是 `vendor/kohakuterrarium` 子仓的 `src` 和它专用的 Python 运行时（`scripts/prepare-embedded-kt.mjs` 下载并安装依赖到 `kt_python`）。要用 KT 的人，把它解压到 MagicPot 所在的文件夹（有 `magicpot.exe` 的那个）。应用内更新不会更新 KT；换新版本时，先关掉 MagicPot，删掉原来的 `kohakuterrarium` 和 `kt_python` 两个文件夹，再解压新的。安装包里只带 KT 许可全文。本机用 `npm run package:kt:win` 打这个包，输出在 `dist/kt/`。KT 的依赖清单见 `scripts/kt-python/requirements.lock`。
+KohakuTerrarium 不在任何一个安装包里。每次发布另外提供一个 `magicpot-<版本>-<时间>-kohakuterrarium.7z`，里面是 `vendor/kohakuterrarium` 子仓的 `src` 和它专用的 Python 运行时（`scripts/prepare-embedded-kt.mjs` 下载并安装依赖到 `kt_python`）。要用 KT 的人，把它解压到 MagicPot 所在的文件夹（有 `magicpot.exe` 的那个）。应用内更新不会更新 KT；换新版本时，先关掉 MagicPot，删掉原来的 `kohakuterrarium` 和 `kt_python` 两个文件夹，再解压新的。安装包里只带 KT 许可全文。KT 源码里如果有已经构建好的 `extensions/vscode`，也会一起带上作为新面板（脚本不下载、不构建它），没有就用旧面板；带上时它的版本要和随应用带的许可原文一致，否则脚本停下，需要先重跑 `scripts/build-kt-panel-licenses.mjs`。脚本还会在 `kt_python` 里写 `installed-by.json` 和 `pip.ini`，让较新版本的 KT 把扩展包的 Python 库装进它的数据目录，而不是装进运行 KT 的这份 Python。本机用 `npm run package:kt:win` 打这个包，输出在 `dist/kt/`。KT 的依赖清单见 `scripts/kt-python/requirements.lock`。
 
 ## 初始化
 
@@ -360,6 +361,8 @@ embedded 包包含大量 Python 文件，NSIS 对大体积和大量文件的安�
 ## 致谢
 
 感谢 [KohakuTerrarium](https://github.com/Kohaku-Lab/KohakuTerrarium)。本项目包含改写自 KohakuTerrarium 的代码，版权 2024-2026 Shih-Ying Yeh (KohakuBlueLeaf) 及贡献者，按 KohakuTerrarium License 1.0 授权，许可全文见 [LICENSE.KohakuTerrarium](packages/runtime-assets/resources/licenses/LICENSE.KohakuTerrarium)。
+
+试用版右侧对话面板使用 [KohakuTerrarium 官方 VS Code 插件 3.0.0](https://github.com/Kohaku-Lab/KohakuTerrarium/tree/20b3762d91d90ae533dfe9576003e9d6838fd801/extensions/vscode)，版权 2024-2026 Shih-Ying Yeh (KohakuBlueLeaf) 及贡献者，按 KohakuTerrarium License 1.0 授权。插件文件原样使用，一个字节没改；MagicPot 代替 VS Code 加载它，并在运行时向它的页面加入自己的脚本（主题、消息转接、把画布内容放进输入框）。第三方代码、字体和图标清单见 [KT 面板第三方清单](docs/kt-panel-third-party-notices.md)。
 
 ## 许可证
 

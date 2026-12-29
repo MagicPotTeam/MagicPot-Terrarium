@@ -69,7 +69,9 @@ __pycache__/
 # Temporary & Generated files
 *.tsbuildinfo
 *.txt
+!/packages/runtime-assets/resources/licenses/*.txt
 !/scripts/licenses/saxes-6.0.0-LICENSE.txt
+!/scripts/licenses/kt-panel/**/*.txt
 !/vendor/comfyui/update/current_requirements.txt
 
 .cache/

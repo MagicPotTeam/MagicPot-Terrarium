@@ -89,6 +89,60 @@ const contentForMessage = (message: UserMessageSnapshot): KtContentPart[] => {
   return parts
 }
 
+/** Which model a profile means to KohakuTerrarium. Throws when it cannot use it. */
+export function resolveKtModel(
+  profile: LLMAPIProfile,
+  apiModeOverride?: LLMChatReq['apiMode']
+): Pick<KtChatRequest, 'model' | 'contextTokens'> {
+  if (profile.auth_mode && profile.auth_mode !== 'api_key') {
+    throw new Error('KohakuTerrarium supports only API-key authentication.')
+  }
+  const baseUrl = typeof profile.base_url === 'string' ? profile.base_url : ''
+  validateProviderBaseUrl(baseUrl)
+  if (isOpencodeZenUrl(baseUrl)) {
+    throw new Error('opencode Zen models are not supported with KohakuTerrarium.')
+  }
+  const modelName = typeof profile.model_name === 'string' ? profile.model_name : ''
+  if (modelName.trim().length === 0) {
+    throw new Error('The selected model profile is missing a model name.')
+  }
+  if (!isRunnableProfile(profile)) {
+    throw new Error('The selected model profile is missing an API key.')
+  }
+  const rawApiKey = typeof profile.api_key === 'string' ? profile.api_key : ''
+  const apiKey = rawApiKey.trim().length === 0 ? '' : rawApiKey
+  if (resolveProfileProvider(profile) !== 'openai') {
+    throw new Error('The selected model profile is not OpenAI-compatible.')
+  }
+
+  const effectiveProfile = apiModeOverride ? { ...profile, api_mode: apiModeOverride } : profile
+  const modelUse = resolveProfileModelUse(effectiveProfile)
+  const codexGateway = profile.call_type === 'cliproxyapi' || profile.call_type === 'codex'
+  const apiMode = resolveOpenAIClientApiMode(baseUrl, modelName, {
+    apiMode: codexGateway ? 'responses' : effectiveProfile.api_mode,
+    modelUse,
+    callType: profile.call_type
+  })
+  if (apiMode !== 'chat-completions') {
+    throw new Error('The selected model profile does not use the Chat Completions API.')
+  }
+
+  const contextTokens =
+    typeof profile.context_window_tokens === 'number' &&
+    Number.isInteger(profile.context_window_tokens) &&
+    profile.context_window_tokens > 0
+      ? profile.context_window_tokens
+      : DEFAULT_CONTEXT_TOKENS
+
+  const model: KtModelRoute = {
+    endpoint: chatCompletionsEndpoint(baseUrl),
+    apiKey,
+    model: modelName
+  }
+
+  return { model, contextTokens }
+}
+
 export function prepareKtChatRequest(input: {
   req: LLMChatReq
   profile: LLMAPIProfile
@@ -128,38 +182,7 @@ export function prepareKtChatRequest(input: {
     throw new Error('The last user message has no text or images.')
   }
 
-  if (profile.auth_mode && profile.auth_mode !== 'api_key') {
-    throw new Error('KohakuTerrarium supports only API-key authentication.')
-  }
-  const baseUrl = typeof profile.base_url === 'string' ? profile.base_url : ''
-  validateProviderBaseUrl(baseUrl)
-  if (isOpencodeZenUrl(baseUrl)) {
-    throw new Error('opencode Zen models are not supported with KohakuTerrarium.')
-  }
-  const modelName = typeof profile.model_name === 'string' ? profile.model_name : ''
-  if (modelName.trim().length === 0) {
-    throw new Error('The selected model profile is missing a model name.')
-  }
-  if (!isRunnableProfile(profile)) {
-    throw new Error('The selected model profile is missing an API key.')
-  }
-  const rawApiKey = typeof profile.api_key === 'string' ? profile.api_key : ''
-  const apiKey = rawApiKey.trim().length === 0 ? '' : rawApiKey
-  if (resolveProfileProvider(profile) !== 'openai') {
-    throw new Error('The selected model profile is not OpenAI-compatible.')
-  }
-
-  const effectiveProfile = req.apiMode ? { ...profile, api_mode: req.apiMode } : profile
-  const modelUse = resolveProfileModelUse(effectiveProfile)
-  const codexGateway = profile.call_type === 'cliproxyapi' || profile.call_type === 'codex'
-  const apiMode = resolveOpenAIClientApiMode(baseUrl, modelName, {
-    apiMode: codexGateway ? 'responses' : effectiveProfile.api_mode,
-    modelUse,
-    callType: profile.call_type
-  })
-  if (apiMode !== 'chat-completions') {
-    throw new Error('The selected model profile does not use the Chat Completions API.')
-  }
+  const { model, contextTokens } = resolveKtModel(profile, req.apiMode)
 
   if (req.structuredOutput !== undefined) {
     throw new Error('Structured output is not supported with KohakuTerrarium.')
@@ -194,19 +217,6 @@ export function prepareKtChatRequest(input: {
   const content: KtContentPart[] = []
   for (const message of userMessages.slice(userMessages.length - selectedCount)) {
     content.push(...contentForMessage(message))
-  }
-
-  const contextTokens =
-    typeof profile.context_window_tokens === 'number' &&
-    Number.isInteger(profile.context_window_tokens) &&
-    profile.context_window_tokens > 0
-      ? profile.context_window_tokens
-      : DEFAULT_CONTEXT_TOKENS
-
-  const model: KtModelRoute = {
-    endpoint: chatCompletionsEndpoint(baseUrl),
-    apiKey,
-    model: modelName
   }
 
   return { content, model, contextTokens }

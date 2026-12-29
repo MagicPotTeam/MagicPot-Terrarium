@@ -479,6 +479,58 @@ describe('KtProcess', { timeout: 30_000 }, () => {
     expect((await readEvidence(root)).length).toBe(1)
   })
 
+  it('copies the personal skills into the home of KT before it starts, and starts without them', async () => {
+    await prepareMode(root, 'serve')
+    const skills = path.join(root, 'my-skills')
+    await fs.mkdir(path.join(skills, 'deploy'), { recursive: true })
+    await fs.writeFile(path.join(skills, 'deploy', 'SKILL.md'), 'v1')
+    const options = makeOptions(root, { personalSkillsDir: skills }, [])
+    const copy = path.join(
+      createKtDirectories(options.userDataDir, process.platform).home,
+      '.kohakuterrarium',
+      'skills',
+      'deploy',
+      'SKILL.md'
+    )
+    const processInstance = createProcess(options)
+    await processInstance.start()
+    expect(await fs.readFile(copy, 'utf8')).toBe('v1')
+
+    // Every start makes the copy anew.
+    await processInstance.stop()
+    await fs.writeFile(path.join(skills, 'deploy', 'SKILL.md'), 'v2')
+    await processInstance.start()
+    expect(await fs.readFile(copy, 'utf8')).toBe('v2')
+
+    // A folder that is none, and one that is gone, stop nothing.
+    await processInstance.stop()
+    await fs.rm(skills, { recursive: true })
+    await fs.writeFile(skills, 'a file')
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    await expect(processInstance.start()).resolves.toBeDefined()
+    expect(warned).toHaveBeenCalledWith(expect.stringContaining('[KT] Personal skills were not'))
+    warned.mockRestore()
+    await expect(fs.stat(copy)).rejects.toThrow()
+  })
+
+  it("keeps the user's MCP servers from one start to the next", async () => {
+    await prepareMode(root, 'serve')
+    const options = makeOptions(root, {}, [])
+    const file = path.join(
+      createKtDirectories(options.userDataDir, process.platform).config,
+      'mcp_servers.yaml'
+    )
+    const processInstance = createProcess(options)
+    await processInstance.start()
+    await processInstance.stop()
+    await fs.appendFile(file, '- name: mine\n  url: http://mine.test\n')
+
+    await processInstance.start()
+    const content = await fs.readFile(file, 'utf8')
+    expect(content).toContain('${MAGICPOT_KT_CANVAS_URL}')
+    expect(content).toContain('- name: mine\n  url: http://mine.test\n')
+  })
+
   it('hides the console window when starting KT', async () => {
     await prepareMode(root, 'serve')
     const processInstance = createProcess(makeOptions(root, {}, []))
@@ -576,6 +628,7 @@ describe('KtProcess', { timeout: 30_000 }, () => {
       'KT_AUTH_HOST_TOKEN',
       'KT_AUTH_LOOPBACK_BYPASS',
       'KT_AUTO_RESUME',
+      'KT_NODE_PROCESS',
       'OPENAI_API_KEY',
       'HTTP_PROXY',
       'HTTPS_PROXY',
@@ -665,6 +718,7 @@ describe('KtProcess', { timeout: 30_000 }, () => {
         'KT_AUTH_HOST_TOKEN',
         'KT_AUTH_LOOPBACK_BYPASS',
         'KT_AUTO_RESUME',
+        'KT_NODE_PROCESS',
         'KT_SESSION_SUMMARY_SOURCE',
         'KT_LOG_STDERR',
         'MAGICPOT_KT_MODEL_URL',

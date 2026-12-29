@@ -113,7 +113,8 @@
     "agent_kt": {
       "title": "KohakuTerrarium (trial)",
       "enable": "Let KohakuTerrarium answer Agent conversations (off by default)",
-      "warning": "When on, new conversations in the Agent panel are answered by KohakuTerrarium. Conversations started with the original Agent cannot be continued; start a new one. Current limits: only key-based, OpenAI-compatible Chat Completions models work; the interface api.openai.com uses by default and opencode Zen are not supported yet; only the main key is used, backup keys are not rotated; attachments must be images; it cannot read PDF files; the selected reasoning effort is not used; old messages cannot be edited, regenerated or branched; it is unavailable while a skill is selected or a remote model is on; enabled skills and project instruction files are not passed to it. If exporting the canvas, submitting a workflow, generating an image or video, or importing an asset fails or you refuse it, the turn ends. It asks you before it reads a file. With MagicPot from the releases page, first download the KohakuTerrarium package of the same version (the file ending in -kohakuterrarium.7z) and extract it into the MagicPot folder (the one with magicpot.exe)."
+      "warning": "When on, new conversations in the Agent panel are answered by KohakuTerrarium. Conversations started with the original Agent cannot be continued; start a new one. Current limits: only key-based, OpenAI-compatible Chat Completions models work; the interface api.openai.com uses by default and opencode Zen are not supported yet; only the main key is used, backup keys are not rotated; attachments must be images; it cannot read PDF files; the selected reasoning effort is not used; old messages cannot be edited, regenerated or branched; it is unavailable while a skill is selected or a remote model is on; enabled skills and project instruction files are not passed to it. If exporting the canvas, submitting a workflow, generating an image or video, or importing an asset fails or you refuse it, the turn ends. It asks you before it reads a file. With MagicPot from the releases page, first download the KohakuTerrarium package of the same version (the file ending in -kohakuterrarium.7z) and extract it into the MagicPot folder (the one with magicpot.exe).",
+      "warning_new_panel": "Only OpenAI-compatible Chat Completions models signed in with an API key work (not the default interface of api.openai.com, nor opencode Zen), and only the main key is used, without rotating to backup keys. It cannot read PDFs, and you cannot choose a reasoning effort; the one chosen in MagicPot does not apply. It is not available while a remote model is on, and conversations held with the previous Agent cannot be continued. Skills and project instruction files enabled in MagicPot are not passed to it. MagicPot does not check what other agents and the terminal do."
     },
     "comfy_mode_title": "ComfyUI Settings",
     "comfy_mode_info_title": "ComfyUI Settings",
@@ -375,6 +376,12 @@
     "license_text_action": "Open project LICENSE",
     "kohaku_label": "Open source used: KohakuTerrarium",
     "kohaku_notice": "This application uses KohakuTerrarium and contains code adapted from it. Copyright 2024-2026 Shih-Ying Yeh (KohakuBlueLeaf) and contributors, licensed under the KohakuTerrarium License 1.0. The full license text ships with the application. Project home:",
+    "kt_panel_label": "Interface used: KohakuTerrarium VS Code extension 3.0.0",
+    "kt_panel_notice": "The right-hand panel uses the KohakuTerrarium VS Code extension 3.0.0. Its files are used as they are, not a byte changed; MagicPot loads it in place of VS Code and adds its own scripts to its page while it runs (theme, messages, and putting canvas content into the message box). Copyright 2024-2026 Shih-Ying Yeh (KohakuBlueLeaf) and contributors, licensed under the KohakuTerrarium License 1.0. The full license text ships with the application.",
+    "kt_license_open": "View the KohakuTerrarium license",
+    "kt_panel_notices_open": "View the third-party license texts of the panel",
+    "license_file_missing": "The license file is missing: {{file}}",
+    "license_file_failed": "Could not open the license file {{file}}: {{problem}}",
     "warranty_label": "Warranty",
     "warranty_text": "This program is provided AS IS, without warranty of any kind.",
     "developer_name": "MagicPotTeam",
@@ -2068,6 +2075,18 @@
     "context_summary_message_count_other": "{{count}} messages"
   },
   "agent_workspace": {
+    "kt_panel": {
+      "title": "KohakuTerrarium panel",
+      "loading": "Opening KohakuTerrarium…",
+      "failed": "The KohakuTerrarium panel did not open",
+      "retry": "Try again",
+      "canvas_placed": "Added to the message box. Check it, then press Send.",
+      "canvas_waiting": "Create or choose a conversation; this is added to its message box then.",
+      "canvas_failed": "Could not add this to the panel's message box. Please try again.",
+      "canvas_unreadable": "These files could not be read and were left out: {{names}}",
+      "canvas_oversized": "Over 10 MB, more than one message carries; sending these may fail: {{names}}",
+      "canvas_nothing": "There is no picture or text to add to the message box."
+    },
     "loading": "Loading the Agent…",
     "refresh_threads": "Refresh sessions",
     "title": "Agent Threads",

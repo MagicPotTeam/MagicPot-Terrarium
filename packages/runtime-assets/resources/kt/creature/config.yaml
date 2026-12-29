@@ -14,6 +14,9 @@ tools:
     type: builtin
   - name: mcp_list
     type: builtin
+  # Reads the text of a skill to the agent and runs nothing.
+  - name: skill
+    type: builtin
   - name: mcp_call
     type: builtin
 # KT v2.2.7 lists only server names by default; the model needs the tool names.

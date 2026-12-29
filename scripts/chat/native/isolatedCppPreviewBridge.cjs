@@ -526,6 +526,8 @@ function createIsolatedCppPreviewPreloadSource({ enabled }) {
   check(typeof enabled === 'boolean', 'ENABLED')
   return (
     '\n;(() => {\n' +
+    // The preload script also runs in the frames inside a window; they get no bridge.
+    '  if (process.isMainFrame !== true) return;\n' +
     '  const { contextBridge, ipcRenderer } = require("electron");\n' +
     '  contextBridge.exposeInMainWorld("__MAGICPOT_CPP_PREVIEW__", Object.freeze({\n' +
     '    enabled: ' +

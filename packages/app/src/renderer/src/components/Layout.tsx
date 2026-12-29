@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 // packages/app/src/renderer/src/components/Layout.tsx
-import React, { Suspense, useState, useCallback, useRef, useEffect } from 'react'
+import React, { Suspense, useState, useCallback, useRef, useEffect, useLayoutEffect } from 'react'
 import { flushSync } from 'react-dom'
 import { Box, CircularProgress } from '@mui/material'
 import { useTranslation } from 'react-i18next'
@@ -39,7 +39,7 @@ import { emitCanvasLayoutResizeInteraction } from '../pages/ProjectCanvasPage/ca
 
 const SidePanel = lazyWithRetry(() => import('./SidePanel'))
 const BottomPanel = lazyWithRetry(() => import('./BottomPanel'))
-const loadAgentWorkspace = () => import('./AgentWorkspace')
+const loadAgentWorkspace = () => import('./KtPanel/AgentColumn')
 const AgentWorkspace = lazyWithRetry(loadAgentWorkspace)
 // Layout re-renders when a panel is resized (the Agent column commits its width once at the end of a
 // drag, the side and bottom panels on every frame). None of these children depends on the panel
@@ -759,10 +759,25 @@ const Layout: React.FC = () => {
   }, [activeSidePanel, dispatch, isProjectRoute, isProjectTab, projectEntrySidePanelIntent])
 
   const effectSidePanel = isProjectTab && isProjectRoute ? activeSidePanel : null
-  const effectRightPanelVisible =
-    isProjectTab && isProjectRoute && conversationOpenLayout.allowWorkspace
-      ? rightPanelVisible
-      : false
+  const rightPanelAllowed = isProjectTab && isProjectRoute && conversationOpenLayout.allowWorkspace
+  const effectRightPanelVisible = rightPanelAllowed ? rightPanelVisible : false
+
+  // The project whose Agent column holds KohakuTerrarium's page. Closing that column only hides
+  // it: unmounting would end the page, with whatever was attached to its message box.
+  const [pageProject, setPageProject] = useState<string | null>(null)
+  const holdPage = useCallback((projectId: string, held: boolean) => {
+    setPageProject((current) => (held ? projectId : current === projectId ? null : current))
+  }, [])
+  const rightPanelMounted =
+    effectRightPanelVisible || (rightPanelAllowed && pageProject === activeTabId)
+
+  // A hidden page must not keep the keyboard, or Enter would send a draft nobody sees.
+  useLayoutEffect(() => {
+    const focused = document.activeElement
+    if (effectRightPanelVisible || !rightPanelElementRef.current?.contains(focused)) return
+    ;(focused as HTMLElement).blur()
+    window.focus()
+  }, [effectRightPanelVisible])
   const sidePanelVisible = Boolean(effectSidePanel)
   const mainAreaInsets = resolveMainAreaOverlayInsets({
     sidePanelVisible,
@@ -914,7 +929,7 @@ const Layout: React.FC = () => {
             </Box>
           )}
 
-          {effectRightPanelVisible && (
+          {rightPanelMounted && (
             <Box
               ref={rightPanelElementRef}
               data-workbench-module="agent"
@@ -929,6 +944,8 @@ const Layout: React.FC = () => {
                 zIndex: 40,
                 display: 'flex',
                 flexDirection: 'column',
+                // Not `display: none`: the page would lose its width and lay itself out anew.
+                visibility: effectRightPanelVisible ? 'visible' : 'hidden',
                 boxSizing: 'border-box',
                 backgroundColor: theme.palette.mode === 'dark' ? '#1b1b1d' : '#eaecf5',
                 borderLeft: `1px solid ${theme.palette.divider}`,
@@ -961,6 +978,7 @@ const Layout: React.FC = () => {
                   projectId={activeTabId}
                   projectName={openTabs.find((tab) => tab.id === activeTabId)?.label}
                   existingConversationOpen={conversationOpenLayout.workspaceAdapter}
+                  onPageHeld={holdPage}
                 />
               </Suspense>
             </Box>

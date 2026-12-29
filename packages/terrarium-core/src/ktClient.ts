@@ -1,4 +1,6 @@
+import http, { type IncomingMessage } from 'node:http'
 import { WebSocket } from 'ws'
+import { isKtPluginRefusal } from './ktPluginGuard'
 
 export type KtConversation = { sessionId: string; creatureId: string }
 
@@ -13,10 +15,24 @@ export type KtTurnEvent =
 
 export type KtConfirmRequest = { id: string; prompt: string; detail: string }
 
+/**
+ * KohakuTerrarium runs a single text part that begins with a slash as a command
+ * (`terrarium/creature/typed_input.py`, `typed_text`), also `/workspace`, which leaves the project.
+ * With a space before it, it stays a message.
+ */
+const asMessage = (content: KtContentPart[]): KtContentPart[] => {
+  const [part] = content
+  return content.length === 1 && part?.type === 'text' && part.text.startsWith('/')
+    ? [{ type: 'text', text: ` ${part.text}` }]
+    : content
+}
+
 type KtClientOptions = {
   baseUrl: string
   hostToken: string
   stopTimeoutMs?: number
+  /** How long a turn waits for the one before it to be let go of. */
+  busyWaitMs?: number
 }
 
 type KtRunTurnOptions = {
@@ -28,8 +44,93 @@ type KtRunTurnOptions = {
   onAccepted?(): void
 }
 
+export type KtTransportResponse = {
+  status: number
+  contentType?: string
+  contentLength?: string
+  /** Of an answer that holds a part of a file. */
+  contentRange?: string
+  acceptRanges?: string
+  /** The name under which a download is kept. */
+  contentDisposition?: string
+  body: IncomingMessage
+  /** The whole answer as text, without the token of KohakuTerrarium. */
+  text(): Promise<string>
+}
+
+export type KtTransportSocket = {
+  onOpen(listener: () => void): void
+  onMessage(listener: (text: string) => void): void
+  onClose(listener: () => void): void
+  send(text: string): void
+  close(): void
+}
+
+export type KtTransport = {
+  /** Waits as long as KohakuTerrarium takes: some answers come only after a whole turn. */
+  request(
+    method: string,
+    path: string,
+    /** `range` is the part of a file that is asked for, as the header of that name says it. */
+    options?: { body?: unknown; signal?: AbortSignal; range?: string }
+  ): Promise<KtTransportResponse>
+  openSocket(path: string): KtTransportSocket
+  /** Whether the plugin that asks the user is there and switched on. Throws when unknown. */
+  gateEnabled(conversation: KtConversation): Promise<boolean>
+  /** Throws when unknown. */
+  isProcessing(conversation: KtConversation): Promise<boolean>
+}
+
+// Weak ownership keeps connection credentials out of the transport's properties and exports.
+const transports = new WeakMap<KtClient, KtTransport>()
+
+function transportUrl(baseUrl: string, route: string, socket: boolean): URL {
+  const prefix = socket ? '/ws/' : '/api/'
+  // eslint-disable-next-line no-control-regex
+  if (!route.startsWith(prefix) || /[\\\\\u0000-\u0020#]/.test(route)) {
+    throw new Error('Invalid KT transport path.')
+  }
+  let base: URL
+  let target: URL
+  try {
+    base = new URL(baseUrl)
+    target = new URL(route, base)
+  } catch {
+    throw new Error('Invalid KT transport address.')
+  }
+  if (
+    base.protocol !== 'http:' ||
+    target.origin !== base.origin ||
+    target.host !== base.host ||
+    target.username !== '' ||
+    target.password !== '' ||
+    !target.pathname.startsWith(prefix)
+  ) {
+    throw new Error('Invalid KT transport address.')
+  }
+  if (socket) target.protocol = 'ws:'
+  return target
+}
+
+/** Internal to terrarium-core; the package entry does not export this factory. */
+export function createKtTransport(client: KtClient): KtTransport {
+  const transport = transports.get(client)
+  if (transport === undefined) throw new Error('KT transport is unavailable.')
+  return transport
+}
+
 const DEFAULT_STOP_TIMEOUT_MS = 10_000
+const DEFAULT_BUSY_WAIT_MS = 5000
+const BUSY_ASK_MS = 200
 const GATE_PLUGIN = 'magicpot_gate'
+/**
+ * KohakuTerrarium's server (uvicorn) closes a connection that lay idle for five seconds and does
+ * not say so in its answer. Node keeps an idle connection of its own for just as long, so one that
+ * is reused may have been closed the moment the request was written to it, and the request fails
+ * with "socket hang up". On the loopback a new connection for every request costs nothing that is
+ * noticed, so connections are not reused.
+ */
+const NO_KEEP_ALIVE = new http.Agent({ keepAlive: false })
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -68,16 +169,108 @@ const rawMessageText = (data: unknown): string | null => {
   return null
 }
 
+/**
+ * What the user is told of a request that KohakuTerrarium refused. Why a plugin was refused it says
+ * itself (`ktPluginGuard`), and the user needs that to act; of anything else only the status is told.
+ */
+async function whyNot(response: Response): Promise<string> {
+  const failed = `KT request failed (${response.status}).`
+  try {
+    const told: unknown = JSON.parse(await response.text())
+    if (isRecord(told) && typeof told.detail === 'string' && isKtPluginRefusal(told.detail))
+      return told.detail
+  } catch {
+    // What cannot be read says nothing.
+  }
+  return failed
+}
+
 export class KtClient {
   private readonly baseUrl: string
   private readonly hostToken: string
   private readonly stopTimeoutMs: number
+  private readonly busyWaitMs: number
   private readonly active = new Set<string>()
 
   constructor(options: KtClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
     this.hostToken = options.hostToken
     this.stopTimeoutMs = options.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS
+    this.busyWaitMs = options.busyWaitMs ?? DEFAULT_BUSY_WAIT_MS
+    const { baseUrl, hostToken } = this
+    const limited = <T>(ask: (signal: AbortSignal) => Promise<T>): Promise<T> =>
+      ask(AbortSignal.timeout(this.stopTimeoutMs))
+    transports.set(this, {
+      request: (method, route, { body, signal, range } = {}) =>
+        new Promise((resolve, reject) => {
+          const failed = (): void => reject(new Error('KT request failed.'))
+          // Bytes, such as an attached file, are sent as they are.
+          const raw = Buffer.isBuffer(body)
+          const payload =
+            body === undefined ? undefined : raw ? body : Buffer.from(JSON.stringify(body))
+          const request = http.request(
+            transportUrl(baseUrl, route, false),
+            {
+              method,
+              agent: NO_KEEP_ALIVE,
+              headers: {
+                'X-KT-Host-Token': hostToken,
+                ...(range === undefined ? {} : { range }),
+                ...(payload === undefined
+                  ? {}
+                  : {
+                      'content-type': raw ? 'application/octet-stream' : 'application/json',
+                      'content-length': payload.length
+                    })
+              },
+              ...(signal === undefined ? {} : { signal })
+            },
+            (response) =>
+              resolve({
+                status: response.statusCode ?? 502,
+                contentType: response.headers['content-type'],
+                contentLength: response.headers['content-length'],
+                contentRange: response.headers['content-range'],
+                acceptRanges: response.headers['accept-ranges'],
+                contentDisposition: response.headers['content-disposition'],
+                body: response,
+                text: async () => {
+                  const chunks: Buffer[] = []
+                  for await (const chunk of response) chunks.push(chunk as Buffer)
+                  return this.sanitize(Buffer.concat(chunks).toString('utf8'))
+                }
+              })
+          )
+          request.on('error', failed)
+          request.end(payload)
+        }),
+      openSocket: (route) => {
+        const socket = new WebSocket(
+          transportUrl(baseUrl, route, true),
+          [`kt-token.${hostToken}`],
+          { followRedirects: false, handshakeTimeout: this.stopTimeoutMs }
+        )
+        // A failure is followed by the close.
+        socket.on('error', () => undefined)
+        return {
+          onOpen: (listener) => void socket.on('open', listener),
+          onMessage: (listener) =>
+            void socket.on('message', (data: unknown) => {
+              const text = rawMessageText(data)
+              if (text !== null) listener(this.sanitize(text))
+            }),
+          onClose: (listener) => void socket.on('close', () => listener()),
+          send: (text) => {
+            if (socket.readyState === WebSocket.OPEN) socket.send(text, () => undefined)
+          },
+          close: () => socket.terminate()
+        }
+      },
+      gateEnabled: (conversation) =>
+        limited((signal) => this.checkPluginsEnabled(conversation, signal)),
+      isProcessing: (conversation) =>
+        limited((signal) => this.checkIsProcessing(conversation, signal))
+    })
   }
 
   private sanitize(text: string): string {
@@ -126,7 +319,7 @@ export class KtClient {
     signal?: AbortSignal
   ): Promise<Record<string, unknown>> {
     const response = await this.fetchResponse(method, path, body, signal)
-    if (!response.ok) throw new Error(`KT request failed (${response.status}).`)
+    if (!response.ok) throw new Error(await whyNot(response))
     let parsed: unknown
     try {
       parsed = JSON.parse(await response.text())
@@ -243,13 +436,38 @@ export class KtClient {
     }
   }
 
+  /**
+   * KohakuTerrarium can still count a turn that has just said it ended. Asks again for a while,
+   * and nothing else: nothing is sent twice and nothing is stopped. Ends at once when `signal`
+   * aborts. True when the turn is still not over.
+   */
+  private async staysBusy(conversation: KtConversation, signal: AbortSignal): Promise<boolean> {
+    for (let waited = 0; waited < this.busyWaitMs; waited += BUSY_ASK_MS) {
+      await new Promise<void>((resolve) => {
+        const done = (): void => {
+          clearTimeout(timer)
+          signal.removeEventListener('abort', done)
+          resolve()
+        }
+        const timer = setTimeout(done, BUSY_ASK_MS)
+        signal.addEventListener('abort', done, { once: true })
+      })
+      if (signal.aborted) return true
+      if (!(await this.checkIsProcessing(conversation, signal))) return false
+    }
+    return true
+  }
+
   private async preflight(conversation: KtConversation, signal: AbortSignal): Promise<void> {
     const [pluginResult, stateResult] = await Promise.allSettled([
       this.checkPluginsEnabled(conversation, signal),
       this.checkIsProcessing(conversation, signal)
     ])
     if (signal.aborted) return
-    const processing = stateResult.status === 'fulfilled' ? stateResult.value : null
+    let processing = stateResult.status === 'fulfilled' ? stateResult.value : null
+    if (processing === true && pluginResult.status === 'fulfilled' && pluginResult.value)
+      processing = await this.staysBusy(conversation, signal)
+    if (signal.aborted) return
     if (processing === true) await this.stopSafely(conversation)
     if (pluginResult.status === 'rejected') throw pluginResult.reason
     if (!pluginResult.value) throw new Error('KT magicpot_gate plugin is not enabled.')
@@ -678,7 +896,7 @@ export class KtClient {
           return
         }
         try {
-          ws.send(JSON.stringify({ type: 'input', content: options.content }))
+          ws.send(JSON.stringify({ type: 'input', content: asMessage(options.content) }))
           inputSent = true
         } catch {
           fail(new Error('KT connection failed.'))

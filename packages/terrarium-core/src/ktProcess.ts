@@ -8,9 +8,10 @@ import {
   createKtStartArgs,
   getKtStatePath,
   renderKtLlmProfilesYaml,
-  renderKtMcpServersYaml,
   type KtDirectories
 } from './ktEnvironment'
+import { writeKtMcpServers } from './ktMcpServers'
+import { syncKtPersonalSkills } from './ktPersonalSkills'
 import { killSubProcess, spawnSubProcess } from './subprocess'
 
 const DEFAULT_START_TIMEOUT_MS = 180_000
@@ -54,6 +55,8 @@ export type KtProcessOptions = Readonly<{
   canvasUrl: string
   canvasToken: string
   ticketKey: string
+  /** The user's own folder of skills; KT gets a copy of it, made anew before each start. */
+  personalSkillsDir?: string
   timeoutMs?: number
   parentPid?: number
   parentEnv?: NodeJS.ProcessEnv
@@ -666,6 +669,15 @@ export class KtProcess {
     ]
 
     await this.prepareDirectories(directories, platform)
+    if (this.options.personalSkillsDir) {
+      await syncKtPersonalSkills({
+        source: this.options.personalSkillsDir,
+        home: directories.home,
+        record: path.join(directories.root, 'personal-skills.json'),
+        staging: path.join(directories.root, 'personal-skills-staging'),
+        log: (message) => console.warn(`[KT] ${message}`)
+      })
+    }
     const statePath = getKtStatePath(directories, platform)
     const deadline = Date.now() + params.timeoutMs
 
@@ -945,10 +957,8 @@ export class KtProcess {
     for (const directory of directoryList) {
       await fs.mkdir(directory, { recursive: true })
     }
-    await fs.writeFile(
-      pathImpl.join(directories.config, 'mcp_servers.yaml'),
-      renderKtMcpServersYaml(),
-      'utf8'
+    await writeKtMcpServers(pathImpl.join(directories.config, 'mcp_servers.yaml'), (message) =>
+      console.warn(`[KT] ${message}`)
     )
     await fs.writeFile(
       pathImpl.join(directories.config, 'llm_profiles.yaml'),
