@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, stat } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { app, BrowserWindow, clipboard, dialog, shell, webContents } from 'electron'
 import type { ServiceInvocationContext } from '@shared/api/apiUtils/serviceInvocation'
@@ -23,6 +23,7 @@ import type { AssistantRoute } from '../assistantRuntime/types'
 import { getConfig } from '../config/config'
 import { getUiLanguage, mainText } from '../i18n/mainText'
 import { resolveKtModel } from '../kt/ktChatRequest'
+import { findKtPanelExtension } from '../kt/ktPanelExtension'
 import { ktPanelRoute, startKtPanelTurn } from '../kt/ktPanelTurn'
 import type { KtPanelHost, KtPanelHostOptions } from '../ktPanel/extensionHost'
 import type { KtPanelSite } from '../ktPanel/panelProtocol'
@@ -39,7 +40,8 @@ type TurnInput = Omit<Parameters<typeof startKtPanelTurn>[0], 'prepareCanvas' | 
 
 export type KtPanelDeps = {
   getConfig(): Config
-  /** The folder of the panel's page and host, or null without KohakuTerrarium. */
+  /** The folder of the panel's page and host, or null without KohakuTerrarium (see
+   * findKtPanelExtension, which shares it with the default decided at startup). */
   findExtension(): Promise<string | null>
   /** Reads the settings each time, so a changed model or key counts from the next message on. */
   loadProfiles(): Promise<(config: Config) => LLMAPIProfile[]>
@@ -179,19 +181,6 @@ export function ktPanelModels(profiles: readonly LLMAPIProfile[]): KtPanelModel[
   return models
 }
 
-async function findExtension(): Promise<string | null> {
-  try {
-    const { findKtInstallation } = await import('../kt/ktService')
-    const { ktSourceRoot } = await findKtInstallation()
-    const extensionDir = path.join(ktSourceRoot, 'extensions', 'vscode')
-    for (const file of ['extension.cjs', 'bridge.js', path.join('page', 'index.html')])
-      if (!(await stat(path.join(extensionDir, 'dist', file))).isFile()) return null
-    return extensionDir
-  } catch {
-    return null
-  }
-}
-
 const windowOf = (invocation: ServiceInvocationContext): BrowserWindow => {
   const sender =
     invocation.senderId === undefined ? undefined : webContents.fromId(invocation.senderId)
@@ -202,7 +191,7 @@ const windowOf = (invocation: ServiceInvocationContext): BrowserWindow => {
 
 export const productionDeps = (): KtPanelDeps => ({
   getConfig,
-  findExtension,
+  findExtension: findKtPanelExtension,
   loadProfiles: async () => (await import('./svcLLMProxyImpl')).agentConversationProfiles,
   openGateway: async (options) =>
     (await (await import('../kt/ktService')).getKtAgent()).openPanel(options),

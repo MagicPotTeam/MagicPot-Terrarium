@@ -99,6 +99,33 @@ describe('agent KohakuTerrarium settings', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
+  it.each([
+    // From what the startup default left, the record equal to the switch; and from an earlier
+    // choice of the user, the record opposite to it. Either way the turn is a choice of the user.
+    ['the default', true, false],
+    ['the default', false, true],
+    ['an earlier choice', true, false],
+    ['an earlier choice', false, true]
+  ] as const)(
+    'marks a turn of the switch from %s to %s as the choice of the user, with the record %s beside it',
+    (from, enabled, record) => {
+      const spy = vi.fn()
+      const initial = structuredClone(DEFAULT_CONFIG)
+      initial.project_trace_config = {
+        ...initial.project_trace_config,
+        enable_agent_kohakuterrarium: !enabled,
+        agent_kohakuterrarium_default: from === 'the default' ? !enabled : enabled
+      }
+      render(<Harness spy={spy} initial={initial} />)
+      fireEvent.click(screen.getByRole('switch', { name: 'environment.agent_kt.enable' }))
+      const trace = spy.mock.calls[0]![0].project_trace_config!
+      expect(trace.enable_agent_kohakuterrarium).toBe(enabled)
+      // Unequal to the switch on purpose: that is what keeps the startup default off it.
+      expect(trace.agent_kohakuterrarium_default).toBe(record)
+      expect(trace.enable_agent_kohakuterrarium).not.toBe(trace.agent_kohakuterrarium_default)
+    }
+  )
+
   it('tells the limits of the new panel when the app holds it, with the switch off too', async () => {
     mocks.status.mockResolvedValue({ available: false, newPanel: true })
     render(<Harness spy={vi.fn()} initial={withSwitch(false)} />)

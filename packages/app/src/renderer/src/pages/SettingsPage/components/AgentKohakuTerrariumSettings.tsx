@@ -5,8 +5,12 @@ import type { PanelProps } from '../PanelProps'
 import { SettingGroupLabel, SettingSwitchRow } from './SettingRow'
 
 /**
- * KohakuTerrarium trial opt-in. It asks which panel the app was packed with, as the two have
- * different limits: files are looked up, no process starts.
+ * The KohakuTerrarium trial switch. Who follows the default (never chose, or still has what the
+ * default last set, see agent_kohakuterrarium_default) gets it decided at every startup: on with
+ * the panel installed and no remote model on. One turn of this switch is the user's own choice
+ * from then on: the record beside it is written unequal to the switch, which merging cannot
+ * undo, so the default never changes it again. The page asks which panel the app was packed
+ * with, as the two have different limits: files are looked up, no process starts.
  */
 export default function AgentKohakuTerrariumSettings({ settingsValue, saveSettings }: PanelProps) {
   const { t } = useTranslation()
@@ -36,7 +40,12 @@ export default function AgentKohakuTerrariumSettings({ settingsValue, saveSettin
         checked={current.enable_agent_kohakuterrarium === true}
         onChange={(enabled) =>
           saveSettings({
-            project_trace_config: { ...current, enable_agent_kohakuterrarium: enabled }
+            project_trace_config: {
+              ...current,
+              enable_agent_kohakuterrarium: enabled,
+              // Unequal to the switch on purpose: that marks the switch as the user's choice.
+              agent_kohakuterrarium_default: !enabled
+            }
           })
         }
       />

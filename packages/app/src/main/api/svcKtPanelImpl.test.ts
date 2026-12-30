@@ -219,6 +219,13 @@ describe('whether the panel is offered', () => {
   })
 })
 
+describe('the production wiring', () => {
+  it('looks for the panel with the one implementation the startup default uses', async () => {
+    const { findKtPanelExtension } = await import('../kt/ktPanelExtension')
+    expect(productionDeps().findExtension).toBe(findKtPanelExtension)
+  })
+})
+
 describe('an open panel', () => {
   it('carries messages both ways and drops them once closed', async () => {
     const t = setup()

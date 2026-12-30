@@ -171,7 +171,13 @@ function notifyConfigCommitted(): void {
   }
 }
 
-async function loadConfigFromFile(): Promise<Config> {
+/** Decides a default while the config loads, once per start, from the config as it was merged
+ * and migrated and from what is installed. What it returns is merged into the config, which is
+ * then persisted as any normalised config is; null changes nothing. One that throws or rejects
+ * is logged and counts as null, so that the settings in use are never held up by it. */
+export type ConfigDefaultsHook = (config: Config) => Promise<DeepPartial<Config> | null>
+
+async function loadConfigFromFile(defaults?: ConfigDefaultsHook): Promise<Config> {
   const configPath = getConfigPath()
   let rawConfig: unknown = {}
   let shouldPersistNormalizedConfig = false
@@ -226,6 +232,19 @@ async function loadConfigFromFile(): Promise<Config> {
   if (storageRoot) {
     configCache = { ...configCache, download_dir: path.join(storageRoot, 'Projects') }
   }
+  // A default that depends on what is installed is decided here, before the one write below
+  // (see ktPanelDefault): a broken config that is not overwritten now stays as it is, and the
+  // default is in memory only until the next save.
+  if (defaults) {
+    let patch: DeepPartial<Config> | null = null
+    try {
+      patch = await defaults(configCache)
+    } catch (error) {
+      // A default that cannot be decided is no default: the rest of the load goes on as without it.
+      console.error('[Config] Failed to decide the startup config defaults:', error)
+    }
+    if (patch) configCache = deepMerge(configCache as never, patch as never) as Config
+  }
   // Persist the normalized structure once so later launches do not depend on migration.
   if (
     shouldPersistNormalizedConfig &&
@@ -267,8 +286,8 @@ export function consumeConfigRecoveryNotice(): ConfigRecoveryNotice | null {
   return notice
 }
 
-export async function initConfig() {
-  await loadConfigFromFile()
+export async function initConfig(defaults?: ConfigDefaultsHook) {
+  await loadConfigFromFile(defaults)
   notifyConfigCommitted()
   await eventCenter.emit(configCache!)
 }

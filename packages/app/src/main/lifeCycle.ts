@@ -90,7 +90,12 @@ export async function beforeShow(): Promise<void> {
     setConsoleTransportEnabled(false)
   }
   console.log('[App] beforeShow started')
-  await runLifecycleStep('Config initialized', () => initConfig())
+  await runLifecycleStep('Config initialized', () =>
+    initConfig((config) =>
+      // Loaded here, not at the top: nothing of KohakuTerrarium belongs to the first window.
+      import('./kt/ktPanelDefault').then(({ ktPanelDefaults }) => ktPanelDefaults(config))
+    )
+  )
   startBackgroundTasks()
   console.log('[App] beforeShow finished')
 }

@@ -14,7 +14,7 @@ MagicPot 是一个基于 Electron 的 AI 工作台。它把 AI 对话、ComfyUI 
 - **Model Browser**：在配置了 ComfyUI 目录后浏览模型和相关文件。
 - **Settings**：配置 Python、ComfyUI、LLM、MCP、插件、主题和应用行为。
 - **Logs / Terminal**：查看应用日志、ComfyUI 运行状态和诊断信息。
-- **KohakuTerrarium 面板（试用）**：默认关闭，在设置里打开后，右侧 Agent 面板改用 KohakuTerrarium 的界面，可以用终端、多个智能体、MCP 服务器和定时任务。打开前请先看[能做什么、会先问什么和有哪些限制](docs/kt-panel.md)。
+- **KohakuTerrarium 面板（试用）**：右侧 Agent 面板改用 KohakuTerrarium 的界面，可以用终端、多个智能体、MCP 服务器和定时任务。装了 KohakuTerrarium 且没开远程模型时默认开启；这两个条件哪个不成立了，下次启动就自动回到原来的面板，恢复后又自动打开；没装的人不受影响。在设置里动过开关以后，一直照你选的来。使用前请先看[能做什么、会先问什么和有哪些限制](docs/kt-panel.md)。
 
 ## 技术栈
 
