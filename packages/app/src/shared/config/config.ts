@@ -356,8 +356,15 @@ export type ProjectTraceConfig = {
   enable_agent_html_apps?: boolean
   /** Explicit shell execution, independent of read-only terminal and Python. */
   enable_agent_shell?: boolean
-  /** Run Agent panel turns in KohakuTerrarium. Off unless exactly true. */
+  /** Run Agent panel turns in KohakuTerrarium. On only when exactly true, which the startup
+   * default writes for who follows it (see ktPanelDefault), or the user chooses in settings.
+   * Left out of DEFAULT_CONFIG on purpose: nobody is on before the config is read. */
   enable_agent_kohakuterrarium?: boolean
+  /** What the startup default last set the switch above to. While the switch is not a boolean,
+   * or equals this, the switch still follows the default, which is decided again at every start
+   * from whether the panel is installed and no remote model is on. Anything else is the user's
+   * own choice, which is never changed again. Not in DEFAULT_CONFIG either. */
+  agent_kohakuterrarium_default?: boolean
   agent_shell_executable?: string
   agent_shell_backend?: 'local' | 'docker' | 'ssh'
   agent_ssh_config?: {

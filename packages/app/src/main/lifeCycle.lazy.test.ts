@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installedCatalogUnavailable } from '@shared/api/installedCatalog'
 import { startupStorageMetadataUnavailable } from '@shared/api/startupStorageMetadata'
+import { DEFAULT_CONFIG, type Config } from '@shared/config/config'
 
 const h = vi.hoisted(() => ({
   register: vi.fn(),
@@ -12,6 +13,10 @@ const h = vi.hoisted(() => ({
   prepare: vi.fn(async () => {}),
   resume: vi.fn(),
   checkpoint: vi.fn(),
+  initConfig: vi.fn(async (_defaults?: (config: Config) => Promise<unknown>) => {}),
+  findExtension: vi.fn(async (): Promise<string | null> => null),
+  /** The factories of the KohakuTerrarium modules that ran: a module is loaded when its factory runs. */
+  loaded: [] as string[],
   cleanup: { restorePersistedSnapshot: vi.fn(), stop: vi.fn(), submitSnapshot: vi.fn() }
 }))
 vi.mock('electron', () => ({
@@ -21,9 +26,16 @@ vi.mock('electron', () => ({
 }))
 vi.mock('./api/serverIpc', () => ({ initServerIpc: h.register }))
 vi.mock('./config/config', () => ({
-  initConfig: vi.fn(async () => {}),
+  initConfig: h.initConfig,
   getConfig: vi.fn(() => ({}))
 }))
+// Where the KohakuTerrarium panel is looked for: files only here, so no service is loaded.
+vi.mock('./kt/ktPanelExtension', () => ({ findKtPanelExtension: h.findExtension }))
+// The module of the startup default as it is, with a note when loading it runs its factory.
+vi.mock('./kt/ktPanelDefault', async (original) => {
+  h.loaded.push('ktPanelDefault')
+  return original<typeof import('./kt/ktPanelDefault')>()
+})
 vi.mock('./winControls', () => ({
   winController: { initIpc: vi.fn() },
   getAuthoritativeMainWindow: () => null
@@ -49,10 +61,23 @@ beforeEach(() => {
   vi.clearAllMocks()
   h.register.mockReturnValue({ prepareRuntime: h.prepare, resumeRecoveredJobs: h.resume })
   h.start.mockImplementation(async () => {})
+  h.findExtension.mockResolvedValue(null)
+  h.loaded.length = 0
 })
 afterEach(() => vi.useRealTimers())
 
 describe('startup lazy runtime barrier', () => {
+  // The factory above runs when the module is first loaded in this file, and not again after
+  // resetModules. So this has to stay the first test to import lifeCycle, and the test that runs
+  // the hook checks before it runs it.
+  it('loads nothing of KohakuTerrarium with the first window', async () => {
+    const lifecycle = await import('./lifeCycle')
+    await lifecycle.beforeShow()
+    expect(h.loaded).toEqual([])
+    expect(h.findExtension).not.toHaveBeenCalled()
+    await lifecycle.beforeQuit()
+  })
+
   it('registers first, starts once on first dependent call, and lets basic state queries through', async () => {
     const lifecycle = await import('./lifeCycle')
     await lifecycle.beforeShow()
@@ -78,6 +103,31 @@ describe('startup lazy runtime barrier', () => {
     finish()
     await Promise.all([first, second])
     expect(h.resume).toHaveBeenCalledOnce()
+    await lifecycle.beforeQuit()
+  })
+
+  it('hands initConfig the hook that decides the KohakuTerrarium default, loaded only when it runs', async () => {
+    const lifecycle = await import('./lifeCycle')
+    await lifecycle.beforeShow()
+    expect(h.initConfig).toHaveBeenCalledTimes(1)
+    const hook = h.initConfig.mock.calls[0]![0]
+    if (typeof hook !== 'function') throw new Error('initConfig was called without the hook')
+    // Nothing of it was loaded, and the panel was not looked for, before the hook runs.
+    expect(h.loaded).toEqual([])
+    expect(h.findExtension).not.toHaveBeenCalled()
+
+    // Without the panel nothing changes; with it, who never chose gets the panel on.
+    const config = structuredClone(DEFAULT_CONFIG)
+    await expect(hook(config)).resolves.toBeNull()
+    expect(h.loaded).toEqual(['ktPanelDefault'])
+    expect(h.findExtension).toHaveBeenCalledOnce()
+    h.findExtension.mockResolvedValueOnce('/app/kohakuterrarium/extensions/vscode')
+    await expect(hook(config)).resolves.toEqual({
+      project_trace_config: {
+        enable_agent_kohakuterrarium: true,
+        agent_kohakuterrarium_default: true
+      }
+    })
     await lifecycle.beforeQuit()
   })
 

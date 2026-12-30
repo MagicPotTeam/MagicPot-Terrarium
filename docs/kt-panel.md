@@ -1,6 +1,6 @@
 # 右侧面板里的 KohakuTerrarium（试用）
 
-打开后，MagicPot 右侧的 Agent 面板由 [KohakuTerrarium](https://github.com/Kohaku-Lab/KohakuTerrarium)（下面简称 KT）来回答，界面也是 KT 的。默认是关闭的：在 MagicPot 设置的“KohakuTerrarium（试用）”里打开“Agent 对话改由 KohakuTerrarium 回答”。开着远程模型时用不了。
+打开后，MagicPot 右侧的 Agent 面板由 [KohakuTerrarium](https://github.com/Kohaku-Lab/KohakuTerrarium)（下面简称 KT）来回答，界面也是 KT 的。这个开关每次启动 MagicPot 时判断一次：装了 KT 面板（从发布页下载的 MagicPot，要把同版本的 KohakuTerrarium 包解压到 MagicPot 所在的文件夹）、没开远程模型、而且你没有在设置里动过它，它就默认开着；没装面板的人不受影响，右侧还是原来的 Agent 面板，设置文件里也不会出现这个开关。以后 KT 不在了，或者开了远程模型，下次启动就自动回到原来的 Agent 面板；条件恢复后又自动打开。在 MagicPot 设置的“KohakuTerrarium（试用）”里动过“Agent 对话改由 KohakuTerrarium 回答”以后，它一直照你选的来，不再自动变。开着的时候，用原来的 Agent 聊过的对话不能接着发，要新建对话。刚打开远程模型、还没重启 MagicPot 时，在 Agent 对话里发消息会提示你把远程模型和 KohakuTerrarium 关掉其中一个。
 
 本页说的是带 KT 新面板的安装包。安装包里没带新面板时，应用用旧面板，下面的功能没有。
 
