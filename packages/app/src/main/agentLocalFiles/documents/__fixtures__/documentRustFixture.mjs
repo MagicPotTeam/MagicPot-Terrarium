@@ -11,8 +11,10 @@ const RESULT_FRAME_LIMIT = 131072
 const OTHER_JOB_ID = 'fedcba9876543210fedcba9876543210'
 
 const write = (text) => {
+  // Bytes, not a string: for a string the third argument is a file position, which a pipe refuses.
+  const bytes = Buffer.from(text)
   let written = 0
-  while (written < text.length) written += fs.writeSync(1, text, written, text.length - written)
+  while (written < bytes.length) written += fs.writeSync(1, bytes, written)
 }
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const stayAlive = () => setInterval(() => {}, 1000)
