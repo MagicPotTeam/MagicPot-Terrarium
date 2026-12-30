@@ -1,0 +1,1 @@
+{"protocol":"magicpot-document-text/v1","jobId":"c9372d2cf6deed62c6926c34a35e16ef","ok":true,"format":"xlsx","segments":[{"text":"merged top left","locator":{"kind":"xlsx-cell","sheet":1,"cell":"A1"}},{"text":"beside","locator":{"kind":"xlsx-cell","sheet":1,"cell":"C1"}}],"truncated":false,"warnings":[]}

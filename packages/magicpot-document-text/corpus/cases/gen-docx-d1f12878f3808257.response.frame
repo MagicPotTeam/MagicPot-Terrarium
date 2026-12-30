@@ -1,0 +1,1 @@
+{"protocol":"magicpot-document-text/v1","jobId":"d1f12878f38082573c41d77aa0345d5d","ok":true,"format":"docx","segments":[{"text":"before picture  after picture","locator":{"kind":"docx-paragraph","part":"word/document.xml","paragraph":0}},{"text":"last paragraph","locator":{"kind":"docx-paragraph","part":"word/document.xml","paragraph":1}}],"truncated":false,"warnings":[]}

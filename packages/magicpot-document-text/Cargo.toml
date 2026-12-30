@@ -1,0 +1,28 @@
+[package]
+name = "magicpot-document-text"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+crc32fast = "1.5"
+unicode-normalization = "0.1"
+
+# Only the tests use it, to build compressed fixtures and to unpack test data.
+[dev-dependencies]
+miniz_oxide = "0.8"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# Sums over input-derived numbers must stop, not wrap.
+overflow-checks = true
+
+# The tests run the real program (corpus, CLI); a debug build parses the big packages too
+# slowly for its own four-second deadline.
+[profile.test]
+opt-level = 2

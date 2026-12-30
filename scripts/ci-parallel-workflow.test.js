@@ -57,6 +57,7 @@ describe('parallel CI preserves the complete existing validation contract', () =
     expect(workflow.jobs.tests.strategy['max-parallel']).toBe(9)
     expect(workflow.jobs.tests).not.toHaveProperty('needs')
     expect(workflow.jobs.quality).not.toHaveProperty('needs')
+    expect(workflow.jobs['rust-document-text']).not.toHaveProperty('needs')
   })
 
   it('runs eleven heavy suites in three serial groups alongside all light shards and both node shards', () => {
@@ -153,34 +154,75 @@ describe('parallel CI preserves the complete existing validation contract', () =
     }
   })
 
+  it('tests the Rust document text helper on Windows, from the checkout the other jobs verify', () => {
+    const job = workflow.jobs['rust-document-text']
+    expect(job['runs-on']).toBe('windows-latest')
+    expect(job).not.toHaveProperty('if')
+    const names = [
+      'Checkout event commit',
+      'Checkout owned release candidate',
+      'Verify trusted checkout identity before executing repository code'
+    ]
+    // The same three steps as in the quality job, before anything of the repository runs.
+    expect(job.steps.slice(0, 3)).toEqual(
+      names.map((name) => workflow.jobs.quality.steps.find((step) => step.name === name))
+    )
+    expect(job.steps).toHaveLength(4)
+    const run = job.steps[3]
+    expect(run).not.toHaveProperty('if')
+    expect(run.shell).toBe('bash')
+    expect(run['working-directory']).toBe('packages/magicpot-document-text')
+    expect(run.run.trim().split('\n')).toEqual([
+      'set -euo pipefail',
+      'rustc --version',
+      'cargo fmt --check',
+      'cargo test --locked'
+    ])
+  })
+
   it('keeps the existing required check as an unconditional, fail-closed aggregate', () => {
     const gate = workflow.jobs['test-lint-typecheck']
     expect(gate).not.toHaveProperty('name')
     expect(gate.if).toBe('${{ always() }}')
-    expect([...gate.needs].sort()).toEqual(['quality', 'tests'])
+    expect([...gate.needs].sort()).toEqual(['quality', 'rust-document-text', 'tests'])
     expect(gate.steps).toHaveLength(1)
     expect(gate.steps[0].env).toEqual({
       TESTS_RESULT: '${{ needs.tests.result }}',
-      QUALITY_RESULT: '${{ needs.quality.result }}'
+      QUALITY_RESULT: '${{ needs.quality.result }}',
+      RUST_RESULT: '${{ needs.rust-document-text.result }}'
     })
     expect(gate.steps[0]).not.toHaveProperty('if')
     expect(gate.steps[0].shell).toBe('bash')
   })
 
-  it.each(outcomes.flatMap((tests) => outcomes.map((quality) => ({ tests, quality }))))(
-    'executes the real required gate for tests=$tests and quality=$quality',
-    ({ tests, quality }) => {
+  it.each([
+    ...outcomes.flatMap((tests) =>
+      outcomes.map((quality) => ({ tests, quality, rust: 'success' }))
+    ),
+    ...outcomes
+      .filter((rust) => rust !== 'success')
+      .map((rust) => ({ tests: 'success', quality: 'success', rust }))
+  ])(
+    'executes the real required gate for tests=$tests, quality=$quality and rust=$rust',
+    ({ tests, quality, rust }) => {
       const result = spawnSync(
         bashExecutable(),
         ['--noprofile', '--norc', '-c', workflow.jobs['test-lint-typecheck'].steps[0].run],
         {
           encoding: 'utf8',
           timeout: 10000,
-          env: { ...process.env, TESTS_RESULT: tests, QUALITY_RESULT: quality }
+          env: {
+            ...process.env,
+            TESTS_RESULT: tests,
+            QUALITY_RESULT: quality,
+            RUST_RESULT: rust
+          }
         }
       )
       if (result.error) throw result.error
-      expect(result.status === 0, result.stderr).toBe(tests === 'success' && quality === 'success')
+      expect(result.status === 0, result.stderr).toBe(
+        tests === 'success' && quality === 'success' && rust === 'success'
+      )
     }
   )
 

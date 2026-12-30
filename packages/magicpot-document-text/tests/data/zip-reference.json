@@ -1,0 +1,1999 @@
+[
+ {
+  "name": "minimal-docx",
+  "zip": "UEsDBBQAAAAIAAAAAADHHBc8CgAAAAgAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILda3AwBQSwMEFAAAAAAAAAAAAILZHNUQAAAAEAAAAAsAAABfcmVscy8ucmVsczxSZWxhdGlvbnNoaXBzLz5QSwMEFAAAAAgAAAAAAN1ahg0PAAAADQAAABEAAAB3b3JkL2RvY3VtZW50LnhtbLMpt0rJTy7NTc0r0bcDAFBLAQIUABQAAAAIAAAAAADHHBc8CgAAAAgAAAATAAAAAAAAAAAAAAAAAAAAAABbQ29udGVudF9UeXBlc10ueG1sUEsBAhQAFAAAAAAAAAAAAILZHNUQAAAAEAAAAAsAAAAAAAAAAAAAAAAAOwAAAF9yZWxzLy5yZWxzUEsBAhQAFAAAAAgAAAAAAN1ahg0PAAAADQAAABEAAAAAAAAAAAAAAAAAdAAAAHdvcmQvZG9jdW1lbnQueG1sUEsFBgAAAAADAAMAuQAAALIAAAAAAA==",
+  "format": "docx",
+  "read": [
+   "[Content_Types].xml",
+   "_rels/.rels",
+   "word/document.xml",
+   "word/styles.xml",
+   "word/unknown.xml",
+   "word/media/image1.png",
+   "xl/workbook.xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml",
+    "_rels/.rels",
+    "word/document.xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:8:1008147655",
+    "_rels/.rels": "ok:16:3575437698",
+    "word/document.xml": "ok:13:226908893",
+    "word/styles.xml": "UNSUPPORTED",
+    "word/unknown.xml": "UNSUPPORTED",
+    "word/media/image1.png": "UNSUPPORTED",
+    "xl/workbook.xml": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "minimal-xlsx",
+  "zip": "UEsDBBQAAAAIAAAAAAArhCYSBgAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLOp0LcDAFBLAwQUAAAACAAAAAAAK4QmEgYAAAAEAAAACwAAAF9yZWxzLy5yZWxzs6nQtwMAUEsDBBQAAAAIAAAAAADOnpgTDQAAAAsAAAAPAAAAeGwvd29ya2Jvb2sueG1ssynPL8pOys/P1rcDAFBLAQIUABQAAAAIAAAAAAArhCYSBgAAAAQAAAATAAAAAAAAAAAAAAAAAAAAAABbQ29udGVudF9UeXBlc10ueG1sUEsBAhQAFAAAAAgAAAAAACuEJhIGAAAABAAAAAsAAAAAAAAAAAAAAAAANwAAAF9yZWxzLy5yZWxzUEsBAhQAFAAAAAgAAAAAAM6emBMNAAAACwAAAA8AAAAAAAAAAAAAAAAAZgAAAHhsL3dvcmtib29rLnhtbFBLBQYAAAAAAwADALcAAACgAAAAAAA=",
+  "format": "xlsx",
+  "read": [
+   "xl/workbook.xml",
+   "xl/worksheets/sheet1.xml",
+   "word/document.xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml",
+    "_rels/.rels",
+    "xl/workbook.xml"
+   ],
+   "reads": {
+    "xl/workbook.xml": "ok:11:328769230",
+    "xl/worksheets/sheet1.xml": "UNSUPPORTED",
+    "word/document.xml": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "minimal-pptx",
+  "zip": "UEsDBBQAAAAIAAAAAAArhCYSBgAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLOp0LcDAFBLAwQUAAAACAAAAAAAK4QmEgYAAAAEAAAACwAAAF9yZWxzLy5yZWxzs6nQtwMAUEsDBBQAAAAIAAAAAADZbSPpEQAAAA8AAAAUAAAAcHB0L3ByZXNlbnRhdGlvbi54bWyzKShKLU7NK0ksyczP07cDAFBLAQIUABQAAAAIAAAAAAArhCYSBgAAAAQAAAATAAAAAAAAAAAAAAAAAAAAAABbQ29udGVudF9UeXBlc10ueG1sUEsBAhQAFAAAAAgAAAAAACuEJhIGAAAABAAAAAsAAAAAAAAAAAAAAAAANwAAAF9yZWxzLy5yZWxzUEsBAhQAFAAAAAgAAAAAANltI+kRAAAADwAAABQAAAAAAAAAAAAAAAAAZgAAAHBwdC9wcmVzZW50YXRpb24ueG1sUEsFBgAAAAADAAMAvAAAAKkAAAAAAA==",
+  "format": "pptx",
+  "read": [
+   "ppt/presentation.xml",
+   "ppt/slides/slide1.xml",
+   "word/document.xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml",
+    "_rels/.rels",
+    "ppt/presentation.xml"
+   ],
+   "reads": {
+    "ppt/presentation.xml": "ok:15:3911413209",
+    "ppt/slides/slide1.xml": "UNSUPPORTED",
+    "word/document.xml": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "office-fixtures-docx",
+  "zip": "UEsDBBQAAAAIAAAAAAD3S4B1xgAAAHYBAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbH2QTU7DQAyFrxLNFnVcsWCBmm6ALbDgAtbESUaM7dHYLeH2KKV0gQrr9/M9vd3bZyXrFi5ifZjd6z2ApZkYLWolWbiM2hjdorYJKqZ3nAhut9s7SCpO4htfO8J+90gjHop3T4uTWFbpQ6NioXv4Nq6sPmCtJSf0rAJHGX5RNmdCbFROHptztZuFS4CrhFX5G3DOvRyptTxQ94rNn5GpD/ChbYBB04FJPP5fc2WnjmNOdMmvbbVpIrMsE5d4URiz/OyH0937L1BLAwQUAAAACAAAAAAAr1e3FIkAAADyAAAACwAAAF9yZWxzLy5yZWxzjc8xDsIwDAXQq0Q+QF0xMKAmEwsr6gWs1G0j4jhKgii3Z2EoiIH16+t9/eHKkVrQVNeQq9kkpmphbS2fEKtfWah2mjltEmctQq12WhbM5G+0MB76/ohlb4Ab9qa5TBaEQgIzPjP/Y+s8B89n9Xfh1H5MfDXAjFQWbhYeWiac3nG3SQR0A35cdC9QSwMEFAAAAAgAAAAAALOEOkW0AAAARwEAABEAAAB3b3JkL2RvY3VtZW50LnhtbHWQzQqCQBSFXyXc65UWLcSEycQESxOFtjqaCs6MzExobx+jSVC2+c7mnHN/7MEqGX6QisrNSDoqrGGvNVL2FoDATUVyYbC+oiPp7oyTXAqD8RoGxsueM1wJ0dKadLA1zR2QvKWaYw9Wwcqn0l6BK0jnjPzAjaNUP0buTc8uwTXz9BglyE9QfLJBeRT5xCkpi26SuQF/N65kYPH9ulfnp+gQerrrheH/Mpg3gPc+sJwHn9c5L1BLAQIUABQAAAAIAAAAAAD3S4B1xgAAAHYBAAATAAAAAAAAAAAAAAAAAAAAAABbQ29udGVudF9UeXBlc10ueG1sUEsBAhQAFAAAAAgAAAAAAK9XtxSJAAAA8gAAAAsAAAAAAAAAAAAAAAAA9wAAAF9yZWxzLy5yZWxzUEsBAhQAFAAAAAgAAAAAALOEOkW0AAAARwEAABEAAAAAAAAAAAAAAAAAqQEAAHdvcmQvZG9jdW1lbnQueG1sUEsFBgAAAAADAAMAuQAAAIwCAAAAAA==",
+  "format": "docx",
+  "read": [
+   "[Content_Types].xml",
+   "_rels/.rels",
+   "word/document.xml",
+   "xl/workbook.xml",
+   "xl/_rels/workbook.xml.rels",
+   "xl/worksheets/sheet1.xml",
+   "ppt/presentation.xml",
+   "ppt/slides/slide1.xml",
+   "ppt/slides/slide2.xml",
+   "ppt/_rels/presentation.xml.rels",
+   "word/header1.xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml",
+    "_rels/.rels",
+    "word/document.xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:374:1971342327",
+    "_rels/.rels": "ok:242:347559855",
+    "word/document.xml": "ok:327:1161462963",
+    "xl/workbook.xml": "UNSUPPORTED",
+    "xl/_rels/workbook.xml.rels": "UNSUPPORTED",
+    "xl/worksheets/sheet1.xml": "UNSUPPORTED",
+    "ppt/presentation.xml": "UNSUPPORTED",
+    "ppt/slides/slide1.xml": "UNSUPPORTED",
+    "ppt/slides/slide2.xml": "UNSUPPORTED",
+    "ppt/_rels/presentation.xml.rels": "UNSUPPORTED",
+    "word/header1.xml": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "office-fixtures-xlsx",
+  "zip": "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",
+  "format": "xlsx",
+  "read": [
+   "[Content_Types].xml",
+   "_rels/.rels",
+   "word/document.xml",
+   "xl/workbook.xml",
+   "xl/_rels/workbook.xml.rels",
+   "xl/worksheets/sheet1.xml",
+   "ppt/presentation.xml",
+   "ppt/slides/slide1.xml",
+   "ppt/slides/slide2.xml",
+   "ppt/_rels/presentation.xml.rels",
+   "word/header1.xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml",
+    "_rels/.rels",
+    "xl/workbook.xml",
+    "xl/_rels/workbook.xml.rels",
+    "xl/worksheets/sheet1.xml",
+    "xl/worksheets/sheet2.xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:638:2479829462",
+    "_rels/.rels": "ok:240:3841878894",
+    "word/document.xml": "UNSUPPORTED",
+    "xl/workbook.xml": "ok:289:1934634249",
+    "xl/_rels/workbook.xml.rels": "ok:385:3033869732",
+    "xl/worksheets/sheet1.xml": "ok:203:580684876",
+    "ppt/presentation.xml": "UNSUPPORTED",
+    "ppt/slides/slide1.xml": "UNSUPPORTED",
+    "ppt/slides/slide2.xml": "UNSUPPORTED",
+    "ppt/_rels/presentation.xml.rels": "UNSUPPORTED",
+    "word/header1.xml": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "office-fixtures-pptx",
+  "zip": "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",
+  "format": "pptx",
+  "read": [
+   "[Content_Types].xml",
+   "_rels/.rels",
+   "word/document.xml",
+   "xl/workbook.xml",
+   "xl/_rels/workbook.xml.rels",
+   "xl/worksheets/sheet1.xml",
+   "ppt/presentation.xml",
+   "ppt/slides/slide1.xml",
+   "ppt/slides/slide2.xml",
+   "ppt/_rels/presentation.xml.rels",
+   "word/header1.xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml",
+    "_rels/.rels",
+    "ppt/presentation.xml",
+    "ppt/_rels/presentation.xml.rels",
+    "ppt/slides/slide1.xml",
+    "ppt/slides/slide2.xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:639:2872808672",
+    "_rels/.rels": "ok:245:1955221738",
+    "word/document.xml": "UNSUPPORTED",
+    "xl/workbook.xml": "UNSUPPORTED",
+    "xl/_rels/workbook.xml.rels": "UNSUPPORTED",
+    "xl/worksheets/sheet1.xml": "UNSUPPORTED",
+    "ppt/presentation.xml": "ok:270:3804500745",
+    "ppt/slides/slide1.xml": "ok:283:1383252179",
+    "ppt/slides/slide2.xml": "ok:283:1049730968",
+    "ppt/_rels/presentation.xml.rels": "ok:369:3188430024",
+    "word/header1.xml": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "store-deflate-comment-extra",
+  "zip": "UEsDBBQAAAAAAAAAAADHHBc8CAAAAAgAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDxUeXBlcy8+UEsDBBQAAAAIAAAAAACC2RzVEgAAABAAAAALAAAAX3JlbHMvLnJlbHOzCUrNSSzJzM8rzsgsKNa3AwBQSwECFAAUAAAAAAAAAAAAxxwXPAgAAAAIAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAQIUABQAAAAIAAAAAACC2RzVEgAAABAAAAALAAYADQAAAAAAAAAAADkAAABfcmVscy8ucmVsc1VUAgCqu2VudHJ5IGNvbW1lbnRQSwUGAAAAAAIAAgCNAAAAdAAAAA8AYXJjaGl2ZSBjb21tZW50",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml",
+   "_rels/.rels",
+   "_rels/.rels"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml",
+    "_rels/.rels"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:8:1008147655",
+    "_rels/.rels": "ok:16:3575437698"
+   }
+  }
+ },
+ {
+  "name": "directory-entries",
+  "zip": "UEsDBBQAAAAAAAAAAAAAAAAAAAAAAAAAAAAFAAAAd29yZC9QSwMEFAAAAAgAAAAAACuEJhIGAAAABAAAABMAAABbQ29udGVudF9UeXBlc10ueG1ss6nQtwMAUEsDBBQAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAcHB0L1BLAwQUAAAACAAAAAAAk9U1HAYAAAAEAAAAFAAAAHBwdC9wcmVzZW50YXRpb24ueG1ssynQtwMAUEsBAhQAFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUAAAAAAAAAAAAAAAAAAAAAAHdvcmQvUEsBAhQAFAAAAAgAAAAAACuEJhIGAAAABAAAABMAAAAAAAAAAAAAAAAAIwAAAFtDb250ZW50X1R5cGVzXS54bWxQSwECFAAUAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAABaAAAAcHB0L1BLAQIUABQAAAAIAAAAAACT1TUcBgAAAAQAAAAUAAAAAAAAAAAAAAAAAHwAAABwcHQvcHJlc2VudGF0aW9uLnhtbFBLBQYAAAAABAAEAOgAAAC0AAAAAAA=",
+  "format": "pptx",
+  "read": [
+   "word/",
+   "ppt/",
+   "ppt/presentation.xml"
+  ],
+  "expect": {
+   "entries": [
+    "word/",
+    "[Content_Types].xml",
+    "ppt/",
+    "ppt/presentation.xml"
+   ],
+   "reads": {
+    "word/": "UNSUPPORTED",
+    "ppt/": "UNSUPPORTED",
+    "ppt/presentation.xml": "ok:4:473290131"
+   }
+  }
+ },
+ {
+  "name": "with-descriptor-store",
+  "zip": "UEsDBBQACAAAAAAAAAAAAAAAAAAAAAAAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDxUeXBlcy8+UEsHCMccFzwIAAAACAAAAFBLAwQUAAAACAAAAAAAHUf8JwYAAAAEAAAACwAAAF9yZWxzLy5yZWxzswnStwMAUEsBAhQAFAAIAAAAAAAAAMccFzwIAAAACAAAABMAAAAAAAAAAAAAAAAAAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwECFAAUAAAACAAAAAAAHUf8JwYAAAAEAAAACwAAAAAAAAAAAAAAAABJAAAAX3JlbHMvLnJlbHNQSwUGAAAAAAIAAgB6AAAAeAAAAAAA",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml",
+    "_rels/.rels"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:8:1008147655"
+   }
+  }
+ },
+ {
+  "name": "with-descriptor-deflate",
+  "zip": "UEsDBBQACAAIAAAAAAAAAAAAAAAAAAAAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILda3AwBQSwcIxxwXPAoAAAAIAAAAUEsBAhQAFAAIAAgAAAAAAMccFzwKAAAACAAAABMAAAAAAAAAAAAAAAAAAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwUGAAAAAAEAAQBBAAAASwAAAAAA",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:8:1008147655"
+   }
+  }
+ },
+ {
+  "name": "with-descriptor-no-signature",
+  "zip": "UEsDBBQACAAIAAAAAAAAAAAAAAAAAAAAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILda3AwDHHBc8CgAAAAgAAABQSwECFAAUAAgACAAAAAAAxxwXPAoAAAAIAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAABHAAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:8:1008147655"
+   }
+  }
+ },
+ {
+  "name": "with-descriptor-nonzero-local-values",
+  "zip": "UEsDBBQACAAIAAAAAADHHBc8CgAAAAgAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILda3AwBQSwcIxxwXPAoAAAAIAAAAUEsBAhQAFAAIAAgAAAAAAMccFzwKAAAACAAAABMAAAAAAAAAAAAAAAAAAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwUGAAAAAAEAAQBBAAAASwAAAAAA",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:8:1008147655"
+   }
+  }
+ },
+ {
+  "name": "entries-out-of-order",
+  "zip": "UEsDBBQAAAAIAAAAAAAdR/wnBgAAAAQAAAALAAAAX3JlbHMvLnJlbHOzCdK3AwBQSwMEFAAAAAgAAAAAAMccFzwKAAAACAAAABMAAABbQ29udGVudF9UeXBlc10ueG1sswmpLEgt1rcDAFBLAQIUABQAAAAIAAAAAAAdR/wnBgAAAAQAAAALAAAAAAAAAAAAAAAAAAAAAABfcmVscy8ucmVsc1BLAQIUABQAAAAIAAAAAADHHBc8CgAAAAgAAAATAAAAAAAAAAAAAAAAAC8AAABbQ29udGVudF9UeXBlc10ueG1sUEsFBgAAAAACAAIAegAAAGoAAAAAAA==",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml",
+   "_rels/.rels"
+  ],
+  "expect": {
+   "entries": [
+    "_rels/.rels",
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:8:1008147655",
+    "_rels/.rels": "ok:4:670844701"
+   }
+  }
+ },
+ {
+  "name": "utf8-name-flag",
+  "zip": "UEsDBBQAAAgAAAAAAAArhCYSBAAAAAQAAAAPAAAAZG9jUHJvcHMvw6kueG1sPHgvPlBLAQIUABQAAAgAAAAAAAArhCYSBAAAAAQAAAAPAAAAAAAAAAAAAAAAAAAAAABkb2NQcm9wcy/DqS54bWxQSwUGAAAAAAEAAQA9AAAAMQAAAAAA",
+  "format": "auto",
+  "read": [
+   "docProps/é.xml"
+  ],
+  "expect": {
+   "entries": [
+    "docProps/é.xml"
+   ],
+   "reads": {
+    "docProps/é.xml": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "utf8-name-flag-bom",
+  "zip": "UEsDBBQAAAgAAAAAAAArhCYSBAAAAAQAAAADAAAAZG9jPHgvPlBLAQIUABQAAAgAAAAAAAArhCYSBAAAAAQAAAAGAAAAAAAAAAAAAAAAAAAAAADvu79kb2NQSwUGAAAAAAEAAQA0AAAAJQAAAAAA",
+  "format": "auto",
+  "read": [
+   "doc"
+  ],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "extra-id-unknown-ok",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAEAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbJmZAABQSwUGAAAAAAEAAQBFAAAANQAAAAAA",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:4:304514091"
+   }
+  }
+ },
+ {
+  "name": "local-extra-unknown-ok",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAYAW0NvbnRlbnRfVHlwZXNdLnhtbJmZAgABAjx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA7AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:4:304514091"
+   }
+  }
+ },
+ {
+  "name": "read-empty-part",
+  "zip": "UEsDBBQAAAAAAAAAAAAAAAAAAAAAAAAAAAARAAAAd29yZC9kb2N1bWVudC54bWxQSwECFAAUAAAAAAAAAAAAAAAAAAAAAAAAAAAAEQAAAAAAAAAAAAAAAAAAAAAAd29yZC9kb2N1bWVudC54bWxQSwUGAAAAAAEAAQA/AAAALwAAAAAA",
+  "format": "docx",
+  "read": [
+   "word/document.xml"
+  ],
+  "expect": {
+   "entries": [
+    "word/document.xml"
+   ],
+   "reads": {
+    "word/document.xml": "ok:0:0"
+   }
+  }
+ },
+ {
+  "name": "read-deflate-empty",
+  "zip": "UEsDBBQAAAAIAAAAAAAAAAAAAgAAAAAAAAARAAAAd29yZC9kb2N1bWVudC54bWwDAFBLAQIUABQAAAAIAAAAAAAAAAAAAgAAAAAAAAARAAAAAAAAAAAAAAAAAAAAAAB3b3JkL2RvY3VtZW50LnhtbFBLBQYAAAAAAQABAD8AAAAxAAAAAAA=",
+  "format": "docx",
+  "read": [
+   "word/document.xml"
+  ],
+  "expect": {
+   "entries": [
+    "word/document.xml"
+   ],
+   "reads": {
+    "word/document.xml": "ok:0:0"
+   }
+  }
+ },
+ {
+  "name": "eocd-multidisk",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYBAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "eocd-central-disk",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAEAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "eocd-entries-on-disk",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAgABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "eocd-count-ffff",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAA/////0EAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "eocd-size-ffffffff",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAP////81AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "eocd-offset-ffffffff",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAD/////AAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "eocd-zip64-records-appended-locator",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBgcAAAAAAAAAAAAAAAAAAAAAUEsFBgAAAAABAAEAQQAAADUAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "eocd-zip64-records-appended-eocd",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBgYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUEsFBgAAAAABAAEAQQAAADUAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "zip64-locator-signature-in-comment",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAABQAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBgcAAAAAAAAAAAAAAAAAAAAAUEsFBgAAAAABAAEAVQAAADUAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "zip64-eocd-signature-in-comment",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAADgAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBgYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUEsFBgAAAAABAAEAeQAAADUAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "eocd-comment-with-signature",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAFgBQSwUGAAAAAAAAAAAAAAAAAAAAAAAA",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "eocd-two-candidates",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAFgBQSwUGAAAAAAAAAAAAAAAAAAAAABYA",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {}
+  }
+ },
+ {
+  "name": "eocd-long-comment",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAZAB4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:4:304514091"
+   }
+  }
+ },
+ {
+  "name": "eocd-truncated",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "eocd-wrong-signature",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAAYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "empty-file",
+  "zip": "",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "only-eocd",
+  "zip": "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "entries": [],
+   "reads": {}
+  }
+ },
+ {
+  "name": "gap-between-records",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz4AAAAAAAAAAAAAUEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAALAAAAX3JlbHMvLnJlbHM8eC8+UEsBAhQAFAAAAAAAAAAAACuEJhIEAAAABAAAABMAAAAAAAAAAAAAAAAAAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAACwAAAAAAAAAAAAAAAAA/AAAAX3JlbHMvLnJlbHNQSwUGAAAAAAIAAgB6AAAAbAAAAAAA",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "local-offset-shifted",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwCgAAAHhtbDx4Lz5QSwMEFAAAAAAAAAAAACuEJhIEAAAABAAAAAsAAABfcmVscy8ucmVsczx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAQIUABQAAAAAAAAAAAArhCYSBAAAAAQAAAALAAAAAAAAAAAAAAAAADUAAABfcmVscy8ucmVsc1BLBQYAAAAAAgACAHoAAABsAAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "central-bad-signature",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwMEFAAAAAAAAAAAACuEJhIEAAAABAAAAAsAAABfcmVscy8ucmVsczx4Lz5QSwACFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAQIUABQAAAAAAAAAAAArhCYSBAAAAAQAAAALAAAAAAAAAAAAAAAAADUAAABfcmVscy8ucmVsc1BLBQYAAAAAAgACAHoAAABiAAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "central-truncated-last-record",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwMEFAAAAAAAAAAAACuEJhIEAAAABAAAAAsAAABfcmVscy8ucmVsczx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAQIUABQAAAAAAAAAAAArhCYSBAAAAAQAAAALAAAAAAAAAAAAAAAAADUAAABfUEsFBgAAAAACAAIAcAAAAGIAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "central-count-less",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwMEFAAAAAAAAAAAACuEJhIEAAAABAAAAAsAAABfcmVscy8ucmVsczx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAQIUABQAAAAAAAAAAAArhCYSBAAAAAQAAAALAAAAAAAAAAAAAAAAADUAAABfcmVscy8ucmVsc1BLBQYAAAAAAQABAHoAAABiAAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "central-count-more",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAwADAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "central-comment-length-past-eocd",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAoAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "central-disk-start",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAQAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "central-extra-truncated-header",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwADAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbJmZAFBLBQYAAAAAAQABAEQAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "central-extra-truncated-body",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAGAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbJmZBQABAlBLBQYAAAAAAQABAEcAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "central-extra-zip64",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAMAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbAEACAAAAAAAAAAAAFBLBQYAAAAAAQABAE0AAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "central-extra-unicode-path",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAHAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbHVwAwABYWJQSwUGAAAAAAEAAQBIAAAANQAAAAAA",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "local-extra-zip64",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAwAW0NvbnRlbnRfVHlwZXNdLnhtbAEACAAAAAAAAAAAADx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAABBAAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "local-extra-one-byte",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAEAW0NvbnRlbnRfVHlwZXNdLnhtbJk8eC8+UEsBAhQAFAAAAAAAAAAAACuEJhIEAAAABAAAABMAAAAAAAAAAAAAAAAAAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwUGAAAAAAEAAQBBAAAANgAAAAAA",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "local-extra-truncated-header",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAMAW0NvbnRlbnRfVHlwZXNdLnhtbJmZADx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA4AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "local-extra-truncated-body",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAYAW0NvbnRlbnRfVHlwZXNdLnhtbJmZBQABAjx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA7AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "flags-1",
+  "zip": "UEsDBBQAAQAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAEAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "flags-2",
+  "zip": "UEsDBBQAAgAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAIAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "flags-4",
+  "zip": "UEsDBBQABAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAQAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "flags-6",
+  "zip": "UEsDBBQABgAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAYAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "flags-10",
+  "zip": "UEsDBBQAEAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUABAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "flags-20",
+  "zip": "UEsDBBQAIAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUACAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "flags-40",
+  "zip": "UEsDBBQAQAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAEAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "flags-800",
+  "zip": "UEsDBBQAAAgAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAIAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:4:304514091"
+   }
+  }
+ },
+ {
+  "name": "flags-808-no-descriptor",
+  "zip": "UEsDBBQACAgAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAgIAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "flags-808-with-descriptor",
+  "zip": "UEsDBBQACAgAAAAAAAAAAAAAAAAAAAAAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwcIK4QmEgQAAAAEAAAAUEsBAhQAFAAICAAAAAAAACuEJhIEAAAABAAAABMAAAAAAAAAAAAAAAAAAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwUGAAAAAAEAAQBBAAAARQAAAAAA",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:4:304514091"
+   }
+  }
+ },
+ {
+  "name": "flags-800-invalid-utf8",
+  "zip": "UEsDBBQAAAgAAAAAAAArhCYSBAAAAAQAAAAGAAAAYWIueG1sPHgvPlBLAQIUABQAAAgAAAAAAAArhCYSBAAAAAQAAAAHAAAAAAAAAAAAAAAAAAAAAABh/2IueG1sUEsFBgAAAAABAAEANQAAACgAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "flags-800-latin1-byte",
+  "zip": "UEsDBBQAAAgAAAAAAAArhCYSBAAAAAQAAAAPAAAAZG9jUHJvcHMvw6kueG1sPHgvPlBLAQIUABQAAAgAAAAAAAArhCYSBAAAAAQAAAAGAAAAAAAAAAAAAAAAAAAAAABk8y54bWxQSwUGAAAAAAEAAQA0AAAAMQAAAAAA",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "flags-800-nfd-name",
+  "zip": "UEsDBBQAAAgIAAAAAAArhCYSBgAAAAQAAAAQAAAAZG9jUHJvcHMvZcyBLnhtbLOp0LcDAFBLAQIUABQAAAgIAAAAAAArhCYSBgAAAAQAAAAQAAAAAAAAAAAAAAAAAAAAAABkb2NQcm9wcy9lzIEueG1sUEsFBgAAAAABAAEAPgAAADQAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "flags-800-nfc-name",
+  "zip": "UEsDBBQAAAgIAAAAAAArhCYSBgAAAAQAAAAPAAAAZG9jUHJvcHMvw6kueG1ss6nQtwMAUEsBAhQAFAAACAgAAAAAACuEJhIGAAAABAAAAA8AAAAAAAAAAAAAAAAAAAAAAGRvY1Byb3BzL8OpLnhtbFBLBQYAAAAAAQABAD0AAAAzAAAAAAA=",
+  "format": "auto",
+  "read": [
+   "docProps/é.xml"
+  ],
+  "expect": {
+   "entries": [
+    "docProps/é.xml"
+   ],
+   "reads": {
+    "docProps/é.xml": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "name-high-bytes-without-flag",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAOAAAAZG9jUHJvcHMv6S54bWw8eC8+UEsBAhQAFAAAAAAAAAAAACuEJhIEAAAABAAAAAYAAAAAAAAAAAAAAAAAAAAAAGTzLnhtbFBLBQYAAAAAAQABADQAAAAwAAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "method-1",
+  "zip": "UEsDBBQAAAABAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAQAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "method-9",
+  "zip": "UEsDBBQAAAAJAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAACQAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "method-12",
+  "zip": "UEsDBBQAAAAMAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAADAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "method-99",
+  "zip": "UEsDBBQAAABjAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAYwAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "method-0-size-mismatch",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgcAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "version-9",
+  "zip": "UEsDBAkAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAJAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "version-local-9",
+  "zip": "UEsDBAkAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "version-10",
+  "zip": "UEsDBAoAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAKAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:4:304514091"
+   }
+  }
+ },
+ {
+  "name": "version-local-10",
+  "zip": "UEsDBAoAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:4:304514091"
+   }
+  }
+ },
+ {
+  "name": "version-20",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:4:304514091"
+   }
+  }
+ },
+ {
+  "name": "version-local-20",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:4:304514091"
+   }
+  }
+ },
+ {
+  "name": "version-21",
+  "zip": "UEsDBBUAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAVAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "version-local-21",
+  "zip": "UEsDBBUAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "version-45",
+  "zip": "UEsDBC0AAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAtAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "version-local-45",
+  "zip": "UEsDBC0AAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "size-ffffffff-uncompressed",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAP////8TAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAD/////EwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "size-ffffffff-compressed",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEv////8EAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "size-local-offset-ffffffff",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAD/////W0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "size-uncompressed-over-entry-limit",
+  "zip": "UEsDBBQAAAAIAAAAAAARABzHFAAAAAEAQAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbO3BAQ0AAADCoPdPbQ8HFAAAAPBuUEsBAhQAFAAAAAgAAAAAABEAHMcUAAAAAQBAABMAAAAAAAAAAAAAAAAAAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwUGAAAAAAEAAQBBAAAARQAAAAAA",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "LIMIT"
+  }
+ },
+ {
+  "name": "size-total-over-expanded-limit",
+  "zip": "UEsDBBQAAAAIAAAAAAARABzHFAAAAAAAQAAZAAAAW0NvbnRlbnRfVHlwZXNdLnhtbC5wYXJ0MO3BAQ0AAADCoPdPbQ8HFAAAAPBuUEsDBBQAAAAIAAAAAAARABzHFAAAAAAAQAAZAAAAW0NvbnRlbnRfVHlwZXNdLnhtbC5wYXJ0Me3BAQ0AAADCoPdPbQ8HFAAAAPBuUEsDBBQAAAAIAAAAAAARABzHFAAAAAAAQAAZAAAAW0NvbnRlbnRfVHlwZXNdLnhtbC5wYXJ0Mu3BAQ0AAADCoPdPbQ8HFAAAAPBuUEsDBBQAAAAIAAAAAAARABzHFAAAAAAAQAAZAAAAW0NvbnRlbnRfVHlwZXNdLnhtbC5wYXJ0M+3BAQ0AAADCoPdPbQ8HFAAAAPBuUEsDBBQAAAAIAAAAAAARABzHFAAAAAAAQAAZAAAAW0NvbnRlbnRfVHlwZXNdLnhtbC5wYXJ0NO3BAQ0AAADCoPdPbQ8HFAAAAPBuUEsBAhQAFAAAAAgAAAAAABEAHMcUAAAAAABAABkAAAAAAAAAAAAAAAAAAAAAAFtDb250ZW50X1R5cGVzXS54bWwucGFydDBQSwECFAAUAAAACAAAAAAAEQAcxxQAAAAAAEAAGQAAAAAAAAAAAAAAAABLAAAAW0NvbnRlbnRfVHlwZXNdLnhtbC5wYXJ0MVBLAQIUABQAAAAIAAAAAAARABzHFAAAAAAAQAAZAAAAAAAAAAAAAAAAAJYAAABbQ29udGVudF9UeXBlc10ueG1sLnBhcnQyUEsBAhQAFAAAAAgAAAAAABEAHMcUAAAAAABAABkAAAAAAAAAAAAAAAAA4QAAAFtDb250ZW50X1R5cGVzXS54bWwucGFydDNQSwECFAAUAAAACAAAAAAAEQAcxxQAAAAAAEAAGQAAAAAAAAAAAAAAAAAsAQAAW0NvbnRlbnRfVHlwZXNdLnhtbC5wYXJ0NFBLBQYAAAAABQAFAGMBAAB3AQAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "LIMIT"
+  }
+ },
+ {
+  "name": "size-total-at-expanded-limit",
+  "zip": "UEsDBBQAAAAIAAAAAAARABzHFAAAAAAAQAAZAAAAW0NvbnRlbnRfVHlwZXNdLnhtbC5wYXJ0MO3BAQ0AAADCoPdPbQ8HFAAAAPBuUEsDBBQAAAAIAAAAAAARABzHFAAAAAAAQAAZAAAAW0NvbnRlbnRfVHlwZXNdLnhtbC5wYXJ0Me3BAQ0AAADCoPdPbQ8HFAAAAPBuUEsDBBQAAAAIAAAAAAARABzHFAAAAAAAQAAZAAAAW0NvbnRlbnRfVHlwZXNdLnhtbC5wYXJ0Mu3BAQ0AAADCoPdPbQ8HFAAAAPBuUEsDBBQAAAAIAAAAAAARABzHFAAAAAAAQAAZAAAAW0NvbnRlbnRfVHlwZXNdLnhtbC5wYXJ0M+3BAQ0AAADCoPdPbQ8HFAAAAPBuUEsBAhQAFAAAAAgAAAAAABEAHMcUAAAAAABAABkAAAAAAAAAAAAAAAAAAAAAAFtDb250ZW50X1R5cGVzXS54bWwucGFydDBQSwECFAAUAAAACAAAAAAAEQAcxxQAAAAAAEAAGQAAAAAAAAAAAAAAAABLAAAAW0NvbnRlbnRfVHlwZXNdLnhtbC5wYXJ0MVBLAQIUABQAAAAIAAAAAAARABzHFAAAAAAAQAAZAAAAAAAAAAAAAAAAAJYAAABbQ29udGVudF9UeXBlc10ueG1sLnBhcnQyUEsBAhQAFAAAAAgAAAAAABEAHMcUAAAAAABAABkAAAAAAAAAAAAAAAAA4QAAAFtDb250ZW50X1R5cGVzXS54bWwucGFydDNQSwUGAAAAAAQABAAcAQAALAEAAAAA",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml.part3"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml.part0",
+    "[Content_Types].xml.part1",
+    "[Content_Types].xml.part2",
+    "[Content_Types].xml.part3"
+   ],
+   "reads": {
+    "[Content_Types].xml.part3": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "name-empty",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAABAAAAeDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAUEsFBgAAAAABAAEALgAAACMAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "name-bom-only",
+  "zip": "UEsDBBQAAAgAAAAAAAArhCYSBAAAAAQAAAABAAAAeDx4Lz5QSwECFAAUAAAIAAAAAAAAK4QmEgQAAAAEAAAAAwAAAAAAAAAAAAAAAAAAAAAA77u/UEsFBgAAAAABAAEAMQAAACMAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "name-percent",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAJAAAAYSUyZmIueG1sPHgvPlBLAQIUABQAAAAAAAAAAAArhCYSBAAAAAQAAAAJAAAAAAAAAAAAAAAAAAAAAABhJTJmYi54bWxQSwUGAAAAAAEAAQA3AAAAKwAAAAAA",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "name-backslash",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAHAAAAYVxiLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAABwAAAAAAAAAAAAAAAAAAAAAAYVxiLnhtbFBLBQYAAAAAAQABADUAAAApAAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "name-colon",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAHAAAAYTpiLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAABwAAAAAAAAAAAAAAAAAAAAAAYTpiLnhtbFBLBQYAAAAAAQABADUAAAApAAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "name-leading-slash",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAGAAAAL2EueG1sPHgvPlBLAQIUABQAAAAAAAAAAAArhCYSBAAAAAQAAAAGAAAAAAAAAAAAAAAAAAAAAAAvYS54bWxQSwUGAAAAAAEAAQA0AAAAKAAAAAAA",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "name-empty-segment",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAIAAAAYS8vYi54bWw8eC8+UEsBAhQAFAAAAAAAAAAAACuEJhIEAAAABAAAAAgAAAAAAAAAAAAAAAAAAAAAAGEvL2IueG1sUEsFBgAAAAABAAEANgAAACoAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "name-control",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAHAAAAYQFiLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAABwAAAAAAAAAAAAAAAAAAAAAAYQFiLnhtbFBLBQYAAAAAAQABADUAAAApAAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "name-del",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAHAAAAYX9iLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAABwAAAAAAAAAAAAAAAAAAAAAAYX9iLnhtbFBLBQYAAAAAAQABADUAAAApAAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "name-drive",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAJAAAAQzphYmMueG1sPHgvPlBLAQIUABQAAAAAAAAAAAArhCYSBAAAAAQAAAAJAAAAAAAAAAAAAAAAAAAAAABDOmFiYy54bWxQSwUGAAAAAAEAAQA3AAAAKwAAAAAA",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "name-digit-colon",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAJAAAAMTphYmMueG1sPHgvPlBLAQIUABQAAAAAAAAAAAArhCYSBAAAAAQAAAAJAAAAAAAAAAAAAAAAAAAAAAAxOmFiYy54bWxQSwUGAAAAAAEAAQA3AAAAKwAAAAAA",
+  "format": "auto",
+  "read": [
+   "1:abc.xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "name-dot-segment",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAJAAAAYS8uL2IueG1sPHgvPlBLAQIUABQAAAAAAAAAAAArhCYSBAAAAAQAAAAJAAAAAAAAAAAAAAAAAAAAAABhLy4vYi54bWxQSwUGAAAAAAEAAQA3AAAAKwAAAAAA",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "name-dotdot-segment",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAKAAAAYS8uLi9iLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAACgAAAAAAAAAAAAAAAAAAAAAAYS8uLi9iLnhtbFBLBQYAAAAAAQABADgAAAAsAAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "name-trailing-slash-with-size",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAACAAAAYS88eC8+UEsBAhQAFAAAAAAAAAAAACuEJhIEAAAABAAAAAIAAAAAAAAAAAAAAAAAAAAAAGEvUEsFBgAAAAABAAEAMAAAACQAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "name-trailing-slash-directory",
+  "zip": "UEsDBBQAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAYS9QSwECFAAUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAYS9QSwUGAAAAAAEAAQAwAAAAIAAAAAAA",
+  "format": "auto",
+  "read": [
+   "a/"
+  ],
+  "expect": {
+   "entries": [
+    "a/"
+   ],
+   "reads": {
+    "a/": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "name-nfd",
+  "zip": "UEsDBBQAAAgAAAAAAAArhCYSBAAAAAQAAAAQAAAAZG9jUHJvcHMvZcyBLnhtbDx4Lz5QSwECFAAUAAAIAAAAAAAAK4QmEgQAAAAEAAAAEAAAAAAAAAAAAAAAAAAAAAAAZG9jUHJvcHMvZcyBLnhtbFBLBQYAAAAAAQABAD4AAAAyAAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "name-utf16-surrogate-pair",
+  "zip": "UEsDBBQAAAgAAAAAAAArhCYSBAAAAAQAAAARAAAAZG9jUHJvcHMv8J+YgC54bWw8eC8+UEsBAhQAFAAACAAAAAAAACuEJhIEAAAABAAAABEAAAAAAAAAAAAAAAAAAAAAAGRvY1Byb3BzL/CfmIAueG1sUEsFBgAAAAABAAEAPwAAADMAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "entries": [
+    "docProps/😀.xml"
+   ],
+   "reads": {}
+  }
+ },
+ {
+  "name": "dup-exact",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAFAAAAYS54bWw8eC8+UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAFAAAAYS54bWw8eC8+UEsBAhQAFAAAAAAAAAAAACuEJhIEAAAABAAAAAUAAAAAAAAAAAAAAAAAAAAAAGEueG1sUEsBAhQAFAAAAAAAAAAAACuEJhIEAAAABAAAAAUAAAAAAAAAAAAAAAAAJwAAAGEueG1sUEsFBgAAAAACAAIAZgAAAE4AAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "dup-case",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAFAAAAYS54bWw8eC8+UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAFAAAAQS5YTUw8eC8+UEsBAhQAFAAAAAAAAAAAACuEJhIEAAAABAAAAAUAAAAAAAAAAAAAAAAAAAAAAGEueG1sUEsBAhQAFAAAAAAAAAAAACuEJhIEAAAABAAAAAUAAAAAAAAAAAAAAAAAJwAAAEEuWE1MUEsFBgAAAAACAAIAZgAAAE4AAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "dup-case-turkish",
+  "zip": "UEsDBBQAAAgAAAAAAAArhCYSBAAAAAQAAAAGAAAAxLAueG1sPHgvPlBLAwQUAAAIAAAAAAAAK4QmEgQAAAAEAAAABwAAAGnMhy54bWw8eC8+UEsBAhQAFAAACAAAAAAAACuEJhIEAAAABAAAAAYAAAAAAAAAAAAAAAAAAAAAAMSwLnhtbFBLAQIUABQAAAgAAAAAAAArhCYSBAAAAAQAAAAHAAAAAAAAAAAAAAAAACgAAABpzIcueG1sUEsFBgAAAAACAAIAaQAAAFEAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "dup-case-new-unicode",
+  "zip": "UEsDBBQAAAgAAAAAAAArhCYSBAAAAAQAAAAHAAAA6p+dLnhtbDx4Lz5QSwMEFAAACAAAAAAAACuEJhIEAAAABAAAAAYAAADJty54bWw8eC8+UEsBAhQAFAAACAAAAAAAACuEJhIEAAAABAAAAAcAAAAAAAAAAAAAAAAAAAAAAOqfnS54bWxQSwECFAAUAAAIAAAAAAAAK4QmEgQAAAAEAAAABgAAAAAAAAAAAAAAAAApAAAAybcueG1sUEsFBgAAAAACAAIAaQAAAFEAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "entries": [
+    "꟝.xml",
+    "ɷ.xml"
+   ],
+   "reads": {}
+  }
+ },
+ {
+  "name": "dup-sigma-final",
+  "zip": "UEsDBBQAAAgAAAAAAAArhCYSBAAAAAQAAAAMAAAAzp/OlM6fzqMueG1sPHgvPlBLAwQUAAAIAAAAAAAAK4QmEgQAAAAEAAAADAAAAM6/zrTOv8+CLnhtbDx4Lz5QSwECFAAUAAAIAAAAAAAAK4QmEgQAAAAEAAAADAAAAAAAAAAAAAAAAAAAAAAAzp/OlM6fzqMueG1sUEsBAhQAFAAACAAAAAAAACuEJhIEAAAABAAAAAwAAAAAAAAAAAAAAAAALgAAAM6/zrTOv8+CLnhtbFBLBQYAAAAAAgACAHQAAABcAAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "entries": [
+    "ΟΔΟΣ.xml",
+    "οδος.xml"
+   ],
+   "reads": {}
+  }
+ },
+ {
+  "name": "dup-sigma-medial",
+  "zip": "UEsDBBQAAAgAAAAAAAArhCYSBAAAAAQAAAAOAAAAzp/OlM6fzqPOkS54bWw8eC8+UEsDBBQAAAgAAAAAAAArhCYSBAAAAAQAAAAOAAAAzr/OtM6/z4POsS54bWw8eC8+UEsBAhQAFAAACAAAAAAAACuEJhIEAAAABAAAAA4AAAAAAAAAAAAAAAAAAAAAAM6fzpTOn86jzpEueG1sUEsBAhQAFAAACAAAAAAAACuEJhIEAAAABAAAAA4AAAAAAAAAAAAAAAAAMAAAAM6/zrTOv8+DzrEueG1sUEsFBgAAAAACAAIAeAAAAGAAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "no-dup-sigma",
+  "zip": "UEsDBBQAAAgAAAAAAAArhCYSBAAAAAQAAAAMAAAAzp/OlM6fzqMueG1sPHgvPlBLAwQUAAAIAAAAAAAAK4QmEgQAAAAEAAAADAAAAM6/zrTOv8+DLnhtbDx4Lz5QSwECFAAUAAAIAAAAAAAAK4QmEgQAAAAEAAAADAAAAAAAAAAAAAAAAAAAAAAAzp/OlM6fzqMueG1sUEsBAhQAFAAACAAAAAAAACuEJhIEAAAABAAAAAwAAAAAAAAAAAAAAAAALgAAAM6/zrTOv8+DLnhtbFBLBQYAAAAAAgACAHQAAABcAAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "forbidden-word/vbaProject.bin",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAd29yZC92YmFQcm9qZWN0LmJpbjx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAd29yZC92YmFQcm9qZWN0LmJpblBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "word/vbaProject.bin"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "forbidden-xl/activeX1.xml",
+  "zip": "UEsDBBQAAAAIAAAAAAArhCYSBgAAAAQAAAAPAAAAeGwvYWN0aXZlWDEueG1ss6nQtwMAUEsBAhQAFAAAAAgAAAAAACuEJhIGAAAABAAAAA8AAAAAAAAAAAAAAAAAAAAAAHhsL2FjdGl2ZVgxLnhtbFBLBQYAAAAAAQABAD0AAAAzAAAAAAA=",
+  "format": "auto",
+  "read": [
+   "xl/activeX1.xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "forbidden-word/embeddings/oleObject1.bin",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAeAAAAd29yZC9lbWJlZGRpbmdzL29sZU9iamVjdDEuYmluPHgvPlBLAQIUABQAAAAAAAAAAAArhCYSBAAAAAQAAAAeAAAAAAAAAAAAAAAAAAAAAAB3b3JkL2VtYmVkZGluZ3Mvb2xlT2JqZWN0MS5iaW5QSwUGAAAAAAEAAQBMAAAAQAAAAAAA",
+  "format": "auto",
+  "read": [
+   "word/embeddings/oleObject1.bin"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "forbidden-customUI/customUI.xml",
+  "zip": "UEsDBBQAAAAIAAAAAAArhCYSBgAAAAQAAAAVAAAAY3VzdG9tVUkvY3VzdG9tVUkueG1ss6nQtwMAUEsBAhQAFAAAAAgAAAAAACuEJhIGAAAABAAAABUAAAAAAAAAAAAAAAAAAAAAAGN1c3RvbVVJL2N1c3RvbVVJLnhtbFBLBQYAAAAAAQABAEMAAAA5AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "customUI/customUI.xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "forbidden-word/vbaData.xml",
+  "zip": "UEsDBBQAAAAIAAAAAAArhCYSBgAAAAQAAAAQAAAAd29yZC92YmFEYXRhLnhtbLOp0LcDAFBLAQIUABQAAAAIAAAAAAArhCYSBgAAAAQAAAAQAAAAAAAAAAAAAAAAAAAAAAB3b3JkL3ZiYURhdGEueG1sUEsFBgAAAAABAAEAPgAAADQAAAAAAA==",
+  "format": "auto",
+  "read": [
+   "word/vbaData.xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "forbidden-docProps/app.BIN",
+  "zip": "UEsDBBQAAAAIAAAAAAArhCYSBgAAAAQAAAAQAAAAZG9jUHJvcHMvYXBwLkJJTrOp0LcDAFBLAQIUABQAAAAIAAAAAAArhCYSBgAAAAQAAAAQAAAAAAAAAAAAAAAAAAAAAABkb2NQcm9wcy9hcHAuQklOUEsFBgAAAAABAAEAPgAAADQAAAAAAA==",
+  "format": "auto",
+  "read": [
+   "docProps/app.BIN"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "forbidden-word/embeddings/Microsoft_Excel_Worksheet1.xlsx",
+  "zip": "UEsDBBQAAAAIAAAAAAArhCYSBgAAAAQAAAAvAAAAd29yZC9lbWJlZGRpbmdzL01pY3Jvc29mdF9FeGNlbF9Xb3Jrc2hlZXQxLnhsc3izqdC3AwBQSwECFAAUAAAACAAAAAAAK4QmEgYAAAAEAAAALwAAAAAAAAAAAAAAAAAAAAAAd29yZC9lbWJlZGRpbmdzL01pY3Jvc29mdF9FeGNlbF9Xb3Jrc2hlZXQxLnhsc3hQSwUGAAAAAAEAAQBdAAAAUwAAAAAA",
+  "format": "auto",
+  "read": [
+   "word/embeddings/Microsoft_Excel_Worksheet1.xlsx"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "forbidden-ppt/slideMasters/slideMaster1.xml",
+  "zip": "UEsDBBQAAAAIAAAAAAArhCYSBgAAAAQAAAAhAAAAcHB0L3NsaWRlTWFzdGVycy9zbGlkZU1hc3RlcjEueG1ss6nQtwMAUEsBAhQAFAAAAAgAAAAAACuEJhIGAAAABAAAACEAAAAAAAAAAAAAAAAAAAAAAHBwdC9zbGlkZU1hc3RlcnMvc2xpZGVNYXN0ZXIxLnhtbFBLBQYAAAAAAQABAE8AAABFAAAAAAA=",
+  "format": "auto",
+  "read": [
+   "ppt/slideMasters/slideMaster1.xml"
+  ],
+  "expect": {
+   "entries": [
+    "ppt/slideMasters/slideMaster1.xml"
+   ],
+   "reads": {
+    "ppt/slideMasters/slideMaster1.xml": "ok:4:304514091"
+   }
+  }
+ },
+ {
+  "name": "forbidden-word/media/image1.png",
+  "zip": "UEsDBBQAAAAIAAAAAAArhCYSBgAAAAQAAAAVAAAAd29yZC9tZWRpYS9pbWFnZTEucG5ns6nQtwMAUEsBAhQAFAAAAAgAAAAAACuEJhIGAAAABAAAABUAAAAAAAAAAAAAAAAAAAAAAHdvcmQvbWVkaWEvaW1hZ2UxLnBuZ1BLBQYAAAAAAQABAEMAAAA5AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "word/media/image1.png"
+  ],
+  "expect": {
+   "entries": [
+    "word/media/image1.png"
+   ],
+   "reads": {
+    "word/media/image1.png": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "forbidden-word/VBA/anything.xml",
+  "zip": "UEsDBBQAAAAIAAAAAAArhCYSBgAAAAQAAAAVAAAAd29yZC9WQkEvYW55dGhpbmcueG1ss6nQtwMAUEsBAhQAFAAAAAgAAAAAACuEJhIGAAAABAAAABUAAAAAAAAAAAAAAAAAAAAAAHdvcmQvVkJBL2FueXRoaW5nLnhtbFBLBQYAAAAAAQABAEMAAAA5AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "word/VBA/anything.xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "forbidden-word/OLEObject.xml",
+  "zip": "UEsDBBQAAAAIAAAAAAArhCYSBgAAAAQAAAASAAAAd29yZC9PTEVPYmplY3QueG1ss6nQtwMAUEsBAhQAFAAAAAgAAAAAACuEJhIGAAAABAAAABIAAAAAAAAAAAAAAAAAAAAAAHdvcmQvT0xFT2JqZWN0LnhtbFBLBQYAAAAAAQABAEAAAAA2AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "word/OLEObject.xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "forbidden-word/CustomUI.xml",
+  "zip": "UEsDBBQAAAAIAAAAAAArhCYSBgAAAAQAAAARAAAAd29yZC9DdXN0b21VSS54bWyzqdC3AwBQSwECFAAUAAAACAAAAAAAK4QmEgYAAAAEAAAAEQAAAAAAAAAAAAAAAAAAAAAAd29yZC9DdXN0b21VSS54bWxQSwUGAAAAAAEAAQA/AAAANQAAAAAA",
+  "format": "auto",
+  "read": [
+   "word/CustomUI.xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "type-symlink",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAMUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAA/6EAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "type-regular-unix",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAMUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAApIEAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:4:304514091"
+   }
+  }
+ },
+ {
+  "name": "type-directory-unix",
+  "zip": "UEsDBBQAAAAAAAAAAAAAAAAAAAAAAAAAAAAFAAAAd29yZC9QSwECFAMUAAAAAAAAAAAAAAAAAAAAAAAAAAAABQAAAAAAAAAAABAA7UEAAAAAd29yZC9QSwUGAAAAAAEAAQAzAAAAIwAAAAAA",
+  "format": "docx",
+  "read": [
+   "word/"
+  ],
+  "expect": {
+   "entries": [
+    "word/"
+   ],
+   "reads": {
+    "word/": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "type-fifo",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAMUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAApBEAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "type-socket",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAMUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAApMEAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "type-char-device",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAMUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAApCEAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "error": "UNSUPPORTED"
+  }
+ },
+ {
+  "name": "type-other-host",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAKAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:4:304514091"
+   }
+  }
+ },
+ {
+  "name": "type-directory-with-sizes",
+  "zip": "UEsDBBQAAAAAAAAAAACDFtyMAQAAAAEAAAAFAAAAd29yZC94UEsBAhQDFAAAAAAAAAAAAIMW3IwBAAAAAQAAAAUAAAAAAAAAAAAAAO1BAAAAAHdvcmQvUEsFBgAAAAABAAEAMwAAACQAAAAAAA==",
+  "format": "docx",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "local-name-differs",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAAFAAAAYi54bWw8eC8+UEsBAhQAFAAAAAAAAAAAACuEJhIEAAAABAAAABMAAAAAAAAAAAAAAAAAAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwUGAAAAAAEAAQBBAAAAJwAAAAAA",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "local-flags-differ",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAIAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "local-method-differs",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBgAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLOp0LcDAFBLAQIUABQAAAAIAAAAAAArhCYSBgAAAAQAAAATAAAAAAAAAAAAAAAAAAAAAABbQ29udGVudF9UeXBlc10ueG1sUEsFBgAAAAABAAEAQQAAADcAAAAAAA==",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "local-crc-differs",
+  "zip": "UEsDBBQAAAAAAAAAAAABAAAABAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "local-compressed-differs",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBwAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "local-uncompressed-differs",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAcAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "local-signature-bad",
+  "zip": "UUsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "local-header-truncated",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAArAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "local-offset-into-data",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwMEFAAAAAAAAAAAACuEJhIEAAAABAAAAAsAAABfcmVscy8ucmVsczx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAAFAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAQIUABQAAAAAAAAAAAArhCYSBAAAAAQAAAALAAAAAAAAAAAAAAAAADUAAABfcmVscy8ucmVsc1BLBQYAAAAAAgACAHoAAABiAAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "local-offset-past-central",
+  "zip": "UEsDBBQAAAAAAAAAAAArhCYSBAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAK4QmEgQAAAAEAAAAEwAAAAAAAAAAAAAAAAA3AAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "descriptor-wrong-crc",
+  "zip": "UEsDBBQACAAIAAAAAAAAAAAAAAAAAAAAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILda3AwBQSwcIAQAAAAoAAAAIAAAAUEsBAhQAFAAIAAgAAAAAAMccFzwKAAAACAAAABMAAAAAAAAAAAAAAAAAAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwUGAAAAAAEAAQBBAAAASwAAAAAA",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "descriptor-missing",
+  "zip": "UEsDBBQACAAIAAAAAAAAAAAAAAAAAAAAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILda3AwBQSwcIxxwXPAoAAAAIAAAAxxwXPAoAAAAIAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAABLAAAAAAA=",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "descriptor-values-mismatch",
+  "zip": "UEsDBBQACAAIAAAAAAAAAAAAAAAAAAAAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILda3AwBQSwcIAQAAAAoAAAAIAAAAUEsBAhQAFAAIAAgAAAAAAMccFzwKAAAACAAAABMAAAAAAAAAAAAAAAAAAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwUGAAAAAAEAAQBBAAAASwAAAAAA",
+  "format": "auto",
+  "read": [],
+  "expect": {
+   "error": "INVALID"
+  }
+ },
+ {
+  "name": "read-crc-mismatch-consistent",
+  "zip": "UEsDBBQAAAAAAAAAAADGHBc8BAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAxhwXPAQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "INVALID"
+   }
+  }
+ },
+ {
+  "name": "read-deflate-truncated",
+  "zip": "UEsDBBQAAAAIAAAAAAAAAAAACQAAAAkAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILda3A1BLAQIUABQAAAAIAAAAAAAAAAAACQAAAAkAAAATAAAAAAAAAAAAAAAAAAAAAABbQ29udGVudF9UeXBlc10ueG1sUEsFBgAAAAABAAEAQQAAADoAAAAAAA==",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "INVALID"
+   }
+  }
+ },
+ {
+  "name": "read-deflate-trailing-garbage",
+  "zip": "UEsDBBQAAAAIAAAAAAAAAAAADAAAAAwAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILda3AwD//1BLAQIUABQAAAAIAAAAAAAAAAAADAAAAAwAAAATAAAAAAAAAAAAAAAAAAAAAABbQ29udGVudF9UeXBlc10ueG1sUEsFBgAAAAABAAEAQQAAAD0AAAAAAA==",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "INVALID"
+   }
+  }
+ },
+ {
+  "name": "read-deflate-declared-less",
+  "zip": "UEsDBBQAAAAIAAAAAADHHBc8CgAAAAcAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILda3AwBQSwECFAAUAAAACAAAAAAAxxwXPAoAAAAHAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA7AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "LIMIT"
+   }
+  }
+ },
+ {
+  "name": "read-deflate-declared-more",
+  "zip": "UEsDBBQAAAAIAAAAAADHHBc8CgAAAAkAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILda3AwBQSwECFAAUAAAACAAAAAAAxxwXPAoAAAAJAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA7AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "INVALID"
+   }
+  }
+ },
+ {
+  "name": "read-deflate-corrupt",
+  "zip": "UEsDBBQAAAAIAAAAAAAAAAAACgAAAAoAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqWxILda3AwBQSwECFAAUAAAACAAAAAAAAAAAAAoAAAAKAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA7AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "INVALID"
+   }
+  }
+ },
+ {
+  "name": "read-store-crc-bad",
+  "zip": "UEsDBBQAAAAAAAAAAADGHBc8BAAAAAQAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDx4Lz5QSwECFAAUAAAAAAAAAAAAxhwXPAQAAAAEAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA1AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "INVALID"
+   }
+  }
+ },
+ {
+  "name": "read-deflate-crc-bad",
+  "zip": "UEsDBBQAAAAIAAAAAADGHBc8CgAAAAgAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILda3AwBQSwECFAAUAAAACAAAAAAAxhwXPAoAAAAIAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLBQYAAAAAAQABAEEAAAA7AAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "INVALID"
+   }
+  }
+ },
+ {
+  "name": "read-deflate-over-limit",
+  "zip": "UEsDBBQAAAAIAAAAAAB9lRHUcgAAAAoAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbO3BMQEAAADCoPVPbQ0PoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIBXA1BLAQIUABQAAAAIAAAAAAB9lRHUcgAAAAoAAAATAAAAAAAAAAAAAAAAAAAAAABbQ29udGVudF9UeXBlc10ueG1sUEsFBgAAAAABAAEAQQAAAKMAAAAAAA==",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "LIMIT"
+   }
+  }
+ },
+ {
+  "name": "read-deflate-truncated-over-limit",
+  "zip": "UEsDBBQAAAAIAAAAAAAAAAAAHgAAAAoAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbO3BMQEAAADCoPVPbQ0PoAAAAAAAAAAAAAAAAAAAAFBLAQIUABQAAAAIAAAAAAAAAAAAHgAAAAoAAAATAAAAAAAAAAAAAAAAAAAAAABbQ29udGVudF9UeXBlc10ueG1sUEsFBgAAAAABAAEAQQAAAE8AAAAAAA==",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml"
+   ],
+   "reads": {
+    "[Content_Types].xml": "LIMIT"
+   }
+  }
+ },
+ {
+  "name": "read-media",
+  "zip": "UEsDBBQAAAAIAAAAAAAJvZLdCQAAAAcAAAAVAAAAd29yZC9tZWRpYS9pbWFnZTEucG5ny8svUajIzQEAUEsBAhQAFAAAAAgAAAAAAAm9kt0JAAAABwAAABUAAAAAAAAAAAAAAAAAAAAAAHdvcmQvbWVkaWEvaW1hZ2UxLnBuZ1BLBQYAAAAAAQABAEMAAAA8AAAAAAA=",
+  "format": "docx",
+  "read": [
+   "word/media/image1.png"
+  ],
+  "expect": {
+   "entries": [
+    "word/media/image1.png"
+   ],
+   "reads": {
+    "word/media/image1.png": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "read-unknown-part",
+  "zip": "UEsDBBQAAAAIAAAAAAArhCYSBgAAAAQAAAAQAAAAd29yZC91bmtub3duLnhtbLOp0LcDAFBLAQIUABQAAAAIAAAAAAArhCYSBgAAAAQAAAAQAAAAAAAAAAAAAAAAAAAAAAB3b3JkL3Vua25vd24ueG1sUEsFBgAAAAABAAEAPgAAADQAAAAAAA==",
+  "format": "docx",
+  "read": [
+   "word/unknown.xml"
+  ],
+  "expect": {
+   "entries": [
+    "word/unknown.xml"
+   ],
+   "reads": {
+    "word/unknown.xml": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "read-wrong-format",
+  "zip": "UEsDBBQAAAAIAAAAAAAWw3oZBgAAAAQAAAARAAAAd29yZC9kb2N1bWVudC54bWyzKde3AwBQSwECFAAUAAAACAAAAAAAFsN6GQYAAAAEAAAAEQAAAAAAAAAAAAAAAAAAAAAAd29yZC9kb2N1bWVudC54bWxQSwUGAAAAAAEAAQA/AAAANQAAAAAA",
+  "format": "pptx",
+  "read": [
+   "word/document.xml"
+  ],
+  "expect": {
+   "entries": [
+    "word/document.xml"
+   ],
+   "reads": {
+    "word/document.xml": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "read-auto-format-docx-part",
+  "zip": "UEsDBBQAAAAIAAAAAAAWw3oZBgAAAAQAAAARAAAAd29yZC9kb2N1bWVudC54bWyzKde3AwBQSwECFAAUAAAACAAAAAAAFsN6GQYAAAAEAAAAEQAAAAAAAAAAAAAAAAAAAAAAd29yZC9kb2N1bWVudC54bWxQSwUGAAAAAAEAAQA/AAAANQAAAAAA",
+  "format": "auto",
+  "read": [
+   "word/document.xml"
+  ],
+  "expect": {
+   "entries": [
+    "word/document.xml"
+   ],
+   "reads": {
+    "word/document.xml": "ok:4:427475734"
+   }
+  }
+ },
+ {
+  "name": "read-pptx-slide-relationships",
+  "zip": "UEsDBBQAAAAIAAAAAAAdR/wnBgAAAAQAAAAgAAAAcHB0L3NsaWRlcy9fcmVscy9zbGlkZTEueG1sLnJlbHOzCdK3AwBQSwECFAAUAAAACAAAAAAAHUf8JwYAAAAEAAAAIAAAAAAAAAAAAAAAAAAAAAAAcHB0L3NsaWRlcy9fcmVscy9zbGlkZTEueG1sLnJlbHNQSwUGAAAAAAEAAQBOAAAARAAAAAAA",
+  "format": "pptx",
+  "read": [
+   "ppt/slides/_rels/slide1.xml.rels",
+   "ppt/slides/_rels/slide.xml.rels"
+  ],
+  "expect": {
+   "entries": [
+    "ppt/slides/_rels/slide1.xml.rels"
+   ],
+   "reads": {
+    "ppt/slides/_rels/slide1.xml.rels": "ok:4:670844701",
+    "ppt/slides/_rels/slide.xml.rels": "UNSUPPORTED"
+   }
+  }
+ },
+ {
+  "name": "read-two-parts-then-close",
+  "zip": "UEsDBBQAAAAAAAAAAADHHBc8CAAAAAgAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbDxUeXBlcy8+UEsDBBQAAAAIAAAAAAAdR/wnBgAAAAQAAAALAAAAX3JlbHMvLnJlbHOzCdK3AwBQSwECFAAUAAAAAAAAAAAAxxwXPAgAAAAIAAAAEwAAAAAAAAAAAAAAAAAAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAQIUABQAAAAIAAAAAAAdR/wnBgAAAAQAAAALAAAAAAAAAAAAAAAAADkAAABfcmVscy8ucmVsc1BLBQYAAAAAAgACAHoAAABoAAAAAAA=",
+  "format": "auto",
+  "read": [
+   "[Content_Types].xml",
+   "_rels/.rels"
+  ],
+  "expect": {
+   "entries": [
+    "[Content_Types].xml",
+    "_rels/.rels"
+   ],
+   "reads": {
+    "[Content_Types].xml": "ok:8:1008147655",
+    "_rels/.rels": "ok:4:670844701",
+    "afterClose": "CANCELLED"
+   }
+  }
+ }
+]

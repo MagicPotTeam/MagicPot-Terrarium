@@ -1,0 +1,1 @@
+{"protocol":"magicpot-document-text/v1","jobId":"429eab888925390ae559f844702ff69d","ok":true,"format":"xlsx","segments":[{"text":"42","locator":{"kind":"xlsx-cell","sheet":1,"cell":"XFD1048576"}}],"truncated":false,"warnings":[]}

@@ -108,6 +108,7 @@ describe('Windows release packaging entrypoints', () => {
     const stages = scripts['package:win'].split(' && ')
     expect(stages).toEqual([
       'npm run build:magicpot-command-job',
+      'npm run build:magicpot-document-text',
       'npm run build:bridge-child',
       'npm run build:document-worker',
       'electron-builder --config config/electron/electron-builder.config.js --win --x64'

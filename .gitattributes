@@ -1,3 +1,7 @@
 # Vendored upstream LICENSE and NOTICE texts keep their CRLF bytes; the vendor scripts check them byte for byte.
 packages/app/src/main/api/agentThreadBrowserAriaScript.NOTICE.md -text
 packages/app/src/main/api/agentThreadBrowserUtilityScript.NOTICE.md -text
+# Document text corpus frames are compared byte for byte; no line ending conversion.
+packages/magicpot-document-text/corpus/cases/** -text
+# The test data is generated and has to come out the same bytes again.
+packages/magicpot-document-text/tests/data/** -text

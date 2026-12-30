@@ -1,0 +1,1 @@
+{"protocol":"magicpot-document-text/v1","jobId":"9546e429b17505f09e69c2fa12e7ce0f","ok":true,"format":"docx","segments":[{"text":"Hello 世界🙂","locator":{"kind":"docx-paragraph","part":"word/document.xml","paragraph":0}},{"text":"second","locator":{"kind":"docx-paragraph","part":"word/document.xml","paragraph":1}}],"truncated":false,"warnings":[]}
