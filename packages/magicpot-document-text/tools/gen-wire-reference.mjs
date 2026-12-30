@@ -77,7 +77,7 @@ for (const mutated of [
   frame.replace('"bytes":', '"bytes":"UEsDBA==","bytes":'), frame.replace('"format":"pdf"', '"format":"pdf","format":"pdf"'),
   frame.replace('"format":"pdf",', ''), frame.replace('"protocol"', '"protocol" :'), `${frame.slice(0, -1)},}`, `${frame.slice(0, -1)}`,
   `${frame}x`, frame.toUpperCase().replace('MAGICPOT-DOCUMENT-TEXT/V1', DOCUMENT_TEXT_PROTOCOL).replace('JVBERI0FBGCICQOLDA0ODW==', valid),
-  frame.replace('"ok":', '"ok":'), `[]`, `null`, `''`, `"${frame}"`, `1`, `{}`, `{,}`, frame.replace('"pdf"', "'pdf'"),
+  frame, `[]`, `null`, `''`, `"${frame}"`, `1`, `{}`, `{,}`, frame.replace('"pdf"', "'pdf'"),
   frame.replace('"bytes":"', '"bytes":  "'), `{"protocol":"${DOCUMENT_TEXT_PROTOCOL}","jobId":"${JOB_ID}","format":"pdf","bytes":"${valid}","":""}`,
   `{"protocol":"${DOCUMENT_TEXT_PROTOCOL}","jobId":"${JOB_ID}","format":"pdf","bytes":"${valid}","x":"\\ud800"}`,
   `{"protocol":"${DOCUMENT_TEXT_PROTOCOL}","jobId":"${JOB_ID}","format":"pdf","bytes":"${valid.replace('=', '')}"}`,
