@@ -158,11 +158,61 @@ jobs:
       - name: QA security posture
         run: npm run qa:security-posture
 
+  rust-document-text:
+    name: Rust document text helper
+    # The platform the helper is shipped for.
+    runs-on: windows-latest
+    steps:
+      # Immutable event checkout survives a disappearing PR merge ref without
+      # executing caller-selected code in a default-branch cache context.
+      - name: Checkout event commit
+        if: ${{ !inputs.release_candidate }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Checkout owned release candidate
+        if: github.event_name != 'pull_request' && inputs.release_candidate
+        uses: actions/checkout@v4
+        with:
+          ref: refs/heads/release/nightly
+          persist-credentials: false
+
+      - name: Verify trusted checkout identity before executing repository code
+        shell: bash
+        env:
+          REQUESTED_REF: ${{ inputs.ref }}
+          RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [[ "$RELEASE_CANDIDATE" == 'true' ]]; then
+            [[ "$GITHUB_REF" == 'refs/heads/master' ]]
+            [[ "$GITHUB_EVENT_NAME" == 'schedule' || "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]
+            [[ "$REQUESTED_REF" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$actual" == "$REQUESTED_REF" ]]
+          else
+            [[ "$REQUESTED_REF" == "$GITHUB_REF" || "$REQUESTED_REF" == "$GITHUB_SHA" ]]
+            [[ "$actual" == "$GITHUB_SHA" ]]
+          fi
+
+      # Clippy is left out: the toolchain of the runner moves on by itself, and a new lint would
+      # fail pull requests that have nothing to do with this package.
+      - name: Format and test
+        shell: bash
+        working-directory: packages/magicpot-document-text
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo fmt --check
+          cargo test --locked
+
   # Preserve the existing required-check name. A skipped/failed matrix must
   # never turn into a successful skipped required check.
   test-lint-typecheck:
     if: ${{ always() }}
-    needs: [tests, quality]
+    needs: [tests, quality, rust-document-text]
     runs-on: ubuntu-latest
     steps:
       - name: Require all test groups and quality checks
@@ -170,7 +220,8 @@ jobs:
         env:
           TESTS_RESULT: ${{ needs.tests.result }}
           QUALITY_RESULT: ${{ needs.quality.result }}
+          RUST_RESULT: ${{ needs.rust-document-text.result }}
         run: |
           set -euo pipefail
-          echo "Tests: $TESTS_RESULT; quality: $QUALITY_RESULT"
-          [[ "$TESTS_RESULT" == 'success' && "$QUALITY_RESULT" == 'success' ]]
+          echo "Tests: $TESTS_RESULT; quality: $QUALITY_RESULT; Rust helper: $RUST_RESULT"
+          [[ "$TESTS_RESULT" == 'success' && "$QUALITY_RESULT" == 'success' && "$RUST_RESULT" == 'success' ]]

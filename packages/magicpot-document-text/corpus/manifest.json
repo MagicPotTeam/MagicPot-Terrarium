@@ -1,0 +1,3093 @@
+{
+  "protocol": "magicpot-document-text-corpus/v1",
+  "cases": [
+    {
+      "id": "dispatch-docx-081a9de7b2b10478",
+      "format": "docx",
+      "origin": "exported: documentTextExtractor.validation.test.ts > dispatch boundary with explicit parser-contract adapters, not real parsing > does not route docx to the PDF runtime or derive package order itself",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "cc4837b67bebf0caecf5382e3a399115bdb326d5b14a173891742728eb8ae3b8",
+      "responseSha256": "2d1c753147c4b7c00a0d08e1bf76275afe7b820307275ee2eda468dca694ac77"
+    },
+    {
+      "id": "dispatch-docx-b640443438a89a1d",
+      "format": "docx",
+      "origin": "exported: documentTextExtractor.test.ts > bytes-only document dispatch > routes real owned DOCX bytes and validates the returned correlation and envelope",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "f6f7700a816137a3051c964a001f7553f6ad68cbb0cdb8e2ce3724828ce9ebd9",
+      "responseSha256": "9fcb463cb98513b2ebbf953c75d0d1ba23c269971591e4a471620e18732f0a42"
+    },
+    {
+      "id": "dispatch-pptx-361fea17c3d60b2e",
+      "format": "pptx",
+      "origin": "exported: documentTextExtractor.validation.test.ts > dispatch boundary with explicit parser-contract adapters, not real parsing > does not route pptx to the PDF runtime or derive package order itself",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "a519f877c9e4bfa0113832e67cc3aadef7f90e41f75d7aa7844c20f5d477f858",
+      "responseSha256": "b77d5b1f70b50b470c55f8edc2d65c96a172727039b4d17c33031df681e258f9"
+    },
+    {
+      "id": "dispatch-xlsx-6da0763ca758891c",
+      "format": "xlsx",
+      "origin": "exported: documentTextExtractor.test.ts > bytes-only document dispatch > rejects wrong package format without reinterpreting it as plain text",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "12bf3749c6ffb464da023d178919473bb629e86e5223620f1b65e0d486c79c54",
+      "responseSha256": "5b840a62d9fe3406317af9773550b8a9ae711f1e89d6c31af9c95449c7f73e1c"
+    },
+    {
+      "id": "dispatch-xlsx-f1d5064136fe323d",
+      "format": "xlsx",
+      "origin": "exported: documentTextExtractor.validation.test.ts > dispatch boundary with explicit parser-contract adapters, not real parsing > does not route xlsx to the PDF runtime or derive package order itself",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "442b4f018810aa548da8e56e393c8d68ea32c4217f3431886a538791973cf3dc",
+      "responseSha256": "1f8c5551babe7db5930ec628f56fd135bde74a58186f1d60ab15f9e657ea493d"
+    },
+    {
+      "id": "gen-docx-02aecd1b7002e2ef",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > image part named word/media/xé.png (not NFC, UTF-8 flag) (docx-nonenglish-part-name-nfd.docx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "0d0e460045d0867cdec836c863dd1476e8ef73c7b6710f5b5871c0b2ab584d15",
+      "responseSha256": "5fbaa12bcd48e8b45955223f0905931474deb30b9464584a0c1fb117f21d9a2e"
+    },
+    {
+      "id": "gen-docx-12f1cfb3e7762fcf",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > 48 KiB text budget: first paragraph takes 49148 bytes, next is '🙂🙂🙂' (docx-truncate-emoji-fit.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "932b1e994cfe49e267b8596e7e34c6368fd23aff021b5957fe4540292527112d",
+      "responseSha256": "2b998fe1dab3e72c85d4d8b08acee87fad54f2cc9f185ddfd0b5df735e5a7a34"
+    },
+    {
+      "id": "gen-docx-22d66a591d1f4361",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > OOXML Strict namespaces and content types (docx-strict.docx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "8e53348747ddb779f1b6410fb341c013bae73c51829810a40b97740ea6302bed",
+      "responseSha256": "e4d9f7c5a5ad91a45c2d89f6b3decaa70a86e78f3d73a0ea993205f26e40cfd8"
+    },
+    {
+      "id": "gen-docx-302963aaae440880",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > python-docx default document, no text (docx-empty.docx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "NO_TEXT",
+      "requestSha256": "3ba3dfe8e92225106d256009be5ac9339d9e1768b51818b1b06524066cf70510",
+      "responseSha256": "9230e377cd56dbfb1117a284e4e91e68f3e51b8361e0f1df148526e871d79a71"
+    },
+    {
+      "id": "gen-docx-3558ecc08401f18d",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > stock python-docx output (customXml + stylesWithEffects relationships, thumbnail) (docx-raw-python-docx.docx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "f773a071e7ee2a2d8b1646a46db1ab090c140cf8bb8ff92c3b11b51ce527e154",
+      "responseSha256": "95c340549573ba59885f21c2d0f0dfaac4c6aa9ccab63282ffc7834476d649ca"
+    },
+    {
+      "id": "gen-docx-3a0484015951fe10",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > w:hyperlink with an external hyperlink relationship (docx-hyperlink-external.docx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "7a6c0311b73d71531f40a819a4cbf89b282a4c60dab628098c4da3ef971c37b5",
+      "responseSha256": "8eb4a0d60b03b48dbf80d199c42412b723ad5fe809c80311d26a7f0e2f8ca24f"
+    },
+    {
+      "id": "gen-docx-4307be7bd0cbca9c",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > word/document.xml begins with a UTF-8 BOM (docx-utf8-bom.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "c9ae5b66466e7401b3dc8bd61dfc1e75ae65552d3ea823e1b1a3c8add686ee31",
+      "responseSha256": "5faa0485b2269cabdbf352a64e1f36e4e20922f967faeb0f5a58c2ab0a6cabfc"
+    },
+    {
+      "id": "gen-docx-43367c96f9a41820",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > macro-enabled main document content type plus vbaProject.bin (docm-macro.docm)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "baccd397351730a1e85e2c9752becf123442396c7dde56674141f15708f95fa7",
+      "responseSha256": "a99500f7a470f7f15b5bd3efd699691a5ba27a21ed5376b2b301a56ac396ca01"
+    },
+    {
+      "id": "gen-docx-46c196d645f87255",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > character references CR LF and CR inside w:t (XML line-end normalization) (docx-crlf-in-text.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "1ed64536e18caa7eacd8cfd784cfa846c61a72973484a3af4d3962ec092c13e1",
+      "responseSha256": "deab40ac016da6446aff35999f179660a7a1b0b9e69be5e80e37508878266c19"
+    },
+    {
+      "id": "gen-docx-6c62bc948284df9b",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > valid document, every entry written with a data descriptor (flag 0x8) (docx-data-descriptors.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "3ffdb87aa6cad11be363b480825664c2eefc5900724df30ab901637d8a1b90e7",
+      "responseSha256": "ad25fe3639c030549776139ecb2609d9398d61e3d1627057fa8d82ae81afbb2e"
+    },
+    {
+      "id": "gen-docx-71f8d40ce1438961",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > w:tab, w:br (text and page), w:cr, paragraph made of tabs and breaks only (docx-tab-break.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "4c3a4c9eb7fdad9cf3328857009e2f412f19339f63e1c6b03d9719624739d740",
+      "responseSha256": "d3778947332c1ba10c63aae1109913d3360899584c3aa7dc5ee91ae1a8ff3ca2"
+    },
+    {
+      "id": "gen-docx-7be9e4fbf15fb609",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > empty paragraphs, CJK, emoji (ZWJ, flag, skin tone), RTL, combining marks, multiple runs, xml:space, entities, numeric references, CDATA, literal tab (docx-text-kinds.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "62f029dacd1a44ef703186336533f8fef87a7c136393267babe277b4a8a49395",
+      "responseSha256": "5dd3db39918aeac551ee9dd769560f5e0159bfdb2e2e9939ce9bd19ef9642283"
+    },
+    {
+      "id": "gen-docx-7e139489b9381b5f",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > valid document whose [Content_Types].xml entry has the encrypted flag (0x1) (docx-encrypted-entry-flag.docx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "286c49dc904083799cea4a95d3d98f681ffa93fdc459cc488092a1763b738078",
+      "responseSha256": "a5bbc0f59db7caf4c9138154cae439099f5bacca2721e4877853c79c7f00e433"
+    },
+    {
+      "id": "gen-docx-8330f72d6e0d07e4",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > 48 KiB text budget: first paragraph takes 49152 bytes, next is 'after' (docx-truncate-exhausted.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "71034924e993daf968c9e09ee6f274dfaf0a0f044abaf3b24313f122387bd2ab",
+      "responseSha256": "612e633cd9f6c9150c6457af05f9d820ecb89bd668166d5a83088a0484c9e83d"
+    },
+    {
+      "id": "gen-docx-87e9e383c59b9671",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > table with empty cell and a nested table, paragraphs around (docx-tables-nested.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "f2e614f73a1ba9f709a25927cc00819f99680795883255e2ba21e75b7584f52b",
+      "responseSha256": "db738f60403203bb39d58447be1052a096de29e9c8e62036cb2203f985dbd81f"
+    },
+    {
+      "id": "gen-docx-8a1cca5245a27c38",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > 48 KiB text budget: first paragraph takes 49149 bytes, next is '🙂🙂🙂' (docx-truncate-emoji-cut.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "ee4359a01fe9cb25c670a239725ca08bcf3c83d9d09096e1ecd67bc619a30fc5",
+      "responseSha256": "7d983d23893628da930e2e8907496eb917fa7c5f119a91480447b3d91dcdc1e3"
+    },
+    {
+      "id": "gen-docx-919d896fff93042d",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > w:sdt, w:ins/w:del with delText, w:vanish, field instrText and result, w:sym, noBreakHyphen, softHyphen, list numbering (docx-sdt-revisions-fields.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "69949dc87da2b3f6a5b85584a919d50ffb9b830f2c794bacccbd96edb4fc8aac",
+      "responseSha256": "c1bf1873bc3601b9ff370e2486d92622d936b9ec244f2ba57bf41e5fc4f9a5f5"
+    },
+    {
+      "id": "gen-docx-9c546b6ade41f239",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > word/document.xml encoded as UTF-16 with BOM (docx-utf16-part.docx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "30e565e4f6917b69452c9784a96fbd4d1b4235bc4a2c68daceb5616120679fe6",
+      "responseSha256": "6657e41f485153efc76b29656dae34c6a7f3eea022684b78fc418c864d3f2d03"
+    },
+    {
+      "id": "gen-docx-a219a0f1b880ec39",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > embedded OLE object part, oleObject relationship and w:object/o:OLEObject in the body (docx-embedded-ole.docx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "b6b51b8ff592cb5bb5c6e5f03b4307ded5475c45c19eb190ea943b31af10f7b0",
+      "responseSha256": "ee982924fa700774853f850aa72859c98e6b5f0d82ee103608d0f77d3f81bd05"
+    },
+    {
+      "id": "gen-docx-a4bcac35d47e581b",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > python-docx output with only the stylesWithEffects relationship kept (customXml removed) (docx-styles-with-effects.docx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "cef3d6ca94fe7ce4b03b404847d457f4a65cb63971ed8d3fe2c3644b3da9a5eb",
+      "responseSha256": "c540e8c17fdd08e62a53181916281743b1cf951d781f1b6ab1895002d111fe0d"
+    },
+    {
+      "id": "gen-docx-a5f0951804e381e9",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > w:hyperlink with w:anchor only (no relationship), two runs inside (docx-hyperlink-anchor.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "1eaf7941b289100d342303877c203f91a2a093c67ad7ef05cf98ab3fe61cbc7e",
+      "responseSha256": "503ff9e7079667ec5f8801ca88ed2fe0dcb2500feb5db85cdf59bc96a6bdc11d"
+    },
+    {
+      "id": "gen-docx-ad8d2840ab0155bc",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > 48 KiB text budget inside one paragraph: 49150 one-byte characters then '世世' (docx-truncate-inline-cjk-cut.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "93b78999f625d14ae02b517c072ee463d9013d86f2c4cd526d2b2c733ea7fbf5",
+      "responseSha256": "d56e8a780849179ac91ecfccd2bc20338d68775d8893e03cc495191e7d2d7604"
+    },
+    {
+      "id": "gen-docx-bf354075332a1185",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > 1032 short paragraphs: segment limit of 1024 (docx-truncate-1032-paragraphs.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "27668207461be1fa018063edf35604e23bdf5e9b8fa1568e5b14dc99fced1309",
+      "responseSha256": "d6ae45571999f65d6b894a3c73ad7a37ce1098ef501a2b024c538fca83fa8339"
+    },
+    {
+      "id": "gen-docx-c2b4d76ffdcea5f3",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > valid document with a ZIP archive comment (docx-zip-comment.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "ede5ccc3e2212532c4ceba95dfd2dffc6041f017ea6657e36c8f54a68fd3fe26",
+      "responseSha256": "4cc432df35bb7abb2d23597f5b7275e5ecf75c13f5330a8e9b7e9fb2555a9315"
+    },
+    {
+      "id": "gen-docx-d1f12878f3808257",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > inline picture between runs, a second drawing with DrawingML text, media part (docx-picture.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "b5f59829b9a9c7d1011dcb340756398efe65e57765fa930714ccddd5c8af0b8d",
+      "responseSha256": "8a871edee2efe9f9109c1d202e3baeb0064e60917567872e1a88d778bd660a03"
+    },
+    {
+      "id": "gen-docx-d6c99c41509c1495",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > 48 KiB text budget: first paragraph takes 49150 bytes, next is '世世世' (docx-truncate-cjk-cut.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "95206468268861edb512114f2e1afcb51207cd5e729a6229629a737c404001cd",
+      "responseSha256": "57179dcc6576dbdd3c478a98e08669f68a4e43cc72caa3e761be41fb26ed8131"
+    },
+    {
+      "id": "gen-docx-d82a261551d2294d",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > 48 KiB text budget inside one paragraph: 49148 one-byte characters then '🙂🙂' (docx-truncate-inline-emoji-fit.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "6462da35abf92a73c7ba8f4720616e7e3871c20263ad062fd8672a2b041625bd",
+      "responseSha256": "b12a9ef389149343774e78f4f825fcadcdcdb1092e148de06888a38590566a54"
+    },
+    {
+      "id": "gen-docx-df5e84626623c539",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > image part named word/media/图表.png (NFC, UTF-8 flag) (docx-nonenglish-part-name.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "cb348424eab6784406c9dd32ebba8fc13e843edcd3675207d24d69c22e18e26d",
+      "responseSha256": "3d9638fd076520d687ac11130f9d5478f609d692e888819c7b9408eebeec1e6c"
+    },
+    {
+      "id": "gen-docx-e10a61eda2f815ac",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > 48 KiB text budget: first paragraph takes 49149 bytes, next is '世世世' (docx-truncate-cjk-fit.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "321be4452d59eb3d574ed489f057a9af345603d87abaa6f930265a5206d5c2b2",
+      "responseSha256": "9630e28c38cf4574d11979630b2bdf69eef967cd821b1ec2c1032abd762e59d0"
+    },
+    {
+      "id": "gen-docx-e344d63d1c48e704",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > word/document.xml carries a DOCTYPE declaration (docx-doctype.docx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "e25682602c3b8b844819d8d88891c34c81810d8d1155d4eaad36b48d6533f136",
+      "responseSha256": "1dce21400a1ed7ada5f61299532ae73cfe1e874e71cc403c3c88fd9831588b10"
+    },
+    {
+      "id": "gen-docx-e3f8f76a36ea899b",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > header, footer, footnote, endnote, comment parts with text; body references them (docx-header-footer-notes-comments.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "b9cb160fe662cac1777e477255ae9007a99b56fc70c5de69163b2f96939d5d63",
+      "responseSha256": "0baec00d3255f83ac2c6bb914fe9f727b176dc768b6c4320d6f16316cb6a467d"
+    },
+    {
+      "id": "gen-docx-e90d99356592f24e",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > image part named word/media/图表.png whose name bytes are UTF-8 but the UTF-8 flag is not set (docx-nonenglish-part-name-no-utf8-flag.docx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "89713527072f77fa14bb67e61e600b1078c7785020576e56c00029a781911c01",
+      "responseSha256": "2e66662dfcc07ee40c6034589db76e0acd8bd65cc8a524047c9653060dee423e"
+    },
+    {
+      "id": "gen-docx-f9081c66f728d3f3",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > 48 KiB text budget inside one paragraph: 49149 one-byte characters then '世世' (docx-truncate-inline-cjk-fit.docx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "6aaca8d8aaa4d0c114f0fc1fcb8bc48fec6f61594d8b4a0bd958e4fb80e8375b",
+      "responseSha256": "14bbcdbd6f06aba8a3ec4ad27290f266b095c9ff4448c7348d338ea9d4f03e11"
+    },
+    {
+      "id": "gen-docx-f94d1ef8a3347c37",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > python-docx output with only the customXml relationship kept (stylesWithEffects removed) (docx-custom-xml.docx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "de856e11763009b6a15b67c1569210bc9d5ecc5a1013206cb832af74b597bdae",
+      "responseSha256": "dd552e8b91e2b5400eaac77ff4f9db4f37673eb9c0a9e26c4662c2012f4c6867"
+    },
+    {
+      "id": "gen-docx-ff06154e93d6963c",
+      "format": "docx",
+      "origin": "generated: generate/generate_files.py > word/document.xml declares encoding ISO-8859-1 (docx-latin1-declared.docx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "6ab57df6d9fee3cdacb909ad96b98d8c42aa5491eaa1a23d89f4ed5c98134e97",
+      "responseSha256": "67de2b6136e60a7625a646c6fbb13a9bbcc5ede7c4f640174b7df4fb98136f04"
+    },
+    {
+      "id": "gen-pptx-0c25b16527e05604",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > three slides, sldIdLst order differs from slide part numbering (pptx-slide-order.pptx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "adf1ba26b3930c032f4288af5694d33dc6d3ad1990f2d536e927f74a3496e284",
+      "responseSha256": "d04e473917e0c1407f35985c15e88c370f641420ba3ef848d48eec95cfae1355"
+    },
+    {
+      "id": "gen-pptx-0f62b32399980ecd",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > picture shape (image relationship) with a text box (pptx-picture.pptx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "420ca4ae019c4c45924ef6096aea328ecb65ff6da116f3a2c68d8e236b22e41c",
+      "responseSha256": "a88568ee682de4f35b59f4b99aeb5b6573481301fefffbd86923c05066bea2f7"
+    },
+    {
+      "id": "gen-pptx-270f651f33333f22",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > stock python-pptx output (printerSettings .bin, presProps, viewProps, tableStyles, p:defaultTextStyle) (pptx-raw-python-pptx.pptx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "f938f1acd2b24e88727858927b5211b76cf2708f8d69311d29360735feca8d57",
+      "responseSha256": "7dde1fe6dfee2d28c48bd8ec11963b7aec26f3c23995a1866b9c4abcb4506b32"
+    },
+    {
+      "id": "gen-pptx-47b588d7172d9b2b",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > two slides, several text boxes, multi-run paragraphs, empty and padded paragraphs, CJK/emoji/RTL, a:br inside a paragraph, a:fld (pptx-text-boxes.pptx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "9581aca19db008fdb3cb5b9281018557ff896d0115e60ed08efb04a96a627926",
+      "responseSha256": "a482d0cb65ac8f06a9646db5ff9cf26bc766703969415ec9d02b0150271ed197"
+    },
+    {
+      "id": "gen-pptx-6360942ee04dc7a5",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > a table as the only shape on the slide (pptx-table-only.pptx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "NO_TEXT",
+      "requestSha256": "14eb670a086e75cdb558fa098c3a23b5cf407e8c6bccabe28766fd8ef185f6b3",
+      "responseSha256": "9e546e8b08e30e466fdf560511411e0720de4cd6e7677627758d0252f893e52f"
+    },
+    {
+      "id": "gen-pptx-69a4eb4ae45f59a1",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > embedded OLE object part with an oleObject relationship from the slide (pptx-embedded-ole.pptx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "671a5d9dc3bc18153620bc60ac1713bf7169d991194c42ffd02f3e25f80b0cd5",
+      "responseSha256": "f549643bd4b7f81d37bf800a3a445b5af56be38eea07d2e8a70f06b50a2fcf0d"
+    },
+    {
+      "id": "gen-pptx-6a70fdd4737a374d",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > run with an external hyperlink (hyperlink relationship in the slide) (pptx-hyperlink.pptx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "f23460ff7374f1e8e3e0e19ad3145da1d9f175a20da5ad77e6221a768b98f382",
+      "responseSha256": "f6ca3fe84e8eda28917aedd93c82006cc3bd890d46275ab040b7611fce03c482"
+    },
+    {
+      "id": "gen-pptx-704a684c5fbcb686",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > notes slide with text, title placeholder on a layout whose master and layout carry text (pptx-notes-master-layout.pptx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "1b20a762b781860c42e68c810132365372fa4ea40c0c500ff938c51e35eb9e0f",
+      "responseSha256": "1c6d40c92c266fde7344bf04cf8ab54b337dfe36d42410fe4d0c2733cfeca808"
+    },
+    {
+      "id": "gen-pptx-80afc3fa635ed649",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > macro-enabled presentation content type (pptm-macro.pptm)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "de801ed8a18269a9eaf901827aa610be3d3da64416ed99c8978c6dd7459854d2",
+      "responseSha256": "573704b44ae54de6c2dc8714002ae5069b3a01e6bf3691d493d4154ecefb8c9e"
+    },
+    {
+      "id": "gen-pptx-84b52cda793ebbc3",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > 1100 one-word paragraphs in one shape (segment limit 1024), a second slide (pptx-truncate-1100-paragraphs.pptx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "ee4017f8e80c7ab3e64eef077233b76a3abffc728ed06e14ef6b26050336c0e1",
+      "responseSha256": "282eae46cc8285f59033cf4ee306e4a8ca03b192c2abcc3e945bebc0914ee1f1"
+    },
+    {
+      "id": "gen-pptx-8bfd20d56ee70d8c",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > valid deck, every entry written with a data descriptor (pptx-data-descriptors.pptx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "a380669e3ad4314c90d941afb0d938383f8a9a044d455feac22769b9f252ccf5",
+      "responseSha256": "10c2d955ba6447a0a11d3e09dca717463bab8d4f73d789a1f0bfefe40424095e"
+    },
+    {
+      "id": "gen-pptx-9743611ce611a944",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > group shape with text boxes and a nested group, text boxes around it (pptx-group-nested.pptx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "40010898c4b5f3c1d8a3821cf5ea28994a1246c98b0873d2a12c4542703d873e",
+      "responseSha256": "280d3f73887ba8514f81b5e2d7cc3ed2e44664d6ef2128702c9adb6315bac7de"
+    },
+    {
+      "id": "gen-pptx-9f10e4ee426b32df",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > 48 KiB text budget: first paragraph takes 49150 bytes, next is '世世' (pptx-truncate-cjk-cut.pptx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "3e48a9b7fbec7a52f143e216755527192f8b5515b0c0a5f3715328613d00940b",
+      "responseSha256": "a7224c1f0303c8b34bdbfa042add49c8f463caa07df2026635d2ed8fa383dfac"
+    },
+    {
+      "id": "gen-pptx-a8840fb386e3abba",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > valid deck, every ZIP entry STORED (pptx-store-only.pptx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "598e030523b14937ef20eb2218ff002979740a3655abff33833c9d92a603a845",
+      "responseSha256": "a27bbed9bd06eb04624afc794e6413976b2642dc2cf5594b9825dfac873ef959"
+    },
+    {
+      "id": "gen-pptx-aef0447896cdc4fa",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > 48 KiB text budget: first paragraph takes 49148 bytes, next is '🙂🙂🙂' (pptx-truncate-emoji-fit.pptx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "07bce29818558751d3a681b79ae913e6b6be6cea2d7f2d30250e8947d9f3fe7d",
+      "responseSha256": "76709c31067acaee34460c89b459c1061508491d03680ae21898a00e43e129b8"
+    },
+    {
+      "id": "gen-pptx-b75e217f059a3d12",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > chart part (chart relationship type) with a text box beside it (pptx-chart.pptx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "eb4dfbb26117f74a0c3aa624ee93084fef574d8bb124fac5b7e70d0dd02516ba",
+      "responseSha256": "dfb5a7f2a80bded256e0f7f1b26991d782f0f30eda77af78a14197ce9a4a5a85"
+    },
+    {
+      "id": "gen-pptx-c6e742d60e172eab",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > python-pptx output with printerSettings, presProps, viewProps and tableStyles removed; p:defaultTextStyle kept (pptx-default-text-style.pptx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "8bd15643e18fd41c523070494915784874817b99bca39e3170cc1387aac455b8",
+      "responseSha256": "6ecddb345ced9af979332fff7dea33f0ecfc814be49c8dbd183ac29cbbad7355"
+    },
+    {
+      "id": "gen-pptx-cd666b0d6a933e22",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > image part named ppt/media/图表.png (NFC, UTF-8 flag) (pptx-nonenglish-part-name.pptx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "78eddaf30b8e0dc199a496ccf5d2aaea60a047245bc774bd6f12d58d1bb6883d",
+      "responseSha256": "bb91b93f742ae3e33447a8ba7d87a20bd6d280460051676d9b8af8510b914b96"
+    },
+    {
+      "id": "gen-pptx-df1dc93e254b8f86",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > OOXML Strict namespaces and content types (pptx-strict.pptx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "778047fabb42200c9b723086546ba22df959868260eabbc9610e17dbd2aa5aa2",
+      "responseSha256": "a8192ac94a8f02bf0164c0f06a0b9078265b97cfeafcc8b1230179846b8ac5b5"
+    },
+    {
+      "id": "gen-pptx-e30ef0e37b44ad6b",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > image part named ppt/media/xé.png (not NFC) (pptx-nonenglish-part-name-nfd.pptx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "f7351691270398e5bd06933e7970151c16e6b0e257ca17f098c4fc23ba81f9e7",
+      "responseSha256": "ed8cc5eb2f88793d7835e61529eb4a627da3878bed258a0355c7fbd9d493ba2b"
+    },
+    {
+      "id": "gen-pptx-f3e2cbcd0431a154",
+      "format": "pptx",
+      "origin": "generated: generate/generate_files.py > 48 KiB text budget: first paragraph takes 49149 bytes, next is '🙂🙂🙂' (pptx-truncate-emoji-cut.pptx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "452f161e4e90dd58c5df2406a8a087a563fcbc4f8ddc8ff4c0ec1def7528219a",
+      "responseSha256": "4df5893276a50909bb979978a0aadaa35ba5ab65c6961ed22c297d2c08278964"
+    },
+    {
+      "id": "gen-xlsx-09d1320cdf8209ac",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > date, datetime and time stored as serial numbers with display formats (xlsx-dates-serial.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "bb6516943bedf7a1463a35319b2807ba716e7f7e5ce8db73e6c8628073d2dc7e",
+      "responseSha256": "d4ce367caed1921e10428ca10c66712082d6ff2fbff1ed3a3d7ab0ff60249b7d"
+    },
+    {
+      "id": "gen-xlsx-0c23ce397976a687",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > 48 KiB text budget: two cells of 30000 and 19150 bytes, next is '世世' (xlsx-truncate-cjk-cut.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "a16b4000a25468a495da32889a3606ffcdc48063964d7321628eeb4e52c5bd21",
+      "responseSha256": "cbc7d8a84eb2156542d293a4db1d72e99085342f0f47bf87fb70b37a92221ac5"
+    },
+    {
+      "id": "gen-xlsx-0fcf3b476eacf292",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > OOXML Strict namespaces and content types (xlsx-strict.xlsx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "1b1a1055fa46d1bc866852d496e8ab5d32fc4cf9d1115419cec34b7d2d15e79a",
+      "responseSha256": "80e1b199d58fe1f39326a7944e8641ea4b5ee2042c3593f72e51618635c02223"
+    },
+    {
+      "id": "gen-xlsx-104ae70916a438da",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > formulas with cached numeric/string results, empty cached value, shared and array formulas, boolean and error results, calcChain part (xlsx-formulas.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "e0ed0c8f537ee4a10efb115960e6655241dca0f2a4e1189596a33d61335cf29c",
+      "responseSha256": "d9b08c11986e455ca1b1e3289ab800a78fdf06ce065a6802bd7bedcbf5323178"
+    },
+    {
+      "id": "gen-xlsx-2259041587cbaee6",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > hidden and veryHidden worksheets between visible ones (xlsx-hidden-sheets.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "1891d5070bed0f526d965f5744dc3b8de99074f17bff59c494d8f17ffb0bf3c1",
+      "responseSha256": "68cb9f7e4d9004aab22cd1dea5c20c37c27ff5dcb211f184a1fefa3739cb33e9"
+    },
+    {
+      "id": "gen-xlsx-29bc5d1b75488f35",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > boolean cells and every error literal (xlsx-bool-errors.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "e948b337de95621fc9f77c20ac4b65ae0b1f0ccf482dc141f0517349ddb46fb1",
+      "responseSha256": "2e943ef62b9b7483544dc3c46b4ee5fa12bc9551012ee2e602b23e4da6e2cc91"
+    },
+    {
+      "id": "gen-xlsx-32ace5f1b668c189",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > embedded OLE object part with an oleObject relationship from the sheet (xlsx-embedded-ole.xlsx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "eda0abab0fdc9a166205fb3db6afd4ed45942cc84d2667c96a5e3e5e8f583b2f",
+      "responseSha256": "0f06e64401129e370023ade9746a22194ecdac10268c82b4ce3d8ebfb0b51039"
+    },
+    {
+      "id": "gen-xlsx-5022e7a352293fe9",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > image part named xl/media/图表.png (NFC, UTF-8 flag) (xlsx-nonenglish-part-name.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "32700406dc8fa795454c8a14dd052fb9ff1cbf588c8382606b3aa13909e6b527",
+      "responseSha256": "606c4eee7f8c2b45b8aed15a389b405b7c8edf2cd483e3f3cc8812c6407df2e8"
+    },
+    {
+      "id": "gen-xlsx-5306359a31c7c6e6",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > 48 KiB text budget: two cells of 30000 and 19149 bytes, next is '🙂🙂🙂' (xlsx-truncate-emoji-cut.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "5785368218e40c1101058cc6f302558e69b6e40a86902817b900a61c299de4f1",
+      "responseSha256": "4ff1040643a429e10cbbf4b6ac30b1187bda7499b3b881e4f1088cf2e7a1131d"
+    },
+    {
+      "id": "gen-xlsx-7aca0de470ca4d67",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > 48 KiB text budget: two cells of 30000 and 19148 bytes, next is '🙂🙂🙂' (xlsx-truncate-emoji-fit.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "970d514f77a9305c110d3daec21bbc6d39e44af44b5ebd8a557e5129e6fa10bc",
+      "responseSha256": "9c6d179c1b5c177f63a9c7735451105937228c77be9e92b54d13b314ddc0488f"
+    },
+    {
+      "id": "gen-xlsx-7b75fb71ae102923",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > plain shared strings with CJK, emoji, RTL, padding, one empty string (xlsx-shared-strings.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "dfbdf1f1b9b4c1f95df1310cdb4c57b49bc9cdd14157947503fc841fc73ebfac",
+      "responseSha256": "34e2f386eb500037b2dd70dd0a6d4320da96113736e6e5caf506b3701061fe81"
+    },
+    {
+      "id": "gen-xlsx-7ea0e80ca1300c84",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > shared strings made of several formatted runs (xlsx-rich-shared-strings.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "7c8117ad86410ab8bb5406fd9cb500adedbc6b901861c5355efaca8f2e4bfddc",
+      "responseSha256": "be8743fa410e6342af8fee266380a1c5a22bca163844ecd3dcddf2b396486d60"
+    },
+    {
+      "id": "gen-xlsx-8724c3f784e07b76",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > empty cells: no v, empty v, self-closing v, shared string that is empty or spaces, empty str, styled only (xlsx-empty-values.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "5294242c3df5b8d3f821aa587d3d79239865419e19b85a9e871d6531e6c64670",
+      "responseSha256": "8d17c492a19bff92810febcbe96b51b8ef5fe41ae83abe0965676c355f872ee6"
+    },
+    {
+      "id": "gen-xlsx-883034f4777c74c3",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > cell comment with its legacy VML drawing part (xlsx-comments-vml.xlsx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "af67876bdf7c2beaa439c6c0db86e8d5476ad91a6b0ac8d141029be7a863371c",
+      "responseSha256": "2d86bef50ddc0bef08d51dd8587010fde099647ece325eb05553d48eb3096236"
+    },
+    {
+      "id": "gen-xlsx-88e621d14568ee10",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > inline strings: plain, rich (is/r), xml:space, empty, CDATA; no sharedStrings part (xlsx-inline-strings.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "234936331f41aef4a6093a606119311d6b5bc0ccbbaa0c8c4563b90a7533c944",
+      "responseSha256": "6669158cdf6bf0fe3d641251257f55f5ace6464e2794afc942efb566b7d37955"
+    },
+    {
+      "id": "gen-xlsx-a0b9b3ca56754cb9",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > 48 KiB text budget: two cells of 30000 and 19149 bytes, next is '世世' (xlsx-truncate-cjk-fit.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "e7d1f00c5c92bdeb278ddbf2eacc5aa4f5e371496d2241ee1803a31708fc352b",
+      "responseSha256": "0ac9f7f6458a295a0f50ec26248b1fe7a4bb0f3ed78d7584c8b99805f1255ee0"
+    },
+    {
+      "id": "gen-xlsx-a6a7fcdbc0631e81",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > valid workbook, every entry written with a data descriptor (xlsx-data-descriptors.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "7a45f205604135b9d735be7c79447ecb79174c248f403460e70dc8f5466ba942",
+      "responseSha256": "e2e075333aee4adc7c4f56dc2aec5397191c601755ceda2024073cd8bb3dae68"
+    },
+    {
+      "id": "gen-xlsx-b1e9e799a99e8e97",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > date, datetime with microseconds, time, written as ISO strings (t=d) (xlsx-dates-iso.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "ebb9c0f2142ea2268fb40d876e69fe20025a5e9c5d872bedabca6713c10a1491",
+      "responseSha256": "aeae3bd48fe434fd0459f92308407ae46c9be4066598822dd17ad6bdff8b7e76"
+    },
+    {
+      "id": "gen-xlsx-c9372d2cf6deed62",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > merged ranges, value only in the top-left cell, one merged range without any value (xlsx-merged-cells.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "a1441eac057fc01f2371ee10be82855f1e004b0f61103ff6e76f5fb1dff07208",
+      "responseSha256": "1b2e1fcbc19f2f0a76e4c7f6307fbc9a8f2c1969d0fba180af231d179a3315ff"
+    },
+    {
+      "id": "gen-xlsx-d898cc393ed9c854",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > macro-enabled workbook content type (xlsm-macro.xlsm)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "774a4b35e196d723249fb99ac34255633e3bd642bcc64c36d3c9d97bd8c003d8",
+      "responseSha256": "6d6ac638bd3a9b104e4d046d917b868165a02e2193fb4c624a9aeec6a824d32a"
+    },
+    {
+      "id": "gen-xlsx-d98e14338cb3dc2d",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > cell comment part (allowed relationship type), VML drawing removed (xlsx-comments.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "6df36f7738ffa5bdf7252f6646f3ccd86d0277ce55ffc245ab014f362ef10bf0",
+      "responseSha256": "c287f79599968272a60fb1cdd90a9a880968ba6ddd598ea30f3c472c91ac1063"
+    },
+    {
+      "id": "gen-xlsx-dbfcb7030ae09da4",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > numbers as openpyxl writes them (percent and currency formats) plus hand-written literals 1.10, 1E3, +.5, 5., 007, -0, 1e2, blank, NaN, Infinity (xlsx-numbers.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "4b10f02f3adc3e1d491804315b262813c63d1d2a3e80a6190a41356c19282cab",
+      "responseSha256": "724e8df7c98997a4a58c092b1f003a3ca4459c63b696ce790445fcb01152b5f1"
+    },
+    {
+      "id": "gen-xlsx-ec16446fa6a01403",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > three sheets; workbook order differs from part numbering (xlsx-multi-sheets.xlsx)",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "3c150d11adb76e623562aa2f0af4a7316f71118efe26265b7c256acdbb254ecd",
+      "responseSha256": "4c1be9b902546b614a62534d3c27bf13764f1ec37e94372d6563f59e2cd4d7fb"
+    },
+    {
+      "id": "gen-xlsx-f1a9a8dbeecce0e1",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > stock openpyxl output (absolute relationship targets) (xlsx-raw-openpyxl.xlsx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "0dffac74c350ca3809d50b46f407d4c029f5bc82a2457dc49f6ed5b58615cac4",
+      "responseSha256": "56f669c8516ea4757970c8bb8a2f44085506f0e825260113eb973b5b6eb9540e"
+    },
+    {
+      "id": "gen-xlsx-f986c67595a7ec94",
+      "format": "xlsx",
+      "origin": "generated: generate/generate_files.py > image part named xl/media/xé.png (not NFC) (xlsx-nonenglish-part-name-nfd.xlsx)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "957921f163b7401441674071a78fa3041acd92bcbed65d5ef4b32d4edbd6da20",
+      "responseSha256": "953f60d1df21e75b8ba0c5311c35618b5580f9c5ca489f565ca52bc53b7a7aa5"
+    },
+    {
+      "id": "ooxml-docx-1660112f654e92c7",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > fails closed for table ancestry that cannot produce trustworthy locators: <w:tbl><w:tc/></w:tbl>",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "b02ee31019d422246a8a2596f0c40c3ac46997774a2f9ad73cc6c0ec731b2ca6",
+      "responseSha256": "bb9b2810abc722cef22cfd69ff5c1cf0bd170c23345663050ddc983493f7b230"
+    },
+    {
+      "id": "ooxml-docx-19371786d614aab2",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > honors a live abort signal and a deadline across the whole extraction; also: exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > honors a live abort signal and a deadline across the whole extraction",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "a7520f6cca6931c4c6eeb1d58db59bd8853ff62cb2a24bc51a93dde6bd91b03f",
+      "responseSha256": "f68d5b7b6d75b2e5433e8450c6aa555c0997e491019fb4bba1828f7ba593bca2"
+    },
+    {
+      "id": "ooxml-docx-23c5126473bf4c0d",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects forged MIME",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "43a27728839ec24719245846ba08e149a047a716a04fd95f538059f974caf561",
+      "responseSha256": "291d7c149bfea93d94569ca7634128387ec83c82b0efa7c05fb568889f9705b6"
+    },
+    {
+      "id": "ooxml-docx-249dc9bb12f6f379",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > DOCX passive picture and normal multi-paragraph compatibility > still rejects unsupported active or foreign markup inside a drawing: <x:payload xmlns:x=\"urn:untrusted\"/>",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "76aaba0304c67795f62e59b37f346ae1c921f50d97e568eda4883f66628efc98",
+      "responseSha256": "bbeaa1cdf8402b3c5b71d2c670ea2d4a6e8def0e7280706b3ca4acaecd793bc7"
+    },
+    {
+      "id": "ooxml-docx-32f76022e25790ca",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects content-type namespace",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "31ddbcafd9e8b3d9a2866c8bc43683bc1b32daec8b37b27cee379d49063aa79e",
+      "responseSha256": "fcaa66c0d15c899cc71f88bdd5dba0ee1649218d3cb985706cf22df24694787e"
+    },
+    {
+      "id": "ooxml-docx-342223f1246bd900",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects namespaced target attribute",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "080eda55c2c4eebbac809d5e18d2cf4d9a8291e02b9a501dec7b7c34e0e50cd6",
+      "responseSha256": "dc160d071e4db73d520f87f19ccfed7d061140b0c7a999ce3a0d5980a10762ab"
+    },
+    {
+      "id": "ooxml-docx-3c4299087bbc5b8e",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > DOCX passive picture and normal multi-paragraph compatibility > still rejects unsupported active or foreign markup inside a drawing: <a:oleObject/>",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "0618600d11ae90cc88757e79fab1ecee4f38f245325f680be6440c927ba7fc81",
+      "responseSha256": "233cf9792345cdf8f5ff4aef5c57691cc5fb379a09fa7a15f71ebc05fd45ce5c"
+    },
+    {
+      "id": "ooxml-docx-3de8fa1b8586a59a",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects unsupported active relationships before reading their payload",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "c3538db747a892ad6b46005a4d254b91675ec0adaf4e6c5bd7adfbd2069a0812",
+      "responseSha256": "4831ffadc6853feabbe1e8af999b9da4d1d7974660f158402b5a36a2ab94301b"
+    },
+    {
+      "id": "ooxml-docx-494ccb51f3146c83",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects relationship namespace",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "afbd1a786e5cf45fb52a95962d7812e8b99e21966e5140709dad05bab2802236",
+      "responseSha256": "febb34a23876e3d4e906a5cac51f696b3def11c65f7ff8a5b68a2ecba4f568f4"
+    },
+    {
+      "id": "ooxml-docx-5067ef36713e3236",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > DOCX passive picture and normal multi-paragraph compatibility > does not confuse DrawingML text with Word paragraphs or text",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "5be63159a0c0ae07fffd90fe8cb1fbcaf841d7c23ac9fd52d918675cb82f55b2",
+      "responseSha256": "51ebd90b728cdbbc22e9c39cc1154328a1c0b80ad1338b72194d1ff394635972"
+    },
+    {
+      "id": "ooxml-docx-553a6d7e558d379a",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects text namespace",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "e1cf216e4034ea5077dc06d0e2a626669fe2851c2c73c2b3e68128bd34970c16",
+      "responseSha256": "110dd828cfd7927d0be1c37b1eee2027446af2758023c05daac8ad2cebd988d6"
+    },
+    {
+      "id": "ooxml-docx-55d3a4bab3caffbf",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > DOCX passive picture and normal multi-paragraph compatibility > extracts text before/after a passive anchor picture without opening image data",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "08e01f796d0c769bd45d0bca03a41fef9a7a11f38becf80ebb8828b5ac825cea",
+      "responseSha256": "52c536a7e67e87b810d7e40d1efb34a64a5efde55b3cb5b204a4f2d4d172613a"
+    },
+    {
+      "id": "ooxml-docx-59bae5e796989e64",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects wrong document root",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "8154e1c3fd1c42d0497b8be39c726b77ef03bdd9cb22da49a4ac51b870624775",
+      "responseSha256": "f310dddbc600d154e14c4db7b8a0bb4906d13dbe92b8b058a4ed3c201ffcae45"
+    },
+    {
+      "id": "ooxml-docx-60ca9dfcbd15ec8b",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > fails closed for missing package identity, macro content and no text",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "df458a9ef29bc52f2bb8b918dbc9317c34ab05c7d15c1b488a0407dbff8d6454",
+      "responseSha256": "e034fcd9a9f39f637b2b9add42bb1d3ce9d45d09c97880554d9b262a89c557e3"
+    },
+    {
+      "id": "ooxml-docx-6367298d96052b02",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > preserves explicit bounded truncation at the text bytes limit",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "9ae8b490fe4e3d46c7e3bfe5a031e9c79a70fdfa6e1ae3a5708ece120a602ed0",
+      "responseSha256": "61c77652b2b501996092d49a60582f94bde6023f9d7fdc6a8810126f5c114e2a"
+    },
+    {
+      "id": "ooxml-docx-67c0088ba6da24e1",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects duplicate root relation",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "4ed4bdc16566f3584290306352040ef0275b564e2b36bd36e6a00fa78c447dac",
+      "responseSha256": "48637dc18f5a254ce6e2aeac364b4e416bd06f6b997b30bd94c1e67e8f5bbab5"
+    },
+    {
+      "id": "ooxml-docx-6cbfd8f8703e1365",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > fails closed for table ancestry that cannot produce trustworthy locators: <w:tbl><w:p/></w:tbl>",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "f7a58631399df96b9dbe130b329bcff8de68d96589e931a2f3d7c72c5a8abe47",
+      "responseSha256": "f129e2b4568219476fc26b1cacd7ef411ead512cbd77fd97a94e3d15c55c4e74"
+    },
+    {
+      "id": "ooxml-docx-73462dc1736e5a68",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > DOCX passive picture and normal multi-paragraph compatibility > extracts text before/after a passive inline picture without opening image data",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "4af8d98283ee0db51d2250c461db098ad94791fe5104eadd5b79945515644957",
+      "responseSha256": "f5ad432b4c6e92d5cc1d479ca827212c0bcc9e4f594a366b654ef014ea21b15c"
+    },
+    {
+      "id": "ooxml-docx-7583f30886e2bc3c",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > DOCX passive picture and normal multi-paragraph compatibility > retains all 560 modest paragraphs when text is below the returned text budget",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "0a700acebb55dd19c2518e8ade82395b4d5f137619f8e3a7eafab75a644796dc",
+      "responseSha256": "3ff4860dc308b355a87205042f8a29fdec9275324b598f4193def205397694a0"
+    },
+    {
+      "id": "ooxml-docx-77f1721926b6898c",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > DOCX passive picture and normal multi-paragraph compatibility > still rejects unsupported active or foreign markup inside a drawing: <w:control/>",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "47b1791ddab5b28281507ed8320359674934f8e9863815d9a6eef5160fa4a266",
+      "responseSha256": "33ca5a8aea1bb617a999a3f6dcd1fc4885de280300ff903be8712b686fae8a69"
+    },
+    {
+      "id": "ooxml-docx-7be9011f801122b6",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > fails closed for table ancestry that cannot produce trustworthy locators: <w:tc/>",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "6a4672bb55093121a1634d984192e6d97267fe920f6fa6ed93b8318d817e973f",
+      "responseSha256": "1fec1bb05d5e680d07fc7dbd2ddea8511f6481b064c3ae8d7cfd75249a548a3b"
+    },
+    {
+      "id": "ooxml-docx-7d8fe79236c7aec0",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects document namespace",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "f5ba8f5bb94e93160de8ed9c10002962e38f555c7001638215e6ba98fc2470e7",
+      "responseSha256": "6be64db6e473f785f8fd2f5c8c34fdc64cfbe773a2fdf49cef46f01a489d551c"
+    },
+    {
+      "id": "ooxml-docx-824f44cfed7ea06e",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > DOCX passive picture and normal multi-paragraph compatibility > does not allow drawing namespaces to impersonate body text outside a Word drawing",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "fcdc3e04dcdb2f3b8ab7f56b37dc2431fbf10d7de57c78d85eccb69e6426c184",
+      "responseSha256": "a943a35c8f3afb06f2166abb68e5b71fb3facd740971c05781d398b14a36d275"
+    },
+    {
+      "id": "ooxml-docx-8b5ee7c0df427f2d",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > preserves explicit bounded truncation at the segment count limit",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "16582bfb8dc6ab07f6be6aee0b4e1ea9351b5eb3714b2ccb17c57dfbd21d6d9a",
+      "responseSha256": "c6e2cb07176b418c3ab43a6c1e70bf70ed384749487b97aa8d7b0f17b9e5bc1b"
+    },
+    {
+      "id": "ooxml-docx-9546e429b17505f0",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > extracts DOCX paragraphs with Unicode and stable paragraph locators",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "c5a6281728d5b8e38f9efd26d5a75580ca062fc77b672c7e642dc5465f18a83d",
+      "responseSha256": "379491fe830221809d3adc7dbd2878bec06ca9a950612d548d7687e98c317132"
+    },
+    {
+      "id": "ooxml-docx-95b6d5ba92aa2009",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > bounds the entire escaped JSON envelope for many segments",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "373568b0a31459c57ca666ed5bf5ba6f27c05318c60f0cdb3e56f95b2f6806ed",
+      "responseSha256": "6501016a588426ba35b6186fc47c10ffadda00e28d141c4eebc98892a3898a15"
+    },
+    {
+      "id": "ooxml-docx-96bf57b5df2cd833",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects relationship type",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "839ad535ef5547b13880c92a230aed4b00ff5dc7d499b1bf33855a7721aed707",
+      "responseSha256": "e4e3b733211149b51b28e2e9d5ceacf058372d20abd2623f52ee60c4ed1bf171"
+    },
+    {
+      "id": "ooxml-docx-9dca57a6fee99393",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > fails closed for missing package identity, macro content and no text",
+      "expect": "answer",
+      "ok": false,
+      "code": "NO_TEXT",
+      "requestSha256": "f3e3d89d62af3ebee381a4234b410d8119d28d1d4d452278a3b402c4b1d48de2",
+      "responseSha256": "67cfc602468000144cf0146e38474754241a3222923aaebf8feaeedc86e2e255"
+    },
+    {
+      "id": "ooxml-docx-a203e5a4671b5b14",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > DOCX passive picture and normal multi-paragraph compatibility > still rejects unsupported active or foreign markup inside a drawing: <w:altChunk/>",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "a8ba75ed9bbec9e45989242c7310ab6500bf561348ced1c164f10be143bb4efa",
+      "responseSha256": "a33110162a6d4343c949498e07e5cc768c44ad21fc44ed19d1ace4a3b809670c"
+    },
+    {
+      "id": "ooxml-docx-a58f7b69796ce8fc",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > bounds the entire escaped JSON envelope for escaped text",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "1b331e5f29880fc93355f7b98c17a3808db3219c6f5c5156dd049c20f5ed0e54",
+      "responseSha256": "1c36242ab3f1b20d3854baa5effa5737c10396c3e894657275855135298f7d70"
+    },
+    {
+      "id": "ooxml-docx-b0b6395c3bf15d87",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects template MIME",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "7a6852dc9a152cb2ff3ff0db2dfdc72be1c2e278d31d92c3507ad6f8ac3ce99f",
+      "responseSha256": "8f31311902985c4b9497d6776d061d46376c1337125da789607b87a7197010a5"
+    },
+    {
+      "id": "ooxml-docx-b10ca1ff410cc46f",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects invalid target mode",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "5c972d25b6f13c513a9cd3b4c449acc3a82f9e82dcf40765480e8959d025af20",
+      "responseSha256": "2d1beba44738d100f2744b7eb190cfed2cf62066be40114eab54d0c237e14283"
+    },
+    {
+      "id": "ooxml-docx-b17b4d1032a5598b",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > fails closed for table ancestry that cannot produce trustworthy locators: <w:tr/>",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "e6ee38606a7b0d0d1ff3caa9a9c126d848a721b8c8ce81dd386ca165e077ce62",
+      "responseSha256": "986a7fe9669bb8f1622677c989e1331f09e1dca55a9928244b0bcf49b9d521be"
+    },
+    {
+      "id": "ooxml-docx-cbc9b213bab5fc49",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > fails closed for missing package identity, macro content and no text",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "dfaebd45ab8529f2c40f04eb475283a24822d7377a2328b3e65649b968a2246c",
+      "responseSha256": "a1bb450d7adab1aab97f1c5eee1223fd1b66bb6caa5a4a627eb34f91c2ea51f5"
+    },
+    {
+      "id": "ooxml-docx-eb8a7ff1c42389eb",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects external root relation",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "7e947d8f295b7e65a21bbdeef1b9f5406ef4c50a8d54f61381a3c4aaab1bc856",
+      "responseSha256": "b005661ce33ace3bfe55e36a471057a57d49328cae5407403d4fea932903965b"
+    },
+    {
+      "id": "ooxml-docx-f7fbb72c742d7bff",
+      "format": "docx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > preserves DOCX paragraph and table cell locations including empty columns and nested tables",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "425c166f6158cddc926c65a930599e2b87069bf86225efd44c38edad701b5adc",
+      "responseSha256": "edbb3ff016bc23dba8866a1a04bc3e06dfa9134408f4b995cb826cb6a4878e62"
+    },
+    {
+      "id": "ooxml-pptx-0b3142f016a263d9",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged pptx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "207c9f1098b6f54eec1243e1de5c0fc9ae879ac2cf3e60e2e1510f02e33cd37d",
+      "responseSha256": "4c58529f8b11934fd3df749794137c94e6e77f855d3b1e5f91aa35af301d86c3"
+    },
+    {
+      "id": "ooxml-pptx-206ada7c167c8df0",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged pptx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "fba1caa5e1263ab3de16817b82d846d14b3a42cec8e17a9a6b2c37b8dc2e3aa5",
+      "responseSha256": "6a4a61b1fd6133edd5b4affdbc20607dfc8b395bc825a09086c30861ab898112"
+    },
+    {
+      "id": "ooxml-pptx-23f17ac51cdf5a38",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged pptx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "48b954a2ae80d976874b67a6516f5dc2de181a84efd32e00ed2cd0133fb4a7b9",
+      "responseSha256": "acc3711aeabbb71a9155d2b069b89f74f68ac0c5e60b4dcd491516c7557b0a91"
+    },
+    {
+      "id": "ooxml-pptx-30e053c5e1794a1b",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged pptx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "c3b2a80671b8b3b5922717b0c95faa897089975fa0ef10c6fe46872116e39c9d",
+      "responseSha256": "5b27ebeae3e74d6482e66708f83fa9ba4b7b769b462a24d6de52b25619a751ef"
+    },
+    {
+      "id": "ooxml-pptx-32280742cdc4dbe4",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > uses pptx manifest order and never reads orphan ZIP parts",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "a23206a4a40c701e6edd68f456332a655d506ac60377f338e1d2191d93c58d26",
+      "responseSha256": "196901767fd760601626e066129ea0460d6d0fb54879aaa866e023c4b35aefce"
+    },
+    {
+      "id": "ooxml-pptx-3eedfbf78335ff57",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged pptx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "807dda6fd2e0c8dda73cf75748db5f667b2f5865468bf41bf3be06ee90b4be30",
+      "responseSha256": "d44ff6232e9dc743c10c4d25e66ac643fecd2b16dc219c5aa05e4ed87ab4f955"
+    },
+    {
+      "id": "ooxml-pptx-6dd9d10aa416cecd",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged pptx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "d02b72528a150c6b3870e8a9859fb5aec8fe3c3f1fca0fb1f4017349e08789c8",
+      "responseSha256": "0d28f98988defc2041610ce77527a920a3a6c774e795e410e1ab79bfa8705b51"
+    },
+    {
+      "id": "ooxml-pptx-7c88185680b2c89f",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged pptx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "19465a5fb2c60f9dd3957871e58530754645dfa2852ceb981240326b6ba70421",
+      "responseSha256": "3f5197ac2605d66d87d89011a6ae5a7a151c26c5e682104a276f52411d71323d"
+    },
+    {
+      "id": "ooxml-pptx-8e45e343c93f415d",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > requires exact pptx text-part MIME and namespaces",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "c90949781c4d089b388127daba7b5992d67d4854b60699f4739353151a977402",
+      "responseSha256": "89dd81740f1cebd1fd63773632485f1999bcab2b3afcb3335f980163c0f5d90e"
+    },
+    {
+      "id": "ooxml-pptx-8f24913dcb1cb244",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged pptx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "f22d95eb02ff2798ac0dfc62586a2d0a2c671cd01c2787975ec9f0b72e9f75af",
+      "responseSha256": "1e6b1ef947d9512d0fa8b18b4249a52f200a15ef2c97b3231b7f9e11249f31c3"
+    },
+    {
+      "id": "ooxml-pptx-a5ea0737c18533a0",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > extracts PPTX text with slide, shape and paragraph locators",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "a5ba1a58d49ac1893cb3d673344c5f24d43492351724f315f9cfc13b0bf59757",
+      "responseSha256": "7d2c1cd816810f1a2106e40012a136d275c204134b1ff09bc2e00901e6281017"
+    },
+    {
+      "id": "ooxml-pptx-a84dca70769f02c8",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged pptx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "f74519032279f7dddb3bc32fdf89fb3bf70f84a4089ddb653b43aa8572a111f5",
+      "responseSha256": "6371d698ec4f31a34ad0a2af7145b36e7dfd413a3e9cf750cb2c36594751cac7"
+    },
+    {
+      "id": "ooxml-pptx-afa6eee463ba5e47",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > requires exact pptx text-part MIME and namespaces",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "40150d928fc85e4ee0a5d21550f10b65e9d1c1c36f3b6ec4604a299afb3909d0",
+      "responseSha256": "28ab25d9b758affdd97434d115ae9a3e7c120d2c99385aad4427e4fe7e28af12"
+    },
+    {
+      "id": "ooxml-pptx-b6945b177331db73",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > requires exact pptx text-part MIME and namespaces",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "5b083f9b3cd264ee44d9c891d521e549754f8b7e46e6a94a1693e4a7dc80b288",
+      "responseSha256": "ec1b251b056924902a9b08194caf436469583a6506c1d5943272360ef92a6254"
+    },
+    {
+      "id": "ooxml-pptx-b91517d32ae7931f",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged pptx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "cb955e99ca45ad86ec3a5b4263358b8d5dda39181bc32122cbb8ef03a1705b19",
+      "responseSha256": "e3465cabcbba309be5c29e0bd3f71d3bd60244c9a2aeb21785449a1122894a04"
+    },
+    {
+      "id": "ooxml-pptx-becc368cf1200706",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged pptx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "f097f8abe3e0bb9f81cb7766fc7e7cb7912813baca120379a91eef325024b3fa",
+      "responseSha256": "658efdeba5deb22c9b9a95b97451685da2bdeec1974671a022fca484f49a6709"
+    },
+    {
+      "id": "ooxml-pptx-cdeb7dbb3cba8924",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > checks selected pptx relationships before reading a malformed payload",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "f82d2bcdd955e452736bc57d7a4ef4d9fde7866be60f34da2d545ed08a3254e0",
+      "responseSha256": "a422013eb1ac9639051aa78efca6595bf6ba3578dfc6832315df5c8f0c00b434"
+    },
+    {
+      "id": "ooxml-pptx-d4d7322457665a63",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged pptx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "5eb86ae18fcc5d2e7bd2f8c9bab5eadd1e2010ca15034efa847d2b4a97f3bf35",
+      "responseSha256": "d07784a0856db6883f7afddce8e7eea91ff3fb6ab43088313792231296ee4be9"
+    },
+    {
+      "id": "ooxml-pptx-ebb73fb60f52eb70",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged pptx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "359ddbf8382f5b5ba54511836ce1891b49a3660473c178a7171197165a92e247",
+      "responseSha256": "2b33759efc61d415df3194b573169ec28aec456481cac38a3741915f3d11bc5f"
+    },
+    {
+      "id": "ooxml-pptx-f8dd4ee32ce5aaa4",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged pptx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "49e51ca5f1bb43374974164a066b6d50e180a83eba5aaea04cfb8e28e6c79ca7",
+      "responseSha256": "f45592ee99aa41db9346608110fb6c6796dc49ff009f7c6eb7802d1c6719f230"
+    },
+    {
+      "id": "ooxml-pptx-fa52aaca8c8fa83d",
+      "format": "pptx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged pptx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "00096cb76b120e9f33819c9a442e11d4d2f161a02053e4bb3185f391a92f079e",
+      "responseSha256": "25e92a2ebbc8bc16f3824df5cc0c35eb0c7064c64e278849a9c257dd2a12c22e"
+    },
+    {
+      "id": "ooxml-xlsx-00a3718e444b45fa",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects noncanonical/out-of-range shared-string index \"0&#13;\"",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "395a39e533dcd1e8007bc01b8b79771081f5751c1b8414aaae82fada3d9e1ece",
+      "responseSha256": "9d803bd05733eaf4fd0ce425e3a1b65086be03f9b0fedda6f3abcc6320e9eaf7"
+    },
+    {
+      "id": "ooxml-xlsx-01bdd3a6de4c8217",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > validates shared-string MIME, namespace and relationship before reading it",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "5d51f88737e72c7cd7824186ed2cc80629dc6215a467dcfa704719e5599d430b",
+      "responseSha256": "d82337b6708354bcca30eb997cdf2e258f9c5bdccf41937eef501ce0660eb084"
+    },
+    {
+      "id": "ooxml-xlsx-16b9796c29ace25c",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects noncanonical/out-of-range shared-string index \"0junk\"",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "874d2c97ad29ec08e08d9613fe5867a8c2ad52f2c6f03b1ee6133bcfd66ffaeb",
+      "responseSha256": "6afd4e92cf84572ae40f14e436c5c56438ad88251cb04c056e871f525f61738a"
+    },
+    {
+      "id": "ooxml-xlsx-1b1973858a6a8009",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged xlsx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "e8e7944f2b3eeea18351a3c2acb0ca5f13b7e6c9d3c8867158db6ef87ee6589f",
+      "responseSha256": "ccb2bbb99ad9219dde479b6511ee013a794730c1926c7e8c636eae82fc0d8523"
+    },
+    {
+      "id": "ooxml-xlsx-1ba818a672c1d0d8",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects invalid cell locator \"A1&#10;\" instead of silently omitting it",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "80b5d91ee82ad20daee964901649ea6894950a7ea572f7c9771413ccbdba4878",
+      "responseSha256": "0a6b7708a43f22891a1b06918deda750041694a849aa8d16af582b823077ee4c"
+    },
+    {
+      "id": "ooxml-xlsx-1efc7ba8a9ae9410",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects noncanonical/out-of-range shared-string index \"-0\"",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "1953dde704641882fdbafd6a2c9113211a96ff7011aeacd2831182b558e248ba",
+      "responseSha256": "4be6470b1ad9a76da9b80681c27cc0718113972fe0bcc1f12a3a69f64f291a27"
+    },
+    {
+      "id": "ooxml-xlsx-21f44077c5aebf13",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects invalid cell locator \"ZZZ1\" instead of silently omitting it",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "22b7e7fbe8c400103ddeb45de514a89240767323ff1efb36fb8e71e3e9be21d4",
+      "responseSha256": "a727ab4fa4eef4a4f5e12b158b71cf65a64e77d8d1b88ef6f27e44503bb5dd64"
+    },
+    {
+      "id": "ooxml-xlsx-27de56a64bef8025",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects noncanonical/out-of-range shared-string index \"+0\"",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "18bd8480fde6e4000cbfbf8321c4d2e5d6c2ca50f82f5200f9b7576a70b91151",
+      "responseSha256": "52a23d5b96997cac892b272a377f5dbf71db75ef2ccbdcf5032e0a2cb38f7827"
+    },
+    {
+      "id": "ooxml-xlsx-2996253d41a9d0a4",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged xlsx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "6de24472c4afa20800a20c4d4b11be8c32aee6b06f641abe784310aa4270f14a",
+      "responseSha256": "cf990dd7766e0b51d5381883ced3ec18896554eb5395d6764fefa5f5086616fb"
+    },
+    {
+      "id": "ooxml-xlsx-2fb5afc5f0171b53",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged xlsx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "c9742e6073edaab7fda47e334dd4989f7dd7597a3c72b6c94bb90b31c9dcfd24",
+      "responseSha256": "6f78ef04b96e484ddb62ddde37993343320e1080248590c5e826e47c6ddec05d"
+    },
+    {
+      "id": "ooxml-xlsx-32c2c5786369564d",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects noncanonical/out-of-range shared-string index \"00\"",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "aaaeb9f97cdd64012accbc3f946f5efea821bd2c365894dfe84a4af8c3c1041e",
+      "responseSha256": "ff27ef188386512f1ad2665c1151c6e50b36e8b1b42bde65836ad9c469016ca0"
+    },
+    {
+      "id": "ooxml-xlsx-3836c8926f0e187e",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > requires exact xlsx text-part MIME and namespaces",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "0ee4e55232bc0444f01e32f8e491a9cc98ac55b394d9bc33a5d74d7ca77bca20",
+      "responseSha256": "604784ee3636e21f5397bede19cc13ea764645edbbd0421d62e6cc8845c30f71"
+    },
+    {
+      "id": "ooxml-xlsx-3933d126c69e722e",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > validates shared-string MIME, namespace and relationship before reading it",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "a1b27cc2920f89350556e36579f47e7b8e89a7e547d7a074908bd5890b73674e",
+      "responseSha256": "5206caf4f35a7073ae303089b82c3c25ead55ca60d9edc49d773615a46687bc3"
+    },
+    {
+      "id": "ooxml-xlsx-39f042500bc69b2e",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects noncanonical/out-of-range shared-string index \"0.5\"",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "92f58789c41f23a06d3aae6cd22c683615fd22215b9bc7dc0dba046aebe9bf83",
+      "responseSha256": "49e05ef3567e0ced0ef2127a29c2411e2e4de8996f131e5c8533e599d55af541"
+    },
+    {
+      "id": "ooxml-xlsx-429eab888925390a",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > accepts the maximum Excel cell and never uses an orphan shared-string table",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "1f6755f462127b4a8e81066c5891a17e5478857ec15920376a0de8d1a94265c7",
+      "responseSha256": "99b80b9f8a23e89fa6d94468429c8d718afa4d829708b8e2abda98aeab27d22e"
+    },
+    {
+      "id": "ooxml-xlsx-54c4fbc75b8aad58",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects noncanonical/out-of-range shared-string index \"\"",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "93022adb6fb19bdc3dbd46243011e0e34dd037d0fe9116974526ef7c57dab6d9",
+      "responseSha256": "953de269e7c51a3e08c6ae54cd9de7c073680e8f5c81f7ffe4ee987827189ab6"
+    },
+    {
+      "id": "ooxml-xlsx-55dc1eb267cc31dd",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects invalid cell locator \"A0\" instead of silently omitting it",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "92cd64ffe303c472f7e50bbcc7bab0d25b1dccc7a7c4edbaf2b494c1d1a7ce8d",
+      "responseSha256": "3d549e21f654d41fb33ffe5de754ce6be5a1d95b9c6e58688087ab1de8cdad7d"
+    },
+    {
+      "id": "ooxml-xlsx-5a42968472457a64",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > validates shared-string MIME, namespace and relationship before reading it",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "ae6efa233b2746c7daedf8c4d06cab7ea4846f439d998c2cb3d3fb11df1e18d9",
+      "responseSha256": "cf348ed08301be41c3021ecee0417c9fbbaeea0c1d1d757b78e29cbc5c5f4a92"
+    },
+    {
+      "id": "ooxml-xlsx-5badda530745cd44",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects invalid cell locator \"a1\" instead of silently omitting it",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "5f164a5f9041ead3f3e08a97545f315ba89b078944ba4982450603b0849c0ce3",
+      "responseSha256": "0a26cb52ff4e5052e532231ccaee263c43dc85145485fa3ae7b9462222b72389"
+    },
+    {
+      "id": "ooxml-xlsx-62adf11e514ed0b7",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged xlsx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "48b769120026ee039a6fb441c68d375676a8d04843d8cf278431e6e89a201c11",
+      "responseSha256": "baa2b95f72baccc81b4ffeb212467c33730b60dc9902083b6b8525e1da03d771"
+    },
+    {
+      "id": "ooxml-xlsx-64ccb7adad3e249f",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged xlsx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "bdbcdf33a87f5fcc5db670c6b5bc94d985f6990781e774ee63927cc0e899cc8c",
+      "responseSha256": "242f2f27f5741f19d2fdd78cb5e03617808714b97c9c9439126c24858ed0bb32"
+    },
+    {
+      "id": "ooxml-xlsx-6548ad04877d13d3",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged xlsx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "d93963e95f7644775c32effaed5f4c9363bd6cacca0c54b530f79da389586456",
+      "responseSha256": "1a9247cb29dd9b05d3c39486cac89c96425b2483531e3512114b5a436afc0dbf"
+    },
+    {
+      "id": "ooxml-xlsx-66e1aa37590c2a9c",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > extracts XLSX shared-string and inline text cells with cell locators",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "e004b112c95f3a963caf47d07efa014fdfb08bc0d7336a0d7399199121bd96bb",
+      "responseSha256": "68658abfee2d63dd8685dd2c34924aedd1568885362d48d73d661b5fc4d393f0"
+    },
+    {
+      "id": "ooxml-xlsx-6b492012b3c8a60e",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects invalid cell locator \"A9999999\" instead of silently omitting it",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "925228e4503a48e5f1ff8481bb257f161502cecd839ecae55e280a335326a65b",
+      "responseSha256": "fbc822a869e97f177a6b2f7e20d78dcc49a052879d21be35a10c1807350a5a12"
+    },
+    {
+      "id": "ooxml-xlsx-720e9093ba83b758",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects noncanonical/out-of-range shared-string index \"0&#8232;\"",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "c5294a570abd85b0b297b5209a23622c264c2a2a55a69cf258ffa190871d003b",
+      "responseSha256": "dbd45d6527763466e279e328dcd96cc6076ef49d3ffc3e30fc031b4cc9a7973e"
+    },
+    {
+      "id": "ooxml-xlsx-741e6c47635ede32",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged xlsx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "b92d33e42c5d4cd477c320f3f826a11cd488c91c5a030b5a50f7f7a23e0e8d50",
+      "responseSha256": "841964cfc43bc41f7faf9830731fda265c97c7367d698c9d1476e530aadb67be"
+    },
+    {
+      "id": "ooxml-xlsx-801e4ed95b244424",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects noncanonical/out-of-range shared-string index \"1\"",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "35cde7a8e212014a2d029c047c1c935743094f22a3c5351817dd04f63c157a35",
+      "responseSha256": "ece8999a9ef487532afca9a3eb759400b06126f70435c456987a44d557218362"
+    },
+    {
+      "id": "ooxml-xlsx-850dac85d479d50c",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged xlsx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "3fd1192ab9057ea1437cf52572514e71b580a9ee2fc287e8496900ab00bef36d",
+      "responseSha256": "1f8f179e060931f54424c81ce47aa5e3b9ac6d0ded96e6da20f14b5b00d68240"
+    },
+    {
+      "id": "ooxml-xlsx-85493f507d0650f2",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects noncanonical/out-of-range shared-string index \"0e0\"",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "1a8d3db4812af9060f9cf2db974024e830492a8f61a6eab7a86634825856adbf",
+      "responseSha256": "71a804735f5f83f2b4fd418f282af703d25784d67f19ee53cf6624674a7d7b6a"
+    },
+    {
+      "id": "ooxml-xlsx-9754b3cdd37530a6",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged xlsx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "72e5c3d9ddac9e96e7c3226ab741846948df7494b9356979359ec8b10f77707b",
+      "responseSha256": "53cf2abbec8ce12d7b1501aba27076d9e63a6f3d3c7b145e629a5ae1065e61a0"
+    },
+    {
+      "id": "ooxml-xlsx-9a6ea0fe8d0852da",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged xlsx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "95a863201aec57f92b41061b4d7f7bd34a6f1093e3558253e5303be1dab33930",
+      "responseSha256": "39203bb2ad7781db609727f1fd53117bf1a433c643ab823ba2d6264b8b30adcf"
+    },
+    {
+      "id": "ooxml-xlsx-a60cb1dbb4994330",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > accepts the maximum Excel cell and never uses an orphan shared-string table",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "e554b0d74456c9bab2e667dc1e9495e9d54e0bf50bc466d098e5ef03044c87ee",
+      "responseSha256": "fc0fd49253264532013a4afc0e888929b9287c9045233b1e4b4ecf6db8fd9a66"
+    },
+    {
+      "id": "ooxml-xlsx-a6372b46ecbce112",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects noncanonical/out-of-range shared-string index \" 0\"",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "054490289a04f4a1a29b65389e30398a88cd7e0fe94095dbe6a1336a7d4ba4dd",
+      "responseSha256": "ef5026e72fc5a7607c086edba3525947be54f8870613ea2182f5d25d8aad3ed0"
+    },
+    {
+      "id": "ooxml-xlsx-abad999f59b012c9",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged xlsx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "e8daf6c98d8e3740fd1750de856d050cdbe460d8436b45ed4e858337e847a9be",
+      "responseSha256": "6d075cc08359be1b869f0b744624e3d335938f1aa1c259b2fd8b88ae2e535221"
+    },
+    {
+      "id": "ooxml-xlsx-b5fc457034925b87",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged xlsx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "be5ae402a314f10dc3779b6ea0175cd1aced6e911567b4ded5b447238dc8eee4",
+      "responseSha256": "85b25be7c3be03fc0bdee62ba464c2b4ff0ef45dc82e1af1efa9bc175a3f902d"
+    },
+    {
+      "id": "ooxml-xlsx-bc1fefeb088cdffa",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged xlsx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "4537a835f6060091682cfe63c88d1641460beac7b0b283831968986e3d02e4e7",
+      "responseSha256": "233d401833db2b27762a3685a96eaac6261c691ca1e98ebd0a49a2701b728470"
+    },
+    {
+      "id": "ooxml-xlsx-c0d63eea1464424c",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > requires exact xlsx text-part MIME and namespaces",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "1a2166d0c6495db3d604a2e337610dbd3dd403c74502685188f28770c0de0d1e",
+      "responseSha256": "9b8740809b80eacfc99ced6171625809967431ae1274521d38b18591a8f9a993"
+    },
+    {
+      "id": "ooxml-xlsx-c2eab259518266e7",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects noncanonical/out-of-range shared-string index \"9007199254740993\"",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "8f35fd6beb5dea6176d172f872a010d1e3287e4761a58f4dda378551769af754",
+      "responseSha256": "87037a0d206e7f1d6cc9a36a8d7aa8e0d0e7de67fb0b155d702b7cd8f81554a5"
+    },
+    {
+      "id": "ooxml-xlsx-c4535be5d98bd8ca",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects noncanonical/out-of-range shared-string index \"0&#10;\"",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "85c509fd1bc6f5f99a4bd625f4cc7b984a73de6610274b6e7cf04d7b0085833f",
+      "responseSha256": "e6aa932651f694cf235f30b138fb50a47a0b54ef8b39e427ee709c7ea06a9500"
+    },
+    {
+      "id": "ooxml-xlsx-c8852c1b8620fafa",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > validates shared-string MIME, namespace and relationship before reading it",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "14be5af58ff640155ee9d65cd62a138c972f51a1ecf6fe4d9feca707fd64d16e",
+      "responseSha256": "1390ff201c00f8f082b3e39b9d73c0b0badbcd7d09a3a5688a91c066ba5ebab3"
+    },
+    {
+      "id": "ooxml-xlsx-cb25bb61d646f539",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects invalid cell locator \"\" instead of silently omitting it",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "b28cab67967663da08471af51aa12227741d21c763332d66ac461080d851550b",
+      "responseSha256": "7106c84dd3879ebe8554ecb41beb42511708b6870e4f1fc61afd969d224d0930"
+    },
+    {
+      "id": "ooxml-xlsx-ce653267d5bdcb37",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > uses xlsx manifest order and never reads orphan ZIP parts",
+      "expect": "answer",
+      "ok": true,
+      "requestSha256": "ef153989412bc15f122015df7488c82b24404d92641acee16c4cc9c4f70e23c7",
+      "responseSha256": "6ce765004bea546213fdae076f2d48bb48cd9873c6b0aa1d83800404b0c756a7"
+    },
+    {
+      "id": "ooxml-xlsx-cffcc7e95996ceb7",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged xlsx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "59bb90a4b22673874e806145d2b6e85e0e1c8a1e510ee1a093615f63ff06d7ff",
+      "responseSha256": "8d1763517688decd22026019bb9fb414501289bf406102e4a327715728588cf3"
+    },
+    {
+      "id": "ooxml-xlsx-d6d6ea39d6f5bd12",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects invalid cell locator \"A01\" instead of silently omitting it",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "f06e22db232752986ce035217f3368f8899baf4bfeb344f933c3ad6d16de4505",
+      "responseSha256": "a1b546ea2309c45d7c62c3bd2f57795715783f4a868d3ef176b742ba70f8ca31"
+    },
+    {
+      "id": "ooxml-xlsx-dbf2f4125e7ddf99",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects invalid cell locator \"XFE1\" instead of silently omitting it",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "e0b97fbcd3ca5f0ec7153641104b3bef3d4841bca6008e8c30c259f5208fdc2e",
+      "responseSha256": "d8da7ded350ea8d4fed4c7b93ad06f4612221f0d577604959281c9b8c155eb46"
+    },
+    {
+      "id": "ooxml-xlsx-e25d93993a7e38b2",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects ambiguous, missing, external and forged xlsx manifest references",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "2d2b26db28ac46ff66a26aa40277d9d6698a177138c99c591cb633a0213a349c",
+      "responseSha256": "8a7e553d7e6812708035417e789f13c56968777821f9bf3b3279e4f0fffe7f27"
+    },
+    {
+      "id": "ooxml-xlsx-e54d7c190ee30b33",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > checks selected xlsx relationships before reading a malformed payload",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "d9f64ce8b6a910fa3b825815c6d75b1f62345d82781329181f7eb450f8d3a0ec",
+      "responseSha256": "4252da3fb7562bbe4db31c85eeaa4c44acdc3491c548b1eaf7220b019b6b5f28"
+    },
+    {
+      "id": "ooxml-xlsx-e74eadeb8b92d98c",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects noncanonical/out-of-range shared-string index \"0 \"",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "59b396bab1f4115da9cad4254c17d531d229061cb07eb491da9b6642c1314e79",
+      "responseSha256": "40b3de1e4798e9ebe5ac466897b0c2f0a1e0db0d9985c50c09d8a07ae9a90a6d"
+    },
+    {
+      "id": "ooxml-xlsx-e8192383aebac4dd",
+      "format": "xlsx",
+      "origin": "exported: ooxmlTextExtractor.test.ts > bytes-only OOXML text extraction > rejects invalid cell locator \"A1048577\" instead of silently omitting it",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "c0884eebf91890c314a92dbb7160c85627d009016a877e413cce800fd924ad2c",
+      "responseSha256": "8830aeeeae6fc34153826c46174b58a086adbf6777ef3f2ce7cd84b0115413b5"
+    },
+    {
+      "id": "wire-021fb596db81e6d0",
+      "format": null,
+      "origin": "exported: documentWorkerRuntime.test.ts > single frame worker receipt protocol > rejects bad-json before loading any parser (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "021fb596db81e6d02bf3d2586ee3981fe519f275c0ac9ca76bbcf2ebb4097d96"
+    },
+    {
+      "id": "wire-0efbc2672bfe12a0",
+      "format": "pdf",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects unsupported authority-like keys, protocol values, and newline-bearing job ids (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "0efbc2672bfe12a09db97b550f6858bbe96b87c069624dfd8fb5ad444785596b"
+    },
+    {
+      "id": "wire-1f4510fd4f24c9b1",
+      "format": "pdf",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects duplicate keys, whitespace, reordered keys, escaped keys, and trailing input (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "1f4510fd4f24c9b1ab06e24b446badbc0f7e98463225d053ea21af5cbd663171"
+    },
+    {
+      "id": "wire-27d6f520165acd59",
+      "format": "pdf",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects unsupported authority-like keys, protocol values, and newline-bearing job ids (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "27d6f520165acd5970b980895a738433bd539b95d2eb1e643b2b0d7c36203b3a"
+    },
+    {
+      "id": "wire-53509b94a2d31812",
+      "format": "pdf",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects unsupported authority-like keys, protocol values, and newline-bearing job ids (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "53509b94a2d318129c7662b54aa07e7cded55c5a64bc5da7876aca7df28cce48"
+    },
+    {
+      "id": "wire-540142a22c5523d1",
+      "format": "pdf",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects noncanonical alphabet, padding, NUL, newline, and trailing base64 data (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "540142a22c5523d1285eab5f56bf973a54c11532098ee6e4143546e9a7b88264"
+    },
+    {
+      "id": "wire-8ed82e307b32cdbc",
+      "format": "pdf",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects noncanonical alphabet, padding, NUL, newline, and trailing base64 data (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "8ed82e307b32cdbc83b7fc0569a7fc54aa37e75579119e39bc497a39195d036b"
+    },
+    {
+      "id": "wire-952ad0406f245475",
+      "format": "pdf",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects noncanonical alphabet, padding, NUL, newline, and trailing base64 data (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "952ad0406f2454750057d5390a2611c84e8b11b4ee0936e8e12e175ab67b4d0a"
+    },
+    {
+      "id": "wire-9a9f7518ec5c3e9b",
+      "format": "pdf",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects unsupported authority-like keys, protocol values, and newline-bearing job ids (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "9a9f7518ec5c3e9bbe9563f4df652d4b984c07a9ed1ec9b6e8222a14e1f568b5"
+    },
+    {
+      "id": "wire-a2f1a6d79bfb0fe6",
+      "format": null,
+      "origin": "exported: documentWorkerRuntime.test.ts > single frame worker receipt protocol > rejects early-ack before loading any parser (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "a2f1a6d79bfb0fe6d2fe2f0f08c2f32ce53cc935520e9d8a9f8daa051b4f239b"
+    },
+    {
+      "id": "wire-bda5aefd748f8eb9",
+      "format": "pdf",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects noncanonical alphabet, padding, NUL, newline, and trailing base64 data (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "bda5aefd748f8eb977625c928bb935d82a02ab664d216b119ed4c43b31957687"
+    },
+    {
+      "id": "wire-c81422ecc4924d16",
+      "format": "pdf",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects duplicate keys, whitespace, reordered keys, escaped keys, and trailing input (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "c81422ecc4924d16d8422bebf044c14dda0f042cf46287992823d5aafe0084d4"
+    },
+    {
+      "id": "wire-cb014a387b9d46c1",
+      "format": "pdf",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects unsupported authority-like keys, protocol values, and newline-bearing job ids (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "cb014a387b9d46c1adc1bd87259c25a0fc1410c7ce6d959e63e2770975b72752"
+    },
+    {
+      "id": "wire-d5be99c76ee55142",
+      "format": "pdf",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects noncanonical alphabet, padding, NUL, newline, and trailing base64 data (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "d5be99c76ee551427b1e9be206781e845491438c0af1fbb884aa78f218e16b3a"
+    },
+    {
+      "id": "wire-d786777f214b6546",
+      "format": null,
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects duplicate keys, whitespace, reordered keys, escaped keys, and trailing input (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "d786777f214b654612828ee945916894b372e7ce7e969aec28ecabc1ec2a3b73"
+    },
+    {
+      "id": "wire-docx-08b678e8fd174869",
+      "format": "docx",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > round-trips all four schema formats with synthetic magic bytes (valid request frame, re-serialized with the corpus job id)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "2be4b4616a3ec788fe71037492d5aca4a4ad1480acf89398bd9654ca3129ceef",
+      "responseSha256": "c8cd348e3a5d75e305907334f5f9d45dbf9908eab285ad2d2166b1a1c9ff99d6"
+    },
+    {
+      "id": "wire-e605c0ec3f622896",
+      "format": "pdf",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects unsupported authority-like keys, protocol values, and newline-bearing job ids (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "e605c0ec3f62289600e9f88133588b2269796bfa06e5219e46020975937c0dbf"
+    },
+    {
+      "id": "wire-ec079790d382c359",
+      "format": "pdf",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects unsupported authority-like keys, protocol values, and newline-bearing job ids (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "ec079790d382c35937f5c3a2b48f3340acce543bf177d64ae51bfed9930ae9de"
+    },
+    {
+      "id": "wire-f603cc1082b6f72e",
+      "format": "pdf",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > rejects duplicate keys, whitespace, reordered keys, escaped keys, and trailing input (frame fed to parseDocumentTextRequestFrame as is)",
+      "expect": "exit-2",
+      "requestSha256": "f603cc1082b6f72e2faab8b7d3259e1e051ed7f06845de3824077d5f18e69a02"
+    },
+    {
+      "id": "wire-pptx-87f6b81940610240",
+      "format": "pptx",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > round-trips all four schema formats with synthetic magic bytes (valid request frame, re-serialized with the corpus job id)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "948781a70d8e2cf7d9e9b6a88df9689c7d86625124f39f4f5bd0ef124822195f",
+      "responseSha256": "be35549b684ba44bdc9c9f20a5f373d9a755f595ec63942ccbe4f033c6bb2b4f"
+    },
+    {
+      "id": "wire-xlsx-7a651a97b3a1425e",
+      "format": "xlsx",
+      "origin": "exported: documentWorkerWire.test.ts > document worker raw-string request wire > round-trips all four schema formats with synthetic magic bytes (valid request frame, re-serialized with the corpus job id)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "1fb115ed7db7c525bb58b8b37469d2258c6f573f859b5643495ff0d92d29a9f4",
+      "responseSha256": "cc811e10c9eb70ff52581e0033e064b0fffc9a873c1c95818a4c1a6a0fbcafcd"
+    },
+    {
+      "id": "xml-docx-07dfadaf4c9e5e64",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > parses UTF-8 XML with namespaces, rejects DTD/entities/PI/unsupported encoding and malformed XML (XML fed to parseBoundedXml, wrapped as [Content_Types].xml of a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "26b31353a0f9d9b81f54bf575eaaec0fe7c25378ab75588777fb3ef8f29d1510",
+      "responseSha256": "a39f3a4285f84dc377b9de19837224111026cea7c56745a7a7854e31bdb9b6a7"
+    },
+    {
+      "id": "xml-docx-1657fd382c9e34b0",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > parses UTF-8 XML with namespaces, rejects DTD/entities/PI/unsupported encoding and malformed XML (XML fed to parseBoundedXml, wrapped as [Content_Types].xml of a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "bc5eb36b9f920231e05fbc0ae378297738f035759d7e31361a536fdcff2326c6",
+      "responseSha256": "6ce55380a55efe0859eadcdde8ba937c4defb835f8eb1acad261b9d5da3f410f"
+    },
+    {
+      "id": "xml-docx-24644ef16f3715df",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > checks cancellation before and during bounded parsing and closes current reader state (XML fed to parseBoundedXml, wrapped as [Content_Types].xml of a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "7eff974335eb32b575a79cbc8ddebf88c30d5f7f05df34fe69a8e0977acd6d91",
+      "responseSha256": "0623b5baf7de7d7c859a932213e92e13798eb88a751f8069c4691aacc7bf57a8"
+    },
+    {
+      "id": "xml-docx-5ae99b9fcb1de45c",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > parses UTF-8 XML with namespaces, rejects DTD/entities/PI/unsupported encoding and malformed XML (XML fed to parseBoundedXml, wrapped as [Content_Types].xml of a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "15cf639b633996454f1606af23ed470b2e2c5c5b3b1df63bccaad2a0fb1987fd",
+      "responseSha256": "1ee9c78bc1cd7048b4a8bc448cfd2b54ff66e02bfe7ee1c09f261ae21b8af972"
+    },
+    {
+      "id": "xml-docx-978502f34454f490",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > parses UTF-8 XML with namespaces, rejects DTD/entities/PI/unsupported encoding and malformed XML (XML fed to parseBoundedXml, wrapped as [Content_Types].xml of a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "dec593a7aa1c2aed62ae3cbb5e37401d72edcc39ffbb5087c8dcc915ee8e0b4e",
+      "responseSha256": "b2030c760e67595e24ba858f3ffb583081a917678499296d257125525b8141f8"
+    },
+    {
+      "id": "xml-docx-9c76861be077f2c1",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > parses UTF-8 XML with namespaces, rejects DTD/entities/PI/unsupported encoding and malformed XML (XML fed to parseBoundedXml, wrapped as [Content_Types].xml of a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "75831a12ecc115d426686a72008e8aba6c7dcd850515b1fbf5510b35a156e5e6",
+      "responseSha256": "bf060850e31f35389508dda75c8367aee86ed4700bd85aff68ee17d54884d0f7"
+    },
+    {
+      "id": "xml-docx-a8fce4c6d92ee4fd",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > parses UTF-8 XML with namespaces, rejects DTD/entities/PI/unsupported encoding and malformed XML (XML fed to parseBoundedXml, wrapped as [Content_Types].xml of a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "LIMIT",
+      "requestSha256": "5334a12904d32570e83de2a6e9e12872459ab69bddabf171ccd820c66f77d436",
+      "responseSha256": "25acd248e390de8b53fab593ff4fe176ff508b6b8b8fb89f42ce2414ad68098e"
+    },
+    {
+      "id": "xml-docx-a9869720c333fa13",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > parses UTF-8 XML with namespaces, rejects DTD/entities/PI/unsupported encoding and malformed XML (XML fed to parseBoundedXml, wrapped as [Content_Types].xml of a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "9e37416b94cb1687e004ecde1a09f6df9ed38be52a4c8ec2841bcd4a5e18fd5d",
+      "responseSha256": "ed347d89e69163b0887cfeeb978a3569ae7c9ad77941819eb322fb29f64c1365"
+    },
+    {
+      "id": "xml-docx-ee4dc8ae91fc41dc",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects accessor/proxy handlers and typed-array shadows without invoking them (XML fed to parseBoundedXml, wrapped as [Content_Types].xml of a docx request); also: exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects accessor/proxy handlers and typed-array shadows without invoking them (XML fed to parseBoundedXml, wrapped as [Content_Types].xml of a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "9269a8defa0c2d037f04cd76782d99fff2ffccd7f2ee92fb821f26cd44627397",
+      "responseSha256": "9e7b187f2b409ba7960dd543384021b2dfd9754af84a3f1f538670e63e27378f"
+    },
+    {
+      "id": "xml-docx-f57c7d6c2e03700f",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > parses UTF-8 XML with namespaces, rejects DTD/entities/PI/unsupported encoding and malformed XML (XML fed to parseBoundedXml, wrapped as [Content_Types].xml of a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "8b7eaf268cbc883e4b912053ae9832c0969c09b950a1562b0d6a5b3a052fddc2",
+      "responseSha256": "49b6c808f17576972ee4e0932cf58ef9f2348869e15e65d02dcca9b27c64a56f"
+    },
+    {
+      "id": "xml-docx-f67f321f0595e04f",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > parses UTF-8 XML with namespaces, rejects DTD/entities/PI/unsupported encoding and malformed XML (XML fed to parseBoundedXml, wrapped as [Content_Types].xml of a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "44e10d108329e4cff79bf4ac535655138440d7cd3560dfa39c6481f242193598",
+      "responseSha256": "eb14e0ff0b968730a8add6ca7578edb0e9b0207ae078bec225a0ef1b8507a03f"
+    },
+    {
+      "id": "zip-docx-062217f694a3c8fd",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "588654026eeb95dd4a96f48eb75f7646262ecf481e5f33d0bd20f7ec47fc468f",
+      "responseSha256": "df5a64a0dd96985d873ff3259e306f66b14f518c1394697513b222a19d8362e8"
+    },
+    {
+      "id": "zip-docx-168a49977982ee97",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "b975fb4a216b38a3d8fcdf54827334eaad1fbf9e09e8b756fccf0408975b72a4",
+      "responseSha256": "e0fa6ffddbbe8c7b45d43c8b95522ab48a44168f82ec2a9aca600471621545a7"
+    },
+    {
+      "id": "zip-docx-17fa5910b43050b8",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "27e5304f1d96809218ffa6d9f88e44db3cd65711570080d8fadd2d246c4725e5",
+      "responseSha256": "5b979efd287e5798868e45552bc75ef0c35cbbda3640df202275c7e4784d51c5"
+    },
+    {
+      "id": "zip-docx-1a54e3f0aaa9ef59",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "136eedbc3826a8a000b8ddcf0ffc42af88b4ebc73a7a5d9ad093494a4d06ff39",
+      "responseSha256": "2b6d1c78b1acd97e3b29cdc340112c0196b79822674a6ffa663291c89b5bd5fc"
+    },
+    {
+      "id": "zip-docx-22fa347129a2ab71",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "a34432de65df1e166443717f9d5ba686f5261a2d40be5c28842f7e43b6d791a7",
+      "responseSha256": "7d8991615923164ff9455388236aa267bebc3fb6dbf19dc95153359cd5ca6b06"
+    },
+    {
+      "id": "zip-docx-2ece421572955da4",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > bounds entries and entry bytes, and has fixed policy limits (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "LIMIT",
+      "requestSha256": "68343084504d477c9622751e3cd4a3566e641aa2868d38012e8e30201154de05",
+      "responseSha256": "4653c783616578ef2459603ad68f27778a4c5aa83aea9006b5de00ec8acec692"
+    },
+    {
+      "id": "zip-docx-38f2b871a7ee9241",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > reads a minimal OPC package from detached bytes and exposes no path or filesystem API (bytes fed to createZipXmlReader, wrapped as a docx request); also: exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > checks cancellation before and during bounded parsing and closes current reader state (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "548672ab8fdd0d351df1d4b22eb9e08a84202ee0eed482127302120b3f71cff9",
+      "responseSha256": "4ea411b9756cb01238d39231fd903fe0b527c2cc5aa5fcf4c7df885162d0a6a8"
+    },
+    {
+      "id": "zip-docx-41ef157fa81a2b38",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "d3a707a2668b444a4b0cdfc2d78fc9f19f610fe2d39c5c6e5a912b1686fd5fa7",
+      "responseSha256": "dbaebe20dd0aae403605fa69292c700146214e004a923506eb502ea24458cb7d"
+    },
+    {
+      "id": "zip-docx-470563e61a220af4",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > does not inflate media and counts declared and actual expansion across entries (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "LIMIT",
+      "requestSha256": "3993414725820832319c5b7938be19e55c37bf591e1e9bfc7133e773c7f02842",
+      "responseSha256": "77cdcbb1694ef1d2865754544c656ebf78b4b933c3e33d556affbe0ba715dd23"
+    },
+    {
+      "id": "zip-docx-4dc49509da2a04c6",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "5f8fd9542921349ada691278f90d69d27502733eda2fe6fa7549b05d4667bfa4",
+      "responseSha256": "42bdd7a2d6ee3821ecaef327e4638817c22163e0993e41e4dec98f2ca36af5a4"
+    },
+    {
+      "id": "zip-docx-4e3947a56c0a1c07",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "0e27e64fe56f17e77a285b6622dfaf008e94a923a36a36bb70df19b460da738f",
+      "responseSha256": "cd424810897137e1ed8795a4628406b322219fb79baa8fc116a8add6dc54005d"
+    },
+    {
+      "id": "zip-docx-67bd850e06cf7113",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "7e3acf66c1ae1d87bc7a276b1f230b5892282655fac283a4b6d83272a31d8999",
+      "responseSha256": "c4d8f6bb19b2ec1e8c7fad20882845c49a97020f19e6e55ee75aa118f22750e7"
+    },
+    {
+      "id": "zip-docx-6b3272cf0339a54a",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > supports STORE and DEFLATE, validates CRC with a known vector, and caches repeated reads (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "f3652e5a7e4ed8244d5c6258f1d93cd47c54fab70a4217968f4f685f034ef0c4",
+      "responseSha256": "ea218c47296605b205f8a6208286b67afee7a7d145fd177dc909a4a33d6fdcef"
+    },
+    {
+      "id": "zip-docx-6fe8adcca147d34f",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "214df429113fbd099c6b419597299e3152fb44c7391afca842b00dcfa0ef22c6",
+      "responseSha256": "3d3ec25189295fdf5c739a5c7415a530ff94605eaeb25703472ec1d5b01a9da8"
+    },
+    {
+      "id": "zip-docx-74862b702995681b",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "e6ab79e5ed1f6afc59d16d7f55f6ef8e7c2a649b1ea19b7848216d7417bb3a25",
+      "responseSha256": "b1ce00e345a297cd1d99d17656a2736a487228b09afad87461b33ddd61505ab9"
+    },
+    {
+      "id": "zip-docx-7553b63ea0ac062c",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "918a60f460b558065bcc4beb487970ed84dedabf3de62c6c870591d30876ab96",
+      "responseSha256": "481e8b027f602a35a9a4a7a8ee3dc4d7b5db628884dc1beaa679ca9178ae9f8a"
+    },
+    {
+      "id": "zip-docx-88d74c0a0733e582",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "f8435ca2b3d4a18fd5b865c3c0c6683af0dfb57d1347d98522abaaf992f2704d",
+      "responseSha256": "8064fafcc32c07aab047317f62d232c36a837e014215a712d455991b16a24a7d"
+    },
+    {
+      "id": "zip-docx-9c54319b7a133b84",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "86f07192bc9846b4d91160ad7a4b6041c24804c4567c03f01d8aa163d040dc0a",
+      "responseSha256": "a544f364ae822722ffd77d25ef87c748310496ee98abfe45772862b94a8e3dc9"
+    },
+    {
+      "id": "zip-docx-a8931f5a80306aee",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > cancels an in-flight DEFLATE read and settles the promise after close/abort (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "3d206b85c132df143dee2336dd9da1a27072b82260c876861c11615a730bd81a",
+      "responseSha256": "f4f674b812145cd2eb3a37ae8e8debc031a2dec4dbf72ff165def13e61b385a5"
+    },
+    {
+      "id": "zip-docx-ae24bf783b0b8129",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "4ffc093c92a8cbb0541aeb534549d7932179b62ead833ea168618492459c0c9d",
+      "responseSha256": "62d0f342a30f959302b501d0cd2ddd043cdcd8666a3068c0f3ce5796a45046a0"
+    },
+    {
+      "id": "zip-docx-b4b7a85252819db4",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > does not inflate media and counts declared and actual expansion across entries (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "fc30811d4be25166a1c8c8cba42dfdf0a2532d7ab0269b5fd41922c4c3e05c7c",
+      "responseSha256": "1df89efcdc62360195ddd4eb883450cf3e71d637b6183e81677f1866a144daec"
+    },
+    {
+      "id": "zip-docx-b9fa559dfd5fa5d2",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "a71b1d2f200ff1ce4a68c64a7abe0994ff92a8b102edd4b694489cf9a38260e5",
+      "responseSha256": "7c37447a633d43ef3d134cd8c80fcc52857af6dadc6f7fb15c0b5c82af14aaca"
+    },
+    {
+      "id": "zip-docx-bb83d4fff59554f0",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "a7c74d87e47964e9f11555eaa66b2ba9450bc1f614dc93df40c42b41e73d41f1",
+      "responseSha256": "e906de11c39c0c83cf1247a39e0d4827df227d057a497fe0b5782d71a02328f8"
+    },
+    {
+      "id": "zip-docx-c207ef861bc1c9c4",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "0d6d1a0c56f677d2cbfd4bb40a8c983e3e81e7a7fbc2fdca1fae5022bc4d5049",
+      "responseSha256": "760a3017998db837679b914f736ff72389772d2b978231b02d42e1f354ad2459"
+    },
+    {
+      "id": "zip-docx-d304777c06bc6d03",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "822ef703d5ff996988f911598b21bf6a9b74b956e3078c2587cf13fd78489932",
+      "responseSha256": "470a6030578696cc07f059c46e05dcb6ceb2cd23c3590c3136dce6d4394db10d"
+    },
+    {
+      "id": "zip-docx-f37783564b71c757",
+      "format": "docx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a docx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "abcc6ed6816f637cf2d5f176996319f067883b9f84fdbe833da82bbb8ad4ecc8",
+      "responseSha256": "89e2a42242c565e31a3c7a722c4367f485b6d513163ffde0522957de64e1cbe7"
+    },
+    {
+      "id": "zip-pptx-0119a0a9b4ac4bed",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "0b7482bdab0d54ceecfb3c79cb280d125801bdc60e8121c8f1c417192e8beb9a",
+      "responseSha256": "64ef149c4821b626c7552694a0c99539bc177a63618c56bef9bc1116be957595"
+    },
+    {
+      "id": "zip-pptx-093659d114f2eefa",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "1789f960eba0c45c8bee4f1f8486b445fc133beadcbcfd1ab94aade4472ae033",
+      "responseSha256": "906ce976372739cf9c64fe05d77a44e8f115e80fd1affd107a69b1aa7472e543"
+    },
+    {
+      "id": "zip-pptx-168482da1b8e8d94",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "4ee4ac256a4079901761f6c3015d25ba2d9ba8de710a85f45a3de89da1dd21d0",
+      "responseSha256": "cbb822310cbe38674f9628bd83ad592fd323cb6e4c5983d5e55be38f6455d68e"
+    },
+    {
+      "id": "zip-pptx-17286cf62d65d50f",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "0456d3669c2f657b566375c3d3081c2705838f92a2a79e78ffb7be0684424b23",
+      "responseSha256": "369ce42ad1c0430f36e5c5425835056b21f28fdcce288590a61adca033c0d635"
+    },
+    {
+      "id": "zip-pptx-35fe3417a7006e27",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > does not inflate media and counts declared and actual expansion across entries (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "174c7c0f56c5296c9969a593d43d2aca43e9f534ffe90c1ab154a50eca757e25",
+      "responseSha256": "76d57e27d7ad0718e1485feb878315f6fb6e3bff722be1ff9bc03e45c37d7f15"
+    },
+    {
+      "id": "zip-pptx-364dc4f5842d2995",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "2c5ceb96032b6089a3b45abeb78f9aacfcf7e408d5001e0ed8fe5ab0ba7b6167",
+      "responseSha256": "e423ca9a4943afbc19a44d83562bcc9caee8fef1524142b862fc981cdc391714"
+    },
+    {
+      "id": "zip-pptx-4236f2c5c600fc2a",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "fe6a2efacc3fbd643a96d9b1ac60290db9a86095ee1b8f52257fb90aef12aa22",
+      "responseSha256": "80dfa792c3084b31cb64b8cc8c591d5e68a9e5e7e37da79d88d2fead75ebeb0b"
+    },
+    {
+      "id": "zip-pptx-49bd38d271ebabd7",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > supports STORE and DEFLATE, validates CRC with a known vector, and caches repeated reads (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "81ac1850a7201434cb4b6eaa57bb441b12657dac22677ebd2057247324efd611",
+      "responseSha256": "0878abd451fc3108d09cc4bffe8cf4bf45da53f7e8262de1ee5ddcb8183c30d8"
+    },
+    {
+      "id": "zip-pptx-5287f24e52a67e30",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "9ed726fad6d521e08c2dd38ee9f4c814d5fabad5e588997acf6db0af1d61423e",
+      "responseSha256": "6c6a0488a95e00865ea4083f0fbb5d023e82300d4c45b84e264b7648928c93c3"
+    },
+    {
+      "id": "zip-pptx-55e09967a48a1967",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "1b6709ae2e10d892a796249c9f8f90f10d1d3c42b22ff42d7607e7a75a22eedb",
+      "responseSha256": "57e3834a1fc4fefd405414d5640408136eeb5e1f6bc3aa270d5081ab1e34e2e5"
+    },
+    {
+      "id": "zip-pptx-6ab2fb12bdd6a987",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "f3b75a99e951bec232db83d4c1c96895ce6c9339d3792d1e69a3ab41790078ca",
+      "responseSha256": "691d8465c5f56e035ab5001f765b855d55f18462072710a4caf60a05ee05b7be"
+    },
+    {
+      "id": "zip-pptx-6f5537d1b914a588",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > does not inflate media and counts declared and actual expansion across entries (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "LIMIT",
+      "requestSha256": "998f48308b2f49116f04ffae3317794bc90705efa241eee252a1525c939d58de",
+      "responseSha256": "11ae90759ac372417e90ad2c3c7e3366903ee47628b51b599fc3c7f1bff5c97e"
+    },
+    {
+      "id": "zip-pptx-9571931cfcac0e2a",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > bounds entries and entry bytes, and has fixed policy limits (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "LIMIT",
+      "requestSha256": "6efa97df8a3fb83acfb5f63800186cae96047196b2ffb2702f9180df16d4d3c5",
+      "responseSha256": "d766285fb14fe566d0d1cf76f90a6082916f32de5957060e495265720621d7df"
+    },
+    {
+      "id": "zip-pptx-9a521b6163f819ca",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > cancels an in-flight DEFLATE read and settles the promise after close/abort (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "192abf35504f91dff19b2d35b536796538fff53467f9705256a9dd88b5903d64",
+      "responseSha256": "089b8fa880fca464d713245e60633a45f4675feca0489a9eeeea2c937c06140b"
+    },
+    {
+      "id": "zip-pptx-9c783e01988dde3e",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "17b017e5eb1383c1ccbb3d210f925b224486c8726c794d9b6de4a3ac610179b9",
+      "responseSha256": "4bbd8db19c8e0527032b7cdc1eb713c23ce89fe5919fb0f2c2d06fc7f523d8d3"
+    },
+    {
+      "id": "zip-pptx-9cf03779caaad6c5",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "77cb111dd710e96d323bc61061a3289e57a88f70de2a7b6d4985252cc73bc2c3",
+      "responseSha256": "f9483ce2ae0a6208d5605465faa80e27447fbb065e5b45a23054fad63277a015"
+    },
+    {
+      "id": "zip-pptx-a22abf73f83636b6",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "ccdbed38c20f8b1ae75f27a49ef9dd64513a3aeeee9b66ce9eab398b35c2f60f",
+      "responseSha256": "4d0df1bbb2549cf899bd9ef9c7104423f52576c67fd496141a0c692ebc3d4bab"
+    },
+    {
+      "id": "zip-pptx-b300d3c1c87145fd",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "586b6f7731bf46d83b6461b3495814526549f60e88691d4f2b62f0861a599c09",
+      "responseSha256": "841678476f7d1a5cbb07cc01be71a7937d6e40feab8e817ff05c692e4de80e22"
+    },
+    {
+      "id": "zip-pptx-b4f77f3069632e24",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "93fcd421eb42360b66d41283d4d1cac9c589e7e863bcfdda9daea7e71031f717",
+      "responseSha256": "48e3e65a817184d9acbd2c600e4275aa7ffbd1412616a9439702193ec512531c"
+    },
+    {
+      "id": "zip-pptx-b92c70e547d40cc0",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "91d4866c511c0340ec110765de928db906a3bcfe8995cc82b121a16a6e2eab33",
+      "responseSha256": "fcb52ac17b371cc45119c63fc3ba5f906843a620da4cab7ea7c9caa729ce2c07"
+    },
+    {
+      "id": "zip-pptx-c245e4f1d8e95eb3",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "f9ee96d35cbe0572a93f959999b0f2d0431866b9d9dc15812b3f2bfa7e3893d4",
+      "responseSha256": "a9bc757bbca87e22c45d0479e0402d6331e883abd0af889bf71e2aa397f28e86"
+    },
+    {
+      "id": "zip-pptx-c596abbc716a0d7b",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "c93542219af9147967f635ee10e9ea6f24195e7c4699526585146ce7cc0ae17a",
+      "responseSha256": "4068d0368a59efb87ba17c9308bd47faf5a7ac1011483a544ec5d8ba25524d8d"
+    },
+    {
+      "id": "zip-pptx-dec66dfff0f59e51",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "5538b1c3d6a8a1acfce8c67c59e68f63f7240c369f2ab7a30ff480c74cfa3291",
+      "responseSha256": "d68135d9fb5a2326d053e537789fa4b6af0d36f89986df1aba2e47d7467a40c8"
+    },
+    {
+      "id": "zip-pptx-e24bbf817d7c514f",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "4c691881dc9402339a6e685d1463e81241c4ff4424f62ef029c007799d5cab56",
+      "responseSha256": "a8fcfc9981fe6bb674b5abd0ef517f522ed55dc47fc8a43a7df4e297dabdfa99"
+    },
+    {
+      "id": "zip-pptx-e81cc89c646b9d8b",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > reads a minimal OPC package from detached bytes and exposes no path or filesystem API (bytes fed to createZipXmlReader, wrapped as a pptx request); also: exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > checks cancellation before and during bounded parsing and closes current reader state (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "ad18c8a64a76410ab572ce09abf3321c436a2ea10ecc927f081d8ddb312495e8",
+      "responseSha256": "76667e4c53cc2a8495498df180badc2540f30feea8a04ffc6c82b3a75155305b"
+    },
+    {
+      "id": "zip-pptx-f66a83b8265c673e",
+      "format": "pptx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a pptx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "a1769a3038236e69eaa21ba54982030a9c9895794d6431c9ceb7622654f1db98",
+      "responseSha256": "b3f20d2946e1feff4c39beae2f4a72b8ff9b001f95cf63203f343e8441c02eaf"
+    },
+    {
+      "id": "zip-xlsx-08cf6f32b5cf50bc",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "69140da55dcffeb328238a7d08869583582a5ed4fa23599846d8b401936213c8",
+      "responseSha256": "7927b2be7bba1f7c8855f02a92b528eb3e1c5aefc5f68b41dad8aaa431a146f3"
+    },
+    {
+      "id": "zip-xlsx-0cdd742e3a6d4381",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "18c7f3f0c3e4247e36f2c06f735d1f00b7014cbb994764ee9eb305fae396c440",
+      "responseSha256": "556f1df539642596474064507454143bd66549ea5d87b91389d066cb7239b718"
+    },
+    {
+      "id": "zip-xlsx-10777fff6a574c36",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "a81911afd8f6b816ad56c7936c3a5be00a6fd89fb206192f9d8827771b9cf4e6",
+      "responseSha256": "54a9a3f8995ea2a541da57c62b9ed4f6740fd115fc42cf6ebdaa8f52fb2b529b"
+    },
+    {
+      "id": "zip-xlsx-14df47b3b37686c0",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "77635d2b9b15cb58510947444e032578d627ce89c23c9e9cd58435bfbcbbe5fe",
+      "responseSha256": "ab1b260b4e7b9abf8b848ddaf40836f16e8d2a91eb32a222d7e6de329fe885fe"
+    },
+    {
+      "id": "zip-xlsx-19b45834c0b4e736",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "a7504a0035e4da1df7502b2566a69fa8861e22e61cd31b90724423c6c2098fc9",
+      "responseSha256": "be21bbcb7c54971a18fb5e41938a14925384eb216cc098257e271fe4e721b305"
+    },
+    {
+      "id": "zip-xlsx-269e9af6d9f0570b",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > bounds entries and entry bytes, and has fixed policy limits (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "LIMIT",
+      "requestSha256": "582cf1572f7e0864c09ece0f65cd0a73583448fea59204ea670a4b64be6ad23c",
+      "responseSha256": "bad5843cfe183b1e9ce820e16401c3a55f6b393def544a9528aea51ec12afd69"
+    },
+    {
+      "id": "zip-xlsx-2bb96444be3255d1",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "1bae6bf51d81b914ce8317c8c9eacd2a1a23ec45b30b367341340c2e8b2f5447",
+      "responseSha256": "4c02e6b1c5c4e4342b354b39d43731772acb7f592c9fbb06d5353cad2f1dd0a6"
+    },
+    {
+      "id": "zip-xlsx-2c0d61171cccc8bd",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > reads a minimal OPC package from detached bytes and exposes no path or filesystem API (bytes fed to createZipXmlReader, wrapped as a xlsx request); also: exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > checks cancellation before and during bounded parsing and closes current reader state (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "522a68b9cb627a2dacfe01be68297c4a67da27f16f8817c574181290794e2527",
+      "responseSha256": "460effb364319304393805df5891d8731f1b639cfaceb65888b85e3c21573a4c"
+    },
+    {
+      "id": "zip-xlsx-2d31a22cbb60c037",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > supports STORE and DEFLATE, validates CRC with a known vector, and caches repeated reads (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "0594050b5b37c5d679914b27bc5855b84f1b0a2e94b466b3a566fafd05fb2fd2",
+      "responseSha256": "3fae1c6a1e995881f5fd96593c2126bf346bac418a55a85347e0d43108b007d8"
+    },
+    {
+      "id": "zip-xlsx-32f2594e94c318af",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "da333dd13b7c3b7fddc4b01987eeb8feb4eeb3074ed71e9eb085b8ae671b1f58",
+      "responseSha256": "77b8d228820326ec7f88b539cb22434acc973e3eceb97eb2864fbb3e7740cb92"
+    },
+    {
+      "id": "zip-xlsx-331df413774f6139",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "a0cd85c8a7abfd6a681deaaa5e0d95addb4635b500520121b79e7dee3ff2aedb",
+      "responseSha256": "a2f9ce074638d03bdb97276929760a48321223e5088193c138c3109f632a037a"
+    },
+    {
+      "id": "zip-xlsx-34a1a74e82f40d90",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "7d7a645441e8b4a75bec0011382565943006a708365ddb13c58b47655ba8ad90",
+      "responseSha256": "4e04412381d81d8f0c4c337aef5fe3578452230fe202500bd3275cc8fbfbcff5"
+    },
+    {
+      "id": "zip-xlsx-3e9d34257a110fe8",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > does not inflate media and counts declared and actual expansion across entries (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "f945e65e5382ebb64d996bca75d93f644273303b346b6ab5bec025a350eeea60",
+      "responseSha256": "ee5aff940bc501d625228d6c7adf6cbe3b658ea02f93e810b4eca34f19b785f1"
+    },
+    {
+      "id": "zip-xlsx-5386d1e3749a1e0a",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "b44efdf3be892eb2fbecaa231b259b740a72ccd59ecd472a2f607a036d3d92b9",
+      "responseSha256": "c54f6b9aaf76f77c427eabd319f52bac6b452098525f2d77890944a39ebbb135"
+    },
+    {
+      "id": "zip-xlsx-8293a76ed1363b1a",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "4e6b51614fc61e5c96a1ce848b545229b4932a96f83801b61108cca25f8e4a25",
+      "responseSha256": "a63872df38549aefe94795e0a7f0d9cbdf800b911c930c411d91fde922bc38e1"
+    },
+    {
+      "id": "zip-xlsx-84f632c7686a4f71",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "a43303604a393b79721a32af3fe88dd881d187d6e92016c63173a847d2bd744f",
+      "responseSha256": "72e4ae198f5b12e995358833dd872113f6617a680c285444f0b6691b24e3cf07"
+    },
+    {
+      "id": "zip-xlsx-85fe744d3928e314",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "5a3ace7215b3c74ec55496419d3347437857f6c41df757dd689ff7eaa97c5efb",
+      "responseSha256": "fe5eab712ff0fca4f4431bc0f98a7bd6d43bc4e4d1f9fb17bb82d415a60fff36"
+    },
+    {
+      "id": "zip-xlsx-88f071f36f2df4b0",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > cancels an in-flight DEFLATE read and settles the promise after close/abort (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "f728ddc190556d3b9cfc959c368f6770373898e0fba30ba63a665c9752d76b91",
+      "responseSha256": "1fcc39bc342f7b550c67190164c2f87e20ec3f94b8fc30abc74348976b1345c8"
+    },
+    {
+      "id": "zip-xlsx-8c91b802d6ca6b95",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "INVALID",
+      "requestSha256": "4f4aa292ff674f8ca3793e672e490f95acfb5e7fa0cfe16504a879fcc1f161f4",
+      "responseSha256": "5e838103d976ceada98b9eae54f6bf124436389f94a34239fc4e4d1134c46277"
+    },
+    {
+      "id": "zip-xlsx-c533a94aa24062e4",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "0d3276239cef5c2f0228b2422359a284f6bd1b4d7c7bc54c64e59f0414484b9d",
+      "responseSha256": "ae3edfbbab6cd6ffa0625e5818c1aa5e169bad38abe94c5e21d79c245e7223da"
+    },
+    {
+      "id": "zip-xlsx-c67a0c0c3909483e",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > does not inflate media and counts declared and actual expansion across entries (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "LIMIT",
+      "requestSha256": "d2e2a2aa3e1ce34b4f80d16a552b07f501140b4e91cbbc8502550d998dcc41b4",
+      "responseSha256": "4aad33db3b1c5f7d247de6a7574fab97e821094aca0cc875d62d48c02c0fdad4"
+    },
+    {
+      "id": "zip-xlsx-c6f30a8e6600796f",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "e270f031a5018ada2a6ed04b894d55f0cc0f27c013f887d140d7da4b419d66ec",
+      "responseSha256": "1ba8a92dfe4c9e03c732828439090ab74f1a86b445ce63c37baab9389dc81758"
+    },
+    {
+      "id": "zip-xlsx-e1769ef92153a23f",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects metadata before inflation: CRC, unsupported method/flags, ZIP64, split and truncation (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "a792bdca89c9f3fc4c302b5f41d7d59d06d718603b59e725639455bca2276481",
+      "responseSha256": "f087d006964d1267e703b08d9356b69361b73310e63c444c25712bf9cbcf3acb"
+    },
+    {
+      "id": "zip-xlsx-e2867f26f560ae8f",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "2536a257753ad3bb065b767f1844951d37e625e6049fec703f58a0d245c2e7a2",
+      "responseSha256": "5cabd4b91d138d57552414ee73c2fdfd84e0e6307d244c72f7217084db8bd466"
+    },
+    {
+      "id": "zip-xlsx-efc1a2ceb56c8871",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "bff5067d826d142c58fab81093ca709f03fe3f09a784e03cc8a741d88c4979f1",
+      "responseSha256": "e3eaf4395d6cd6ed30a816c6772168e2bb212b678e253e034cae1127eb79642c"
+    },
+    {
+      "id": "zip-xlsx-ff1e501f9e10bea6",
+      "format": "xlsx",
+      "origin": "exported: zipXmlReader.test.ts > bytes-only ZIP/XML security core > rejects unsafe names, aliases, links, macros, OLE and unknown parts without inflating them (bytes fed to createZipXmlReader, wrapped as a xlsx request)",
+      "expect": "answer",
+      "ok": false,
+      "code": "UNSUPPORTED",
+      "requestSha256": "c65545b6d49c5c713d4332a31e49f096c459ff91bf44b8329f1e0a4501bfb6ae",
+      "responseSha256": "6cdf94686b5a7a870f7a445ef6efc1d80cf24cb0591da3e8dd1bb2ff757e70f7"
+    }
+  ],
+  "omitted": [
+    {
+      "from": "corpus builder",
+      "what": "docx request of 517906 frame bytes (sha256 00a3633f793ea54a)",
+      "why": "above the 256 KiB corpus limit; it tests: generated: generate/generate_files.py > valid document, every ZIP entry STORED (docx-store-only.docx)"
+    },
+    {
+      "from": "documentTextExtractor.test.ts",
+      "what": "extractDocumentText with format <accessor-or-missing>",
+      "why": "in-process object (Proxy, accessor, non-byte value or hostile label) that cannot cross the frame boundary; the frame parser rejects the equivalent before any parser runs"
+    },
+    {
+      "from": "documentTextExtractor.test.ts",
+      "what": "extractDocumentText with format <object>",
+      "why": "in-process object (Proxy, accessor, non-byte value or hostile label) that cannot cross the frame boundary; the frame parser rejects the equivalent before any parser runs"
+    },
+    {
+      "from": "documentTextExtractor.test.ts",
+      "what": "extractDocumentText with format pdf",
+      "why": "PDF is out of scope: the Rust program answers EXECUTION_FAILED without parsing, and the old child needs the pdf.js runtime the corpus harness does not load",
+      "count": 10
+    },
+    {
+      "from": "documentTextExtractor.test.ts",
+      "what": "extractDocumentText with format private-unknown-format",
+      "why": "in-process object (Proxy, accessor, non-byte value or hostile label) that cannot cross the frame boundary; the frame parser rejects the equivalent before any parser runs"
+    },
+    {
+      "from": "documentTextExtractor.test.ts",
+      "what": "extractDocumentText, format docx [bytes-only document dispatch > handles cancellation and does not inspect options until ingress is valid]",
+      "why": "the answer would be CANCELLED (aborted signal or deadline in the past), which depends on options the child never passes"
+    },
+    {
+      "from": "documentTextExtractor.test.ts",
+      "what": "extractDocumentText, format pdf [bytes-only document dispatch > handles cancellation and does not inspect options until ingress is valid]",
+      "why": "the answer would be CANCELLED (aborted signal or deadline in the past), which depends on options the child never passes"
+    },
+    {
+      "from": "documentTextExtractor.test.ts",
+      "what": "extractDocumentText(<bytes-accessor-or-missing>)",
+      "why": "in-process object (Proxy, accessor, non-byte value or hostile label) that cannot cross the frame boundary; the frame parser rejects the equivalent before any parser runs",
+      "count": 3
+    },
+    {
+      "from": "documentTextExtractor.test.ts",
+      "what": "extractDocumentText(<value-not-object-or-proxy>)",
+      "why": "in-process object (Proxy, accessor, non-byte value or hostile label) that cannot cross the frame boundary; the frame parser rejects the equivalent before any parser runs",
+      "count": 5
+    },
+    {
+      "from": "documentTextExtractor.test.ts",
+      "what": "request of 8388609 bytes (sha256 6a750b73b529dabc), format pdf",
+      "why": "above the 8 MiB input limit; a frame cannot be built"
+    },
+    {
+      "from": "documentTextExtractor.validation.test.ts",
+      "what": "extractDocumentText with format pdf",
+      "why": "PDF is out of scope: the Rust program answers EXECUTION_FAILED without parsing, and the old child needs the pdf.js runtime the corpus harness does not load",
+      "count": 21
+    },
+    {
+      "from": "documentTextExtractor.validation.test.ts",
+      "what": "extractDocumentText(<bytes-accessor-or-missing>)",
+      "why": "in-process object (Proxy, accessor, non-byte value or hostile label) that cannot cross the frame boundary; the frame parser rejects the equivalent before any parser runs"
+    },
+    {
+      "from": "documentTextExtractor.validation.test.ts",
+      "what": "extractOoxmlText and extractPdfText are replaced by mocks in this file",
+      "why": "the bytes the file feeds never reach the real implementation there; the corpus runs the real implementation on the same three inputs (format label + ZIP magic) and keeps the results"
+    },
+    {
+      "from": "documentWorkerRuntime.test.ts",
+      "what": "parseDocumentTextRequestFrame(<object>) [single frame worker receipt protocol > rejects nonstring before loading any parser]",
+      "why": "not a string; only strings can be one frame on stdin"
+    },
+    {
+      "from": "documentWorkerRuntime.test.ts",
+      "what": "transferred ports, a second frame before the receipt, the 6 s watchdog, a non-string message",
+      "why": "worker state machine behaviour that is not a property of one request frame; the corpus records single frames only"
+    },
+    {
+      "from": "documentWorkerRuntime.test.ts",
+      "what": "valid request frame with format pdf",
+      "why": "PDF is out of scope: the Rust program answers EXECUTION_FAILED without parsing, and the old child needs the pdf.js runtime the corpus harness does not load",
+      "count": 2
+    },
+    {
+      "from": "documentWorkerWire.test.ts",
+      "what": "parseDocumentTextRequestFrame(<object>) [document worker raw-string request wire > does not coerce raw objects, invoke proxy traps, or invoke throwing request getters]",
+      "why": "not a string; only strings can be one frame on stdin"
+    },
+    {
+      "from": "documentWorkerWire.test.ts",
+      "what": "parseDocumentTextRequestFrame(<string-too-large>) [document worker raw-string request wire > accepts the maximum payload and enforces decoded and frame budgets]",
+      "why": "request frame of 11184921 bytes, above the 256 KiB corpus limit; it tests the payload budget of the wire parser",
+      "count": 2
+    },
+    {
+      "from": "documentWorkerWire.test.ts",
+      "what": "request frame ending in a raw line feed [document worker raw-string request wire > rejects duplicate keys, whitespace, reordered keys, escaped keys, and trailing input]",
+      "why": "contains a raw line feed; a frame is one line on stdin and cannot be stored as a frame file"
+    },
+    {
+      "from": "documentWorkerWire.test.ts",
+      "what": "valid request frame with format pdf",
+      "why": "PDF is out of scope: the Rust program answers EXECUTION_FAILED without parsing, and the old child needs the pdf.js runtime the corpus harness does not load",
+      "count": 2
+    },
+    {
+      "from": "generate/generate_files.py > docx-encrypted-agile.bin",
+      "what": "ECMA-376 agile encryption (msoffcrypto-tool) of a valid document, 27648 bytes, OLE compound file D0 CF 11 E0",
+      "why": "an encrypted Office file is not a ZIP container; checkDocumentTextRequest refuses it before any frame exists (the main process answers INVALID without forking), so there is no request frame to record"
+    },
+    {
+      "from": "ooxmlTextExtractor.test.ts",
+      "what": "docx request whose bytes start 255044462d instead of the ZIP magic [bytes-only OOXML text extraction > honors cancellation without leaking parser details or accepting a PDF label]",
+      "why": "checkDocumentTextRequest refuses the file signature before any parser runs, so serializeDocumentTextRequest cannot build a frame (the main process answers INVALID without forking)"
+    },
+    {
+      "from": "ooxmlTextExtractor.test.ts",
+      "what": "extractOoxmlText with jobId <null> / format docx [bytes-only OOXML text extraction > never coerces or echoes invalid correlation and does not execute input getters]",
+      "why": "in-process object (Proxy, accessor, non-byte value or hostile label) that cannot cross the frame boundary; the frame parser rejects the equivalent before any parser runs"
+    },
+    {
+      "from": "ooxmlTextExtractor.test.ts",
+      "what": "extractOoxmlText with jobId <object> / format docx [bytes-only OOXML text extraction > never coerces or echoes invalid correlation and does not execute input getters]",
+      "why": "in-process object (Proxy, accessor, non-byte value or hostile label) that cannot cross the frame boundary; the frame parser rejects the equivalent before any parser runs"
+    },
+    {
+      "from": "ooxmlTextExtractor.test.ts",
+      "what": "extractOoxmlText with jobId <symbol> / format docx [bytes-only OOXML text extraction > never coerces or echoes invalid correlation and does not execute input getters]",
+      "why": "in-process object (Proxy, accessor, non-byte value or hostile label) that cannot cross the frame boundary; the frame parser rejects the equivalent before any parser runs"
+    },
+    {
+      "from": "ooxmlTextExtractor.test.ts",
+      "what": "extractOoxmlText with jobId 0123456789abcdef0123 / format <null> [bytes-only OOXML text extraction > never coerces or echoes invalid correlation and does not execute input getters]",
+      "why": "in-process object (Proxy, accessor, non-byte value or hostile label) that cannot cross the frame boundary; the frame parser rejects the equivalent before any parser runs"
+    },
+    {
+      "from": "ooxmlTextExtractor.test.ts",
+      "what": "extractOoxmlText with jobId 0123456789abcdef0123 / format <object> [bytes-only OOXML text extraction > never coerces or echoes invalid correlation and does not execute input getters]",
+      "why": "in-process object (Proxy, accessor, non-byte value or hostile label) that cannot cross the frame boundary; the frame parser rejects the equivalent before any parser runs"
+    },
+    {
+      "from": "ooxmlTextExtractor.test.ts",
+      "what": "extractOoxmlText with jobId 0123456789abcdef0123 / format bogus [bytes-only OOXML text extraction > never coerces or echoes invalid correlation and does not execute input getters]",
+      "why": "in-process object (Proxy, accessor, non-byte value or hostile label) that cannot cross the frame boundary; the frame parser rejects the equivalent before any parser runs"
+    },
+    {
+      "from": "ooxmlTextExtractor.test.ts",
+      "what": "extractOoxmlText with jobId 0123456789abcdef0123 / format pdf [bytes-only OOXML text extraction > never coerces or echoes invalid correlation and does not execute input getters]",
+      "why": "in-process object (Proxy, accessor, non-byte value or hostile label) that cannot cross the frame boundary; the frame parser rejects the equivalent before any parser runs"
+    },
+    {
+      "from": "ooxmlTextExtractor.test.ts",
+      "what": "extractOoxmlText with jobId xxxxxxxxxxxxxxxxxxxx / format docx [bytes-only OOXML text extraction > never coerces or echoes invalid correlation and does not execute input getters]",
+      "why": "in-process object (Proxy, accessor, non-byte value or hostile label) that cannot cross the frame boundary; the frame parser rejects the equivalent before any parser runs"
+    },
+    {
+      "from": "ooxmlTextExtractor.test.ts",
+      "what": "extractOoxmlText, format docx [bytes-only OOXML text extraction > honors a live abort signal and a deadline across the whole extraction]",
+      "why": "the answer would be CANCELLED (aborted signal or deadline in the past), which depends on options the child never passes"
+    },
+    {
+      "from": "ooxmlTextExtractor.test.ts",
+      "what": "extractOoxmlText, format docx [bytes-only OOXML text extraction > honors cancellation without leaking parser details or accepting a PDF label]",
+      "why": "the answer would be CANCELLED (aborted signal or deadline in the past), which depends on options the child never passes"
+    },
+    {
+      "from": "ooxmlTextExtractor.test.ts",
+      "what": "extractOoxmlText, format docx [bytes-only OOXML text extraction > rejects option accessors/proxies and forged signals without running them]",
+      "why": "the options object is an in-process construct (accessor property, Proxy or forged signal) that cannot cross the frame boundary",
+      "count": 4
+    },
+    {
+      "from": "ooxmlTextExtractor.test.ts",
+      "what": "extractOoxmlText(<object>) [bytes-only OOXML text extraction > never coerces or echoes invalid correlation and does not execute input getters]",
+      "why": "in-process object (Proxy, accessor, non-byte value or hostile label) that cannot cross the frame boundary; the frame parser rejects the equivalent before any parser runs",
+      "count": 2
+    },
+    {
+      "from": "zipXmlReader.test.ts",
+      "what": "createZipXmlReader with a 4194441-byte package [bytes-only ZIP/XML security core > bounds entries and entry bytes, and has fixed policy limits]",
+      "why": "a single 4 MiB + 1 entry cannot fit the 256 KiB frame limit; it tests the per-entry size limit (LIMIT)"
+    },
+    {
+      "from": "zipXmlReader.test.ts",
+      "what": "parseBoundedXml(<string of 4 chars>) with a signal aborted during parsing [bytes-only ZIP/XML security core > checks cancellation before and during bounded parsing and closes current reader state]",
+      "why": "the answer would be CANCELLED (aborted signal or deadline in the past), which depends on options the child never passes"
+    }
+  ]
+}

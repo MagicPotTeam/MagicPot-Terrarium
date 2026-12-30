@@ -443,6 +443,11 @@ type ConfigShape = {
   magic_agent_platform_config?: {
     enabled: boolean
   }
+
+  /** Which implementation extracts docx/xlsx/pptx text; read by the main process at every read. */
+  document_text_config?: {
+    engine: 'ts' | 'shadow' | 'rust'
+  }
   /** Local Studio authoring metadata only; not runtime instances, credentials or grants. */
   studio_workspace?: StudioWorkspace
 
@@ -604,6 +609,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   use_remote_llm: false,
   magic_agent_platform_config: { enabled: false },
+  document_text_config: { engine: 'ts' },
   magic_agent_sdk_server_config: {
     enable_server: false,
     port: 0,

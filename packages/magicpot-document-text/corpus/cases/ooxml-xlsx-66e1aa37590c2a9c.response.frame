@@ -1,0 +1,1 @@
+{"protocol":"magicpot-document-text/v1","jobId":"66e1aa37590c2a9cbd7e372b6006ec19","ok":true,"format":"xlsx","segments":[{"text":"共享文本","locator":{"kind":"xlsx-cell","sheet":1,"cell":"A1"}},{"text":"42","locator":{"kind":"xlsx-cell","sheet":1,"cell":"B1"}},{"text":"内联🙂","locator":{"kind":"xlsx-cell","sheet":1,"cell":"C1"}}],"truncated":false,"warnings":[]}

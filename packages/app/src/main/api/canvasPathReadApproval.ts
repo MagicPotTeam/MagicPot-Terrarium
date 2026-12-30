@@ -9,7 +9,7 @@ import type { ServiceInvocationContext } from '@shared/api/apiUtils/serviceInvoc
 import { AGENT_LOCAL_FILE_LIMITS, AgentLocalFileError } from '@shared/api/svcAgentLocalFiles'
 import { LocalFileReadGrants } from '../agentLocalFiles/readGrants'
 import { isInChosenFolder } from '../agentLocalFiles/chosenFolders'
-import { createDocumentUtilityExtractor } from '../agentLocalFiles/documents/documentUtilityProcess'
+import { createDocumentExtractor } from '../agentLocalFiles/documents/documentExtractorSelector'
 import { authorizeMagicAgentApprovalRenderer } from '../magicAgentRuntime/trustedRouteBinding'
 import { withCanvasFileTools } from './canvasFileTools'
 import { watchSenderDocument } from '@shared/api/createServer/senderDocumentWatch'
@@ -179,7 +179,7 @@ export function createScopedCanvasPathReadHandler(
     if (pendingSenders.has(senderId)) throw new AgentLocalFileError('BUSY')
     const controller = new AbortController()
     let grants: LocalFileReadGrants | undefined
-    let documents: ReturnType<typeof createDocumentUtilityExtractor> | undefined
+    let documents: ReturnType<typeof createDocumentExtractor> | undefined
     const abort = () => {
       controller.abort(new AgentLocalFileError('CANCELLED'))
       grants?.revokeSender(senderId)
@@ -220,7 +220,7 @@ export function createScopedCanvasPathReadHandler(
     }, timeoutMs)
     try {
       check()
-      if (!tree) documents = createDocumentUtilityExtractor()
+      if (!tree) documents = createDocumentExtractor()
       // This main-owned instance is never shared with the grant-based chooser IPC.
       // Local canvas Agent tools can view ordinary local paths, including hidden
       // project/config directories, without a filename allowlist or a prompt.

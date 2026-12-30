@@ -1,0 +1,368 @@
+[
+ {
+  "name": "xlsx empty cells 99990",
+  "format": "xlsx",
+  "bytes": 237938,
+  "segments": 1,
+  "truncated": false,
+  "first": {
+   "text": "hello",
+   "locator": {
+    "kind": "xlsx-cell",
+    "sheet": 1,
+    "cell": "B1"
+   }
+  },
+  "last": {
+   "text": "hello",
+   "locator": {
+    "kind": "xlsx-cell",
+    "sheet": 1,
+    "cell": "B1"
+   }
+  }
+ },
+ {
+  "name": "xlsx value cells 30000",
+  "format": "xlsx",
+  "bytes": 227232,
+  "segments": 1024,
+  "truncated": true,
+  "first": {
+   "text": "0",
+   "locator": {
+    "kind": "xlsx-cell",
+    "sheet": 1,
+    "cell": "A1"
+   }
+  },
+  "last": {
+   "text": "1023",
+   "locator": {
+    "kind": "xlsx-cell",
+    "sheet": 1,
+    "cell": "A1024"
+   }
+  }
+ },
+ {
+  "name": "docx content types 87000 overrides",
+  "format": "docx",
+  "bytes": 227952,
+  "segments": 1,
+  "truncated": false,
+  "first": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  },
+  "last": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  }
+ },
+ {
+  "name": "docx content types 50000 defaults",
+  "format": "docx",
+  "bytes": 131411,
+  "segments": 1,
+  "truncated": false,
+  "first": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  },
+  "last": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  }
+ },
+ {
+  "name": "docx 100000 attributes on one tag",
+  "format": "docx",
+  "bytes": 224878,
+  "segments": 1,
+  "truncated": false,
+  "first": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  },
+  "last": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  }
+ },
+ {
+  "name": "docx 50000 namespace declarations",
+  "format": "docx",
+  "bytes": 124605,
+  "segments": 1024,
+  "truncated": true,
+  "first": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  },
+  "last": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 1023
+   }
+  }
+ },
+ {
+  "name": "docx heavy parent 3 MB attribute 50000 children",
+  "format": "docx",
+  "bytes": 4456,
+  "segments": 1,
+  "truncated": false,
+  "first": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  },
+  "last": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  }
+ },
+ {
+  "name": "docx 20000 paragraphs",
+  "format": "docx",
+  "bytes": 53014,
+  "segments": 1024,
+  "truncated": true,
+  "first": {
+   "text": "paragraph 0",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  },
+  "last": {
+   "text": "paragraph 1023",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 1023
+   }
+  }
+ },
+ {
+  "name": "xlsx shared string 2 MB 49998 cells",
+  "format": "xlsx",
+  "bytes": 260736,
+  "code": "LIMIT"
+ },
+ {
+  "name": "xlsx shared string 200 KB 20000 cells",
+  "format": "xlsx",
+  "bytes": 104949,
+  "segments": 1,
+  "truncated": true,
+  "first": {
+   "text": {
+    "chars": 49152,
+    "head": "ssssssssssssssss",
+    "tail": "ssssssss"
+   },
+   "locator": {
+    "kind": "xlsx-cell",
+    "sheet": 1,
+    "cell": "A1"
+   }
+  },
+  "last": {
+   "text": {
+    "chars": 49152,
+    "head": "ssssssssssssssss",
+    "tail": "ssssssss"
+   },
+   "locator": {
+    "kind": "xlsx-cell",
+    "sheet": 1,
+    "cell": "A1"
+   }
+  }
+ },
+ {
+  "name": "xlsx sheet heavy element name 1500 KB 50000 children",
+  "format": "xlsx",
+  "bytes": 4912,
+  "segments": 1,
+  "truncated": false,
+  "first": {
+   "text": "hello",
+   "locator": {
+    "kind": "xlsx-cell",
+    "sheet": 1,
+    "cell": "A1"
+   }
+  },
+  "last": {
+   "text": "hello",
+   "locator": {
+    "kind": "xlsx-cell",
+    "sheet": 1,
+    "cell": "A1"
+   }
+  }
+ },
+ {
+  "name": "xlsx workbook heavy element name 1500 KB 50000 children",
+  "format": "xlsx",
+  "bytes": 4909,
+  "segments": 2,
+  "truncated": false,
+  "first": {
+   "text": "ssss",
+   "locator": {
+    "kind": "xlsx-cell",
+    "sheet": 1,
+    "cell": "A1"
+   }
+  },
+  "last": {
+   "text": "ssss",
+   "locator": {
+    "kind": "xlsx-cell",
+    "sheet": 1,
+    "cell": "A2"
+   }
+  }
+ },
+ {
+  "name": "docx waka bang 65530 a at start",
+  "format": "docx",
+  "bytes": 763,
+  "code": "INVALID"
+ },
+ {
+  "name": "docx waka bang 600000 a in body",
+  "format": "docx",
+  "bytes": 1401,
+  "code": "INVALID"
+ },
+ {
+  "name": "docx huge namespace URI 1500 KB 50000 prefixed attributes",
+  "format": "docx",
+  "bytes": 4025,
+  "segments": 1,
+  "truncated": false,
+  "first": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  },
+  "last": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  }
+ },
+ {
+  "name": "docx huge namespace URI 1500 KB 50000 tags two prefixed attributes",
+  "format": "docx",
+  "bytes": 5678,
+  "segments": 1,
+  "truncated": false,
+  "first": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  },
+  "last": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  }
+ },
+ {
+  "name": "docx xml declaration 3.8 MB version then 9362 declarations",
+  "format": "docx",
+  "bytes": 4571,
+  "code": "INVALID"
+ },
+ {
+  "name": "xlsx nested declarations 62 levels 600 each 11000 tags 40 prefixed attributes two sheets",
+  "format": "xlsx",
+  "bytes": 48239,
+  "code": "NO_TEXT"
+ },
+ {
+  "name": "docx 12 tags 10000 equal length attributes under a 16370 unit URI",
+  "format": "docx",
+  "bytes": 267837,
+  "segments": 1,
+  "truncated": false,
+  "first": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  },
+  "last": {
+   "text": "hello",
+   "locator": {
+    "kind": "docx-paragraph",
+    "part": "word/document.xml",
+    "paragraph": 0
+   }
+  }
+ },
+ {
+  "name": "xlsx sheet name 65000 characters 99990 relationships without id",
+  "format": "xlsx",
+  "bytes": 268170,
+  "code": "INVALID"
+ }
+]

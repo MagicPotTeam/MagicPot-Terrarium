@@ -1,0 +1,108 @@
+{
+ "requests": [
+  {
+   "name": "8 MiB minus 2 bytes (two pads)",
+   "length": 8388606,
+   "extra": 0,
+   "spaces": 0,
+   "frameBytes": 11184917,
+   "base64Chars": 11184808,
+   "expect": "ok"
+  },
+  {
+   "name": "8 MiB minus 1 byte (one pad)",
+   "length": 8388607,
+   "extra": 0,
+   "spaces": 0,
+   "frameBytes": 11184921,
+   "base64Chars": 11184812,
+   "expect": "ok"
+  },
+  {
+   "name": "8 MiB exactly (one pad)",
+   "length": 8388608,
+   "extra": 0,
+   "spaces": 0,
+   "frameBytes": 11184921,
+   "base64Chars": 11184812,
+   "expect": "ok"
+  },
+  {
+   "name": "8 MiB plus 1 byte (no pad, most chars)",
+   "length": 8388609,
+   "extra": 0,
+   "spaces": 0,
+   "frameBytes": 11184921,
+   "base64Chars": 11184812,
+   "expect": "LIMIT"
+  },
+  {
+   "name": "8 MiB plus 2 bytes (most chars plus 4)",
+   "length": 8388610,
+   "extra": 0,
+   "spaces": 0,
+   "frameBytes": 11184925,
+   "base64Chars": 11184816,
+   "expect": "LIMIT"
+  },
+  {
+   "name": "most chars plus 1 (frame one over the limit)",
+   "length": 8388606,
+   "extra": 1,
+   "spaces": 0,
+   "frameBytes": 11184918,
+   "base64Chars": 11184809,
+   "expect": "INVALID"
+  },
+  {
+   "name": "most chars plus 2",
+   "length": 8388606,
+   "extra": 2,
+   "spaces": 0,
+   "frameBytes": 11184919,
+   "base64Chars": 11184810,
+   "expect": "INVALID"
+  },
+  {
+   "name": "frame exactly at the limit",
+   "length": 8388608,
+   "extra": 0,
+   "spaces": 403,
+   "frameBytes": 11185324,
+   "base64Chars": 11184812,
+   "expect": "INVALID"
+  },
+  {
+   "name": "frame one over the limit",
+   "length": 8388608,
+   "extra": 0,
+   "spaces": 404,
+   "frameBytes": 11185325,
+   "base64Chars": 11184812,
+   "expect": "LIMIT"
+  }
+ ],
+ "results": [
+  {
+   "name": "result frame one under the limit",
+   "segments": 1024,
+   "lastLength": 36796,
+   "expect": "ok",
+   "frameBytes": 131071
+  },
+  {
+   "name": "result frame exactly the limit",
+   "segments": 1024,
+   "lastLength": 36797,
+   "expect": "ok",
+   "frameBytes": 131072
+  },
+  {
+   "name": "result frame one over the limit",
+   "segments": 1024,
+   "lastLength": 36798,
+   "expect": "LIMIT",
+   "frameBytes": null
+  }
+ ]
+}

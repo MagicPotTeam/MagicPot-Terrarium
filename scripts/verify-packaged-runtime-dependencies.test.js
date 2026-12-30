@@ -15,6 +15,7 @@ import {
   bridgeChildRuntimeAssets,
   verifyPackagedBridgeChild,
   verifyPackagedDocumentWorker,
+  verifyPackagedDocumentTextHelper,
   verifyPackagedRuntimeDependencies
 } from './verify-packaged-runtime-dependencies.mjs'
 
@@ -143,6 +144,18 @@ async function createTempApp(
   fs.writeFileSync(
     `${helper}.sha256`,
     `${createHash('sha256').update(fs.readFileSync(helper)).digest('hex')}\n`
+  )
+  const documentTextHelper = path.join(
+    appOutDir,
+    'bin',
+    'magicpot-document-text',
+    'magicpot-document-text.exe'
+  )
+  fs.mkdirSync(path.dirname(documentTextHelper), { recursive: true })
+  fs.writeFileSync(documentTextHelper, 'trusted-document-text-helper')
+  fs.writeFileSync(
+    `${documentTextHelper}.sha256`,
+    `${createHash('sha256').update(fs.readFileSync(documentTextHelper)).digest('hex')}\n`
   )
   return createPackage(sourceDir, path.join(appOutDir, 'resources', 'app.asar')).then(
     () => appOutDir
@@ -411,6 +424,31 @@ describe('verify-packaged-runtime-dependencies', () => {
       ).not.toThrow()
     }
   )
+
+  it('rejects a missing or tampered document text helper for a Windows target', async () => {
+    const appOutDir = await createTempApp(requiredRuntimeFiles, {
+      'node_modules/@modelcontextprotocol/sdk': { name: '@modelcontextprotocol/sdk' }
+    })
+    const helper = path.join(
+      appOutDir,
+      'bin',
+      'magicpot-document-text',
+      'magicpot-document-text.exe'
+    )
+    const verify = () => verifyPackagedRuntimeDependencies(appOutDir, undefined, 'win32')
+    expect(verify).not.toThrow()
+    fs.writeFileSync(helper, 'tampered-helper')
+    expect(verify).toThrow('document text helper SHA-256 mismatch')
+    fs.writeFileSync(`${helper}.sha256`, 'not-a-digest\n')
+    expect(verify).toThrow('document text helper manifest is invalid')
+    fs.rmSync(`${helper}.sha256`)
+    expect(verify).toThrow('document text helper manifest was not found')
+    fs.rmSync(helper)
+    expect(verify).toThrow('document text helper was not found')
+    expect(() => verifyPackagedDocumentTextHelper(path.dirname(appOutDir))).toThrow(
+      'document text helper was not found'
+    )
+  })
 
   it('rejects a missing or unknown electron platform name', () => {
     expect(() => verifyPackagedRuntimeDependencies('/unused', undefined)).toThrow(

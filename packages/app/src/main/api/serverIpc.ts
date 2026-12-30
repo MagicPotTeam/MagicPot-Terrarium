@@ -55,19 +55,16 @@ function createServerRegistry(
         getMainWindow
       ),
     svcAgentLocalFiles: async () => {
-      const [
-        { AgentLocalFilesSvcImpl },
-        { LocalFileReadGrants },
-        { createDocumentUtilityExtractor }
-      ] = await Promise.all([
-        import('./svcAgentLocalFilesImpl'),
-        import('../agentLocalFiles/readGrants'),
-        import('../agentLocalFiles/documents/documentUtilityProcess')
-      ])
+      const [{ AgentLocalFilesSvcImpl }, { LocalFileReadGrants }, { createDocumentExtractor }] =
+        await Promise.all([
+          import('./svcAgentLocalFilesImpl'),
+          import('../agentLocalFiles/readGrants'),
+          import('../agentLocalFiles/documents/documentExtractorSelector')
+        ])
       return new AgentLocalFilesSvcImpl(
         // Every file read here was picked by the user in the native dialog, or is in a folder
         // picked there, so a mapped network drive is as good as a local one.
-        new LocalFileReadGrants(createDocumentUtilityExtractor(), { mappedDrives: () => true }),
+        new LocalFileReadGrants(createDocumentExtractor(), { mappedDrives: () => true }),
         getMainWindow
       )
     },

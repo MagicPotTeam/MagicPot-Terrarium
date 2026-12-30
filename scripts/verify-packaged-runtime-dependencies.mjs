@@ -86,23 +86,42 @@ function assertSupportedElectronPlatformName(electronPlatformName) {
   }
 }
 
-export function verifyPackagedWindowsCommandJobHelper(packagedRoot) {
-  const helper = path.join(packagedRoot, 'bin', 'magicpot-command-job', 'magicpot-command-job.exe')
+function verifyPackagedHelperWithManifest(packagedRoot, directory, fileName, label) {
+  const helper = path.join(packagedRoot, 'bin', directory, fileName)
   const manifest = `${helper}.sha256`
   if (!fs.existsSync(helper) || !fs.statSync(helper).isFile()) {
-    throw new Error(`Packaged Windows Job Object helper was not found: ${helper}`)
+    throw new Error(`Packaged ${label} was not found: ${helper}`)
   }
   if (!fs.existsSync(manifest) || !fs.statSync(manifest).isFile()) {
-    throw new Error(`Packaged Windows Job Object helper manifest was not found: ${manifest}`)
+    throw new Error(`Packaged ${label} manifest was not found: ${manifest}`)
   }
   const expected = fs.readFileSync(manifest, 'ascii').trim().toLowerCase()
   if (!/^[a-f0-9]{64}$/.test(expected)) {
-    throw new Error(`Packaged Windows Job Object helper manifest is invalid: ${manifest}`)
+    throw new Error(`Packaged ${label} manifest is invalid: ${manifest}`)
   }
   const actual = createHash('sha256').update(fs.readFileSync(helper)).digest('hex')
   if (actual !== expected) {
-    throw new Error(`Packaged Windows Job Object helper SHA-256 mismatch: ${helper}`)
+    throw new Error(`Packaged ${label} SHA-256 mismatch: ${helper}`)
   }
+}
+
+export function verifyPackagedWindowsCommandJobHelper(packagedRoot) {
+  verifyPackagedHelperWithManifest(
+    packagedRoot,
+    'magicpot-command-job',
+    'magicpot-command-job.exe',
+    'Windows Job Object helper'
+  )
+}
+
+/** The document text helper (packages/magicpot-document-text) ships with every Windows package. */
+export function verifyPackagedDocumentTextHelper(packagedRoot) {
+  verifyPackagedHelperWithManifest(
+    packagedRoot,
+    'magicpot-document-text',
+    'magicpot-document-text.exe',
+    'document text helper'
+  )
 }
 
 function toArchivePath(relativePath) {
@@ -280,6 +299,7 @@ export function verifyPackagedRuntimeDependencies(appOutDir, packager, electronP
     : path.join(appOutDir, 'resources')
   if (electronPlatformName === 'win32') {
     verifyPackagedWindowsCommandJobHelper(path.dirname(resourcesDir))
+    verifyPackagedDocumentTextHelper(path.dirname(resourcesDir))
   }
   const asarPath = path.join(resourcesDir, 'app.asar')
   if (!fs.existsSync(asarPath)) {

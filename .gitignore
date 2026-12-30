@@ -71,6 +71,7 @@ __pycache__/
 *.txt
 !/packages/runtime-assets/resources/licenses/*.txt
 !/scripts/licenses/saxes-6.0.0-LICENSE.txt
+!/packages/magicpot-document-text/tests/data/*.txt
 !/scripts/licenses/kt-panel/**/*.txt
 !/vendor/comfyui/update/current_requirements.txt
 
@@ -126,6 +127,10 @@ record.json
 /packages/runtime-assets/resources/bin/image-worker/
 /packages/runtime-assets/resources/bin/lora-trigger-sidecar/
 /packages/runtime-assets/resources/bin/magicpot-command-job/
+/packages/runtime-assets/resources/bin/magicpot-document-text/
+
+# Scratch output of the document text corpus builder
+/packages/magicpot-document-text/corpus/tools/.work/
 
 # .NET launcher build products and local release trust configuration
 packages/launcher-dotnet/**/bin/

@@ -1,0 +1,1 @@
+{"protocol":"magicpot-document-text/v1","jobId":"32280742cdc4dbe495874e9820579f6a","ok":true,"format":"pptx","segments":[{"text":"first","locator":{"kind":"pptx-shape","slide":1,"shape":0,"paragraph":0}},{"text":"last","locator":{"kind":"pptx-shape","slide":2,"shape":0,"paragraph":0}}],"truncated":false,"warnings":[]}
