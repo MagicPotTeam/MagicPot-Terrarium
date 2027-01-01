@@ -24,6 +24,14 @@ function setup() {
 beforeEach(() => { m.dispatch.mockReset() })
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
+const readBlobBytes = (blob: Blob): Promise<number[]> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(Array.from(new Uint8Array(reader.result as ArrayBuffer)))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsArrayBuffer(blob)
+  })
+
 describe('canvas bridge real blob materialization collision', () => {
   // Owner decision 5: equal bytes from two selected items are two occurrences;
   // the same=true case replaces the interim post-materialization rejection.
@@ -38,6 +46,8 @@ describe('canvas bridge real blob materialization collision', () => {
       return { ok: true, blob: async () => blob }
     })
     vi.stubGlobal('fetch', fetchMock)
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:should-not-be-created')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const hook = setup()
     const before = structuredClone(hook.items)
     let result: boolean | undefined
@@ -50,8 +60,14 @@ describe('canvas bridge real blob materialization collision', () => {
     expect(hook.events).not.toHaveBeenCalled()
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 250)) })
     const delivered = hook.events.mock.calls.map(([event]) => event as CustomEvent).filter(event => event.type === 'send-to-agent' && event.detail.attachment)
-    expect(delivered.map(event => event.detail.attachment.url)).toEqual(same ? ['data:image/png;base64,AQID', 'data:image/png;base64,AQID'] : ['data:image/png;base64,AQID', 'data:image/png;base64,BAUG'])
+    // Each item is handed off as a transient Blob; no data URL and no object URL is built.
+    expect(delivered.map(event => event.detail.attachment.url)).toEqual(['', ''])
     expect(delivered.map(event => event.detail.attachment.fileName)).toEqual(['1.png', '2.png'])
+    expect(delivered.every(event => event.detail.attachmentBlob instanceof Blob)).toBe(true)
+    expect(JSON.stringify(delivered.map(event => event.detail.attachment))).not.toContain('data:image')
+    expect(await readBlobBytes(delivered[0].detail.attachmentBlob)).toEqual([1, 2, 3])
+    expect(await readBlobBytes(delivered[1].detail.attachmentBlob)).toEqual(same ? [1, 2, 3] : [4, 5, 6])
+    expect(createObjectURL).not.toHaveBeenCalled()
     expect(hook.overview).not.toHaveBeenCalled()
     hook.unmount()
   })

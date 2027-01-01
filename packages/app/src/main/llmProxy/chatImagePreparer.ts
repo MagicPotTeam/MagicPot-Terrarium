@@ -81,6 +81,23 @@ function admit<T>(size: number, signal: AbortSignal, makeTask: () => () => Promi
 }
 function pump(): void { if (!active) queue.shift()?.start() }
 
+// Batch snapshots are private copies already owned by this module: `prepare` must not
+// copy them again at admission.
+const ownedSnapshots = new WeakSet<Uint8Array>()
+
+function batchOptions(options: Options): Options {
+  if (utilTypes.isProxy(options) || !options || typeof options !== 'object') throw new Error('Invalid batch inputs')
+  const getOption = (key: 'targetBytes' | 'maxSide') => {
+    const descriptor = Object.getOwnPropertyDescriptor(options, key)
+    if (descriptor && !('value' in descriptor)) throw new Error('Invalid batch options')
+    return descriptor?.value
+  }
+  const fixedOptions: Options = { targetBytes: getOption('targetBytes'), maxSide: getOption('maxSide') }
+  if ((fixedOptions.targetBytes !== undefined && (!Number.isSafeInteger(fixedOptions.targetBytes) || fixedOptions.targetBytes < 1 || fixedOptions.targetBytes > 4 * 1024 * 1024)) ||
+      (fixedOptions.maxSide !== undefined && (!Number.isSafeInteger(fixedOptions.maxSide) || fixedOptions.maxSide < 1 || fixedOptions.maxSide > 2000))) throw new Error('Invalid batch options')
+  return fixedOptions
+}
+
 /** Per-instance cache: caller must scope and clear it at the end of a short-lived operation. */
 export class ChatImagePreparer {
   private cache = new Map<string, PreparedChatImage>()
@@ -97,10 +114,12 @@ export class ChatImagePreparer {
     const { targetBytes = 512000, maxSide = 2000 } = options
     if (![targetBytes, maxSide].every(Number.isSafeInteger) || targetBytes < 1 || targetBytes > 4 * 1024 * 1024 || maxSide < 1 || maxSide > 2000) throw new Error('Invalid image preparation options')
     if (!utilTypes.isUint8Array(source)) throw new Error('Invalid source bytes')
+    const owned = ownedSnapshots.has(source)
     const { size, buffer, offset } = sourceShape(source)
     // Use typed-array internal bytes, not a caller-overridden iterator. With a
     // non-shared backing buffer and no callouts, this synchronous scan/hash and
-    // the later admitted copy all see the same bytes.
+    // the later admitted copy (or, for a batch's private snapshot, that snapshot
+    // itself) all see the same bytes.
     const view = new Uint8Array(buffer, offset, size)
     inspectStillRaster(view, { maxBytes: MAX_INPUT_BYTES, maxEdge: 16384, maxPixels: MAX_PIXELS })
     const key = createHash('sha256').update(view).update(`:${targetBytes}:${maxSide}`).digest('hex')
@@ -113,13 +132,13 @@ export class ChatImagePreparer {
       // Admission happens before copying. Constructing from a typed array uses
       // its internal bytes and does not call the input object's iterator.
       const work = admit(size, controller.signal, () => {
-        const snapshot = new Uint8Array(view)
+        const snapshot = owned ? view : new Uint8Array(view)
         return () => this.process(snapshot, { targetBytes, maxSide }, controller.signal)
       })
       item.promise = work.then(result => {
         checkAbort(controller.signal)
         if (this.cacheLimits.entries && result.bytes.byteLength <= this.cacheLimits.bytes) {
-          this.cache.set(key, this.copy(result)); this.cacheBytes += result.bytes.byteLength
+          this.cache.set(key, result); this.cacheBytes += result.bytes.byteLength
           while (this.cache.size > this.cacheLimits.entries || this.cacheBytes > this.cacheLimits.bytes) {
             const first = this.cache.keys().next().value as string
             this.cacheBytes -= this.cache.get(first)!.bytes.byteLength; this.cache.delete(first)
@@ -148,14 +167,7 @@ export class ChatImagePreparer {
     if (utilTypes.isProxy(sources) || !Array.isArray(sources) || utilTypes.isProxy(options) || !options || typeof options !== 'object') throw new Error('Invalid batch inputs')
     const length = Object.getOwnPropertyDescriptor(sources, 'length')?.value
     if (!Number.isSafeInteger(length) || length < 0 || length > MAX_JOBS) throw new Error('Invalid batch size')
-    const getOption = (key: 'targetBytes' | 'maxSide') => {
-      const descriptor = Object.getOwnPropertyDescriptor(options, key)
-      if (descriptor && !('value' in descriptor)) throw new Error('Invalid batch options')
-      return descriptor?.value
-    }
-    const fixedOptions: Options = { targetBytes: getOption('targetBytes'), maxSide: getOption('maxSide') }
-    if ((fixedOptions.targetBytes !== undefined && (!Number.isSafeInteger(fixedOptions.targetBytes) || fixedOptions.targetBytes < 1 || fixedOptions.targetBytes > 4 * 1024 * 1024)) ||
-        (fixedOptions.maxSide !== undefined && (!Number.isSafeInteger(fixedOptions.maxSide) || fixedOptions.maxSide < 1 || fixedOptions.maxSide > 2000))) throw new Error('Invalid batch options')
+    const fixedOptions = batchOptions(options)
     const shapes: Array<{size:number; buffer:ArrayBuffer; offset:number}> = []
     let total = 0
     for (let i = 0; i < length; i++) {
@@ -168,24 +180,63 @@ export class ChatImagePreparer {
     }
     if (activeBatches >= MAX_BATCHES || admittedBytes + batchBytes + total > MAX_INFLIGHT_SOURCE_BYTES) throw new Error('Image preparation queue full')
     const generation = this.generation
-    const checkGeneration = (): void => { if (generation !== this.generation) throw abortError() }
     activeBatches++; batchBytes += total
     try {
-      const snapshots = shapes.map(({buffer, offset, size}) => new Uint8Array(new Uint8Array(buffer, offset, size)))
-      const results: PreparedChatImage[] = []
-      let remaining = totalBytes
-      for (let index = 0; index < length; index++) {
-        checkGeneration()
-        const count = length - index
-        const share = Math.floor(remaining / count)
-        if (share < 1) throw new Error('Image batch exceeds byte budget')
-        const result = await this.prepare(snapshots[index], { ...fixedOptions, targetBytes: Math.min(fixedOptions.targetBytes ?? 512000, share) }, signal)
-        checkGeneration()
-        remaining -= result.bytes.byteLength
-        results.push(result)
-      }
-      return results
+      // Freeze every source before the first await: callers may mutate the arrays or
+      // bytes while an encoder is running. Each snapshot is the single copy `prepare`
+      // uses for that image (ownedSnapshots skips the admission copy).
+      const snapshots = shapes.map(({buffer, offset, size}) => {
+        const snapshot = new Uint8Array(new Uint8Array(buffer, offset, size))
+        ownedSnapshots.add(snapshot)
+        return snapshot
+      })
+      return await this.runBatch(length, totalBytes, index => snapshots[index], fixedOptions, signal, generation)
     } finally { batchBytes -= total; activeBatches-- }
+  }
+  /** Sequential lazy batch: `read(index)` returns the source bytes of one image, so a caller
+   * that holds only encoded strings never materialises the whole batch at once. Each source
+   * is copied into one private snapshot right before it is prepared (then handed to
+   * `prepare` without a second copy); nothing returned by `read` is trusted to be
+   * immutable or unreferenced. Same admission, budget and abort rules as prepareBatch. */
+  async prepareBatchLazy(count: number, sourceBytes: number, read: (index: number) => Uint8Array, totalBytes: number, options: Options = {}, signal?: AbortSignal): Promise<PreparedChatImage[]> {
+    if (!Number.isSafeInteger(totalBytes) || totalBytes < 1) throw new Error('Invalid batch byte budget')
+    if (signal?.aborted) throw abortError()
+    if (!Number.isSafeInteger(count) || count < 1 || count > MAX_JOBS) throw new Error('Invalid batch size')
+    if (!Number.isSafeInteger(sourceBytes) || sourceBytes < 1) throw new Error('Invalid batch byte budget')
+    if (typeof read !== 'function') throw new Error('Invalid batch inputs')
+    const fixedOptions = batchOptions(options)
+    if (sourceBytes > MAX_BATCH_BYTES) throw new Error('Batch source budget exceeded')
+    if (activeBatches >= MAX_BATCHES || admittedBytes + batchBytes + sourceBytes > MAX_INFLIGHT_SOURCE_BYTES) throw new Error('Image preparation queue full')
+    const generation = this.generation
+    activeBatches++; batchBytes += sourceBytes
+    try {
+      let decoded = 0
+      return await this.runBatch(count, totalBytes, index => {
+        const source = read(index)
+        if (!utilTypes.isUint8Array(source)) throw new Error('Invalid batch source')
+        const { buffer, offset, size } = sourceShape(source)
+        decoded += size
+        if (decoded > sourceBytes) throw new Error('Batch source budget exceeded')
+        const snapshot = new Uint8Array(new Uint8Array(buffer, offset, size))
+        ownedSnapshots.add(snapshot)
+        return snapshot
+      }, fixedOptions, signal, generation)
+    } finally { batchBytes -= sourceBytes; activeBatches-- }
+  }
+  private async runBatch(count: number, totalBytes: number, read: (index: number) => Uint8Array, fixedOptions: Options, signal: AbortSignal | undefined, generation: number): Promise<PreparedChatImage[]> {
+    const checkGeneration = (): void => { if (generation !== this.generation) throw abortError() }
+    const results: PreparedChatImage[] = []
+    let remaining = totalBytes
+    for (let index = 0; index < count; index++) {
+      checkGeneration()
+      const share = Math.floor(remaining / (count - index))
+      if (share < 1) throw new Error('Image batch exceeds byte budget')
+      const result = await this.prepare(read(index), { ...fixedOptions, targetBytes: Math.min(fixedOptions.targetBytes ?? 512000, share) }, signal)
+      checkGeneration()
+      remaining -= result.bytes.byteLength
+      results.push(result)
+    }
+    return results
   }
   private copy(result: PreparedChatImage): PreparedChatImage { return { ...result, bytes: Uint8Array.from(result.bytes) } }
   private async process(bytes: Uint8Array, opts: Required<Options>, signal: AbortSignal): Promise<PreparedChatImage> {

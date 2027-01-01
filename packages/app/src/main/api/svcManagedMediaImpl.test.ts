@@ -451,7 +451,7 @@ describe('ManagedMediaSvcImpl', () => {
     expect(processed).not.toEqual(original)
   })
 
-  it('keeps import successful when automatic preprocessing fails', async () => {
+  it('returns the original after import without eagerly generating a 2048 derivative', async () => {
     await withImportFixture(async ({ media, source }) => {
       const { rememberTrustedLocalFileSelections } = await import('./trustedFileSelection')
       rememberTrustedLocalFileSelections([source])
@@ -459,16 +459,51 @@ describe('ManagedMediaSvcImpl', () => {
         throw new Error('derive failed')
       })
       const service = new ManagedMediaSvcImpl({ getMediaDir: () => media, ensureDerivative })
-      await expect(
-        service.importFile({
-          sourcePath: source,
-          mimeType: 'image/png',
-          originalFileName: 'selected.png'
-        })
-      ).resolves.toMatchObject({ reference: { kind: 'managed' } })
-      await vi.waitFor(() =>
-        expect(ensureDerivative).toHaveBeenCalledWith(expect.objectContaining({ maxEdge: 2048 }))
+      const imported = await service.importFile({
+        sourcePath: source,
+        mimeType: 'image/png',
+        originalFileName: 'selected.png'
+      })
+      expect(imported.reference).toMatchObject({
+        kind: 'managed',
+        mimeType: 'image/png',
+        sizeBytes: png().length,
+        originalFileName: 'selected.png'
+      })
+      expect(imported.reference.relativePath).toMatch(
+        /^originals\/[0-9a-f]{2}\/[0-9a-f]{64}\.png$/u
       )
+      expect(imported.localMediaUrl).toMatch(/^local-media:\/\//u)
+      expect(imported.localMediaUrl).toMatch(/\.png$/u)
+      expect(imported.localMediaUrl).not.toContain('/derivatives/')
+      expect(ensureDerivative).not.toHaveBeenCalled()
+    })
+  })
+
+  it('forwards an explicit ensureDerivative request for the 2048 bucket and returns ready', async () => {
+    const derive = vi.fn<NonNullable<ManagedMediaSvcImplDependencies['ensureDerivative']>>(
+      async ({ maxEdge }) => ({
+        ...descriptor,
+        maxEdge
+      })
+    )
+    await expect(create(derive).ensureDerivative({ reference, maxEdge: 2048 })).resolves.toEqual({
+      status: 'ready',
+      descriptor: {
+        maxEdge: 2048,
+        relativePath: descriptor.relativePath,
+        mimeType: 'image/webp',
+        sizeBytes: 10,
+        width: 20,
+        height: 10,
+        sha256: descriptor.sha256,
+        localMediaUrl: descriptor.localMediaUrl
+      }
+    })
+    expect(derive).toHaveBeenCalledWith({
+      authorizedRoot: '/canonical/media',
+      reference,
+      maxEdge: 2048
     })
   })
 

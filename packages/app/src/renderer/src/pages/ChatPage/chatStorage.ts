@@ -1939,6 +1939,88 @@ export interface CompareAndUpdateSessionOptions {
   update: (currentSession: ChatSession) => ChatSession
 }
 
+/** Thrown by the container walk for a value it does not copy; see cloneSessionContainers. */
+const NON_CONTAINER_VALUE = Symbol('non-container value')
+
+/**
+ * One pass of the caller-check copy: arrays and plain objects become fresh containers, strings
+ * and other primitives are shared (strings are immutable). Own enumerable keys are defined, not
+ * assigned, so a key named __proto__ stays an ordinary property, holes and extra keys of an
+ * array are kept, and a value met before is reused (cycles and shared references stay what they
+ * were). Throws NON_CONTAINER_VALUE for anything else, so the root falls back to structuredClone.
+ */
+function cloneSessionGraph(value: unknown, seen: Map<object, unknown>): unknown {
+  if (typeof value === 'function') throw NON_CONTAINER_VALUE
+  if (value === null || typeof value !== 'object') return value
+  const source = value as object
+  if (seen.has(source)) return seen.get(source)
+  const isArray = Array.isArray(value)
+  const prototype = Object.getPrototypeOf(source) as object | null
+  if (!isArray && prototype !== Object.prototype && prototype !== null) {
+    throw NON_CONTAINER_VALUE
+  }
+  const copy: unknown[] | Record<string, unknown> = isArray ? new Array(value.length) : {}
+  seen.set(source, copy)
+  for (const [key, child] of Object.entries(source)) {
+    Object.defineProperty(copy, key, {
+      value: cloneSessionGraph(child, seen),
+      enumerable: true,
+      writable: true,
+      configurable: true
+    })
+  }
+  return copy
+}
+
+/**
+ * A copy of `value` for a caller check (the compare-and-update predicate). It copies only
+ * containers, sharing the immutable strings, so a legacy conversation's long inline data: URLs
+ * are not duplicated into a second heap string on every compare-and-update. A predicate that
+ * mutates its copy cannot reach the record. When the graph holds anything that is not a plain
+ * object or array (a Map, Set, Date, ... — or a value IndexedDB would not store), the whole
+ * value is cloned with structuredClone as before, so references shared across such a value
+ * stay what structuredClone makes them.
+ */
+function cloneSessionContainers<T>(value: T): T {
+  try {
+    return cloneSessionGraph(value, new Map()) as T
+  } catch (error) {
+    if (error === NON_CONTAINER_VALUE) return structuredClone(value)
+    throw error
+  }
+}
+
+/**
+ * What the compare-and-update invariants read from the record before the updater runs: the id,
+ * the team lifecycle fence fields and the member-model marker (small values), instead of a
+ * second copy of the whole conversation.
+ */
+function sessionUpdateInvariantsSnapshot(session: ChatSession): ChatSession {
+  const marker: Record<string, unknown> = {}
+  if (Object.hasOwn(session, 'memberModelChoice')) {
+    marker.memberModelChoice = cloneSessionContainers(session.memberModelChoice)
+  }
+  const teamSettings = session.teamSettings
+  // sameMemberModelMarker reads teamSettings through `!!left`, so a falsy legacy value (null
+  // included) means "no marker" rather than a value to read keys from.
+  if (teamSettings) {
+    marker.teamSettings = Object.hasOwn(teamSettings, 'memberModelSelection')
+      ? { memberModelSelection: cloneSessionContainers(teamSettings.memberModelSelection) }
+      : {}
+  }
+  return {
+    id: session.id,
+    teamLeadId: session.teamLeadId,
+    teamMemberName: session.teamMemberName,
+    teamGeneration: session.teamGeneration,
+    teamMemberGeneration: session.teamMemberGeneration,
+    teamLifecycleRevision: session.teamLifecycleRevision,
+    teamEnded: session.teamEnded,
+    archived: session.archived,
+    ...marker
+  } as unknown as ChatSession
+}
+
 /**
  * Atomically updates a session only while its stored value still matches the caller's snapshot.
  * The read/compare/write shares the per-session mutation queue with ordinary saves and deletes.
@@ -1978,10 +2060,17 @@ export async function compareAndUpdateSessionInDB(
             if (!normalizedSessionsEqual(currentSession, options.expectedSession, targetScope))
               return
             // Never hand the predicate the canonical updater input: a predicate is not a write.
-            // Its mutations must not leak into an otherwise identity updater.
-            if (options.shouldUpdate && !options.shouldUpdate(structuredClone(currentSession)))
+            // Its mutations must not leak into an otherwise identity updater. The copy is fresh
+            // containers over the same (immutable) strings, so a legacy conversation's long
+            // inline data: URLs are not duplicated into a second heap string for the check.
+            if (
+              options.shouldUpdate &&
+              !options.shouldUpdate(cloneSessionContainers(currentSession))
+            )
               return
-            const beforeUpdate = structuredClone(currentSession)
+            // Only the values the invariants below read are kept (id, team lifecycle fence,
+            // member-model marker) instead of a second copy of the whole conversation.
+            const beforeUpdate = sessionUpdateInvariantsSnapshot(currentSession)
             updatedSession = options.update(currentSession)
             if (
               updatedSession.id !== beforeUpdate.id ||

@@ -84,7 +84,7 @@ runWithPrivateWorker('prepares eight 4096 PNGs with a real private worker and se
   const originalSourceMessages = JSON.stringify(sourceMessages)
   const projection = buildOpenAIResponsesInput(sourceMessages, { imageHistory: 'all' })
   const projectedOriginal = JSON.stringify(projection)
-  const transformed = await prepareResponsesImageProjection(projection, (bytes, signal) => preparer.prepareBatch(bytes, 50 * 512_000, {}, signal))
+  const transformed = await prepareResponsesImageProjection(projection, (source, signal) => preparer.prepareBatchLazy(source.count, source.sourceBytes, index => source.read(index), 50 * 512_000, {}, signal))
   const transformedImages = transformed.flatMap(message => message.content).filter(part => part.type === 'input_image').map(part => part.image_url)
   expect(transformedImages.slice(3)).toEqual(current.map(item => item.url))
   expect(transformedImages).toHaveLength(11)

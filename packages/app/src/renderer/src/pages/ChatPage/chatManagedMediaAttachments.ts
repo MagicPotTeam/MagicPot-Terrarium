@@ -414,7 +414,12 @@ const isManagedImageMimeType = (mime: string): boolean => MANAGED_IMAGE_MIME_TYP
 
 /** The store's own type rule (main's isManagedMediaMimeTypeSupported): no jpg alias. */
 const isStoreMimeType = (value: string): boolean =>
-  MANAGED_IMAGE_MIME_TYPES.has(String(value || '').split(';', 1)[0].trim().toLowerCase())
+  MANAGED_IMAGE_MIME_TYPES.has(
+    String(value || '')
+      .split(';', 1)[0]
+      .trim()
+      .toLowerCase()
+  )
 
 const MANAGED_ORIGINAL_FILE_NAME_MAX_UTF8_BYTES = 255
 const utf8Length = (value: string): number => new TextEncoder().encode(value).length
@@ -467,6 +472,38 @@ export type IncomingChatImageImportOptions = {
   resolveAuthorizedLocalPath?: (filePath: string) => Promise<string>
   fetchImpl?: typeof fetch
   storage?: ManagedMediaStorage
+  /**
+   * Transient in-memory bytes of a same-window hand-off (the canvas send-to-agent event).
+   * Takes precedence over `url`; never written onto the returned attachment.
+   */
+  blob?: Blob
+}
+
+/**
+ * The transient-blob hand-off check for one incoming image: the Blob must carry bytes, stay
+ * within the path-less import cap, and its MIME must be one the managed store holds and agree
+ * with the attachment's declared type and file name. Metadata only: MAIN validates the actual
+ * bytes when importBytes imports them. Returns a reason when the Blob cannot be accepted, null
+ * when it can.
+ */
+export const describeIncomingChatImageBlobProblem = (
+  blob: unknown,
+  attachment: ChatAttachment
+): string | null => {
+  if (typeof Blob === 'undefined' || !(blob instanceof Blob)) return 'not a Blob'
+  if (blob.size <= 0) return 'empty Blob'
+  if (blob.size > CHAT_PATHLESS_ATTACHMENT_MAX_BYTES) return 'Blob above the path-less import cap'
+  const blobMime = normalizeImageMimeType(blob.type)
+  if (!isManagedImageMimeType(blobMime)) return 'Blob MIME is not a managed image type'
+  const declaredMime = normalizeImageMimeType(attachment.mimeType)
+  if (declaredMime && declaredMime !== blobMime) {
+    return 'attachment MIME differs from the Blob type'
+  }
+  const fileNameMime = normalizeImageMimeType(imageMimeTypeFromName(attachment.fileName))
+  if (fileNameMime && fileNameMime !== blobMime) {
+    return 'attachment file name differs from the Blob type'
+  }
+  return null
 }
 
 const fetchImageBlob = async (url: string, fetchImpl: typeof fetch): Promise<Blob> => {
@@ -505,16 +542,19 @@ export const importIncomingChatImageAttachment = async (
     service,
     resolveAuthorizedLocalPath = defaultResolveAuthorizedLocalPath,
     fetchImpl = (input) => fetch(input),
-    storage = CHAT_ATTACHMENT_STORAGE
+    storage = CHAT_ATTACHMENT_STORAGE,
+    blob
   }: IncomingChatImageImportOptions = {}
 ): Promise<ChatAttachment> => {
   if (attachment.type !== 'image') return attachment
   const url = String(attachment.url || '').trim()
   const isData = url.startsWith('data:')
   const isBlob = url.startsWith('blob:')
-  if (hasManagedReference(attachment) && !isData && !isBlob) return attachment
+  // Transient bytes explicitly supplied for this hand-off take precedence over any stale
+  // managed reference already present on the attachment.
+  if (!blob && hasManagedReference(attachment) && !isData && !isBlob) return attachment
   const localPath = isData || isBlob ? null : resolveLocalMediaPathFromUrl(url)
-  if (!isData && !isBlob && !localPath) return attachment
+  if (!isData && !isBlob && !localPath && !blob) return attachment
 
   // For a file source the file's own extension says more about its bytes than the
   // attachment's display name or declared type (a pasted-image.png label on a .jpg file,
@@ -565,6 +605,22 @@ export const importIncomingChatImageAttachment = async (
     return toManaged(
       await importPathlessBlob(service, blob, {
         mimeType: effectiveMime,
+        originalFileName,
+        storage
+      })
+    )
+  }
+
+  if (blob) {
+    if (blob.size > CHAT_PATHLESS_ATTACHMENT_MAX_BYTES) {
+      throw new ChatPathlessAttachmentTooLargeError(originalFileName, blob.size)
+    }
+    const problem = describeIncomingChatImageBlobProblem(blob, attachment)
+    if (problem) throw new Error(`Invalid transient image Blob: ${problem}`)
+    if (!service) throw new Error('Managed media service is unavailable')
+    return toManaged(
+      await importPathlessBlob(service, blob, {
+        mimeType: normalizeImageMimeType(blob.type),
         originalFileName,
         storage
       })

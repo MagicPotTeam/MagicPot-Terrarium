@@ -220,6 +220,41 @@ describe('ChatImagePreparer (fake encoder)', () => {
     expect(f.encode.mock.calls[1][0]).toEqual(expectedSecond)
     expect(f.encode.mock.calls[1][1]).toMatchObject({ targetBytes: 200, maxEdge: 1000 })
   })
+  it('prepareBatchLazy snapshots each source before encoding and ignores later mutation of read bytes', async () => {
+    const f = fake(); let release!: () => void
+    f.encode.mockImplementationOnce(async () => { await new Promise<void>(resolve => { release = resolve }); return png() })
+    const p = new ChatImagePreparer(f.encoder), n = png().length, total = n * 4
+    const decoded: Uint8Array[] = []
+    const read = vi.fn((index: number) => { const source = Uint8Array.from(png()); decoded.push(source); return source })
+    const pending = p.prepareBatchLazy(3, n * 3, read, total)
+    await vi.waitFor(() => expect(release).toBeDefined())
+    decoded[0].fill(0)
+    release()
+    const results = await pending
+    expect(results).toHaveLength(3)
+    expect(read.mock.calls.map(call => call[0])).toEqual([0, 1, 2])
+    expect(f.encode).toHaveBeenCalledTimes(3)
+    expect(f.encode.mock.calls[0][0].buffer).not.toBe(decoded[0].buffer)
+    expect(f.encode.mock.calls[0][0]).toEqual(png())
+    expect(f.encode.mock.calls.map(call => call[1].targetBytes)).toEqual([Math.floor(total / 3), Math.floor((total - n) / 2), total - n - n])
+  })
+  it('prepareBatchLazy enforces its source budget, read boundaries and queue reservation', async () => {
+    const f = fake(); let release!: () => void
+    f.encode.mockImplementationOnce(async () => { await new Promise<void>(resolve => { release = resolve }); return png() })
+    const p = new ChatImagePreparer(f.encoder), controller = new AbortController(), n = png().length
+    await expect(p.prepareBatchLazy(0, n, () => png(), 1000)).rejects.toThrow('Invalid batch size')
+    await expect(p.prepareBatchLazy(2, 17 * 1024 * 1024 + 16 * 1024 * 1024, () => png(), 1000)).rejects.toThrow('Batch source budget')
+    await expect(p.prepareBatchLazy(1, n, () => new Uint8Array(n + 1), 1000)).rejects.toThrow('Batch source budget')
+    await expect(p.prepareBatchLazy(1, n, () => 'not bytes' as unknown as Uint8Array, 1000)).rejects.toThrow('Invalid batch source')
+    expect(f.encode).not.toHaveBeenCalled()
+    const read = vi.fn((index: number) => png())
+    const pending = p.prepareBatchLazy(2, n * 2, read, 1000, {}, controller.signal)
+    await vi.waitFor(() => expect(release).toBeDefined())
+    expect(read).toHaveBeenCalledTimes(1)
+    controller.abort(); await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    release()
+    await vi.waitFor(async () => { await expect(p.prepareBatch([png()], 1000)).resolves.toHaveLength(1) })
+  })
   it('rejects batch accessor and proxy inputs without invoking traps', async () => {
     const f = fake(), p = new ChatImagePreparer(f.encoder), trap = vi.fn(() => { throw new Error('trap') })
     const arr = [png()]; Object.defineProperty(arr, '0', {get:trap})

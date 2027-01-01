@@ -777,8 +777,8 @@ const materializeBlobImageAttachment = async (
 export type InternalImageDragMaterializeOptions = {
   /**
    * Leave blob: image URLs as they are instead of copying them into a base64 data: URL.
-   * Chat receivers set this and import the blob into managed media themselves; the
-   * canvas sender keeps the default so a borrowed blob survives its owner's release.
+   * Chat receivers and the canvas sender set this and hand off the Blob bytes directly, so a
+   * borrowed blob still survives its owner's release without creating a data or object URL.
    */
   keepBlobImageUrl?: boolean
 }

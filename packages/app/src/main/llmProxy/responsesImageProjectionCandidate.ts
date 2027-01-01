@@ -17,7 +17,15 @@ const MAX_BATCH_OUTPUT = MAX_OCCURRENCES * MAX_OUTPUT
 const HTTP_URL = /^https?:\/\/\S+$/i
 
 type EncodedImage = { bytes: Uint8Array; mimeType: 'image/png' | 'image/jpeg' }
-export type ResponsesProjectionBatch = (sources: readonly Uint8Array[], signal?: AbortSignal) => Promise<readonly EncodedImage[]>
+/** Lazy view of the inline images: `read(index)` decodes one data URL payload on demand,
+ * so the batch never has to hold every decoded source at once. Indices run 0..count-1
+ * in order and each index is read at most once. */
+export type ResponsesProjectionSources = {
+  count: number
+  sourceBytes: number
+  read(index: number): Uint8Array
+}
+export type ResponsesProjectionBatch = (sources: ResponsesProjectionSources, signal?: AbortSignal) => Promise<readonly EncodedImage[]>
 const aborted = () => Object.assign(new Error('Image preparation aborted'), { name: 'AbortError' })
 function checkAbort(signal?: AbortSignal): void { if (signal?.aborted) throw aborted() }
 
@@ -28,9 +36,10 @@ export async function prepareResponsesImageProjection(
   // Snapshot the complete typed projection synchronously before invoking any
   // async work; no opaque objects/URLs are introduced from request.messages.
   const copy = input.map(message => ({ role: message.role, content: message.content.map(part => ({ ...part })) }))
-  const inline: Array<{ part: Extract<OpenAIResponsesInputMessage['content'][number], { type: 'input_image' }>; payload: string }> = []
+  const inline: Array<{ part: Extract<OpenAIResponsesInputMessage['content'][number], { type: 'input_image' }> }> = []
   let imageCount = 0
   let sourceBytes = 0
+  let inlineBytes = 0
   for (const message of copy) {
     for (const part of message.content) {
       if (part.type !== 'input_image') continue
@@ -43,12 +52,23 @@ export async function prepareResponsesImageProjection(
       // Preserve animation rather than converting a GIF to a single still frame.
       // It still consumes the same per-image and aggregate source-byte budgets.
       if (info.mimeType === 'image/gif') continue
-      inline.push({ part, payload: part.image_url.slice(part.image_url.indexOf(',') + 1) })
+      inline.push({ part })
+      inlineBytes += info.decodedBytes
     }
   }
   checkAbort(signal)
   if (!inline.length) return copy
-  const sources = inline.map(({ payload }) => Buffer.from(payload, 'base64'))
+  // Decode the payloads one at a time when the batch asks for them; holding every
+  // decoded source (and payload substring) at once is the peak this avoids.
+  const sources: ResponsesProjectionSources = {
+    count: inline.length,
+    sourceBytes: inlineBytes,
+    read: (index: number) => {
+      if (!Number.isSafeInteger(index) || index < 0 || index >= inline.length) throw new Error('Invalid batch image index')
+      const url = inline[index].part.image_url
+      return Buffer.from(url.slice(url.indexOf(',') + 1), 'base64')
+    }
+  }
   const results = await prepare(sources, signal)
   checkAbort(signal)
   if (!Array.isArray(results) || results.length !== inline.length) throw new Error('Invalid image preparation results')

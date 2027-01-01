@@ -1966,6 +1966,44 @@ describe('ChatMessageList managed image derivatives', () => {
     expect(onImageContextMenu).toHaveBeenCalledWith(expect.anything(), 'C:/demo/original.png')
   })
 
+  it('selects the 2048 bucket from a measured large image on a cold cache and requests it near viewport', async () => {
+    ensureDerivative.mockResolvedValue({
+      status: 'ready',
+      descriptor: {
+        maxEdge: 2048,
+        relativePath: 'derivatives/large-2048.webp',
+        mimeType: 'image/webp',
+        sizeBytes: 4096,
+        width: 1600,
+        height: 1067,
+        sha256: 'e'.repeat(64),
+        localMediaUrl: 'local-media:///derivatives/large-2048.webp'
+      }
+    })
+    renderChatMessageList(
+      session([
+        {
+          ...managedAttachment(),
+          sourceWidth: 2400,
+          sourceHeight: 1600
+        }
+      ])
+    )
+    const frame = screen.getByTestId('chat-image-frame')
+    vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue({
+      width: 700,
+      height: 400
+    } as DOMRect)
+    expect(screen.queryByRole('img', { name: 'Attachment image 1' })).not.toBeInTheDocument()
+    expect(ensureDerivative).not.toHaveBeenCalled()
+
+    act(() => markNear())
+    await waitFor(() => expect(ensureDerivative).toHaveBeenCalledWith({ reference, maxEdge: 2048 }))
+    expect(ensureDerivative).toHaveBeenCalledTimes(1)
+    const image = await screen.findByRole('img', { name: 'Attachment image 1' })
+    expect(image).toHaveAttribute('src', 'local-media:///derivatives/large-2048.webp')
+  })
+
   it('keeps original on fallback/failure and reverts a broken derivative before final error', async () => {
     ensureDerivative
       .mockResolvedValueOnce({

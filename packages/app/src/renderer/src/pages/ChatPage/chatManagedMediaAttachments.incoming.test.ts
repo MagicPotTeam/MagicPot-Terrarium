@@ -12,6 +12,7 @@ import {
   CHAT_PATHLESS_ATTACHMENT_MAX_BYTES,
   ChatImageTooLargeError,
   ChatPathlessAttachmentTooLargeError,
+  describeIncomingChatImageBlobProblem,
   importChatAttachmentUrl,
   importIncomingChatImageAttachment,
   withIncomingChatImageImportTimeout
@@ -138,6 +139,116 @@ describe('importIncomingChatImageAttachment', () => {
       sourceHeight: 20
     })
     expect(result.url).not.toMatch(/^(?:blob|data):/)
+  })
+
+  it('imports a transient hand-off Blob without reading any URL and never writes the Blob onto the attachment', async () => {
+    const service = makeService()
+    const fetchImpl = vi.fn()
+    const attachment: ChatAttachment = {
+      type: 'image',
+      url: '',
+      mimeType: 'image/png',
+      fileName: 'shot.png',
+      sourceWidth: 10,
+      hiddenFromChatView: true
+    }
+    const blob = new Blob([new Uint8Array([9, 8, 7])], { type: 'image/png' })
+    const result = await importIncomingChatImageAttachment(attachment, { service, fetchImpl, blob })
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(service.importBytes).toHaveBeenCalledWith({
+      bytes: new Uint8Array([9, 8, 7]),
+      mimeType: 'image/png',
+      originalFileName: 'shot.png',
+      storage: CHAT_ATTACHMENT_STORAGE
+    })
+    expect(service.importDataUrl).not.toHaveBeenCalled()
+    expect(service.importFile).not.toHaveBeenCalled()
+    expect(result).toMatchObject({
+      url: 'local-media:///managed/bb.jpg',
+      media: reference('bb'),
+      fileName: 'shot.png',
+      sourceWidth: 10,
+      hiddenFromChatView: true
+    })
+    expect(Object.hasOwn(result, 'blob')).toBe(false)
+    expect(result.url).not.toMatch(/^(?:blob|data):/)
+  })
+
+  it('prefers transient Blob bytes over an existing managed reference and empty URL', async () => {
+    const service = makeService()
+    const attachment: ChatAttachment = {
+      type: 'image',
+      url: '',
+      mimeType: 'image/png',
+      fileName: 'fresh.png',
+      media: reference('aa')
+    }
+    const blob = new Blob([new Uint8Array([3, 2, 1])], { type: 'image/png' })
+    const result = await importIncomingChatImageAttachment(attachment, { service, blob })
+
+    expect(service.importBytes).toHaveBeenCalledWith({
+      bytes: new Uint8Array([3, 2, 1]),
+      mimeType: 'image/png',
+      originalFileName: 'fresh.png',
+      storage: CHAT_ATTACHMENT_STORAGE
+    })
+    expect(result.url).toBe('local-media:///managed/bb.jpg')
+    expect(result.media).toEqual(reference('bb'))
+    expect(service.importFile).not.toHaveBeenCalled()
+    expect(service.importDataUrl).not.toHaveBeenCalled()
+    expect(Object.hasOwn(result, 'blob')).toBe(false)
+  })
+
+  it('does not substitute a declared MIME for an unsupported transient Blob MIME', async () => {
+    const service = makeService()
+    const attachment: ChatAttachment = {
+      type: 'image',
+      url: '',
+      mimeType: 'image/png',
+      fileName: 'photo.png'
+    }
+    const blob = new Blob([new Uint8Array([3, 2, 1])], { type: 'application/octet-stream' })
+
+    await expect(
+      importIncomingChatImageAttachment(attachment, { service, blob })
+    ).rejects.toThrow('Invalid transient image Blob: Blob MIME is not a managed image type')
+    expect(service.importBytes).not.toHaveBeenCalled()
+    expect(service.importDataUrl).not.toHaveBeenCalled()
+  })
+
+  it('refuses a transient Blob above the path-less cap before reading it', async () => {
+    const service = makeService()
+    const arrayBuffer = vi.fn()
+    const huge = new Blob([new Uint8Array([1])], { type: 'image/png' })
+    Object.defineProperty(huge, 'size', { value: CHAT_PATHLESS_ATTACHMENT_MAX_BYTES + 1 })
+    Object.defineProperty(huge, 'arrayBuffer', { value: arrayBuffer })
+    const attachment: ChatAttachment = {
+      type: 'image',
+      url: '',
+      mimeType: 'image/png',
+      fileName: 'huge.png'
+    }
+    await expect(
+      importIncomingChatImageAttachment(attachment, { service, blob: huge })
+    ).rejects.toBeInstanceOf(ChatPathlessAttachmentTooLargeError)
+    expect(arrayBuffer).not.toHaveBeenCalled()
+    expect(service.importBytes).not.toHaveBeenCalled()
+  })
+
+  it('refuses a transient Blob whose MIME the managed store cannot hold', async () => {
+    const service = makeService()
+    const attachment: ChatAttachment = {
+      type: 'image',
+      url: '',
+      mimeType: 'image/svg+xml',
+      fileName: 'vector.svg'
+    }
+    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/svg+xml' })
+    await expect(
+      importIncomingChatImageAttachment(attachment, { service, blob })
+    ).rejects.toThrow('Invalid transient image Blob: Blob MIME is not a managed image type')
+    expect(service.importBytes).not.toHaveBeenCalled()
+    expect(service.importDataUrl).not.toHaveBeenCalled()
   })
 
   it('imports a data: image as it is and keeps its metadata', async () => {
@@ -291,6 +402,69 @@ describe('importIncomingChatImageAttachment', () => {
     )
     expect(service.importDataUrl.mock.calls[0][0].originalFileName).toBe('a_b_c_.png')
     expect(result.fileName).toBe('a:b/c?.png ')
+  })
+})
+
+describe('describeIncomingChatImageBlobProblem', () => {
+  const attachment: ChatAttachment = {
+    type: 'image',
+    url: '',
+    mimeType: 'image/png',
+    fileName: 'shot.png'
+  }
+
+  it('accepts a Blob whose type is a managed image type and matches the declared type and file name', () => {
+    expect(
+      describeIncomingChatImageBlobProblem(
+        new Blob([new Uint8Array([1])], { type: 'image/png' }),
+        attachment
+      )
+    ).toBeNull()
+    // The jpg alias normalises to image/jpeg before the comparison.
+    expect(
+      describeIncomingChatImageBlobProblem(
+        new Blob([new Uint8Array([1])], { type: 'image/jpg' }),
+        { ...attachment, mimeType: 'image/jpeg', fileName: 'photo.jpg' }
+      )
+    ).toBeNull()
+  })
+
+  it('reports a non-Blob, an empty Blob, an oversized Blob and a Blob the store cannot hold', () => {
+    expect(describeIncomingChatImageBlobProblem('not a blob', attachment)).not.toBeNull()
+    expect(
+      describeIncomingChatImageBlobProblem(new Blob([], { type: 'image/png' }), attachment)
+    ).not.toBeNull()
+    const huge = new Blob([new Uint8Array([1])], { type: 'image/png' })
+    Object.defineProperty(huge, 'size', { value: CHAT_PATHLESS_ATTACHMENT_MAX_BYTES + 1 })
+    expect(describeIncomingChatImageBlobProblem(huge, attachment)).not.toBeNull()
+    expect(
+      describeIncomingChatImageBlobProblem(
+        new Blob([new Uint8Array([1])], { type: 'image/svg+xml' }),
+        { ...attachment, mimeType: 'image/svg+xml', fileName: 'vector.svg' }
+      )
+    ).not.toBeNull()
+  })
+
+  it('reports a Blob whose type disagrees with the attachment MIME or file name', () => {
+    const jpeg = new Blob([new Uint8Array([1])], { type: 'image/jpeg' })
+    expect(describeIncomingChatImageBlobProblem(jpeg, attachment)).not.toBeNull()
+    expect(
+      describeIncomingChatImageBlobProblem(jpeg, { ...attachment, mimeType: undefined })
+    ).not.toBeNull()
+    expect(
+      describeIncomingChatImageBlobProblem(jpeg, {
+        ...attachment,
+        mimeType: 'image/jpeg',
+        fileName: 'photo.png'
+      })
+    ).not.toBeNull()
+    expect(
+      describeIncomingChatImageBlobProblem(jpeg, {
+        ...attachment,
+        mimeType: 'image/jpeg',
+        fileName: 'photo.jpg'
+      })
+    ).toBeNull()
   })
 })
 

@@ -4022,6 +4022,198 @@ describe('ChatPage runtime workflow integration', () => {
     }
   })
 
+  it('still merges a session another writer stored before this page own save when a reply completes', async () => {
+    const loadingIds = (): string[] =>
+      JSON.parse(
+        localStorage.getItem(scopedStorageKey(STORAGE_KEY_LOADING_IDS, 'runtime-flow')) || '[]'
+      )
+    renderChatPage()
+    await waitFor(() => expect(screen.getByTestId('chat-composer-mock')).toBeInTheDocument())
+    await waitFor(() => expect(readCurrentSessionState()?.id).toBeTruthy())
+    await waitFor(() => expect(hoisted.loadAllSessionsMock).toHaveBeenCalled())
+    hoisted.loadAllSessionsMock.mockClear()
+
+    // Another writer of the same scope stores a session before this page's own saves. The
+    // in-memory scope revision (this window) does not move for it.
+    const otherWriterSession: ChatSession = {
+      id: 'other-writer-session',
+      title: 'From another writer',
+      messages: [{ role: 'user', content: 'written by the other writer' }],
+      createdAt: Date.now() + 10000
+    }
+    hoisted.storedSessions.value = [...hoisted.storedSessions.value, otherWriterSession]
+
+    fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
+      target: { value: 'a reply after the other writer stored' }
+    })
+    fireEvent.click(screen.getByTestId('chat-composer-send-mock'))
+    await waitFor(() =>
+      expect(readCurrentSessionState()?.messages.at(-1)?.content).toBe('default reply')
+    )
+    await waitFor(() => expect(loadingIds()).toHaveLength(0))
+    await waitFor(() => expect(hoisted.loadAllSessionsMock).toHaveBeenCalled())
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    })
+    // The page's list has the other writer's session: it can be opened.
+    await dispatchSwitchSession(otherWriterSession.id)
+    await waitFor(() => expect(readCurrentSessionState()?.id).toBe(otherWriterSession.id))
+    expect(readCurrentSessionState()?.messages[0]?.content).toBe('written by the other writer')
+  })
+
+  it('the 2 second poll still reads a session another writer stored before this page own save', async () => {
+    let finishRequest!: (value: { content: string }) => void
+    hoisted.requestChatCompletionMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRequest = resolve
+        })
+    )
+    hoisted.scopeRevision.value = 7
+    const loadingIds = (): string[] =>
+      JSON.parse(
+        localStorage.getItem(scopedStorageKey(STORAGE_KEY_LOADING_IDS, 'runtime-flow')) || '[]'
+      )
+    const ui = (active: boolean) => (
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <ChatPage compact active={active} storageScope="runtime-flow" />
+        </ThemeProvider>
+      </MemoryRouter>
+    )
+    const page = render(ui(true))
+    await waitFor(() => expect(screen.getByTestId('chat-composer-mock')).toBeInTheDocument())
+    await dispatchNewSession({ profileId: 'vision-model', initialMessage: 'Keep working.' })
+    await waitFor(() => expect(hoisted.requestChatCompletionMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(loadingIds()).toHaveLength(1))
+    const runningId = hoisted.storedSessions.value.find(
+      (session) => session.title === 'Keep working.'
+    )!.id
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 700))
+    })
+
+    // Leaving the thread and coming back starts the 2 second poll for the running task.
+    page.rerender(ui(false))
+    page.rerender(ui(true))
+    await waitFor(() => expect(hoisted.loadAllSessionsMock).toHaveBeenCalled())
+    await act(async () => {
+      await Promise.resolve()
+    })
+    hoisted.loadAllSessionsMock.mockClear()
+    // The first tick reads once and remembers the scope revision it merged.
+    await waitFor(() => expect(hoisted.loadAllSessionsMock).toHaveBeenCalledTimes(1), {
+      timeout: 4000
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    // Another writer stores a session (revision 8), then this page saves its own draft: the
+    // moved revision is read once and the other writer's session is merged.
+    hoisted.scopeRevision.value = 8
+    const otherWriterSession: ChatSession = {
+      id: 'poll-other-writer-session',
+      title: 'Poll other writer',
+      messages: [{ role: 'user', content: 'stored by another writer' }],
+      createdAt: 400000
+    }
+    hoisted.storedSessions.value = [...hoisted.storedSessions.value, otherWriterSession]
+    fireEvent.change(screen.getByTestId('chat-composer-input-mock'), {
+      target: { value: 'typing while the task runs' }
+    })
+    await waitFor(() =>
+      expect(
+        hoisted.storedSessions.value.find((session) => session.id === runningId)?.draft?.inputValue
+      ).toBe('typing while the task runs')
+    )
+    await waitFor(() => expect(hoisted.loadAllSessionsMock).toHaveBeenCalledTimes(2), {
+      timeout: 4000
+    })
+    await dispatchSwitchSession(otherWriterSession.id)
+    await waitFor(() => expect(readCurrentSessionState()?.id).toBe(otherWriterSession.id))
+    expect(readCurrentSessionState()?.messages[0]?.content).toBe('stored by another writer')
+    await dispatchSwitchSession(runningId)
+    await waitFor(() => expect(readCurrentSessionState()?.id).toBe(runningId))
+
+    // The final reload when the task ends is kept.
+    await act(async () => finishRequest({ content: 'finished after the poll test' }))
+    await waitFor(() => expect(loadingIds()).toHaveLength(0))
+    await waitFor(() =>
+      expect(readCurrentSessionState()?.messages.at(-1)?.content).toBe(
+        'finished after the poll test'
+      )
+    )
+  }, 40000)
+
+  it('an in-flight poll read of the previous scope cannot pollute the scope switched to', async () => {
+    const a = 'scope-poll-a'
+    const b = 'scope-poll-b'
+    const sessionA: ChatSession = {
+      id: 'poll-scope-session-a',
+      title: 'Owner A',
+      profileId: 'base-model',
+      messages: [{ role: 'assistant', content: 'A initial' }]
+    }
+    const sessionB: ChatSession = {
+      id: 'poll-scope-session-b',
+      title: 'Owner B',
+      profileId: 'base-model',
+      messages: [{ role: 'assistant', content: 'B initial' }]
+    }
+    hoisted.scopedTestSessions.value = { [a]: [sessionA], [b]: [sessionB] }
+    let pendingRead: ((sessions: ChatSession[]) => void) | null = null
+    let aReads = 0
+    hoisted.loadAllSessionsMock.mockImplementation((scope: string) => {
+      if (scope === a) {
+        aReads += 1
+        if (aReads >= 2) {
+          // The poll tick's read of scope A stays in flight across the switch below.
+          return new Promise<ChatSession[]>((resolve) => {
+            pendingRead = resolve
+          })
+        }
+      }
+      return Promise.resolve(cloneValue(hoisted.scopedTestSessions.value?.[scope] ?? []))
+    })
+    localStorage.setItem(scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, a), sessionA.id)
+    localStorage.setItem(scopedStorageKey(STORAGE_KEY_CURRENT_SESSION_ID, b), sessionB.id)
+    localStorage.setItem(
+      scopedStorageKey(STORAGE_KEY_LOADING_IDS, a),
+      JSON.stringify([sessionA.id])
+    )
+    const ui = (scope: string) => (
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <ChatPage compact active storageScope={scope} />
+        </ThemeProvider>
+      </MemoryRouter>
+    )
+    const page = render(ui(a))
+    try {
+      await waitFor(() => expect(readCurrentSessionState()?.title).toBe('Owner A'))
+      await waitFor(() => expect(pendingRead).not.toBeNull(), { timeout: 4000 })
+      page.rerender(ui(b))
+      await waitFor(() => expect(readCurrentSessionState()?.title).toBe('Owner B'))
+      // Resolve the stale scope-A poll read with data that must not reach scope B.
+      await act(async () => {
+        pendingRead!([
+          {
+            ...sessionA,
+            title: 'STALE SCOPE A',
+            messages: [{ role: 'assistant', content: 'STALE_A_TEXT' }]
+          }
+        ])
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(readCurrentSessionState()?.title).toBe('Owner B')
+      expect(JSON.stringify(readCurrentSessionState())).not.toContain('STALE')
+    } finally {
+      page.unmount()
+    }
+  })
+
   it('does not reload deleted sessions back into the body for preview-only refreshes', async () => {
     const deletedSession: ChatSession = {
       id: 'deleted-preview-only-session',
