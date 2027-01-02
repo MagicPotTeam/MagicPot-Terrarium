@@ -1,0 +1,4822 @@
+{
+  "node": "v24.18.0",
+  "platform": "win32",
+  "results": [
+    {
+      "group": "unlink",
+      "entries": {
+        "entries": [
+          {
+            "label": "plain",
+            "ok": true,
+            "value": null
+          },
+          {
+            "label": "readonly",
+            "ok": true,
+            "value": null
+          },
+          {
+            "label": "directory",
+            "ok": false,
+            "error": {
+              "code": "EPERM",
+              "syscall": "unlink",
+              "path": "<root>\\unlink\\adir"
+            }
+          },
+          {
+            "label": "missing",
+            "ok": false,
+            "error": {
+              "code": "ENOENT",
+              "syscall": "unlink",
+              "path": "<root>\\unlink\\missing.txt"
+            }
+          }
+        ],
+        "after": [
+          "adir/"
+        ]
+      }
+    },
+    {
+      "group": "rename",
+      "entries": {
+        "entries": [
+          {
+            "label": "over existing file",
+            "ok": true,
+            "value": null
+          },
+          {
+            "label": "over existing read-only file",
+            "ok": false,
+            "error": {
+              "code": "EPERM",
+              "syscall": "rename",
+              "path": "<root>\\rename\\sub\\ro.txt",
+              "dest": "<root>\\rename\\sub\\rodst.txt"
+            }
+          },
+          {
+            "label": "source missing",
+            "ok": false,
+            "error": {
+              "code": "ENOENT",
+              "syscall": "rename",
+              "path": "<root>\\rename\\sub\\nope.txt",
+              "dest": "<root>\\rename\\sub\\x.txt"
+            }
+          },
+          {
+            "label": "dest is directory",
+            "ok": false,
+            "error": {
+              "code": "EPERM",
+              "syscall": "rename",
+              "path": "<root>\\rename\\sub\\dst.txt",
+              "dest": "<root>\\rename\\sub\\emptydir"
+            }
+          },
+          {
+            "label": "dest parent missing",
+            "ok": false,
+            "error": {
+              "code": "ENOENT",
+              "syscall": "rename",
+              "path": "<root>\\rename\\sub\\dst.txt",
+              "dest": "<root>\\rename\\sub\\nodir\\x.txt"
+            }
+          },
+          {
+            "label": "dir onto empty dir",
+            "ok": false,
+            "error": {
+              "code": "EPERM",
+              "syscall": "rename",
+              "path": "<root>\\rename\\sub\\fulldir",
+              "dest": "<root>\\rename\\sub\\emptydir"
+            }
+          },
+          {
+            "label": "dir onto dir with content",
+            "ok": false,
+            "error": {
+              "code": "EPERM",
+              "syscall": "rename",
+              "path": "<root>\\rename\\sub\\emptydir",
+              "dest": "<root>\\rename\\sub\\fulldir"
+            }
+          }
+        ],
+        "after": [
+          "sub/",
+          "sub\\dst.txt:SRC",
+          "sub\\emptydir/",
+          "sub\\fulldir/",
+          "sub\\fulldir\\inside.txt:I",
+          "sub\\ro.txt:RO",
+          "sub\\rodst.txt:RODST"
+        ],
+        "rodst": {
+          "file": true,
+          "dir": false,
+          "symlink": false,
+          "readonly": true,
+          "size": 5
+        }
+      }
+    },
+    {
+      "group": "copyfile",
+      "entries": {
+        "entries": [
+          {
+            "label": "over existing file",
+            "ok": true,
+            "value": null
+          },
+          {
+            "label": "read-only source to new name",
+            "ok": true,
+            "value": null
+          },
+          {
+            "label": "over existing read-only file",
+            "ok": false,
+            "error": {
+              "code": "EPERM",
+              "syscall": "copyfile",
+              "path": "<root>\\copyfile\\sub\\src.txt",
+              "dest": "<root>\\copyfile\\sub\\rodst.txt"
+            }
+          },
+          {
+            "label": "source missing",
+            "ok": false,
+            "error": {
+              "code": "ENOENT",
+              "syscall": "copyfile",
+              "path": "<root>\\copyfile\\sub\\nope.txt",
+              "dest": "<root>\\copyfile\\sub\\x.txt"
+            }
+          },
+          {
+            "label": "dest is directory",
+            "ok": false,
+            "error": {
+              "code": "EPERM",
+              "syscall": "copyfile",
+              "path": "<root>\\copyfile\\sub\\src.txt",
+              "dest": "<root>\\copyfile\\sub\\adir"
+            }
+          },
+          {
+            "label": "source is directory",
+            "ok": false,
+            "error": {
+              "code": "EPERM",
+              "syscall": "copyfile",
+              "path": "<root>\\copyfile\\sub\\adir",
+              "dest": "<root>\\copyfile\\sub\\x.txt"
+            }
+          },
+          {
+            "label": "dest parent missing",
+            "ok": false,
+            "error": {
+              "code": "ENOENT",
+              "syscall": "copyfile",
+              "path": "<root>\\copyfile\\sub\\src.txt",
+              "dest": "<root>\\copyfile\\sub\\nodir\\x.txt"
+            }
+          }
+        ],
+        "after": [
+          "sub/",
+          "sub\\adir/",
+          "sub\\dst.txt:SRC",
+          "sub\\ro.txt:RO",
+          "sub\\rocopy.txt:RO",
+          "sub\\rodst.txt:RODST",
+          "sub\\src.txt:SRC"
+        ],
+        "dst": {
+          "file": true,
+          "dir": false,
+          "symlink": false,
+          "readonly": false,
+          "size": 3
+        },
+        "rocopy": {
+          "file": true,
+          "dir": false,
+          "symlink": false,
+          "readonly": true,
+          "size": 2
+        },
+        "rodst": {
+          "file": true,
+          "dir": false,
+          "symlink": false,
+          "readonly": true,
+          "size": 5
+        }
+      }
+    },
+    {
+      "group": "mkdir",
+      "entries": {
+        "entries": [
+          {
+            "label": "existing directory",
+            "ok": true,
+            "value": null
+          },
+          {
+            "label": "existing file",
+            "ok": false,
+            "error": {
+              "code": "EEXIST",
+              "syscall": "mkdir",
+              "path": "<root>\\mkdir\\afile"
+            }
+          },
+          {
+            "label": "file in the middle",
+            "ok": false,
+            "error": {
+              "code": "ENOTDIR",
+              "syscall": "mkdir",
+              "path": "<root>\\mkdir\\afile"
+            }
+          },
+          {
+            "label": "missing parents",
+            "ok": true,
+            "value": "\\\\?\\<root>\\mkdir\\new"
+          },
+          {
+            "label": "drive root",
+            "ok": false,
+            "error": {
+              "code": "EPERM",
+              "syscall": "mkdir",
+              "path": "C:\\"
+            }
+          },
+          {
+            "label": "trailing separator",
+            "ok": true,
+            "value": "\\\\?\\<root>\\mkdir\\slash"
+          },
+          {
+            "label": "missing drive",
+            "ok": false,
+            "error": {
+              "code": "ENOENT",
+              "syscall": "mkdir",
+              "path": "<cwd>\\ZZ:\\nope\\nope"
+            }
+          },
+          {
+            "label": "non recursive existing",
+            "ok": false,
+            "error": {
+              "code": "EEXIST",
+              "syscall": "mkdir",
+              "path": "<root>\\mkdir\\adir"
+            }
+          }
+        ],
+        "after": [
+          "adir/",
+          "afile:x",
+          "new/",
+          "new\\deeper/",
+          "new\\deeper\\still/",
+          "slash/"
+        ]
+      }
+    },
+    {
+      "group": "readdir",
+      "entries": {
+        "entries": [
+          {
+            "label": "missing",
+            "ok": false,
+            "error": {
+              "code": "ENOENT",
+              "syscall": "scandir",
+              "path": "<root>\\readdir\\missing"
+            }
+          },
+          {
+            "label": "file",
+            "ok": false,
+            "error": {
+              "code": "ENOTDIR",
+              "syscall": "scandir",
+              "path": "<root>\\readdir\\afile"
+            }
+          },
+          {
+            "label": "order",
+            "ok": true,
+            "value": [
+              "1=f",
+              "a=f",
+              "A.json=f",
+              "b.json=f",
+              "c=f",
+              "Z.txt=f",
+              "_x=f",
+              "ünï=f",
+              "中文=f",
+              "😀=f"
+            ]
+          }
+        ],
+        "after": [
+          "afile:x",
+          "order/",
+          "order\\1:",
+          "order\\a:",
+          "order\\A.json:",
+          "order\\b.json:",
+          "order\\c:",
+          "order\\Z.txt:",
+          "order\\_x:",
+          "order\\ünï:",
+          "order\\中文:",
+          "order\\😀:"
+        ]
+      }
+    },
+    {
+      "group": "readfile",
+      "entries": {
+        "entries": [
+          {
+            "label": "plain",
+            "ok": true,
+            "value": "hello"
+          },
+          {
+            "label": "read-only",
+            "ok": true,
+            "value": "ro"
+          },
+          {
+            "label": "directory",
+            "ok": false,
+            "error": {
+              "code": "EISDIR",
+              "syscall": "read"
+            }
+          },
+          {
+            "label": "empty directory",
+            "ok": false,
+            "error": {
+              "code": "EISDIR",
+              "syscall": "read"
+            }
+          },
+          {
+            "label": "missing",
+            "ok": false,
+            "error": {
+              "code": "ENOENT",
+              "syscall": "open",
+              "path": "<root>\\readfile\\missing.txt"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "group": "writefile",
+      "entries": {
+        "entries": [
+          {
+            "label": "plain",
+            "ok": true,
+            "value": null
+          },
+          {
+            "label": "directory",
+            "ok": false,
+            "error": {
+              "code": "EISDIR",
+              "syscall": "open",
+              "path": "<root>\\writefile\\adir"
+            }
+          },
+          {
+            "label": "parent missing",
+            "ok": false,
+            "error": {
+              "code": "ENOENT",
+              "syscall": "open",
+              "path": "<root>\\writefile\\nodir\\new.txt"
+            }
+          },
+          {
+            "label": "read-only file",
+            "ok": false,
+            "error": {
+              "code": "EPERM",
+              "syscall": "open",
+              "path": "<root>\\writefile\\ro.txt"
+            }
+          },
+          {
+            "label": "wx existing",
+            "ok": false,
+            "error": {
+              "code": "EEXIST",
+              "syscall": "open",
+              "path": "<root>\\writefile\\new.txt"
+            }
+          },
+          {
+            "label": "wx in missing dir",
+            "ok": false,
+            "error": {
+              "code": "ENOENT",
+              "syscall": "open",
+              "path": "<root>\\writefile\\nodir\\n.txt"
+            }
+          }
+        ],
+        "after": [
+          "adir/",
+          "hidden.txt:H",
+          "new.txt:NEW",
+          "ro.txt:RO"
+        ],
+        "ro": {
+          "file": true,
+          "dir": false,
+          "symlink": false,
+          "readonly": true,
+          "size": 2
+        }
+      }
+    },
+    {
+      "group": "rmdir",
+      "entries": {
+        "entries": [
+          {
+            "label": "rmdir non-empty",
+            "ok": false,
+            "error": {
+              "code": "ENOTEMPTY",
+              "syscall": "rmdir",
+              "path": "<root>\\rm\\full"
+            }
+          }
+        ],
+        "after": [
+          "full/",
+          "full\\x:"
+        ]
+      }
+    },
+    {
+      "group": "rm-readonly",
+      "entries": {
+        "entries": [
+          {
+            "label": "dir with a read-only file",
+            "ok": true,
+            "value": null
+          }
+        ],
+        "after": [],
+        "b": null
+      }
+    },
+    {
+      "group": "rm-readonly-dir",
+      "entries": {
+        "entries": [
+          {
+            "label": "dir with a read-only empty directory",
+            "ok": true,
+            "value": null
+          }
+        ],
+        "after": []
+      }
+    },
+    {
+      "group": "rm-order",
+      "entries": {
+        "entries": [
+          {
+            "label": "plain",
+            "ok": true,
+            "value": null
+          }
+        ],
+        "after": []
+      }
+    },
+    {
+      "group": "rm-readonly-top",
+      "entries": {
+        "entries": [
+          {
+            "label": "rmdir read-only empty dir",
+            "ok": true,
+            "value": null
+          },
+          {
+            "label": "rm read-only top dir",
+            "ok": true,
+            "value": null
+          }
+        ],
+        "after": []
+      }
+    },
+    {
+      "group": "rm-fail-order",
+      "entries": {
+        "entries": [
+          {
+            "label": "rm with a locked file in a sub directory",
+            "ok": false,
+            "error": {
+              "code": "EBUSY",
+              "syscall": "unlink",
+              "path": "<root>\\rm-fail-order\\d\\sub\\b.txt"
+            }
+          }
+        ],
+        "after": [
+          "d/",
+          "d\\sub/",
+          "d\\sub\\b.txt:<unreadable>"
+        ]
+      }
+    },
+    {
+      "group": "rm-misc",
+      "entries": {
+        "entries": [
+          {
+            "label": "missing with force",
+            "ok": true,
+            "value": null
+          },
+          {
+            "label": "file with recursive",
+            "ok": true,
+            "value": null
+          },
+          {
+            "label": "file without force",
+            "ok": false,
+            "error": {
+              "code": "ENOENT",
+              "syscall": "lstat",
+              "path": "<root>\\rm-misc\\missing"
+            }
+          }
+        ],
+        "after": [
+          "d/",
+          "d\\x:x"
+        ]
+      }
+    },
+    {
+      "group": "links",
+      "entries": {
+        "entries": [
+          {
+            "label": "stat junction",
+            "ok": false,
+            "error": {
+              "code": "UNKNOWN",
+              "syscall": "stat",
+              "path": "<root>\\links\\junction"
+            }
+          },
+          {
+            "label": "lstat junction",
+            "ok": true,
+            "value": {
+              "dir": false,
+              "link": true,
+              "file": false
+            }
+          },
+          {
+            "label": "readFile junction dir",
+            "ok": false,
+            "error": {
+              "code": "UNKNOWN",
+              "syscall": "open",
+              "path": "<root>\\links\\junction"
+            }
+          },
+          {
+            "label": "realpath case",
+            "ok": true,
+            "value": "same"
+          },
+          {
+            "label": "realpath missing",
+            "ok": false,
+            "error": {
+              "code": "ENOENT",
+              "syscall": "realpath",
+              "path": "<root>\\links\\missing"
+            }
+          },
+          {
+            "label": "realpath junction",
+            "ok": false,
+            "error": {
+              "code": "UNKNOWN",
+              "syscall": "realpath",
+              "path": "<root>\\links\\junction"
+            }
+          },
+          {
+            "label": "unlink junction",
+            "ok": true,
+            "value": null
+          },
+          {
+            "label": "rmdir junction",
+            "ok": false,
+            "error": {
+              "code": "ENOENT",
+              "syscall": "rmdir",
+              "path": "<root>\\links\\junction"
+            }
+          }
+        ],
+        "dirents": [
+          {
+            "name": "dlink",
+            "file": false,
+            "dir": false,
+            "link": true
+          },
+          {
+            "name": "flink",
+            "file": false,
+            "dir": false,
+            "link": true
+          },
+          {
+            "name": "junction",
+            "file": false,
+            "dir": false,
+            "link": true
+          },
+          {
+            "name": "target",
+            "file": false,
+            "dir": true,
+            "link": false
+          }
+        ],
+        "fileSymlink": true,
+        "dirSymlink": true,
+        "after": [
+          "dlink:L",
+          "flink:L",
+          "target/",
+          "target\\t.txt:T"
+        ]
+      }
+    },
+    {
+      "group": "rm-links",
+      "entries": {
+        "entries": [
+          {
+            "label": "rm dir with junction",
+            "ok": true,
+            "value": null
+          }
+        ],
+        "fileSymlink": true,
+        "after": [
+          "outside/",
+          "outside\\keep.txt:KEEP"
+        ]
+      }
+    },
+    {
+      "group": "long",
+      "entries": {
+        "entries": [
+          {
+            "label": "path length",
+            "ok": true,
+            "value": 1077
+          },
+          {
+            "label": "mkdir recursive long",
+            "ok": true,
+            "value": "\\\\?\\<root>\\long\\level-0-padding-padding"
+          },
+          {
+            "label": "writeFile long",
+            "ok": true,
+            "value": null
+          },
+          {
+            "label": "readFile long",
+            "ok": true,
+            "value": "LONG"
+          },
+          {
+            "label": "stat long",
+            "ok": true,
+            "value": 4
+          },
+          {
+            "label": "unlink long",
+            "ok": true,
+            "value": null
+          },
+          {
+            "label": "rmdir deep chain",
+            "ok": true,
+            "value": "ok"
+          }
+        ],
+        "after": []
+      }
+    },
+    {
+      "group": "names",
+      "entries": {
+        "entries": [
+          {
+            "label": "trailing dot",
+            "ok": true,
+            "value": [
+              "dot."
+            ]
+          },
+          {
+            "label": "trailing space",
+            "ok": true,
+            "value": [
+              "dot.",
+              "space "
+            ]
+          },
+          {
+            "label": "stat with trailing dot",
+            "ok": true,
+            "value": false
+          },
+          {
+            "label": "emoji and chinese",
+            "ok": true,
+            "value": [
+              "dot.",
+              "plain",
+              "space ",
+              "😀 中文.txt"
+            ]
+          },
+          {
+            "label": "rename onto trailing dot",
+            "ok": true,
+            "value": [
+              "dot.",
+              "plain",
+              "renamed.",
+              "space "
+            ]
+          }
+        ],
+        "after": [
+          "dot.:D",
+          "plain:P",
+          "renamed.:U",
+          "space :S"
+        ]
+      }
+    },
+    {
+      "group": "utf8",
+      "entries": {
+        "entries": [
+          {
+            "seq": [
+              255
+            ],
+            "text": "\ufffd",
+            "units": [
+              "fffd"
+            ],
+            "length": 1
+          },
+          {
+            "seq": [
+              128
+            ],
+            "text": "\ufffd",
+            "units": [
+              "fffd"
+            ],
+            "length": 1
+          },
+          {
+            "seq": [
+              192,
+              128
+            ],
+            "text": "\ufffd\ufffd",
+            "units": [
+              "fffd",
+              "fffd"
+            ],
+            "length": 2
+          },
+          {
+            "seq": [
+              193,
+              191
+            ],
+            "text": "\ufffd\ufffd",
+            "units": [
+              "fffd",
+              "fffd"
+            ],
+            "length": 2
+          },
+          {
+            "seq": [
+              224,
+              128,
+              128
+            ],
+            "text": "\ufffd\ufffd\ufffd",
+            "units": [
+              "fffd",
+              "fffd",
+              "fffd"
+            ],
+            "length": 3
+          },
+          {
+            "seq": [
+              237,
+              160,
+              128
+            ],
+            "text": "\ufffd\ufffd\ufffd",
+            "units": [
+              "fffd",
+              "fffd",
+              "fffd"
+            ],
+            "length": 3
+          },
+          {
+            "seq": [
+              237,
+              191,
+              191
+            ],
+            "text": "\ufffd\ufffd\ufffd",
+            "units": [
+              "fffd",
+              "fffd",
+              "fffd"
+            ],
+            "length": 3
+          },
+          {
+            "seq": [
+              244,
+              144,
+              128,
+              128
+            ],
+            "text": "\ufffd\ufffd\ufffd\ufffd",
+            "units": [
+              "fffd",
+              "fffd",
+              "fffd",
+              "fffd"
+            ],
+            "length": 4
+          },
+          {
+            "seq": [
+              240,
+              159,
+              146
+            ],
+            "text": "\ufffd",
+            "units": [
+              "fffd"
+            ],
+            "length": 1
+          },
+          {
+            "seq": [
+              240,
+              159
+            ],
+            "text": "\ufffd",
+            "units": [
+              "fffd"
+            ],
+            "length": 1
+          },
+          {
+            "seq": [
+              226,
+              130
+            ],
+            "text": "\ufffd",
+            "units": [
+              "fffd"
+            ],
+            "length": 1
+          },
+          {
+            "seq": [
+              226,
+              40,
+              161
+            ],
+            "text": "\ufffd(\ufffd",
+            "units": [
+              "fffd",
+              "28",
+              "fffd"
+            ],
+            "length": 3
+          },
+          {
+            "seq": [
+              240,
+              159,
+              146,
+              169
+            ],
+            "text": "💩",
+            "units": [
+              "1f4a9"
+            ],
+            "length": 2
+          },
+          {
+            "seq": [
+              194
+            ],
+            "text": "\ufffd",
+            "units": [
+              "fffd"
+            ],
+            "length": 1
+          },
+          {
+            "seq": [
+              160,
+              161
+            ],
+            "text": "\ufffd\ufffd",
+            "units": [
+              "fffd",
+              "fffd"
+            ],
+            "length": 2
+          },
+          {
+            "seq": [
+              245,
+              128,
+              128,
+              128
+            ],
+            "text": "\ufffd\ufffd\ufffd\ufffd",
+            "units": [
+              "fffd",
+              "fffd",
+              "fffd",
+              "fffd"
+            ],
+            "length": 4
+          },
+          {
+            "seq": [
+              248,
+              136,
+              128,
+              128,
+              128
+            ],
+            "text": "\ufffd\ufffd\ufffd\ufffd\ufffd",
+            "units": [
+              "fffd",
+              "fffd",
+              "fffd",
+              "fffd",
+              "fffd"
+            ],
+            "length": 5
+          },
+          {
+            "seq": [
+              254,
+              254,
+              255,
+              255
+            ],
+            "text": "\ufffd\ufffd\ufffd\ufffd",
+            "units": [
+              "fffd",
+              "fffd",
+              "fffd",
+              "fffd"
+            ],
+            "length": 4
+          },
+          {
+            "seq": [
+              239,
+              191,
+              190
+            ],
+            "text": "￾",
+            "units": [
+              "fffe"
+            ],
+            "length": 1
+          },
+          {
+            "seq": [
+              239,
+              183,
+              144
+            ],
+            "text": "﷐",
+            "units": [
+              "fdd0"
+            ],
+            "length": 1
+          },
+          {
+            "seq": [
+              240,
+              128,
+              128,
+              128
+            ],
+            "text": "\ufffd\ufffd\ufffd\ufffd",
+            "units": [
+              "fffd",
+              "fffd",
+              "fffd",
+              "fffd"
+            ],
+            "length": 4
+          },
+          {
+            "seq": [
+              240,
+              159,
+              146,
+              169,
+              255,
+              240
+            ],
+            "text": "💩\ufffd\ufffd",
+            "units": [
+              "1f4a9",
+              "fffd",
+              "fffd"
+            ],
+            "length": 4
+          },
+          {
+            "seq": [
+              65,
+              240,
+              159
+            ],
+            "text": "A\ufffd",
+            "units": [
+              "41",
+              "fffd"
+            ],
+            "length": 2
+          },
+          {
+            "seq": [
+              240,
+              159,
+              65
+            ],
+            "text": "\ufffdA",
+            "units": [
+              "fffd",
+              "41"
+            ],
+            "length": 2
+          }
+        ]
+      }
+    },
+    {
+      "group": "locked",
+      "entries": {
+        "entries": [
+          {
+            "label": "readFile",
+            "ok": false,
+            "error": {
+              "code": "EBUSY",
+              "syscall": "open",
+              "path": "<root>\\locked\\locked.txt"
+            }
+          },
+          {
+            "label": "writeFile",
+            "ok": false,
+            "error": {
+              "code": "EBUSY",
+              "syscall": "open",
+              "path": "<root>\\locked\\locked.txt"
+            }
+          },
+          {
+            "label": "unlink",
+            "ok": false,
+            "error": {
+              "code": "EBUSY",
+              "syscall": "unlink",
+              "path": "<root>\\locked\\locked.txt"
+            }
+          },
+          {
+            "label": "rename away",
+            "ok": false,
+            "error": {
+              "code": "EBUSY",
+              "syscall": "rename",
+              "path": "<root>\\locked\\locked.txt",
+              "dest": "<root>\\locked\\moved.txt"
+            }
+          },
+          {
+            "label": "copyFile from locked",
+            "ok": false,
+            "error": {
+              "code": "EBUSY",
+              "syscall": "copyfile",
+              "path": "<root>\\locked\\locked.txt",
+              "dest": "<root>\\locked\\copy.txt"
+            }
+          },
+          {
+            "label": "stat locked",
+            "ok": true,
+            "value": 6
+          },
+          {
+            "label": "rm dir",
+            "ok": false,
+            "error": {
+              "code": "EBUSY",
+              "syscall": "unlink",
+              "path": "<root>\\locked\\locked.txt"
+            }
+          }
+        ],
+        "after": [
+          "locked.txt:<unreadable>"
+        ]
+      }
+    },
+    {
+      "group": "copy-time",
+      "entries": {
+        "entries": [
+          {
+            "label": "mtime copied",
+            "ok": true,
+            "value": "same"
+          }
+        ]
+      }
+    },
+    {
+      "group": "trim",
+      "entries": {
+        "entries": [
+          {
+            "cp": "feff",
+            "trimmed": true
+          },
+          {
+            "cp": "85",
+            "trimmed": false
+          },
+          {
+            "cp": "a0",
+            "trimmed": true
+          },
+          {
+            "cp": "1680",
+            "trimmed": true
+          },
+          {
+            "cp": "2000",
+            "trimmed": true
+          },
+          {
+            "cp": "200a",
+            "trimmed": true
+          },
+          {
+            "cp": "200b",
+            "trimmed": false
+          },
+          {
+            "cp": "2028",
+            "trimmed": true
+          },
+          {
+            "cp": "2029",
+            "trimmed": true
+          },
+          {
+            "cp": "202f",
+            "trimmed": true
+          },
+          {
+            "cp": "205f",
+            "trimmed": true
+          },
+          {
+            "cp": "3000",
+            "trimmed": true
+          },
+          {
+            "cp": "180e",
+            "trimmed": false
+          },
+          {
+            "cp": "9",
+            "trimmed": true
+          },
+          {
+            "cp": "b",
+            "trimmed": true
+          },
+          {
+            "cp": "c",
+            "trimmed": true
+          },
+          {
+            "cp": "20",
+            "trimmed": true
+          },
+          {
+            "cp": "1c",
+            "trimmed": false
+          },
+          {
+            "cp": "7f",
+            "trimmed": false
+          },
+          {
+            "cp": "2060",
+            "trimmed": false
+          }
+        ]
+      }
+    },
+    {
+      "group": "json",
+      "entries": {
+        "entries": [
+          {
+            "text": "{\"a\":1}",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "{\"a\":1,}",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "{a:1}",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "{'a':1}",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "[1,2]",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "[1,2,]",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "01",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "1.",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": ".5",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "+1",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "-0",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "1e999",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "-1e-999",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "0x10",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "NaN",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "Infinity",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "\"\\x41\"",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "\"\\u0041\"",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "\"\\uD83D\\uDE00\"",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "\"\\uD800\"",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "\"\\uD800x\"",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "\"\\uD800\\u0041\"",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "\"\\uDC00\"",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "\"raw    \"",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "\"tab\there\"",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "\"\u0001\"",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "  {\"b\":1}  ",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "\n{\"b\":1}\n",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "   ",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "{\"a\":1}{\"b\":2}",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "true",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "null",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "\"str\"",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "1e5",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "1E+2",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "{\"keys\":[\"a\",\"b\"]}",
+            "ok": true,
+            "keys": [
+              "a",
+              "b"
+            ]
+          },
+          {
+            "text": "{\"keys\":\"a\"}",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "{\"keys\":[1,\"a\",null,{\"x\":1},[\"y\"]]}",
+            "ok": true,
+            "keys": [
+              "a"
+            ]
+          },
+          {
+            "text": "{\"keys\":[\"a\"],\"keys\":[\"c\"]}",
+            "ok": true,
+            "keys": [
+              "c"
+            ]
+          },
+          {
+            "text": "[{\"keys\":[\"a\"]}]",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "null",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "{\"keys\":[]}",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": null,
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "﻿{\"keys\":[\"a\"]}",
+            "ok": false,
+            "keys": [
+              "a"
+            ]
+          },
+          {
+            "text": "\u0000\u0000{\"keys\":[\"a\"]}",
+            "ok": false,
+            "keys": [
+              "a"
+            ]
+          },
+          {
+            "text": "﻿",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "\u0000",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "{\"keys\":[\"a\",\"a\"]}",
+            "ok": true,
+            "keys": [
+              "a"
+            ]
+          },
+          {
+            "text": "{\"keys\":[\"a\",\"b\",\"a\"]}",
+            "ok": true,
+            "keys": [
+              "a",
+              "b"
+            ]
+          },
+          {
+            "text": "{\"keys\":[\"a😀\",\"ünï\"]}",
+            "ok": true,
+            "keys": [
+              "a😀",
+              "ünï"
+            ]
+          },
+          {
+            "text": "{\"Keys\":[\"a\"]}",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "{\"keys\":[[\"a\"]]}",
+            "ok": true,
+            "keys": []
+          },
+          {
+            "text": "{\"keys\":[\"\u0000\"]}",
+            "ok": false,
+            "keys": []
+          },
+          {
+            "text": "x{\"keys\":[\"a\"]}",
+            "ok": false,
+            "keys": []
+          }
+        ]
+      }
+    },
+    {
+      "group": "source",
+      "entries": {
+        "entries": [
+          {
+            "text": null,
+            "source": "builtin"
+          },
+          {
+            "text": "{}",
+            "source": "local"
+          },
+          {
+            "text": "null",
+            "source": "local"
+          },
+          {
+            "text": "[]",
+            "source": "local"
+          },
+          {
+            "text": "5",
+            "source": "local"
+          },
+          {
+            "text": "\"builtin\"",
+            "source": "local"
+          },
+          {
+            "text": "true",
+            "source": "local"
+          },
+          {
+            "text": "{bad",
+            "source": "builtin"
+          },
+          {
+            "text": "",
+            "source": "builtin"
+          },
+          {
+            "text": "{\"source\":\"builtin\"}",
+            "source": "builtin"
+          },
+          {
+            "text": "{\"source\":\" builtin \"}",
+            "source": "builtin"
+          },
+          {
+            "text": "{\"source\":\"\"}",
+            "source": "local"
+          },
+          {
+            "text": "{\"source\":\"  \"}",
+            "source": "local"
+          },
+          {
+            "text": "{\"source\":null}",
+            "source": "local"
+          },
+          {
+            "text": "{\"source\":5}",
+            "source": "5"
+          },
+          {
+            "text": "{\"source\":true}",
+            "source": "true"
+          },
+          {
+            "text": "{\"source\":{}}",
+            "source": "[object Object]"
+          },
+          {
+            "text": "{\"source\":[]}",
+            "source": "local"
+          },
+          {
+            "text": "{\"source\":[null]}",
+            "source": "local"
+          },
+          {
+            "text": "{\"source\":[\"builtin\"]}",
+            "source": "builtin"
+          },
+          {
+            "text": "{\"source\":[[\"builtin\"]]}",
+            "source": "builtin"
+          },
+          {
+            "text": "{\"source\":[null,null]}",
+            "source": ","
+          },
+          {
+            "text": "{\"source\":\"Builtin\"}",
+            "source": "Builtin"
+          },
+          {
+            "text": "{\"source\":1e999}",
+            "source": "Infinity"
+          },
+          {
+            "text": "{\"source\":\"local\",\"source\":\"builtin\"}",
+            "source": "builtin"
+          },
+          {
+            "text": "{\"source\":\"builtin\",\"source\":\"local\"}",
+            "source": "local"
+          },
+          {
+            "text": "{\"other\":1}",
+            "source": "local"
+          },
+          {
+            "text": "﻿{\"source\":\"local\"}",
+            "source": "local"
+          },
+          {
+            "text": "\u0000\u0000{\"source\":\"local\"}",
+            "source": "local"
+          },
+          {
+            "text": " {\"source\":\"builtin\"} ",
+            "source": "builtin"
+          }
+        ]
+      }
+    },
+    {
+      "group": "qapp-key",
+      "entries": {
+        "entries": [
+          {
+            "baseDir": "C:\\qApps",
+            "value": "",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": " ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a",
+            "ok": true,
+            "key": "a",
+            "basePath": "C:\\qApps\\a"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a/b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "C:\\qApps\\a\\b"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a\\b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "C:\\qApps\\a\\b"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a//b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "./a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a/.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a/..",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a. ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a/.b",
+            "ok": true,
+            "key": "a/.b",
+            "basePath": "C:\\qApps\\a\\.b"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a/b.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a /b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "C:\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "C:a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "/a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a:b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a?b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a*b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a\"b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a<b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a>b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a|b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a\u0001b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "ünï",
+            "ok": true,
+            "key": "ünï",
+            "basePath": "C:\\qApps\\ünï"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "😀",
+            "ok": true,
+            "key": "😀",
+            "basePath": "C:\\qApps\\😀"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a😀b",
+            "ok": true,
+            "key": "a😀b",
+            "basePath": "C:\\qApps\\a😀b"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "~builtin",
+            "ok": true,
+            "key": "~builtin",
+            "basePath": "C:\\qApps\\~builtin"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a.b",
+            "ok": true,
+            "key": "a.b",
+            "basePath": "C:\\qApps\\a.b"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": ".a",
+            "ok": true,
+            "key": ".a",
+            "basePath": "C:\\qApps\\.a"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "..a",
+            "ok": true,
+            "key": "..a",
+            "basePath": "C:\\qApps\\..a"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "...a",
+            "ok": true,
+            "key": "...a",
+            "basePath": "C:\\qApps\\...a"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a..",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a.b.c",
+            "ok": true,
+            "key": "a.b.c",
+            "basePath": "C:\\qApps\\a.b.c"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "CON",
+            "ok": true,
+            "key": "CON",
+            "basePath": "C:\\qApps\\CON"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "nul.txt",
+            "ok": true,
+            "key": "nul.txt",
+            "basePath": "C:\\qApps\\nul.txt"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a/b/c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "C:\\qApps\\a\\b\\c"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a\\b\\c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "C:\\qApps\\a\\b\\c"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a\\/b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "Ａ",
+            "ok": true,
+            "key": "Ａ",
+            "basePath": "C:\\qApps\\Ａ"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "C:\\qApps\\ab"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "C:\\qApps\\ab"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "C:\\qApps\\a b"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "C:\\qApps\\a b"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a　",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a﻿b",
+            "ok": true,
+            "key": "a﻿b",
+            "basePath": "C:\\qApps\\a﻿b"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a/b c",
+            "ok": true,
+            "key": "a/b c",
+            "basePath": "C:\\qApps\\a\\b c"
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "x.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a\\",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a/\\b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "\u001f",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps",
+            "value": "a\tb",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": " ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a",
+            "ok": true,
+            "key": "a",
+            "basePath": "C:\\qApps\\a"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a/b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "C:\\qApps\\a\\b"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a\\b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "C:\\qApps\\a\\b"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a//b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "./a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a/.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a/..",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a. ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a/.b",
+            "ok": true,
+            "key": "a/.b",
+            "basePath": "C:\\qApps\\a\\.b"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a/b.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a /b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "C:\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "C:a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "/a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a:b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a?b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a*b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a\"b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a<b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a>b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a|b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a\u0001b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "ünï",
+            "ok": true,
+            "key": "ünï",
+            "basePath": "C:\\qApps\\ünï"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "😀",
+            "ok": true,
+            "key": "😀",
+            "basePath": "C:\\qApps\\😀"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a😀b",
+            "ok": true,
+            "key": "a😀b",
+            "basePath": "C:\\qApps\\a😀b"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "~builtin",
+            "ok": true,
+            "key": "~builtin",
+            "basePath": "C:\\qApps\\~builtin"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a.b",
+            "ok": true,
+            "key": "a.b",
+            "basePath": "C:\\qApps\\a.b"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": ".a",
+            "ok": true,
+            "key": ".a",
+            "basePath": "C:\\qApps\\.a"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "..a",
+            "ok": true,
+            "key": "..a",
+            "basePath": "C:\\qApps\\..a"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "...a",
+            "ok": true,
+            "key": "...a",
+            "basePath": "C:\\qApps\\...a"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a..",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a.b.c",
+            "ok": true,
+            "key": "a.b.c",
+            "basePath": "C:\\qApps\\a.b.c"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "CON",
+            "ok": true,
+            "key": "CON",
+            "basePath": "C:\\qApps\\CON"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "nul.txt",
+            "ok": true,
+            "key": "nul.txt",
+            "basePath": "C:\\qApps\\nul.txt"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a/b/c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "C:\\qApps\\a\\b\\c"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a\\b\\c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "C:\\qApps\\a\\b\\c"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a\\/b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "Ａ",
+            "ok": true,
+            "key": "Ａ",
+            "basePath": "C:\\qApps\\Ａ"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "C:\\qApps\\ab"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "C:\\qApps\\ab"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "C:\\qApps\\a b"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "C:\\qApps\\a b"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a　",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a﻿b",
+            "ok": true,
+            "key": "a﻿b",
+            "basePath": "C:\\qApps\\a﻿b"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a/b c",
+            "ok": true,
+            "key": "a/b c",
+            "basePath": "C:\\qApps\\a\\b c"
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "x.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a\\",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a/\\b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "\u001f",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\qApps\\",
+            "value": "a\tb",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": " ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a",
+            "ok": true,
+            "key": "a",
+            "basePath": "C:\\qApps\\a"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a/b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "C:\\qApps\\a\\b"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a\\b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "C:\\qApps\\a\\b"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a//b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "./a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a/.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a/..",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a. ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a/.b",
+            "ok": true,
+            "key": "a/.b",
+            "basePath": "C:\\qApps\\a\\.b"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a/b.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a /b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "C:\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "C:a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "/a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a:b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a?b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a*b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a\"b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a<b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a>b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a|b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a\u0001b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "ünï",
+            "ok": true,
+            "key": "ünï",
+            "basePath": "C:\\qApps\\ünï"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "😀",
+            "ok": true,
+            "key": "😀",
+            "basePath": "C:\\qApps\\😀"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a😀b",
+            "ok": true,
+            "key": "a😀b",
+            "basePath": "C:\\qApps\\a😀b"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "~builtin",
+            "ok": true,
+            "key": "~builtin",
+            "basePath": "C:\\qApps\\~builtin"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a.b",
+            "ok": true,
+            "key": "a.b",
+            "basePath": "C:\\qApps\\a.b"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": ".a",
+            "ok": true,
+            "key": ".a",
+            "basePath": "C:\\qApps\\.a"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "..a",
+            "ok": true,
+            "key": "..a",
+            "basePath": "C:\\qApps\\..a"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "...a",
+            "ok": true,
+            "key": "...a",
+            "basePath": "C:\\qApps\\...a"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a..",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a.b.c",
+            "ok": true,
+            "key": "a.b.c",
+            "basePath": "C:\\qApps\\a.b.c"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "CON",
+            "ok": true,
+            "key": "CON",
+            "basePath": "C:\\qApps\\CON"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "nul.txt",
+            "ok": true,
+            "key": "nul.txt",
+            "basePath": "C:\\qApps\\nul.txt"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a/b/c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "C:\\qApps\\a\\b\\c"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a\\b\\c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "C:\\qApps\\a\\b\\c"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a\\/b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "Ａ",
+            "ok": true,
+            "key": "Ａ",
+            "basePath": "C:\\qApps\\Ａ"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "C:\\qApps\\ab"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "C:\\qApps\\ab"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "C:\\qApps\\a b"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "C:\\qApps\\a b"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a　",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a﻿b",
+            "ok": true,
+            "key": "a﻿b",
+            "basePath": "C:\\qApps\\a﻿b"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a/b c",
+            "ok": true,
+            "key": "a/b c",
+            "basePath": "C:\\qApps\\a\\b c"
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "x.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a\\",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a/\\b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "\u001f",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/qApps",
+            "value": "a\tb",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": " ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a",
+            "ok": true,
+            "key": "a",
+            "basePath": "C:\\a"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a/b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "C:\\a\\b"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a\\b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "C:\\a\\b"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a//b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "./a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a/.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a/..",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a. ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a/.b",
+            "ok": true,
+            "key": "a/.b",
+            "basePath": "C:\\a\\.b"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a/b.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a /b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "C:\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "C:a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "/a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a:b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a?b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a*b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a\"b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a<b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a>b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a|b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a\u0001b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "ünï",
+            "ok": true,
+            "key": "ünï",
+            "basePath": "C:\\ünï"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "😀",
+            "ok": true,
+            "key": "😀",
+            "basePath": "C:\\😀"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a😀b",
+            "ok": true,
+            "key": "a😀b",
+            "basePath": "C:\\a😀b"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "~builtin",
+            "ok": true,
+            "key": "~builtin",
+            "basePath": "C:\\~builtin"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a.b",
+            "ok": true,
+            "key": "a.b",
+            "basePath": "C:\\a.b"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": ".a",
+            "ok": true,
+            "key": ".a",
+            "basePath": "C:\\.a"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "..a",
+            "ok": true,
+            "key": "..a",
+            "basePath": "C:\\..a"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "...a",
+            "ok": true,
+            "key": "...a",
+            "basePath": "C:\\...a"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a..",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a.b.c",
+            "ok": true,
+            "key": "a.b.c",
+            "basePath": "C:\\a.b.c"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "CON",
+            "ok": true,
+            "key": "CON",
+            "basePath": "C:\\CON"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "nul.txt",
+            "ok": true,
+            "key": "nul.txt",
+            "basePath": "C:\\nul.txt"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a/b/c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "C:\\a\\b\\c"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a\\b\\c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "C:\\a\\b\\c"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a\\/b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "Ａ",
+            "ok": true,
+            "key": "Ａ",
+            "basePath": "C:\\Ａ"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "C:\\ab"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "C:\\ab"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "C:\\a b"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "C:\\a b"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a　",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a﻿b",
+            "ok": true,
+            "key": "a﻿b",
+            "basePath": "C:\\a﻿b"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a/b c",
+            "ok": true,
+            "key": "a/b c",
+            "basePath": "C:\\a\\b c"
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "x.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a\\",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a/\\b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "\u001f",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\",
+            "value": "a\tb",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": " ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a",
+            "ok": true,
+            "key": "a",
+            "basePath": "C:\\a"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a/b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "C:\\a\\b"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a\\b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "C:\\a\\b"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a//b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "./a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a/.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a/..",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a. ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a/.b",
+            "ok": true,
+            "key": "a/.b",
+            "basePath": "C:\\a\\.b"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a/b.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a /b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "C:\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "C:a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "/a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a:b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a?b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a*b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a\"b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a<b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a>b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a|b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a\u0001b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "ünï",
+            "ok": true,
+            "key": "ünï",
+            "basePath": "C:\\ünï"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "😀",
+            "ok": true,
+            "key": "😀",
+            "basePath": "C:\\😀"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a😀b",
+            "ok": true,
+            "key": "a😀b",
+            "basePath": "C:\\a😀b"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "~builtin",
+            "ok": true,
+            "key": "~builtin",
+            "basePath": "C:\\~builtin"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a.b",
+            "ok": true,
+            "key": "a.b",
+            "basePath": "C:\\a.b"
+          },
+          {
+            "baseDir": "C:/",
+            "value": ".a",
+            "ok": true,
+            "key": ".a",
+            "basePath": "C:\\.a"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "..a",
+            "ok": true,
+            "key": "..a",
+            "basePath": "C:\\..a"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "...a",
+            "ok": true,
+            "key": "...a",
+            "basePath": "C:\\...a"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a..",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a.b.c",
+            "ok": true,
+            "key": "a.b.c",
+            "basePath": "C:\\a.b.c"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "CON",
+            "ok": true,
+            "key": "CON",
+            "basePath": "C:\\CON"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "nul.txt",
+            "ok": true,
+            "key": "nul.txt",
+            "basePath": "C:\\nul.txt"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a/b/c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "C:\\a\\b\\c"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a\\b\\c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "C:\\a\\b\\c"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a\\/b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "Ａ",
+            "ok": true,
+            "key": "Ａ",
+            "basePath": "C:\\Ａ"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "C:\\ab"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "C:\\ab"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "C:\\a b"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "C:\\a b"
+          },
+          {
+            "baseDir": "C:/",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a　",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a﻿b",
+            "ok": true,
+            "key": "a﻿b",
+            "basePath": "C:\\a﻿b"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a/b c",
+            "ok": true,
+            "key": "a/b c",
+            "basePath": "C:\\a\\b c"
+          },
+          {
+            "baseDir": "C:/",
+            "value": "x.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a\\",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a/\\b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "\u001f",
+            "ok": false
+          },
+          {
+            "baseDir": "C:/",
+            "value": "a\tb",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": " ",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a ",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a",
+            "ok": true,
+            "key": "a",
+            "basePath": "c:\\qApps\\a"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a/b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "c:\\qApps\\a\\b"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a\\b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "c:\\qApps\\a\\b"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a//b",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "./a",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a/.",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a/..",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a.",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a. ",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a/.b",
+            "ok": true,
+            "key": "a/.b",
+            "basePath": "c:\\qApps\\a\\.b"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a/b.",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a /b",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "C:\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "C:a",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "/a",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a:b",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a?b",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a*b",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a\"b",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a<b",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a>b",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a|b",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a\u0001b",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "ünï",
+            "ok": true,
+            "key": "ünï",
+            "basePath": "c:\\qApps\\ünï"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "😀",
+            "ok": true,
+            "key": "😀",
+            "basePath": "c:\\qApps\\😀"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a😀b",
+            "ok": true,
+            "key": "a😀b",
+            "basePath": "c:\\qApps\\a😀b"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "~builtin",
+            "ok": true,
+            "key": "~builtin",
+            "basePath": "c:\\qApps\\~builtin"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a.b",
+            "ok": true,
+            "key": "a.b",
+            "basePath": "c:\\qApps\\a.b"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": ".a",
+            "ok": true,
+            "key": ".a",
+            "basePath": "c:\\qApps\\.a"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "..a",
+            "ok": true,
+            "key": "..a",
+            "basePath": "c:\\qApps\\..a"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "...a",
+            "ok": true,
+            "key": "...a",
+            "basePath": "c:\\qApps\\...a"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a..",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a.b.c",
+            "ok": true,
+            "key": "a.b.c",
+            "basePath": "c:\\qApps\\a.b.c"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "CON",
+            "ok": true,
+            "key": "CON",
+            "basePath": "c:\\qApps\\CON"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "nul.txt",
+            "ok": true,
+            "key": "nul.txt",
+            "basePath": "c:\\qApps\\nul.txt"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a/b/c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "c:\\qApps\\a\\b\\c"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a\\b\\c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "c:\\qApps\\a\\b\\c"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a\\/b",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "Ａ",
+            "ok": true,
+            "key": "Ａ",
+            "basePath": "c:\\qApps\\Ａ"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "c:\\qApps\\ab"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "c:\\qApps\\ab"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "c:\\qApps\\a b"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "c:\\qApps\\a b"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a　",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a﻿b",
+            "ok": true,
+            "key": "a﻿b",
+            "basePath": "c:\\qApps\\a﻿b"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a/b c",
+            "ok": true,
+            "key": "a/b c",
+            "basePath": "c:\\qApps\\a\\b c"
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "x.",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a\\",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a/\\b",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "\u001f",
+            "ok": false
+          },
+          {
+            "baseDir": "c:\\qApps",
+            "value": "a\tb",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": " ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a",
+            "ok": true,
+            "key": "a",
+            "basePath": "C:\\ünï\\😀\\a"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a/b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "C:\\ünï\\😀\\a\\b"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a\\b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "C:\\ünï\\😀\\a\\b"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a//b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "./a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a/.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a/..",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a. ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a/.b",
+            "ok": true,
+            "key": "a/.b",
+            "basePath": "C:\\ünï\\😀\\a\\.b"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a/b.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a /b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "C:\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "C:a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "/a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a:b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a?b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a*b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a\"b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a<b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a>b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a|b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a\u0001b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "ünï",
+            "ok": true,
+            "key": "ünï",
+            "basePath": "C:\\ünï\\😀\\ünï"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "😀",
+            "ok": true,
+            "key": "😀",
+            "basePath": "C:\\ünï\\😀\\😀"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a😀b",
+            "ok": true,
+            "key": "a😀b",
+            "basePath": "C:\\ünï\\😀\\a😀b"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "~builtin",
+            "ok": true,
+            "key": "~builtin",
+            "basePath": "C:\\ünï\\😀\\~builtin"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a.b",
+            "ok": true,
+            "key": "a.b",
+            "basePath": "C:\\ünï\\😀\\a.b"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": ".a",
+            "ok": true,
+            "key": ".a",
+            "basePath": "C:\\ünï\\😀\\.a"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "..a",
+            "ok": true,
+            "key": "..a",
+            "basePath": "C:\\ünï\\😀\\..a"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "...a",
+            "ok": true,
+            "key": "...a",
+            "basePath": "C:\\ünï\\😀\\...a"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a..",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a.b.c",
+            "ok": true,
+            "key": "a.b.c",
+            "basePath": "C:\\ünï\\😀\\a.b.c"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "CON",
+            "ok": true,
+            "key": "CON",
+            "basePath": "C:\\ünï\\😀\\CON"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "nul.txt",
+            "ok": true,
+            "key": "nul.txt",
+            "basePath": "C:\\ünï\\😀\\nul.txt"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a/b/c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "C:\\ünï\\😀\\a\\b\\c"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a\\b\\c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "C:\\ünï\\😀\\a\\b\\c"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a\\/b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "Ａ",
+            "ok": true,
+            "key": "Ａ",
+            "basePath": "C:\\ünï\\😀\\Ａ"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "C:\\ünï\\😀\\ab"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "C:\\ünï\\😀\\ab"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "C:\\ünï\\😀\\a b"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "C:\\ünï\\😀\\a b"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a　",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a﻿b",
+            "ok": true,
+            "key": "a﻿b",
+            "basePath": "C:\\ünï\\😀\\a﻿b"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a/b c",
+            "ok": true,
+            "key": "a/b c",
+            "basePath": "C:\\ünï\\😀\\a\\b c"
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "x.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a\\",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a/\\b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "\u001f",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\ünï\\😀",
+            "value": "a\tb",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": " ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a",
+            "ok": true,
+            "key": "a",
+            "basePath": "C:\\a b\\a"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a/b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "C:\\a b\\a\\b"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a\\b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "C:\\a b\\a\\b"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a//b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "./a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a/.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a/..",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a. ",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a/.b",
+            "ok": true,
+            "key": "a/.b",
+            "basePath": "C:\\a b\\a\\.b"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a/b.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a /b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "C:\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "C:a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "/a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a:b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a?b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a*b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a\"b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a<b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a>b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a|b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a\u0001b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "ünï",
+            "ok": true,
+            "key": "ünï",
+            "basePath": "C:\\a b\\ünï"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "😀",
+            "ok": true,
+            "key": "😀",
+            "basePath": "C:\\a b\\😀"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a😀b",
+            "ok": true,
+            "key": "a😀b",
+            "basePath": "C:\\a b\\a😀b"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "~builtin",
+            "ok": true,
+            "key": "~builtin",
+            "basePath": "C:\\a b\\~builtin"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a.b",
+            "ok": true,
+            "key": "a.b",
+            "basePath": "C:\\a b\\a.b"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": ".a",
+            "ok": true,
+            "key": ".a",
+            "basePath": "C:\\a b\\.a"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "..a",
+            "ok": true,
+            "key": "..a",
+            "basePath": "C:\\a b\\..a"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "...a",
+            "ok": true,
+            "key": "...a",
+            "basePath": "C:\\a b\\...a"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a..",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a.b.c",
+            "ok": true,
+            "key": "a.b.c",
+            "basePath": "C:\\a b\\a.b.c"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "CON",
+            "ok": true,
+            "key": "CON",
+            "basePath": "C:\\a b\\CON"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "nul.txt",
+            "ok": true,
+            "key": "nul.txt",
+            "basePath": "C:\\a b\\nul.txt"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a/b/c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "C:\\a b\\a\\b\\c"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a\\b\\c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "C:\\a b\\a\\b\\c"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a\\/b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "Ａ",
+            "ok": true,
+            "key": "Ａ",
+            "basePath": "C:\\a b\\Ａ"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "C:\\a b\\ab"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "C:\\a b\\ab"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "C:\\a b\\a b"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "C:\\a b\\a b"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a　",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a﻿b",
+            "ok": true,
+            "key": "a﻿b",
+            "basePath": "C:\\a b\\a﻿b"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a/b c",
+            "ok": true,
+            "key": "a/b c",
+            "basePath": "C:\\a b\\a\\b c"
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "x.",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a\\",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a/\\b",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "\u001f",
+            "ok": false
+          },
+          {
+            "baseDir": "C:\\a b",
+            "value": "a\tb",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": " ",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a ",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a",
+            "ok": true,
+            "key": "a",
+            "basePath": "\\\\srv\\share\\qApps\\a"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a/b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "\\\\srv\\share\\qApps\\a\\b"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a\\b",
+            "ok": true,
+            "key": "a/b",
+            "basePath": "\\\\srv\\share\\qApps\\a\\b"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a//b",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "./a",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a/.",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a/..",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a.",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a. ",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a/.b",
+            "ok": true,
+            "key": "a/.b",
+            "basePath": "\\\\srv\\share\\qApps\\a\\.b"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a/b.",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a /b",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "C:\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "C:a",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "/a",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a:b",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a?b",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a*b",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a\"b",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a<b",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a>b",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a|b",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a\u0001b",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "ünï",
+            "ok": true,
+            "key": "ünï",
+            "basePath": "\\\\srv\\share\\qApps\\ünï"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "😀",
+            "ok": true,
+            "key": "😀",
+            "basePath": "\\\\srv\\share\\qApps\\😀"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a😀b",
+            "ok": true,
+            "key": "a😀b",
+            "basePath": "\\\\srv\\share\\qApps\\a😀b"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "~builtin",
+            "ok": true,
+            "key": "~builtin",
+            "basePath": "\\\\srv\\share\\qApps\\~builtin"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a.b",
+            "ok": true,
+            "key": "a.b",
+            "basePath": "\\\\srv\\share\\qApps\\a.b"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": ".a",
+            "ok": true,
+            "key": ".a",
+            "basePath": "\\\\srv\\share\\qApps\\.a"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "..a",
+            "ok": true,
+            "key": "..a",
+            "basePath": "\\\\srv\\share\\qApps\\..a"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "...a",
+            "ok": true,
+            "key": "...a",
+            "basePath": "\\\\srv\\share\\qApps\\...a"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a..",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a.b.c",
+            "ok": true,
+            "key": "a.b.c",
+            "basePath": "\\\\srv\\share\\qApps\\a.b.c"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "CON",
+            "ok": true,
+            "key": "CON",
+            "basePath": "\\\\srv\\share\\qApps\\CON"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "nul.txt",
+            "ok": true,
+            "key": "nul.txt",
+            "basePath": "\\\\srv\\share\\qApps\\nul.txt"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a/b/c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "\\\\srv\\share\\qApps\\a\\b\\c"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a\\b\\c",
+            "ok": true,
+            "key": "a/b/c",
+            "basePath": "\\\\srv\\share\\qApps\\a\\b\\c"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a\\/b",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "Ａ",
+            "ok": true,
+            "key": "Ａ",
+            "basePath": "\\\\srv\\share\\qApps\\Ａ"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "\\\\srv\\share\\qApps\\ab"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "ab",
+            "ok": true,
+            "key": "ab",
+            "basePath": "\\\\srv\\share\\qApps\\ab"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "\\\\srv\\share\\qApps\\a b"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a b",
+            "ok": true,
+            "key": "a b",
+            "basePath": "\\\\srv\\share\\qApps\\a b"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": " a",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a　",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a﻿b",
+            "ok": true,
+            "key": "a﻿b",
+            "basePath": "\\\\srv\\share\\qApps\\a﻿b"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a/b c",
+            "ok": true,
+            "key": "a/b c",
+            "basePath": "\\\\srv\\share\\qApps\\a\\b c"
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "x.",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a\\",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "\\a",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a/\\b",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "\u001f",
+            "ok": false
+          },
+          {
+            "baseDir": "\\\\srv\\share\\qApps",
+            "value": "a\tb",
+            "ok": false
+          }
+        ]
+      }
+    },
+    {
+      "group": "sort",
+      "entries": {
+        "entries": [
+          "41",
+          "42",
+          "5a",
+          "5f",
+          "61",
+          "62",
+          "7a",
+          "7e",
+          "e4",
+          "e9",
+          "4e2d",
+          "10000",
+          "1f600",
+          "e000",
+          "fffd",
+          "ffff"
+        ]
+      }
+    },
+    {
+      "group": "stringify",
+      "entries": {
+        "entries": [
+          "{\n  \"keys\": [\n    \"a\\\"b\",\n    \"c\\\\d\",\n    \"e\\nf\",\n    \"\\u0001\",\n    \"\",\n    \" \",\n    \"😀\",\n    \"ünï\",\n    \"a\\tb\",\n    \"\\u0000\",\n    \"\\u001f\",\n    \"\\b\\f\\r\"\n  ]\n}",
+          "{\n  \"keys\": []\n}"
+        ]
+      }
+    }
+  ]
+}

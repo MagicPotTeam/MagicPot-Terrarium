@@ -16,6 +16,7 @@ import {
   verifyPackagedBridgeChild,
   verifyPackagedDocumentWorker,
   verifyPackagedDocumentTextHelper,
+  verifyPackagedRustHostHelper,
   verifyPackagedRuntimeDependencies
 } from './verify-packaged-runtime-dependencies.mjs'
 
@@ -156,6 +157,13 @@ async function createTempApp(
   fs.writeFileSync(
     `${documentTextHelper}.sha256`,
     `${createHash('sha256').update(fs.readFileSync(documentTextHelper)).digest('hex')}\n`
+  )
+  const rustHost = path.join(appOutDir, 'bin', 'magicpot-host', 'magicpot-host.exe')
+  fs.mkdirSync(path.dirname(rustHost), { recursive: true })
+  fs.writeFileSync(rustHost, 'trusted-rust-host')
+  fs.writeFileSync(
+    `${rustHost}.sha256`,
+    `${createHash('sha256').update(fs.readFileSync(rustHost)).digest('hex')}\n`
   )
   return createPackage(sourceDir, path.join(appOutDir, 'resources', 'app.asar')).then(
     () => appOutDir
@@ -447,6 +455,26 @@ describe('verify-packaged-runtime-dependencies', () => {
     expect(verify).toThrow('document text helper was not found')
     expect(() => verifyPackagedDocumentTextHelper(path.dirname(appOutDir))).toThrow(
       'document text helper was not found'
+    )
+  })
+
+  it('rejects a missing or tampered Rust host for a Windows target', async () => {
+    const appOutDir = await createTempApp(requiredRuntimeFiles, {
+      'node_modules/@modelcontextprotocol/sdk': { name: '@modelcontextprotocol/sdk' }
+    })
+    const host = path.join(appOutDir, 'bin', 'magicpot-host', 'magicpot-host.exe')
+    const verify = () => verifyPackagedRuntimeDependencies(appOutDir, undefined, 'win32')
+    expect(verify).not.toThrow()
+    fs.writeFileSync(host, 'tampered-host')
+    expect(verify).toThrow('Rust host SHA-256 mismatch')
+    fs.writeFileSync(`${host}.sha256`, 'not-a-digest\n')
+    expect(verify).toThrow('Rust host manifest is invalid')
+    fs.rmSync(`${host}.sha256`)
+    expect(verify).toThrow('Rust host manifest was not found')
+    fs.rmSync(host)
+    expect(verify).toThrow('Rust host was not found')
+    expect(() => verifyPackagedRustHostHelper(path.dirname(appOutDir))).toThrow(
+      'Rust host was not found'
     )
   })
 

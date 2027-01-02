@@ -11,6 +11,7 @@ const afterShowMock = vi.hoisted(() => vi.fn(async () => {}))
 const ownerShutdown = vi.hoisted(() => vi.fn<() => Promise<void>>(async () => undefined))
 const ktAgentStop = vi.hoisted(() => vi.fn<() => Promise<void>>(async () => undefined))
 const confirmQuit = vi.hoisted(() => vi.fn(async () => true))
+const closeRustHostMock = vi.hoisted(() => vi.fn<() => Promise<void>>(async () => undefined))
 vi.mock('./winControls', () => ({ winController: { confirmAppQuit: confirmQuit } }))
 vi.mock('./llmProxy/providerDispatchOwner', () => ({
   shutdownProviderDispatchOwner: ownerShutdown
@@ -141,6 +142,9 @@ vi.mock('./appUpdate/updateManager', () => ({
 vi.mock('./subprocess/subprocess', () => ({
   cleanupSubProcesses: cleanupSubProcessesMock
 }))
+vi.mock('./rustHost/rustHost', () => ({
+  closeRustHost: closeRustHostMock
+}))
 
 vi.mock('./utils/loggingOverride', () => ({}))
 const processDiagnosticsMock = vi.hoisted(() => ({
@@ -199,6 +203,7 @@ describe('main process startup window opening', () => {
     await settle()
     ownerShutdown.mockReset().mockResolvedValue(undefined)
     ktAgentStop.mockReset().mockResolvedValue(undefined)
+    closeRustHostMock.mockReset().mockResolvedValue(undefined)
     confirmQuit.mockReset().mockResolvedValue(true)
     createMainWindowMock.mockReset()
     createMainWindowMock
@@ -489,6 +494,46 @@ describe('main process startup window opening', () => {
     await beforeQuitHandler?.(finalEvent)
     expect(finalEvent.preventDefault).not.toHaveBeenCalled()
     expect(cleanupSubProcessesMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes the Rust host during an update install once the subprocesses are cleaned, before the final quit', async () => {
+    isAppUpdateInstallInProgressMock.mockReturnValue(true)
+    let finishCleanup: (() => void) | undefined
+    cleanupSubProcessesMock.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finishCleanup = resolve))
+    )
+    await loadModule()
+    const beforeQuitHandler = appMock.on.mock.calls.find(
+      ([event]) => event === 'before-quit'
+    )?.[1] as ((event: { preventDefault: () => void }) => Promise<void>) | undefined
+    const event = { preventDefault: vi.fn() }
+    const quitting = beforeQuitHandler?.(event)
+    await settle()
+    expect(closeRustHostMock).not.toHaveBeenCalled()
+    finishCleanup?.()
+    await quitting
+    expect(closeRustHostMock).toHaveBeenCalledTimes(1)
+    expect(cleanupSubProcessesMock.mock.invocationCallOrder[0]).toBeLessThan(
+      closeRustHostMock.mock.invocationCallOrder[0]!
+    )
+    expect(closeRustHostMock.mock.invocationCallOrder[0]).toBeLessThan(
+      appMock.quit.mock.invocationCallOrder[0]!
+    )
+  })
+
+  it('goes on with the update install when the Rust host will not close', async () => {
+    isAppUpdateInstallInProgressMock.mockReturnValue(true)
+    closeRustHostMock.mockRejectedValueOnce(new Error('close failed'))
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await loadModule()
+    await beforeQuitHandler()({ preventDefault: vi.fn() })
+    expect(closeRustHostMock).toHaveBeenCalledTimes(1)
+    expect(appMock.quit).toHaveBeenCalledTimes(1)
+    expect(error).toHaveBeenCalledWith(
+      '[App] Rust host shutdown was not confirmed; continuing update install.',
+      expect.any(Error)
+    )
+    error.mockRestore()
   })
 
   it('does not retire dispatch ownership when a normal quit is declined', async () => {

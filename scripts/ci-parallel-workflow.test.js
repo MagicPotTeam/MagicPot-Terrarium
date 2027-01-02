@@ -154,7 +154,7 @@ describe('parallel CI preserves the complete existing validation contract', () =
     }
   })
 
-  it('tests the Rust document text helper on Windows, from the checkout the other jobs verify', () => {
+  it('tests the Rust document text helper and the Rust host on Windows, from the checkout the other jobs verify', () => {
     const job = workflow.jobs['rust-document-text']
     expect(job['runs-on']).toBe('windows-latest')
     expect(job).not.toHaveProperty('if')
@@ -167,7 +167,7 @@ describe('parallel CI preserves the complete existing validation contract', () =
     expect(job.steps.slice(0, 3)).toEqual(
       names.map((name) => workflow.jobs.quality.steps.find((step) => step.name === name))
     )
-    expect(job.steps).toHaveLength(4)
+    expect(job.steps).toHaveLength(5)
     const run = job.steps[3]
     expect(run).not.toHaveProperty('if')
     expect(run.shell).toBe('bash')
@@ -177,6 +177,15 @@ describe('parallel CI preserves the complete existing validation contract', () =
       'rustc --version',
       'cargo fmt --check',
       'cargo test --locked'
+    ])
+    const host = job.steps[4]
+    expect(host).not.toHaveProperty('if')
+    expect(host.shell).toBe('bash')
+    expect(host['working-directory']).toBe('packages/magicpot-host')
+    expect(host.run.trim().split('\n')).toEqual([
+      'set -euo pipefail',
+      'cargo fmt --check',
+      'cargo test --locked --no-fail-fast'
     ])
   })
 

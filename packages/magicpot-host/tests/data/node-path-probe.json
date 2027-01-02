@@ -1,0 +1,369 @@
+{
+  "node": "v24.18.0",
+  "results": {
+    "single": [
+      {
+        "input": "C:\\a\\b",
+        "dirname": "C:\\a",
+        "basename": "b",
+        "normalize": "C:\\a\\b",
+        "resolve": "C:\\a\\b",
+        "namespaced": "\\\\?\\C:\\a\\b",
+        "isAbsolute": true,
+        "posixDirname": "C:/a"
+      },
+      {
+        "input": "C:\\a",
+        "dirname": "C:\\",
+        "basename": "a",
+        "normalize": "C:\\a",
+        "resolve": "C:\\a",
+        "namespaced": "\\\\?\\C:\\a",
+        "isAbsolute": true,
+        "posixDirname": "C:"
+      },
+      {
+        "input": "C:\\",
+        "dirname": "C:\\",
+        "basename": "",
+        "normalize": "C:\\",
+        "resolve": "C:\\",
+        "namespaced": "\\\\?\\C:\\",
+        "isAbsolute": true,
+        "posixDirname": "."
+      },
+      {
+        "input": "C:",
+        "dirname": "C:",
+        "basename": "",
+        "normalize": "C:.",
+        "resolve": "<cwd>",
+        "namespaced": "\\\\?\\<cwd>",
+        "isAbsolute": false,
+        "posixDirname": "."
+      },
+      {
+        "input": "\\\\srv\\share\\a",
+        "dirname": "\\\\srv\\share\\",
+        "basename": "a",
+        "normalize": "\\\\srv\\share\\a",
+        "resolve": "\\\\srv\\share\\a",
+        "namespaced": "\\\\?\\UNC\\srv\\share\\a",
+        "isAbsolute": true,
+        "posixDirname": "//srv/share"
+      },
+      {
+        "input": "\\\\srv\\share\\",
+        "dirname": "\\\\srv\\share\\",
+        "basename": "share",
+        "normalize": "\\\\srv\\share\\",
+        "resolve": "\\\\srv\\share\\",
+        "namespaced": "\\\\?\\UNC\\srv\\share\\",
+        "isAbsolute": true,
+        "posixDirname": "//srv"
+      },
+      {
+        "input": "\\\\srv\\share",
+        "dirname": "\\\\srv\\share",
+        "basename": "share",
+        "normalize": "\\\\srv\\share\\",
+        "resolve": "\\\\srv\\share\\",
+        "namespaced": "\\\\?\\UNC\\srv\\share\\",
+        "isAbsolute": true,
+        "posixDirname": "//srv"
+      },
+      {
+        "input": "\\\\?\\C:\\a\\b",
+        "dirname": "\\\\?\\C:\\a",
+        "basename": "b",
+        "normalize": "\\\\?\\C:\\a\\b",
+        "resolve": "\\\\?\\C:\\a\\b",
+        "namespaced": "\\\\?\\C:\\a\\b",
+        "isAbsolute": true,
+        "posixDirname": "//?/C:/a"
+      },
+      {
+        "input": "\\\\?\\C:\\",
+        "dirname": "\\\\?\\C:\\",
+        "basename": "C:",
+        "normalize": "\\\\?\\C:\\",
+        "resolve": "\\\\?\\C:",
+        "namespaced": "\\\\?\\C:",
+        "isAbsolute": true,
+        "posixDirname": "//?"
+      },
+      {
+        "input": "C:\\a\\..\\b",
+        "dirname": "C:\\a\\..",
+        "basename": "b",
+        "normalize": "C:\\b",
+        "resolve": "C:\\b",
+        "namespaced": "\\\\?\\C:\\b",
+        "isAbsolute": true,
+        "posixDirname": "C:/a/.."
+      },
+      {
+        "input": "C:\\a\\.\\b",
+        "dirname": "C:\\a\\.",
+        "basename": "b",
+        "normalize": "C:\\a\\b",
+        "resolve": "C:\\a\\b",
+        "namespaced": "\\\\?\\C:\\a\\b",
+        "isAbsolute": true,
+        "posixDirname": "C:/a/."
+      },
+      {
+        "input": "C:\\a\\\\b\\",
+        "dirname": "C:\\a\\",
+        "basename": "b",
+        "normalize": "C:\\a\\b\\",
+        "resolve": "C:\\a\\b",
+        "namespaced": "\\\\?\\C:\\a\\b",
+        "isAbsolute": true,
+        "posixDirname": "C:/a/"
+      },
+      {
+        "input": "C:\\a\\b\\",
+        "dirname": "C:\\a",
+        "basename": "b",
+        "normalize": "C:\\a\\b\\",
+        "resolve": "C:\\a\\b",
+        "namespaced": "\\\\?\\C:\\a\\b",
+        "isAbsolute": true,
+        "posixDirname": "C:/a"
+      },
+      {
+        "input": "C:\\..\\b",
+        "dirname": "C:\\..",
+        "basename": "b",
+        "normalize": "C:\\b",
+        "resolve": "C:\\b",
+        "namespaced": "\\\\?\\C:\\b",
+        "isAbsolute": true,
+        "posixDirname": "C:/.."
+      },
+      {
+        "input": "C:/a/b",
+        "dirname": "C:/a",
+        "basename": "b",
+        "normalize": "C:\\a\\b",
+        "resolve": "C:\\a\\b",
+        "namespaced": "\\\\?\\C:\\a\\b",
+        "isAbsolute": true,
+        "posixDirname": "C:/a"
+      },
+      {
+        "input": "C:\\a\\b\\..",
+        "dirname": "C:\\a\\b",
+        "basename": "..",
+        "normalize": "C:\\a",
+        "resolve": "C:\\a",
+        "namespaced": "\\\\?\\C:\\a",
+        "isAbsolute": true,
+        "posixDirname": "C:/a/b"
+      },
+      {
+        "input": "C:\\a\\...\\b",
+        "dirname": "C:\\a\\...",
+        "basename": "b",
+        "normalize": "C:\\a\\...\\b",
+        "resolve": "C:\\a\\...\\b",
+        "namespaced": "\\\\?\\C:\\a\\...\\b",
+        "isAbsolute": true,
+        "posixDirname": "C:/a/..."
+      },
+      {
+        "input": "C:\\a\\b\\.\\..\\c\\",
+        "dirname": "C:\\a\\b\\.\\..",
+        "basename": "c",
+        "normalize": "C:\\a\\c\\",
+        "resolve": "C:\\a\\c",
+        "namespaced": "\\\\?\\C:\\a\\c",
+        "isAbsolute": true,
+        "posixDirname": "C:/a/b/./.."
+      },
+      {
+        "input": "\\\\srv\\share\\a\\..\\b\\",
+        "dirname": "\\\\srv\\share\\a\\..",
+        "basename": "b",
+        "normalize": "\\\\srv\\share\\b\\",
+        "resolve": "\\\\srv\\share\\b",
+        "namespaced": "\\\\?\\UNC\\srv\\share\\b",
+        "isAbsolute": true,
+        "posixDirname": "//srv/share/a/.."
+      },
+      {
+        "input": "C:\\ünï\\😀.json",
+        "dirname": "C:\\ünï",
+        "basename": "😀.json",
+        "normalize": "C:\\ünï\\😀.json",
+        "resolve": "C:\\ünï\\😀.json",
+        "namespaced": "\\\\?\\C:\\ünï\\😀.json",
+        "isAbsolute": true,
+        "posixDirname": "C:/ünï"
+      },
+      {
+        "input": "C:\\a b\\c.",
+        "dirname": "C:\\a b",
+        "basename": "c.",
+        "normalize": "C:\\a b\\c.",
+        "resolve": "C:\\a b\\c.",
+        "namespaced": "\\\\?\\C:\\a b\\c.",
+        "isAbsolute": true,
+        "posixDirname": "C:/a b"
+      },
+      {
+        "input": "C:\\a\\b\\\\",
+        "dirname": "C:\\a",
+        "basename": "b",
+        "normalize": "C:\\a\\b\\",
+        "resolve": "C:\\a\\b",
+        "namespaced": "\\\\?\\C:\\a\\b",
+        "isAbsolute": true,
+        "posixDirname": "C:/a"
+      },
+      {
+        "input": "C:\\..\\..\\x",
+        "dirname": "C:\\..\\..",
+        "basename": "x",
+        "normalize": "C:\\x",
+        "resolve": "C:\\x",
+        "namespaced": "\\\\?\\C:\\x",
+        "isAbsolute": true,
+        "posixDirname": "C:/../.."
+      },
+      {
+        "input": "C:\\.\\x",
+        "dirname": "C:\\.",
+        "basename": "x",
+        "normalize": "C:\\x",
+        "resolve": "C:\\x",
+        "namespaced": "\\\\?\\C:\\x",
+        "isAbsolute": true,
+        "posixDirname": "C:/."
+      }
+    ],
+    "joins": [
+      {
+        "parts": [
+          "C:\\a\\b\\",
+          ""
+        ],
+        "join": "C:\\a\\b\\",
+        "namespaced": "\\\\?\\C:\\a\\b"
+      },
+      {
+        "parts": [
+          "C:\\a",
+          "",
+          "..",
+          "x"
+        ],
+        "join": "C:\\x",
+        "namespaced": "\\\\?\\C:\\x"
+      },
+      {
+        "parts": [
+          "C:\\a",
+          "."
+        ],
+        "join": "C:\\a",
+        "namespaced": "\\\\?\\C:\\a"
+      },
+      {
+        "parts": [
+          "C:\\",
+          "..",
+          "x"
+        ],
+        "join": "C:\\x",
+        "namespaced": "\\\\?\\C:\\x"
+      },
+      {
+        "parts": [
+          "C:\\a",
+          "b",
+          "c.skill.json"
+        ],
+        "join": "C:\\a\\b\\c.skill.json",
+        "namespaced": "\\\\?\\C:\\a\\b\\c.skill.json"
+      },
+      {
+        "parts": [
+          "C:\\a\\skills",
+          "..",
+          "x.skill.json"
+        ],
+        "join": "C:\\a\\x.skill.json",
+        "namespaced": "\\\\?\\C:\\a\\x.skill.json"
+      },
+      {
+        "parts": [
+          "C:\\a",
+          "Cat:",
+          "x.skill.json"
+        ],
+        "join": "C:\\a\\Cat:\\x.skill.json",
+        "namespaced": "\\\\?\\C:\\a\\Cat:\\x.skill.json"
+      },
+      {
+        "parts": [
+          "C:\\data\\customSkills",
+          "C:",
+          "x"
+        ],
+        "join": "C:\\data\\customSkills\\C:\\x",
+        "namespaced": "\\\\?\\C:\\data\\customSkills\\C:\\x"
+      },
+      {
+        "parts": [
+          "C:\\a",
+          "...x.json"
+        ],
+        "join": "C:\\a\\...x.json",
+        "namespaced": "\\\\?\\C:\\a\\...x.json"
+      },
+      {
+        "parts": [
+          "C:\\a\\",
+          "\\x"
+        ],
+        "join": "C:\\a\\x",
+        "namespaced": "\\\\?\\C:\\a\\x"
+      },
+      {
+        "parts": [
+          "C:\\a",
+          "b\\"
+        ],
+        "join": "C:\\a\\b\\",
+        "namespaced": "\\\\?\\C:\\a\\b"
+      },
+      {
+        "parts": [
+          "C:\\a\\b",
+          "c\\..\\d"
+        ],
+        "join": "C:\\a\\b\\d",
+        "namespaced": "\\\\?\\C:\\a\\b\\d"
+      },
+      {
+        "parts": [
+          "C:\\ünï",
+          "😀.skill.json"
+        ],
+        "join": "C:\\ünï\\😀.skill.json",
+        "namespaced": "\\\\?\\C:\\ünï\\😀.skill.json"
+      },
+      {
+        "parts": [
+          "C:\\a",
+          "x",
+          ""
+        ],
+        "join": "C:\\a\\x",
+        "namespaced": "\\\\?\\C:\\a\\x"
+      }
+    ]
+  }
+}

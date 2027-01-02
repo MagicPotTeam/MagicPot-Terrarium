@@ -46,6 +46,13 @@ import {
   MAX_FILE_BYTES,
   MAX_FILES
 } from '@shared/figplugin/package'
+import { runRustHostService } from '../rustHost/engine'
+import {
+  listRecordsInHost,
+  readRecordInHost,
+  verifyOwnedInHost,
+  type HostRecordPart
+} from './centerStoreHost'
 import type { VerifiedFigPluginPackage } from './packageVerifier'
 import { renameWithTransientRetry } from './transientRename'
 
@@ -71,7 +78,12 @@ const MAX_RECORDS = 256
 const MAX_SCAN = 512
 const MAX_OWNED_BYTES = 128 * 1024 * 1024
 type ReadBudget = { remainingBytes: number; deadlineAt: number }
+/** The Rust host service of the steps that touch the disk; its engine is read for every call. */
+const HOST_SERVICE = 'figplugin'
 class ReadBudgetExceeded extends Error {}
+/** What a listing has reached so far; one per attempt, in the shape of the answer. */
+type ListedSoFar = { items: FigPluginManagedSummary[]; truncated: boolean; skippedRecords: number }
+const nothingListed = (): ListedSoFar => ({ items: [], truncated: false, skippedRecords: 0 })
 const digest = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex')
 const HashSchema = z.string().regex(/^[a-f0-9]{64}$/)
 const SettingsSchema = figPluginManagedConfigureRequestSchema.shape.settings
@@ -316,36 +328,42 @@ export class FigPluginCenterStore {
       remainingBytes: MAX_LIST_BYTES,
       deadlineAt: Date.now() + MAX_LIST_MS
     }
-    const result: FigPluginManagedList = { items: [], truncated: false, skippedRecords: 0 }
     return this.managed(async () => {
+      // What the attempt in hand has reached. Each attempt, by the old code or by the host, starts
+      // from nothing with a budget of its own; a listing that runs out of time keeps what the
+      // attempt in hand had reached by then. The host reads the whole listing in one request and
+      // hands each record back as it comes.
+      let reached: ListedSoFar = nothingListed()
+      // Whether the old code already ran for this listing (it does first in the shadow engine):
+      // if it did, the host's attempt is not the one kept.
+      let oldCodeRan = false
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
         await Promise.race([
           this.withRoot(async (root) => {
-            const scan = await this.scan(root, MAX_SCAN, budget.deadlineAt)
-            result.truncated = scan.truncated
-            for (const name of scan.names) {
-              checkDeadline(budget.deadlineAt)
-              if (!/^[a-f0-9]{64}\.json$/.test(name)) continue
-              if (result.items.length === MAX_RECORDS || budget.remainingBytes === 0) {
-                result.truncated = true
-                break
-              }
-              try {
-                const record = await this.load(path.join(root, name), undefined, budget)
-                checkDeadline(budget.deadlineAt)
-                if (record.manifest || (record.removedManifest && this.cleanupPending(record)))
-                  result.items.push(this.summary(record))
-              } catch (error) {
-                if (error instanceof ReadBudgetExceeded) {
-                  result.truncated = true
-                  break
-                }
-                if (error instanceof FigPluginManagementError && error.code === 'TIMEOUT')
-                  throw error
-                result.skippedRecords += 1
-              }
+            const oldCode = (): Promise<ListedSoFar> => {
+              oldCodeRan = true
+              budget.remainingBytes = MAX_LIST_BYTES
+              reached = nothingListed()
+              return this.listRecordsInNode(root, budget, reached)
             }
+            const hostCode = (
+              client: Parameters<typeof listRecordsInHost>[0]
+            ): Promise<ListedSoFar> => {
+              budget.remainingBytes = MAX_LIST_BYTES
+              const own = oldCodeRan ? nothingListed() : (reached = nothingListed())
+              return this.listRecordsInHost(client, root, budget, own)
+            }
+            reached = await runRustHostService({
+              service: HOST_SERVICE,
+              method: 'listRecords',
+              readOnly: true,
+              legacy: oldCode,
+              rust: hostCode,
+              // The attempt is discarded whole and the old code starts over; the deadline is the
+              // one the caller was given.
+              afterLoss: oldCode
+            })
           }, budget.deadlineAt),
           // Queue wait counts too. The queued callback checks expiry before touching the root.
           new Promise<never>((_resolve, reject) => {
@@ -357,18 +375,96 @@ export class FigPluginCenterStore {
         ])
       } catch (error) {
         if (!(error instanceof FigPluginManagementError) || error.code !== 'TIMEOUT') throw error
-        result.truncated = true
+        reached.truncated = true
       } finally {
         clearTimeout(timer)
       }
       // Snapshot partial results if an in-flight filesystem call outlives the deadline.
       return {
-        ...result,
-        items: [...result.items].sort((a, b) =>
+        ...reached,
+        items: [...reached.items].sort((a, b) =>
           a.pluginId < b.pluginId ? -1 : a.pluginId > b.pluginId ? 1 : 0
         )
       }
     })
+  }
+
+  /** The listing as the TypeScript implementation reads it: one round per record file, in order. */
+  private async listRecordsInNode(
+    root: string,
+    budget: ReadBudget,
+    result: ListedSoFar
+  ): Promise<ListedSoFar> {
+    const scan = await this.scan(root, MAX_SCAN, budget.deadlineAt)
+    result.truncated = scan.truncated
+    for (const name of scan.names) {
+      checkDeadline(budget.deadlineAt)
+      if (!/^[a-f0-9]{64}\.json$/.test(name)) continue
+      if (result.items.length === MAX_RECORDS || budget.remainingBytes === 0) {
+        result.truncated = true
+        break
+      }
+      try {
+        const record = await this.load(path.join(root, name), undefined, budget)
+        checkDeadline(budget.deadlineAt)
+        if (record.manifest || (record.removedManifest && this.cleanupPending(record)))
+          result.items.push(this.summary(record))
+      } catch (error) {
+        if (error instanceof ReadBudgetExceeded) {
+          result.truncated = true
+          break
+        }
+        if (error instanceof FigPluginManagementError && error.code === 'TIMEOUT') throw error
+        result.skippedRecords += 1
+      }
+    }
+    return result
+  }
+
+  /**
+   * The listing as the host reads it (`figplugin.listRecords`), replayed part by part as the host
+   * hands them over, with the rules of `listRecordsInNode`: what is past 256 items or the budget is
+   * not looked at and marks the list truncated; a record that could not be read, or that is not in
+   * order, counts as skipped. Every record goes through `parseRecord`, as the old code reads it.
+   * The deadline is the host's to check, at the places the legacy loop checked it.
+   */
+  private async listRecordsInHost(
+    client: Parameters<typeof listRecordsInHost>[0],
+    root: string,
+    budget: ReadBudget,
+    result: ListedSoFar
+  ): Promise<ListedSoFar> {
+    const done = await listRecordsInHost(
+      client,
+      {
+        root,
+        limit: MAX_SCAN,
+        maxBytes: MAX_LIST_BYTES,
+        remainingMs: Math.max(0, budget.deadlineAt - Date.now())
+      },
+      (part: HostRecordPart) => {
+        if (result.items.length === MAX_RECORDS || budget.remainingBytes === 0) {
+          result.truncated = true
+          return
+        }
+        budget.remainingBytes -= part.charged
+        let record: StoreRecord
+        try {
+          if (part.error !== undefined) throw new Error('The host could not read the record')
+          record = this.parseRecord(
+            path.join(root, part.name),
+            Buffer.from(part.text as string, 'utf8')
+          )
+        } catch {
+          result.skippedRecords += 1
+          return
+        }
+        if (record.manifest || (record.removedManifest && this.cleanupPending(record)))
+          result.items.push(this.summary(record))
+      }
+    )
+    result.truncated ||= done.truncated || done.stopped !== null
+    return result
   }
 
   getManagedGeneration = async (pluginId: string): Promise<number> => {
@@ -872,7 +968,37 @@ export class FigPluginCenterStore {
     return tree
   }
 
+  /**
+   * Whether the folder holds exactly the package, every file whole. Every caller awaits this
+   * inside the lock it holds for the operation, and the host's one request is awaited in the same
+   * place: nothing waits between the verification and what follows it that did not wait before.
+   * A lost answer or a host that cannot be used is redone by the TypeScript implementation with
+   * the same deadline and the same `allowMissing`, in the same lock.
+   */
   private async verifyOwned(
+    directory: string,
+    pkg: PackageRecord,
+    deadlineAt: number,
+    allowMissing = false
+  ): Promise<void> {
+    return runRustHostService({
+      service: HOST_SERVICE,
+      method: 'verifyOwned',
+      readOnly: true,
+      legacy: () => this.verifyOwnedInNode(directory, pkg, deadlineAt, allowMissing),
+      rust: async (client) => {
+        const answer = await verifyOwnedInHost(client, {
+          directory,
+          inventory: pkg.inventory,
+          allowMissing,
+          remainingMs: Math.max(0, deadlineAt - Date.now())
+        })
+        if (answer === 'timeout') throw new FigPluginManagementError('TIMEOUT')
+      }
+    })
+  }
+
+  private async verifyOwnedInNode(
     directory: string,
     pkg: PackageRecord,
     deadlineAt: number,
@@ -1134,6 +1260,36 @@ export class FigPluginCenterStore {
     }
   }
 
+  /**
+   * The text of one record file, read by the engine chosen for the service: the host when it can
+   * (`figplugin.readRecord`, which answers text and what reading it charged), `readRegular`
+   * otherwise and whenever the host cannot be used. Without a budget only: a budget is given by
+   * the listing's own loop, which runs when the host could not do the listing and is not to ask
+   * it again for every record. Nor for the bytes that are hashed: those are read by `readRegular`,
+   * or by the host's own verification.
+   */
+  private async readRecord(filename: string, maximum: number): Promise<Buffer> {
+    return runRustHostService({
+      service: HOST_SERVICE,
+      method: 'readRecord',
+      readOnly: true,
+      legacy: () => this.readRegular(filename, maximum),
+      rust: async (client) => {
+        const answer = await readRecordInHost(client, { path: filename, maxBytes: maximum })
+        // Without a budget the host has no limit to stop at; should it say so, it is the old error.
+        if ('budget' in answer) throw new ReadBudgetExceeded()
+        if ('timeout' in answer) throw new FigPluginManagementError('TIMEOUT')
+        return Buffer.from(answer.text, 'utf8')
+      }
+    })
+  }
+
+  /**
+   * A record file as the store reads it. With a budget the read is the TypeScript one (see
+   * `readRecord`); a record that is simply not there is an empty one only for the plugin it is
+   * asked for, and an error in a listing. The text is checked by `parseRecord`, whichever way it
+   * was read; when a plugin is asked for, the record must be its own.
+   */
   private async load(
     filename: string,
     pluginId?: string,
@@ -1141,7 +1297,9 @@ export class FigPluginCenterStore {
   ): Promise<StoreRecord> {
     let text: Buffer
     try {
-      text = await this.readRegular(filename, MAX_STORE_BYTES, budget)
+      text = budget
+        ? await this.readRegular(filename, MAX_STORE_BYTES, budget)
+        : await this.readRecord(filename, MAX_STORE_BYTES)
     } catch (error) {
       if (!missing(error) || pluginId === undefined) throw error
       return RecordSchema.parse({
@@ -1153,6 +1311,17 @@ export class FigPluginCenterStore {
       })
     }
     if (budget) checkDeadline(budget.deadlineAt)
+    return this.parseRecord(filename, text, pluginId)
+  }
+
+  /**
+   * The record in a text, checked as every record the store reads is checked: its identity first
+   * (the file is named for its plugin, the receipts are unique and complete, the inventory is the
+   * manifest's, a tombstone has no manifest), then the sizes of what it keeps. What is not in
+   * order throws, and counts as skipped in a listing. With `pluginId`, the record must be that
+   * plugin's.
+   */
+  private parseRecord(filename: string, text: Buffer, pluginId?: string): StoreRecord {
     const record = RecordSchema.parse(JSON.parse(text.toString('utf8')))
     if (
       (pluginId !== undefined && record.pluginId !== pluginId) ||

@@ -124,6 +124,11 @@ export function verifyPackagedDocumentTextHelper(packagedRoot) {
   )
 }
 
+/** The resident Rust process (packages/magicpot-host) ships with every Windows package. */
+export function verifyPackagedRustHostHelper(packagedRoot) {
+  verifyPackagedHelperWithManifest(packagedRoot, 'magicpot-host', 'magicpot-host.exe', 'Rust host')
+}
+
 function toArchivePath(relativePath) {
   return relativePath.split('/').join(path.sep)
 }
@@ -300,6 +305,7 @@ export function verifyPackagedRuntimeDependencies(appOutDir, packager, electronP
   if (electronPlatformName === 'win32') {
     verifyPackagedWindowsCommandJobHelper(path.dirname(resourcesDir))
     verifyPackagedDocumentTextHelper(path.dirname(resourcesDir))
+    verifyPackagedRustHostHelper(path.dirname(resourcesDir))
   }
   const asarPath = path.join(resourcesDir, 'app.asar')
   if (!fs.existsSync(asarPath)) {
