@@ -185,7 +185,7 @@ describe('parallel CI preserves the complete existing validation contract', () =
     expect(host.run.trim().split('\n')).toEqual([
       'set -euo pipefail',
       'cargo fmt --check',
-      'cargo test --locked'
+      'cargo test --locked --no-fail-fast'
     ])
   })
 

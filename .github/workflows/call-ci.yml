@@ -211,10 +211,11 @@ jobs:
       - name: Format and test the resident host
         shell: bash
         working-directory: packages/magicpot-host
+        # One run names everything that fails here.
         run: |
           set -euo pipefail
           cargo fmt --check
-          cargo test --locked
+          cargo test --locked --no-fail-fast
 
   # Preserve the existing required-check name. A skipped/failed matrix must
   # never turn into a successful skipped required check.

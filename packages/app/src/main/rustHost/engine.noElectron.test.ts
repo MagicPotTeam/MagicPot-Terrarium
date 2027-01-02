@@ -1,6 +1,15 @@
 // Loading engine.ts must not need the main-process configuration, which needs the real electron:
 // a test without a stand-in for electron imports it and runs the TypeScript implementation.
-import { describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+// Only Windows has a host to choose; elsewhere the answer is `ts` before anything here is asked.
+const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
+beforeAll(() => {
+  Object.defineProperty(process, 'platform', { ...realPlatform, value: 'win32' })
+})
+afterAll(() => {
+  Object.defineProperty(process, 'platform', realPlatform)
+})
 
 describe('engine.ts where no electron stands in', () => {
   it('loads without the configuration, and a call runs the TypeScript implementation', async () => {

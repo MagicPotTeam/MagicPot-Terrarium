@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { manualTimers } from './__fixtures__/rustHostTestClock'
 import { callRustHost } from './errors'
 import {
@@ -52,6 +52,16 @@ vi.spyOn(console, 'warn').mockImplementation((line: string) => {
 
 const services: RustHostServiceName[] = ['target_scheme', 'custom_skill', 'qapp']
 const windows: NodeJS.Platform = 'win32'
+
+// The bridge asks the host only on Windows. Everything in this file is TypeScript and runs on any
+// system, so the file says it runs there; the tests about other systems name their platform.
+const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
+beforeAll(() => {
+  Object.defineProperty(process, 'platform', { ...realPlatform, value: 'win32' })
+})
+afterAll(() => {
+  Object.defineProperty(process, 'platform', realPlatform)
+})
 
 describe('resolveRustHostEngine', () => {
   beforeAll(async () => {

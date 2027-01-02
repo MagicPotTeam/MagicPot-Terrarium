@@ -3,7 +3,6 @@
 
 mod common;
 
-use std::os::windows::fs::OpenOptionsExt;
 use std::time::Duration;
 
 use common::{error_parts, Host, TempDir};
@@ -126,12 +125,10 @@ fn target_scheme_list_reports_a_file_it_cannot_read() {
     let locked = dir.file("locked.target.json", "text");
     let mut host = Host::start();
     host.expect_hello();
-    // Held so that nothing else can open it: the part carries the error.
-    let hold = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(0)
-        .open(&locked)
-        .unwrap();
+    // The part carries the error. The file is locked, not only opened without sharing: on the
+    // Windows runner of CI a reader got in beside a hold of that kind.
+    let hold = std::fs::File::open(&locked).unwrap();
+    hold.lock().unwrap();
     let (parts, value) = run(
         &mut host,
         1,
@@ -144,8 +141,9 @@ fn target_scheme_list_reports_a_file_it_cannot_read() {
     assert_eq!(parts[0]["name"], "locked.target.json");
     assert_eq!(parts[0]["error"]["kind"], "io");
     assert_eq!(parts[0]["error"]["code"], "EBUSY");
-    assert_eq!(parts[0]["error"]["syscall"], "open");
-    assert_eq!(parts[0]["error"]["path"], locked.as_str());
+    // A failed read names no path in Node; the host sends an empty one for it.
+    assert_eq!(parts[0]["error"]["syscall"], "read");
+    assert_eq!(parts[0]["error"]["path"], "");
     host.close_stdin();
     assert_eq!(host.end(), 0);
 }
@@ -628,11 +626,9 @@ fn custom_skill_list_categories_null_missing_or_error() {
     );
     assert_eq!(value, json!({ "categories": "[]" }));
     let categories = format!("{skills}\\_categories.json");
-    let hold = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(0)
-        .open(&categories)
-        .unwrap();
+    // Locked, not only opened without sharing: see the unreadable target scheme above.
+    let hold = std::fs::File::open(&categories).unwrap();
+    hold.lock().unwrap();
     let (_, value) = run(
         &mut host,
         3,

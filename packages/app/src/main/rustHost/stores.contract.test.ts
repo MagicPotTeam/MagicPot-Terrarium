@@ -1121,9 +1121,10 @@ describe('a process lost while writing (scripted)', () => {
   })
 
   it('deletes one file of two with the same id when the process is lost, as the old class does', async () => {
+    // Named exactly as the store names them: where case counts, another spelling is another file.
     const setup = async (_root: string, env: BuildEnv): Promise<void> => {
-      await write(env.pathMap.data, 'customSkills/a_b/dup.skill.json', skill('dup', 'a/b', 'Dup'))
-      await write(env.pathMap.data, 'customSkills/中文/dup.skill.json', skill('dup', '中文', 'Dup'))
+      await write(env.pathMap.data, 'customSkills/a_b/Dup.skill.json', skill('dup', 'a/b', 'Dup'))
+      await write(env.pathMap.data, 'customSkills/中文/Dup.skill.json', skill('dup', '中文', 'Dup'))
       await write(env.pathMap.data, 'customSkills/_categories.json', ['a/b', '中文'])
     }
     for (const deleted of [false, true]) {
@@ -1144,7 +1145,7 @@ describe('a process lost while writing (scripted)', () => {
       // Which of the two goes first is the folder's order, the same for both sides.
       const remaining = filesOf(tree).map((name) => name.split('=')[0])
       expect(remaining).toContain('data/customSkills/_categories.json')
-      expect(remaining.filter((name) => name.endsWith('dup.skill.json'))).toHaveLength(1)
+      expect(remaining.filter((name) => name.endsWith('/Dup.skill.json'))).toHaveLength(1)
     }
   })
 })
@@ -1218,10 +1219,10 @@ describe('a write whose later request could not be sent', () => {
 
     it(`deletes a skill's file itself when the deletion is ${kind}`, async () => {
       const setup = async (_root: string, env: BuildEnv): Promise<void> => {
-        await write(env.pathMap.data, 'customSkills/a_b/dup.skill.json', skill('dup', 'a/b', 'Dup'))
+        await write(env.pathMap.data, 'customSkills/a_b/Dup.skill.json', skill('dup', 'a/b', 'Dup'))
         await write(
           env.pathMap.data,
-          'customSkills/中文/dup.skill.json',
+          'customSkills/中文/Dup.skill.json',
           skill('dup', '中文', 'Dup')
         )
         await write(env.pathMap.data, 'customSkills/_categories.json', ['a/b', '中文'])
@@ -1243,7 +1244,7 @@ describe('a write whose later request could not be sent', () => {
       // The file the listing picked is removed; the other one of the id stays, as with the old class.
       const remaining = filesOf(tree).map((name) => name.split('=')[0])
       expect(remaining).toContain('data/customSkills/_categories.json')
-      expect(remaining.filter((name) => name.endsWith('dup.skill.json'))).toHaveLength(1)
+      expect(remaining.filter((name) => name.endsWith('/Dup.skill.json'))).toHaveLength(1)
     })
   }
 

@@ -10,7 +10,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FigPluginManifestSchema, canonicalFigPluginJson } from '@shared/figplugin/manifest'
 import {
   FIGPLUGIN_PACKAGE_FORMAT,
@@ -25,6 +25,7 @@ import {
   type RustHostClient
 } from '../rustHost/types'
 import { RUST_HOST_ENGINE_ENV } from '../rustHost/engine'
+import { RUST_HOST_PROGRAM_NAME } from '../rustHost/hostProcess'
 import { resetRustHostForTest, setRustHostOptionsForTest } from '../rustHost/rustHost'
 import { verifyFigPluginPackage, type VerifiedFigPluginPackage } from './packageVerifier'
 import { FigPluginCenterStore } from './centerStore'
@@ -225,6 +226,16 @@ const listOld = async (): Promise<ManagedList> => {
   process.env[RUST_HOST_ENGINE_ENV] = 'ts'
   return store.listManaged()
 }
+
+// The bridge asks the host only on Windows. The stand-in is TypeScript and runs on any system, so
+// the file says it runs there: elsewhere the store would silently keep to the old code.
+const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
+beforeAll(() => {
+  Object.defineProperty(process, 'platform', { ...realPlatform, value: 'win32' })
+})
+afterAll(() => {
+  Object.defineProperty(process, 'platform', realPlatform)
+})
 
 beforeEach(async () => {
   plan.calls.length = 0
@@ -601,8 +612,14 @@ describe('the listing through the host', () => {
       '__fixtures__',
       'rustHostFixture.mjs'
     )
+    // A program of its own: the bridge looks for one before it starts anything, and a machine that
+    // never built the real one has none.
+    const program = path.join(parent, RUST_HOST_PROGRAM_NAME)
+    await fs.writeFile(program, 'synthetic host program')
+    await fs.writeFile(`${program}.sha256`, `${sha('synthetic host program')}\n`)
     setRustHostOptionsForTest({
       spawn: () => spawn(process.execPath, [fixturePath, 'bad-part']),
+      candidates: () => [program],
       waitForStart: true
     })
     const actual = host.actual as { getRustHostClient: () => RustHostClient }
