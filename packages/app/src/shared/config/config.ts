@@ -448,6 +448,17 @@ type ConfigShape = {
   document_text_config?: {
     engine: 'ts' | 'shadow' | 'rust'
   }
+  /**
+   * Which implementation does the disk work of the services that can use the resident Rust host
+   * (one field per RustHostServiceName); read by the main process at every call. Windows only:
+   * everywhere else every service is `ts`.
+   */
+  rust_host_config?: {
+    target_scheme: 'ts' | 'shadow' | 'rust'
+    custom_skill: 'ts' | 'shadow' | 'rust'
+    qapp: 'ts' | 'shadow' | 'rust'
+    figplugin: 'ts' | 'shadow' | 'rust'
+  }
   /** Local Studio authoring metadata only; not runtime instances, credentials or grants. */
   studio_workspace?: StudioWorkspace
 
@@ -610,6 +621,12 @@ export const DEFAULT_CONFIG: Config = {
   use_remote_llm: false,
   magic_agent_platform_config: { enabled: false },
   document_text_config: { engine: 'ts' },
+  rust_host_config: {
+    target_scheme: 'ts',
+    custom_skill: 'ts',
+    qapp: 'ts',
+    figplugin: 'ts'
+  },
   magic_agent_sdk_server_config: {
     enable_server: false,
     port: 0,

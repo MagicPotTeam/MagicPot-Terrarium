@@ -21,20 +21,20 @@ import { hasMaskedKey } from '@shared/comfy/maskedKey'
 import { mainText } from '../i18n/mainText'
 import { configuredModelKeys, ownKeyNodes } from '../comfy/llmKeySwap'
 import { clearQAppKeys } from '../qApp/qAppKeys'
-import { QAppFSCli } from '../qApp/fs'
+import { QAppStore } from '../qApp/store'
 
 export class QAppSvcImpl implements QAppSvc {
   listQAppCfgs = async (req: ListQAppCfgsReq): Promise<ListQAppCfgsResp> => {
-    const qAppFSCli = new QAppFSCli()
-    const qAppItems = await qAppFSCli.listQAppKeys()
+    const qAppStore = new QAppStore()
+    const qAppItems = await qAppStore.listQAppKeys()
 
     return {
       qApps: qAppItems
     }
   }
   getQAppCfg = async (req: GetQAppCfgReq): Promise<GetQAppCfgResp> => {
-    const qAppFSCli = new QAppFSCli()
-    const { cfg, workflow, manifest } = await qAppFSCli.getQApp(req.key)
+    const qAppStore = new QAppStore()
+    const { cfg, workflow, manifest } = await qAppStore.getQApp(req.key)
     return {
       cfg,
       workflow,
@@ -45,8 +45,8 @@ export class QAppSvcImpl implements QAppSvc {
     // What was read from a record with its keys removed would write over the key that is saved.
     if (hasMaskedKey([req.cfg, req.workflow, req.manifest]))
       throw new Error(mainText('comfy.maskedKeySaved'))
-    const qAppFSCli = new QAppFSCli()
-    await qAppFSCli.saveQApp(req.key, req.cfg, req.workflow, req.manifest)
+    const qAppStore = new QAppStore()
+    await qAppStore.saveQApp(req.key, req.cfg, req.workflow, req.manifest)
     return {}
   }
   ownLlmKeyNodes = async (req: OwnLlmKeyNodesReq): Promise<OwnLlmKeyNodesResp> => {
@@ -69,18 +69,18 @@ export class QAppSvcImpl implements QAppSvc {
     return { ...content, removed, needsKey, lacksKey }
   }
   deleteQAppCfg = async (req: DeleteQAppCfgReq): Promise<DeleteQAppCfgResp> => {
-    const qAppFSCli = new QAppFSCli()
-    await qAppFSCli.deleteQApp(req.key)
+    const qAppStore = new QAppStore()
+    await qAppStore.deleteQApp(req.key)
     return {}
   }
   // 新增：实现前端调用的 deleteQApp
   deleteQApp = async (req: DeleteQAppReq): Promise<DeleteQAppResp> => {
-    const qAppFSCli = new QAppFSCli()
-    await qAppFSCli.deleteQApp(req.key)
+    const qAppStore = new QAppStore()
+    await qAppStore.deleteQApp(req.key)
     return { success: true }
   }
   renameQAppCfg = async (req: RenameQAppCfgReq): Promise<RenameQAppCfgResp> => {
-    const qAppFSCli = new QAppFSCli()
-    return { key: await qAppFSCli.renameQApp(req.key, req.name) }
+    const qAppStore = new QAppStore()
+    return { key: await qAppStore.renameQApp(req.key, req.name) }
   }
 }

@@ -128,6 +128,7 @@ record.json
 /packages/runtime-assets/resources/bin/lora-trigger-sidecar/
 /packages/runtime-assets/resources/bin/magicpot-command-job/
 /packages/runtime-assets/resources/bin/magicpot-document-text/
+/packages/runtime-assets/resources/bin/magicpot-host/
 
 # Scratch output of the document text corpus builder
 /packages/magicpot-document-text/corpus/tools/.work/

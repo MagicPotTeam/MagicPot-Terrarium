@@ -42,7 +42,7 @@ import {
   validateComfyBatchBindings
 } from '../comfy/batchRunner'
 import { getComfyInstancePool } from '../comfy/comfyInstancePool'
-import { QAppFSCli } from '../qApp/fs'
+import { QAppStore } from '../qApp/store'
 import {
   keySendAllowance,
   readKeySendAllowance,
@@ -1131,7 +1131,7 @@ export class ComfyBatchSvcImpl implements ComfyBatchSvc {
   }
 
   private async validateRequestBindings(request: StartComfyBatchReq): Promise<void> {
-    const selected = await new QAppFSCli().getQApp(request.qAppKey)
+    const selected = await new QAppStore().getQApp(request.qAppKey)
     const normalized = normalizeQAppBatchConfig(selected.cfg, selected.workflow)
     const selectedBatchSlot =
       normalized.imageInputSlot || normalized.cfg.batchProcess?.imageInputSlot

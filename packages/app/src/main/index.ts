@@ -277,6 +277,16 @@ async function stopKtAgentForUpdate(): Promise<void> {
   }
 }
 
+/** The update replaces the program file of the resident Rust process: it has to be gone first. */
+async function closeRustHostForUpdate(): Promise<void> {
+  try {
+    const { closeRustHost } = await import('./rustHost/rustHost')
+    await closeRustHost()
+  } catch (error) {
+    console.error('[App] Rust host shutdown was not confirmed; continuing update install.', error)
+  }
+}
+
 async function handleBeforeQuit(event: Electron.Event): Promise<void> {
   // Terminal even when confirmation cancels: no old startup lease can become current again.
   startupStorageSnapshot.invalidate()
@@ -310,6 +320,7 @@ async function handleBeforeQuit(event: Electron.Event): Promise<void> {
           }
         })
         .then(() => cleanupSubProcesses())
+        .then(() => closeRustHostForUpdate())
         .finally(() => {
           allowFinalQuit = true
           app.quit()

@@ -9,23 +9,23 @@ import {
   BatchSaveCustomSkillsResp,
   CustomSkillSvc
 } from '@shared/api/svcCustomSkill'
-import { CustomSkillFSCli } from '../customSkill/fs'
+import { CustomSkillStore } from '../customSkill/store'
 
 export class CustomSkillSvcImpl implements CustomSkillSvc {
   listCustomSkills = async (_req: ListCustomSkillsReq): Promise<ListCustomSkillsResp> => {
-    const cli = new CustomSkillFSCli()
+    const cli = new CustomSkillStore()
     const { skills, categories } = await cli.listSkills()
     return { skills, categories }
   }
 
   saveCustomSkill = async (req: SaveCustomSkillReq): Promise<SaveCustomSkillResp> => {
-    const cli = new CustomSkillFSCli()
+    const cli = new CustomSkillStore()
     await cli.saveSkill(req.skill)
     return {}
   }
 
   deleteCustomSkill = async (req: DeleteCustomSkillReq): Promise<DeleteCustomSkillResp> => {
-    const cli = new CustomSkillFSCli()
+    const cli = new CustomSkillStore()
     await cli.deleteSkill(req.id)
     return {}
   }
@@ -33,7 +33,7 @@ export class CustomSkillSvcImpl implements CustomSkillSvc {
   batchSaveCustomSkills = async (
     req: BatchSaveCustomSkillsReq
   ): Promise<BatchSaveCustomSkillsResp> => {
-    const cli = new CustomSkillFSCli()
+    const cli = new CustomSkillStore()
     await cli.batchSave(req.skills, req.categories)
     return {}
   }

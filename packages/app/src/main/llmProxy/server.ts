@@ -1574,9 +1574,9 @@ export function startLLMProxyServer(): void {
           activity: 'qapp-list',
           requesterAddress: getRequesterAddress(req)
         })
-        const { QAppFSCli } = await import('../qApp/fs')
-        const qAppFSCli = new QAppFSCli()
-        const qApps = await qAppFSCli.listQAppKeys()
+        const { QAppStore } = await import('../qApp/store')
+        const qAppStore = new QAppStore()
+        const qApps = await qAppStore.listQAppKeys()
         res.writeHead(200, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ qApps }))
         return
@@ -1599,9 +1599,9 @@ export function startLLMProxyServer(): void {
           res.end(JSON.stringify({ error: 'Missing key parameter' }))
           return
         }
-        const { QAppFSCli } = await import('../qApp/fs')
-        const qAppFSCli = new QAppFSCli()
-        const stored = await qAppFSCli.getQApp(key)
+        const { QAppStore } = await import('../qApp/store')
+        const qAppStore = new QAppStore()
+        const stored = await qAppStore.getQApp(key)
         // A remote client is not given this computer's keys, as with the model profiles above.
         const cleared = clearedForRemote(stored)
         if (!cleared) {

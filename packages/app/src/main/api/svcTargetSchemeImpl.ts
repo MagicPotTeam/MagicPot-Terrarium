@@ -13,23 +13,23 @@ import type {
   SaveTargetSchemeReq,
   SaveTargetSchemeResp
 } from '@shared/api/svcTargetScheme'
-import { TargetSchemeFSCli } from '../targetScheme/fs'
+import { TargetSchemeStore } from '../targetScheme/store'
 
 export class TargetSchemeSvcImpl implements TargetSchemeSvc {
   listTargetSchemes = async (_req: ListTargetSchemesReq): Promise<ListTargetSchemesResp> => {
-    const cli = new TargetSchemeFSCli()
+    const cli = new TargetSchemeStore()
     const schemes = await cli.listSchemes()
     return { schemes }
   }
 
   saveTargetScheme = async (req: SaveTargetSchemeReq): Promise<SaveTargetSchemeResp> => {
-    const cli = new TargetSchemeFSCli()
+    const cli = new TargetSchemeStore()
     await cli.saveScheme(req.scheme)
     return {}
   }
 
   deleteTargetScheme = async (req: DeleteTargetSchemeReq): Promise<DeleteTargetSchemeResp> => {
-    const cli = new TargetSchemeFSCli()
+    const cli = new TargetSchemeStore()
     await cli.deleteScheme(req.id)
     return {}
   }
@@ -37,7 +37,7 @@ export class TargetSchemeSvcImpl implements TargetSchemeSvc {
   listTargetHistoryTargets = async (
     _req: ListTargetHistoryTargetsReq
   ): Promise<ListTargetHistoryTargetsResp> => {
-    const cli = new TargetSchemeFSCli()
+    const cli = new TargetSchemeStore()
     const targets = await cli.listHistoryTargets()
     return { targets }
   }
@@ -45,7 +45,7 @@ export class TargetSchemeSvcImpl implements TargetSchemeSvc {
   saveTargetHistoryTarget = async (
     req: SaveTargetHistoryTargetReq
   ): Promise<SaveTargetHistoryTargetResp> => {
-    const cli = new TargetSchemeFSCli()
+    const cli = new TargetSchemeStore()
     await cli.saveHistoryTarget(req.target)
     return {}
   }
@@ -53,7 +53,7 @@ export class TargetSchemeSvcImpl implements TargetSchemeSvc {
   deleteTargetHistoryTarget = async (
     req: DeleteTargetHistoryTargetReq
   ): Promise<DeleteTargetHistoryTargetResp> => {
-    const cli = new TargetSchemeFSCli()
+    const cli = new TargetSchemeStore()
     await cli.deleteHistoryTarget(req.id)
     return {}
   }

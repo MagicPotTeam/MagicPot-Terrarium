@@ -58,7 +58,8 @@ function startBackgroundTasks(): void {
       loadPersistedSnapshot: () => loadManagedMediaReferenceSnapshot(chatMediaRoot),
       logger: {
         snapshotPersistenceFailed: () =>
-          console.warn('[ManagedMedia] Failed to persist the reference snapshot')
+          console.warn('[ManagedMedia] Failed to persist the reference snapshot'),
+        cleanupFailed: () => console.warn('[ManagedMedia] Cleanup pass failed')
       }
     })
     void managedMediaCleanupScheduler.restorePersistedSnapshot()
@@ -144,6 +145,11 @@ export async function beforeQuit(): Promise<void> {
   await runtimeReady?.catch(() => undefined)
   await runLifecycleStep('Runtime services stopped', async () => {
     await (await import('./runtimeServices')).stopRuntimeServices()
+  })
+  // Ends the resident Rust process once nothing asks it any more, so its program file is free.
+  await runLifecycleStep('Rust host stopped', async () => {
+    const { closeRustHost } = await import('./rustHost/rustHost')
+    await closeRustHost()
   })
   // The image-model cooldown store keeps one SQLite connection per data root; close it before
   // the process exits.
